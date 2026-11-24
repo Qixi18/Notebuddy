@@ -5,6 +5,7 @@ import remarkMath from 'remark-math'
 
 import { SourceCard } from '../../components/SourceCard'
 import type { AssistantSource } from '../../types'
+import { originalFileHref } from './citations'
 
 /* 重点句标记（§7 用户反馈）：模型把重点句/结论句包在 ==…== 里，渲染成红色强调。
    手写 mdast 遍历：只拆分纯文本节点里的 ==对==，代码块/公式天然不受影响。 */
@@ -84,6 +85,15 @@ export function AssistantMessageSource({ source, onOpen }: {
         </span>
       </a>
     )
+  }
+  const originalHref = originalFileHref(source)
+  if (source.location_label === '原文件') {
+    return <div className="source-citation">
+      {originalHref ? <a className="source-card" href={originalHref} target="_blank" rel="noreferrer">
+        {source.lecture_title ?? '课程资料'} · 打开原文件{statusLabel}
+      </a> : <span>{source.lecture_title ?? '课程资料'} · 原文件{statusLabel}</span>}
+      {source.snippet && <small>{source.snippet}</small>}
+    </div>
   }
   if (!source.material_id || !source.page_number) return null
   return (

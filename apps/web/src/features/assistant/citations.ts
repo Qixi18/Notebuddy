@@ -1,5 +1,11 @@
 import type { AssistantSource } from '../../types'
 
+export function originalFileHref(source: AssistantSource | undefined): string | undefined {
+  if (source?.location_label !== '原文件' || source.source_status === 'unavailable'
+    || !source.notebook_id || !source.asset_id) return undefined
+  return `/api/v1/notebooks/${encodeURIComponent(source.notebook_id)}/assets/${encodeURIComponent(source.asset_id)}/content`
+}
+
 /**
  * 把后端提示词要求模型输出的来源标记解析成角标。
  *

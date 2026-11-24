@@ -77,12 +77,9 @@ def process_material(job_id: str) -> None:
                 job.total_pages = total
                 job.progress = 10 + int(85 * done / max(1, total))
                 job.heartbeat_at = datetime.now(UTC)
-                material.page_count = total
                 db.commit()
             outcome = execute_parse_run(
-                db, run.id, source_path=source_path, title=material.lecture_title,
-                progress=reading_progress if asset.processing_route == 'llm' else None,
-                max_new_pages=2 if asset.processing_route == 'llm' else None,
+                db, run.id, source_path=source_path, progress=reading_progress,
             )
             quality = outcome.ir.quality
 

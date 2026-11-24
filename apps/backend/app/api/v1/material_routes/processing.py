@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
@@ -15,20 +14,12 @@ from app.services.asset_processing import (
     read_asset_processing_budget,
     retry_asset_parse,
     retry_material_parse,
-    switch_asset_processing_route,
 )
 from app.services.asset_processing import (
     reparse_material as reparse_material_service,
 )
-from app.services.asset_processing import (
-    request_material_ocr as request_material_ocr_service,
-)
 
 router = APIRouter()
-
-
-class ProcessingRouteSelection(BaseModel):
-    processing_route: str
 
 
 @router.post("/materials/{material_id}/retry", response_model=JobRead, status_code=202)
@@ -39,18 +30,6 @@ def retry_material(material_id: str, db: Session = Depends(get_db)):
 @router.post("/materials/{material_id}/reparse", response_model=JobRead, status_code=202)
 def reparse_material_route(material_id: str, db: Session = Depends(get_db)):
     return reparse_material_service(db, material_id)
-
-
-@router.post("/materials/{material_id}/ocr", response_model=JobRead, status_code=202)
-def request_material_ocr_route(material_id: str, db: Session = Depends(get_db)):
-    return request_material_ocr_service(db, material_id)
-
-
-@router.post("/assets/{asset_id}/processing-route", status_code=202)
-def switch_asset_processing_route_route(
-    asset_id: str, payload: ProcessingRouteSelection, db: Session = Depends(get_db),
-):
-    return switch_asset_processing_route(db, asset_id, payload.processing_route)
 
 
 @router.post("/assets/{asset_id}/cancel-processing")

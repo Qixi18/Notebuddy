@@ -29,7 +29,7 @@ function isFailure(status: string | undefined): boolean {
 export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
-    error, setError, notice, changeCount, secretTouched, secretWriteReady,
+    error, setError, notice, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
     sidebarQuote, setSidebarQuote,
   } = useSettingsDraft()
@@ -52,10 +52,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         aria-label="设置"
       >
         <header className="settings-header">
-          <div>
-            <span className="eyebrow">SETTINGS</span>
-            <h3>本地配置</h3>
-          </div>
+          <h3>设置</h3>
           <button className="settings-close" onClick={onClose} aria-label="关闭设置">×</button>
         </header>
 
@@ -70,6 +67,82 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           )}
           {notice && <div className="settings-notice">{notice}</div>}
 
+          {status && draft && (
+            <section className="settings-section">
+              <div className="settings-section-heading">
+                <span>DeepSeek</span>
+                <small>{status.deepseek.configured ? '已配置' : '未配置'}</small>
+              </div>
+              <label className="field">
+                <span>DeepSeek 服务地址</span>
+                <input
+                  value={draft.DEEPSEEK_BASE_URL}
+                  onChange={(event) => update('DEEPSEEK_BASE_URL', event.target.value)}
+                  placeholder="https://api.deepseek.com"
+                />
+              </label>
+              <label className="field">
+                <span>DeepSeek 模型</span>
+                <input
+                  value={draft.DEEPSEEK_MODEL}
+                  onChange={(event) => update('DEEPSEEK_MODEL', event.target.value)}
+                  placeholder="deepseek-chat"
+                />
+              </label>
+              <label className="field">
+                <span>请求超时（秒）</span>
+                <input
+                  value={draft.DEEPSEEK_TIMEOUT_SECONDS}
+                  onChange={(event) => update('DEEPSEEK_TIMEOUT_SECONDS', event.target.value)}
+                  placeholder="60"
+                  inputMode="decimal"
+                />
+              </label>
+              <label className="field">
+                <span>
+                  DeepSeek API Key
+                  {status.deepseek.masked_key && (
+                    <em className="field-existing">当前：{status.deepseek.masked_key}</em>
+                  )}
+                </span>
+                <input
+                  type="password"
+                  value={secrets.DEEPSEEK_API_KEY}
+                  onChange={(event) => updateSecret('DEEPSEEK_API_KEY', event.target.value)}
+                  placeholder="留空表示不修改"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                />
+              </label>
+              <div className="field actions-row">
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={testing !== null}
+                  onClick={() => void handleTest('deepseek')}
+                >
+                  {testing === 'deepseek' ? '测试中…' : '测试连接'}
+                </button>
+                {testResults.deepseek && (
+                  <em className={isFailure(testResults.deepseek.status) ? 'field-existing test-bad' : 'field-existing'}>
+                    测试结果：{testResults.deepseek.message ?? connectionLabel(testResults.deepseek.status)}
+                  </em>
+                )}
+              </div>
+              {status.limits.secret_write_enabled && status.limits.token_required && (
+                <label className="field">
+                  <span>设置口令（保存密钥时需要）</span>
+                  <input
+                    type="password"
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                    autoComplete="off"
+                  />
+                </label>
+              )}
+            </section>
+          )}
+
           <section className="settings-section">
             <div className="settings-section-heading"><span>个性化</span><small>保存到当前浏览器</small></div>
             <label className="field">
@@ -83,125 +156,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 aria-describedby="sidebar-quote-hint"
               />
             </label>
-            <p className="field-hint" id="sidebar-quote-hint">显示在左下角，支持换行，最多 {SIDEBAR_QUOTE_MAX_LENGTH} 个字符。留空保存可恢复默认寄语。</p>
+            <p className="field-hint" id="sidebar-quote-hint">最多 {SIDEBAR_QUOTE_MAX_LENGTH} 个字符。留空恢复默认寄语。</p>
           </section>
 
           {status && draft && (
-            <>
-              <section className="settings-section">
-                <div className="settings-section-heading"><span>文档处理</span><small>用于新上传的资料</small></div>
-                <label className="field">
-                  <span>默认文档处理路线</span>
-                  <select aria-label="默认文档处理路线" value={draft.NOTEBOOK_DOCUMENT_PROCESSING_ROUTE}
-                    disabled={saving} onChange={event => update('NOTEBOOK_DOCUMENT_PROCESSING_ROUTE', event.target.value)}>
-                    <option value="standard">标准处理</option>
-                    <option value="llm">AI 增强</option>
-                  </select>
-                </label>
-                <p className="settings-hint">标准处理使用本地解析，再生成笔记。AI 增强默认优先本地解析，疑难页由主模型读取图片，再整理笔记；仍会产生 API 用量。切换仅影响新上传，已有任务和重试保持原路线。</p>
-                <p className="field-hint">图片读取与笔记生成共用主模型、服务地址和 API Key，无需单独配置或执行图片预检。</p>
-              </section>
-              <section className="settings-section">
-                <div className="settings-section-heading">
-                  <span>能力状态</span>
-                  <small>密钥仅显示掩码</small>
-                </div>
-                <div className="status-grid">
-                  <div className={`status-card ${status.deepseek.configured ? 'status-on' : 'status-off'}`}>
-                    <div className="status-card-top">
-                      <strong>DeepSeek</strong>
-                      <span className="status-pill">{status.deepseek.configured ? '已启用' : '未配置'}</span>
-                    </div>
-                    <small>{status.deepseek.configured ? `Key ${status.deepseek.masked_key}` : '当前走本地规则降级'}</small>
-                  </div>
-                  <div className={`status-card ${status.embedding.configured ? 'status-on' : 'status-off'}`}>
-                    <div className="status-card-top">
-                      <strong>Embedding</strong>
-                      <span className="status-pill">{status.embedding.configured ? '已启用' : '未配置'}</span>
-                    </div>
-                    <small>{status.embedding.configured ? `Key ${status.embedding.masked_key}` : '当前仅关键词检索'}</small>
-                  </div>
-                  <div className={`status-card ${status.limits.secret_write_enabled ? 'status-on' : 'status-off'}`}>
-                    <div className="status-card-top">
-                      <strong>密钥写入</strong>
-                      <span className="status-pill">
-                        {status.limits.secret_write_enabled ? '已开启' : '已关闭'}
-                      </span>
-                    </div>
-                    <small>
-                      {status.limits.secret_write_enabled
-                        ? status.limits.token_required
-                          ? '填入口令后可写入 API Key'
-                          : '可直接在页面写入 DeepSeek / Embedding Key'
-                        : '需在 .env 中开启开关'}
-                    </small>
-                  </div>
-                </div>
-              </section>
-
-              <section className="settings-section">
-                <div className="settings-section-heading">
-                  <span>模型服务</span>
-                  <small>写入 .env 并立即生效</small>
-                </div>
-                <label className="field">
-                  <span>DeepSeek 服务地址</span>
-                  <input
-                    value={draft.DEEPSEEK_BASE_URL}
-                    onChange={(event) => update('DEEPSEEK_BASE_URL', event.target.value)}
-                    placeholder="https://api.deepseek.com"
-                  />
-                </label>
-                <label className="field">
-                  <span>DeepSeek 模型</span>
-                  <input
-                    value={draft.DEEPSEEK_MODEL}
-                    onChange={(event) => update('DEEPSEEK_MODEL', event.target.value)}
-                    placeholder="deepseek-chat"
-                  />
-                </label>
-                <label className="field">
-                  <span>请求超时（秒）</span>
-                  <input
-                    value={draft.DEEPSEEK_TIMEOUT_SECONDS}
-                    onChange={(event) => update('DEEPSEEK_TIMEOUT_SECONDS', event.target.value)}
-                    placeholder="60"
-                    inputMode="decimal"
-                  />
-                </label>
-                <label className="field">
-                  <span>
-                    DeepSeek API Key
-                    {status.deepseek.masked_key && (
-                      <em className="field-existing">当前：{status.deepseek.masked_key}</em>
-                    )}
-                  </span>
-                  <input
-                    type="password"
-                    value={secrets.DEEPSEEK_API_KEY}
-                    onChange={(event) => updateSecret('DEEPSEEK_API_KEY', event.target.value)}
-                    placeholder="留空表示不修改"
-                    autoComplete="new-password"
-                    spellCheck={false}
-                  />
-                </label>
-                <div className="field actions-row">
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    disabled={testing !== null}
-                    onClick={() => void handleTest('deepseek')}
-                  >
-                    {testing === 'deepseek' ? '测试中…' : '测试连接'}
-                  </button>
-                  <span className="actions-hint">按当前表单值测，支持在 DeepSeek / Embedding 间分别测试，无需先保存</span>
-                  {testResults.deepseek && (
-                    <em className={isFailure(testResults.deepseek.status) ? 'field-existing test-bad' : 'field-existing'}>
-                      测试结果：{testResults.deepseek.message ?? connectionLabel(testResults.deepseek.status)}
-                    </em>
-                  )}
-                </div>
-              </section>
+            <details className="settings-details">
+              <summary>高级设置</summary>
               <section className="settings-section">
                 <div className="settings-section-heading"><span>费用估算（可选）</span><small>不影响资料处理</small></div>
                 <p className="field-hint">未填写价格、汇率过期或供应商未返回用量时，仍正常读取和生成笔记；无法确定的费用只保留为未知记录。</p>
@@ -227,7 +187,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               <section className="settings-section">
                 <div className="settings-section-heading">
                   <span>语义检索（可选）</span>
-                  <small>三项需同时具备才生效</small>
+                  <small>{status.embedding.configured ? '已配置' : '当前仅关键词检索'}</small>
                 </div>
                 <label className="field">
                   <span>Embedding 服务地址</span>
@@ -284,7 +244,6 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               <section className="settings-section">
                 <div className="settings-section-heading">
                   <span>本地存储</span>
-                  <small>只读</small>
                 </div>
                 <label className="field">
                   <span>数据目录</span>
@@ -308,7 +267,6 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               <section className="settings-section">
                 <div className="settings-section-heading">
                   <span>安全策略</span>
-                  <small>运行时状态</small>
                 </div>
                 <div className="policy-list">
                   <div>
@@ -324,39 +282,13 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                     配置文件：{status.source.env_exists ? status.source.env_path : '尚未创建 .env'}
                   </div>
                 </div>
-                <details className="settings-details">
-                  <summary>可修改的配置项（白名单）</summary>
-                  <div className="key-chips">
-                    {[...status.limits.editable_keys.filter(key => !key.startsWith('NOTEBOOK_VISION_') || key === 'NOTEBOOK_VISION_MAX_IMAGE_TOKENS'), 'DEEPSEEK_API_KEY', 'EMBEDDING_API_KEY'].map((key) => (
-                      <span className="key-chip" key={key}>{key}</span>
-                    ))}
-                  </div>
-                </details>
-                {status.limits.secret_write_enabled && status.limits.token_required ? (
-                  <label className="field">
-                    <span>设置口令（写入密钥必需）</span>
-                    <input
-                      type="password"
-                      value={token}
-                      onChange={(event) => setToken(event.target.value)}
-                      placeholder="在 .env 的 NOTEBOOK_SETTINGS_TOKEN 中配置"
-                      autoComplete="off"
-                    />
-                  </label>
-                ) : status.limits.secret_write_enabled ? (
+                {!status.limits.secret_write_enabled && (
                   <p className="field-hint">
-                    本地模式已默认允许密钥写入：在上方直接填入 DeepSeek / Embedding Key 并保存即可，
-                    无需编辑 .env。如需加固，可在 .env 中配置{' '}
-                    <code>NOTEBOOK_SETTINGS_TOKEN</code> 开启口令校验。
-                  </p>
-                ) : (
-                  <p className="field-hint">
-                    要开启密钥写入，请在 .env 中设置 NOTEBOOK_ALLOW_SECRET_WRITE=true 与
-                    NOTEBOOK_SETTINGS_TOKEN，重启后端后在 <code>data/backups/</code> 可找到每次写入前的备份。
+                    在 .env 中设置 NOTEBOOK_ALLOW_SECRET_WRITE=true 后重启后端，即可在这里保存密钥。
                   </p>
                 )}
               </section>
-            </>
+            </details>
           )}
         </div>
 

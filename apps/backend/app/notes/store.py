@@ -138,6 +138,7 @@ def mark_orphaned_sources_stale(
 
 def block_source_payload(db: Session, notebook_id: str, block_id: str) -> list[dict]:
     from app.db.models import Asset, DocumentBlock, DocumentParseRun
+    from app.document_processing.config import CLOUD_FILE_PARSER, ORIGINAL_FILE_LABEL
 
     rows = db.execute(
         select(NotebookBlockSource, DocumentBlock, DocumentParseRun, Asset)
@@ -152,6 +153,7 @@ def block_source_payload(db: Session, notebook_id: str, block_id: str) -> list[d
     ).all()
     payload: list[dict] = []
     for link, block, run, asset in rows:
+        original_file = run.parser_name == CLOUD_FILE_PARSER
         payload.append({
             "block_id": link.block_id,
             "document_block_id": block.block_id,
@@ -159,8 +161,9 @@ def block_source_payload(db: Session, notebook_id: str, block_id: str) -> list[d
             "parse_version": run.parser_version,
             "asset_id": asset.id,
             "asset_name": asset.original_name,
-            "page_number": link.page_number,
-            "location_label": f"第 {link.page_number} 页",
+            "page_number": None if original_file else link.page_number,
+            "location_label": ORIGINAL_FILE_LABEL if original_file else f"第 {link.page_number} 页",
+            "original_url": (f"/api/v1/notebooks/{notebook_id}/assets/{asset.id}/content" if original_file else None),
             "quote": block.text[:400],
             "block_type": block.block_type,
             "confidence": link.confidence,

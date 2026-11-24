@@ -415,12 +415,13 @@ def budget_read(asset_id: str) -> dict[str, Any] | None:
         rows = list(db.scalars(select(ProviderUsageReservation).where(
             ProviderUsageReservation.asset_id == asset_id,
         ).order_by(ProviderUsageReservation.created_at)).all())
+        unsatisfied_page_usage = any(row.stage in {'ocr', 'files-upload'} and row.state == 'reserved' for row in rows)
         return {
             "asset_id": budget.asset_id, "notebook_id": budget.notebook_id,
             "currency": budget.currency, "limit_fen": None, "limit_enforced": False,
             "settled_fen": budget.settled_fen, "reserved_fen": budget.reserved_fen,
             "remaining_fen": None,
-            "status": budget.status,
+            "status": "uncertain" if unsatisfied_page_usage else budget.status,
             "reservations": [{
                 "call_id": row.call_id, "stage": row.stage, "job_id": row.job_id,
                 "step_key": row.step_key, "provider": row.provider, "model": row.model,

@@ -76,13 +76,15 @@ def get_config_status() -> dict:
 
 @router.get("/config/capabilities")
 def get_capabilities() -> dict:
-    from app.document_processing.config import route_limits
+    from app.document_processing.config import route_limits, source_upload_limit
     return {
         "allowed_extensions": list(settings.allowed_extensions),
         "max_upload_bytes": settings.max_upload_bytes,
         "max_pages": settings.max_pages,
         "ocr": ocr_status(),
         "default_processing_route": settings.document_processing_route,
+        "direct_file_reading": True,
+        "direct_file_max_upload_bytes": source_upload_limit(),
         "processing_routes": {
             route: {"max_upload_bytes": route_limits(route)[0], "max_pages": route_limits(route)[1]}
             for route in ("standard", "llm")

@@ -4,7 +4,6 @@ import { api } from '../api'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useWorkspace } from '../components/AppLayout'
 import type { AssetResource, Material } from '../types'
-import { ProcessingRouteControl, useProcessingRoute } from '../features/notebook/useProcessingRoute'
 import type { AIAction, NotebookEditorHandle, SelectionAnchor } from '../features/notebook-editor/NotebookEditor'
 import {
   countText, docToMarkdown, excerptAroundSelection, extractOutline, normalizeDocument, type DocNode,
@@ -57,6 +56,7 @@ function NotebookPageBody() {
   const linkedSectionId = searchParams.get('section')
   const linkedChapterId = searchParams.get('chapter')
   const linkedAssetId = searchParams.get('asset')
+  const linkedRunId = searchParams.get('run') ?? undefined
   const uploadRequested = searchParams.get('upload') === '1'
   const linkedAssetPage = Number(searchParams.get('page') || 1)
   const { course, materials, busy, documentDirty, uploadMaterial, refreshCurrentMaterials, setDocumentDirty } = useWorkspace()
@@ -73,7 +73,6 @@ function NotebookPageBody() {
   const sourceImageInput = useRef<HTMLInputElement>(null)
   const editorRef = useRef<NotebookEditorHandle>(null)
   const lastDeepLinkRef = useRef<string | undefined>(undefined)
-  const { route: processingRoute, setRoute: setProcessingRoute } = useProcessingRoute()
 
   const doc = useNotebookDocument({
     notebookId, courseId, notebookApi, editorRef, onNotice: setNotice,
@@ -81,14 +80,12 @@ function NotebookPageBody() {
   const resources = useNotebookResources({
     notebookId, courseId, isUnbound, loaded: doc.loaded, materials,
     refreshCurrentMaterials, notebookApi, editorRef, onNotice: setNotice,
-    processingRoute,
   })
   const generation = useNotebookGeneration({
     notebookId, courseId, isUnbound, loaded: doc.loaded, bookMaterials: resources.bookMaterials,
     refreshCurrentMaterials, uploadMaterial: uploadMaterial as never,
     reloadOutline: doc.reloadOutline, onRefresh: doc.refreshNotebookAfterUpload,
     refreshIfNewer: doc.refreshIfNewer, onNotice: setNotice,
-    processingRoute,
   })
 
   const {
@@ -110,7 +107,7 @@ function NotebookPageBody() {
     uploadBatch, setUploadBatch, uploadBatchId, setUploadBatchId, generationJob, setGenerationJob,
     generationBusy, generationError, setGenerationError, uploadProgress, setUploadProgress,
     uploadError, allowDuplicateUploads, setAllowDuplicateUploads,
-    aiReadingProgress, generationStatusCoveredByToast, handleUploadMaterial: runUploadMaterial,
+    pendingReadCount, generationStatusCoveredByToast, handleUploadMaterial: runUploadMaterial,
     retryUploadProgress: runRetryUploadProgress, retryGenerationJob,
   } = generation
 
@@ -186,7 +183,7 @@ function NotebookPageBody() {
 
   const closeAssetPreview = () => {
     const next = new URLSearchParams(searchParams)
-    next.delete('asset'); next.delete('page')
+    next.delete('asset'); next.delete('page'); next.delete('run')
     setSearchParams(next, { replace: true })
   }
 
@@ -313,8 +310,8 @@ function NotebookPageBody() {
         <div className="notebook-document-sidebar-heading"><span>资料与目录</span><button type="button" aria-label={leftPanelCollapsed ? '展开资料与目录' : '收起资料与目录'} aria-expanded={!leftPanelCollapsed} onClick={() => setLeftPanelCollapsed((value) => !value)}>{leftPanelCollapsed ? '»' : '«'}</button></div>
         {isUnbound ? <SourceUploadPanel notebookId={notebookId} onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <>
         <input ref={fileInput} className="notebook-document-file-input" type="file" accept=".pptx,.pdf,.docx" multiple onChange={(event) => void handleUploadMaterial(event)} aria-label="选择课程资料" />
-        <ProcessingRouteControl value={processingRoute} onChange={setProcessingRoute} disabled={busy} />
-        {Boolean(aiReadingProgress?.count) && <p className="notebook-document-sidebar-empty" role="status">AI 读取：{aiReadingProgress!.total > 0 ? `${aiReadingProgress!.done} / ${aiReadingProgress!.total} 页` : '准备页面中'}</p>}
+
+        {pendingReadCount > 0 && <p className="notebook-document-sidebar-empty" role="status">{pendingReadCount} 份原件等待读取或读取中</p>}
         <input ref={sourceImageInput} className="notebook-document-file-input" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={(event) => void handleUploadSourceImage(event)} aria-label="选择原始图片资料" />
         <button className="notebook-document-upload" type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
           <span aria-hidden="true">＋</span>{uploadProgress?.phase === 'uploading' ? '上传中…' : '上传资料'}
@@ -345,16 +342,14 @@ function NotebookPageBody() {
                 <span><strong>{material.original_filename}</strong><small>{material.status === 'completed' ? '已整理' : material.status === 'failed' ? `处理失败${material.document_warning ? ` · ${material.document_warning}` : ''}` : '正在整理'}</small></span>
               </Link>
               <details className="notebook-document-material-actions"><summary aria-label={`管理${material.original_filename}`}>⋯</summary>
-                {material.status === 'failed' && material.asset_id && material.processing_route !== 'llm' && <button type="button" onClick={() => {
-                  void api.switchAssetProcessingRoute(material.asset_id!, 'llm').then(() => refreshCurrentMaterials()).catch(cause => setMaterialActionError(String(cause)))
-                }}>改用 AI 增强</button>}
-                {['pending', 'processing'].includes(material.status) && material.asset_id && material.processing_route === 'llm' && <button type="button" onClick={() => {
+
+                {['pending', 'processing'].includes(material.status) && material.asset_id && <button type="button" onClick={() => {
                   void api.cancelAssetProcessing(material.asset_id!).then(() => refreshCurrentMaterials()).catch(cause => setMaterialActionError(String(cause)))
                 }}>取消读取</button>}
                 <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void prepareMaterialRemoval(material)}>移除资料</button>
                 {material.status === 'failed'
-                  ? <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'retry')}>重试解析</button>
-                  : <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'reparse')}>重新解析</button>}
+                  ? <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'retry')}>用 DeepSeek 重试</button>
+                  : <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'reparse')}>用 DeepSeek 重新读取</button>}
               </details>
             </li>)}</ul> : <p className="notebook-document-sidebar-empty">尚未上传资料</p>}
             {sourceImages.length > 0 && <div className="notebook-document-image-resources" aria-label="图片资源">
@@ -467,7 +462,8 @@ function NotebookPageBody() {
       {linkedAssetId && assetResourcesLoaded && notebookId && (() => {
         const asset = assetResources.find((item) => item.id === linkedAssetId && item.role === 'source_material')
         const materialId = bookMaterials.find((item) => item.asset_id === asset?.id)?.id
-        return asset ? <DocumentSourcePreview assetId={asset.id} notebookId={notebookId} materialId={materialId}
+        return asset ? <DocumentSourcePreview key={`${asset.id}:${linkedRunId ?? ''}:${linkedAssetPage}`}
+          assetId={asset.id} notebookId={notebookId} materialId={materialId} initialRunId={linkedRunId}
           initialPage={Number.isInteger(linkedAssetPage) && linkedAssetPage > 0 ? linkedAssetPage : 1}
           fileName={asset.original_name} mimeType={asset.mime_type} originalUrl={asset.content_url} onClose={closeAssetPreview} />
           : <div className="document-source-backdrop" role="presentation"><section className="document-source-dialog" role="alertdialog" aria-modal="true" aria-label="资料不可用">

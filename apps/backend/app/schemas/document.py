@@ -22,6 +22,7 @@ class DocumentQualityRead(BaseModel):
 
 
 class DocumentRunRead(BaseModel):
+    file_level_source: bool = False
     id: str
     asset_id: str
     doc_type: str

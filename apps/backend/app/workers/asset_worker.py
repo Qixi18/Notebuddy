@@ -68,9 +68,7 @@ def process_asset_job(job_id: str) -> None:
                     job.completed_pages = done
                     job.total_pages = total
                     db.commit()
-                outcome = execute_parse_run(db, run.id, source_path=source_path,
-                    title=asset.original_name,
-                    progress=reading_progress if asset.processing_route == 'llm' else None)
+                outcome = execute_parse_run(db, run.id, source_path=source_path, progress=reading_progress)
                 quality = outcome.ir.quality
             job.error_code = None
             job.error_message = None
@@ -90,8 +88,10 @@ def process_asset_job(job_id: str) -> None:
                 job.error_message = quality.generation_block_reason or "图片没有可用内容"
             db.commit()
         except ReadingPending:
-            job.status = 'pending'
-            db.commit()
+            db.refresh(job)
+            if job.status == 'processing' and job.attempt_count == attempt:
+                job.status = 'pending'
+                db.commit()
         except Exception as exc:
             db.rollback()
             job = db.get(AssetProcessingJob, job_id)

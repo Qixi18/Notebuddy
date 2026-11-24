@@ -2,11 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../../api'
 import type { NotebookGenerationJob, NotebookUploadBatch } from '../../types'
-import { ProcessingRouteControl, useProcessingRoute } from '../notebook/useProcessingRoute'
 
 const inputStatusLabels: Record<string, string> = {
   waiting_parse: '等待解析',
-  parsing: '解析中',
+  parsing: 'DeepSeek 读取中',
   parse_failed: '解析未通过',
   ready: '已解析，等待生成',
   generating: '正在生成讲解',
@@ -23,7 +22,6 @@ export function SourceUploadPanel({
   onDocumentUpdated: (revision?: number) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
-  const { route, setRoute } = useProcessingRoute()
   const [busy, setBusy] = useState(false)
   const [batch, setBatch] = useState<NotebookUploadBatch>()
   const [job, setJob] = useState<NotebookGenerationJob>()
@@ -71,7 +69,7 @@ export function SourceUploadPanel({
     setLastFiles(Array.from(files).map((file) => file.name))
     try {
       for (const file of Array.from(files)) {
-        await api.uploadNotebookAsset(notebookId, file, batchId, route)
+        await api.uploadNotebookAsset(notebookId, file, batchId)
       }
       const closed = await api.closeNotebookUploadBatch(notebookId, batchId)
       setBatch(closed)
@@ -107,9 +105,9 @@ export function SourceUploadPanel({
         hidden
         onChange={(event) => void upload(event.target.files)}
       />
-      <ProcessingRouteControl value={route} onChange={setRoute} disabled={busy} />
+
       <button type="button" className="primary-button" disabled={busy} onClick={() => input.current?.click()}>
-        {busy ? '正在上传…' : '上传 PDF 或图片'}
+        {busy ? '正在上传…' : '上传资料'}
       </button>
       {lastFiles.length > 0 && <p className="notebook-source-files">本次上传：{lastFiles.join('、')}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -117,12 +115,14 @@ export function SourceUploadPanel({
         <ul className="notebook-source-status">
           {batch.inputs.map((item) => (
             <li key={item.asset_id} className={`status-${item.status}`}>
-              <span>{item.processing_route === 'llm' && ['waiting_parse', 'parsing'].includes(item.status) ? `AI 读取 · ${item.completed_pages ?? 0} / ${item.total_pages ?? 0} 页` : inputStatusLabels[item.status] ?? item.status}</span>
+              <span>{inputStatusLabels[item.status] ?? item.status}</span>
               {item.error_message && <small>{item.error_message}</small>}
-              {item.status === 'parse_failed' && item.processing_route !== 'llm' && <button type="button" onClick={() => {
-                void api.switchAssetProcessingRoute(item.asset_id, 'llm').then(() => poll(batch.id)).catch(cause => setError(String(cause)))
-              }}>改用 AI 增强</button>}
-              {['waiting_parse', 'parsing'].includes(item.status) && item.processing_route === 'llm' && <button type="button" onClick={() => {
+              {item.status === 'parse_failed' && <button type="button" onClick={() => {
+                const retry = item.material_id ? api.reparseMaterial(item.material_id) : api.retryAssetParse(item.asset_id)
+                void retry.then(() => poll(batch.id)).catch(cause => setError(String(cause)))
+              }}>用 DeepSeek 重试</button>}
+
+              {['waiting_parse', 'parsing'].includes(item.status) && <button type="button" onClick={() => {
                 void api.cancelAssetProcessing(item.asset_id).then(() => poll(batch.id)).catch(cause => setError(String(cause)))
               }}>取消读取</button>}
             </li>

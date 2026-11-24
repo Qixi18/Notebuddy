@@ -136,7 +136,7 @@ export function ForestRelationsPanel({
 
 function RelationSources({ relation }: { relation: NotebookRelation }) {
   const [open, setOpen] = useState(false)
-  const [rows, setRows] = useState<Array<{ asset_name: string; quote: string; page_number: number; parse_run_id: string; status: string }>>()
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof api.getNotebookBlockSources>>>()
   const [error, setError] = useState<string>()
   useEffect(() => {
     if (!open) return
@@ -156,7 +156,9 @@ function RelationSources({ relation }: { relation: NotebookRelation }) {
     {open && (error ? <p role="alert">{error}</p> : !rows ? <p role="status">正在读取来源…</p>
       : rows.length === 0 ? <p>这些小节尚未关联原始资料，请直接核对笔记正文。</p>
         : rows.map((row, index) => <blockquote key={`${row.parse_run_id}:${index}`}>
-          <p>{row.quote}</p><small>{row.asset_name} · 第 {row.page_number} 页{row.status !== 'active' ? ' · 来源待核对' : ''}</small>
+          <p>{row.quote}</p><small>{row.asset_name} · {row.original_url
+            ? <a href={row.original_url} target="_blank" rel="noreferrer">原文件</a>
+            : row.page_number === null ? '原文件' : `第 ${row.page_number} 页`}{row.status !== 'active' ? ' · 来源待核对' : ''}</small>
         </blockquote>))}
   </details>
 }

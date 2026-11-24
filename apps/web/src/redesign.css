@@ -938,10 +938,8 @@ body .materials-forest-start {
   border-color: var(--nb-line);
 }
 
-.status-card,
 .field input,
-.settings-panel input,
-.settings-panel select {
+.settings-panel input {
   border-color: var(--nb-line);
   background: var(--nb-white);
 }

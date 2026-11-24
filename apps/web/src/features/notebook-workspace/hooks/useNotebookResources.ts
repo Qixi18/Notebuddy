@@ -17,7 +17,7 @@ type NotebookApi = ReturnType<typeof import('../adapters/notebookApiAdapter').no
  */
 export function useNotebookResources({
   notebookId, courseId, isUnbound, loaded, materials, refreshCurrentMaterials,
-  notebookApi, editorRef, onNotice, processingRoute,
+  notebookApi, editorRef, onNotice,
 }: {
   notebookId?: string
   courseId: string | null
@@ -28,7 +28,6 @@ export function useNotebookResources({
   notebookApi: NotebookApi
   editorRef: RefObject<NotebookEditorHandle | null>
   onNotice: (message: string) => void
-  processingRoute?: 'standard' | 'llm'
 }) {
   const [assetResources, setAssetResources] = useState<AssetResource[]>([])
   const [detachedAssetResources, setDetachedAssetResources] = useState<AssetResource[]>([])
@@ -182,10 +181,10 @@ export function useNotebookResources({
     if (!file || !notebookId) return
     setAssetUploadError(undefined)
     try {
-      const result = await api.uploadNotebookAsset(notebookId, file, undefined, processingRoute)
+      const result = await api.uploadNotebookAsset(notebookId, file)
       await refreshAssetResources()
       onNotice(result.processing_job?.status === 'pending'
-        ? `原始图片已保存，${result.asset.processing_route === 'llm' ? 'AI 读取' : '本地解析'}任务已排队。`
+        ? `原始图片已保存，DeepSeek 读取任务已排队。`
         : `原始图片已保存${result.asset.state === 'ready' ? '，等待解析' : ''}。`)
       return result
     } catch (cause) {

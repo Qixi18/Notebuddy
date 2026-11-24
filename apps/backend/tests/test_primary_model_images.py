@@ -2,16 +2,15 @@
 from __future__ import annotations
 
 import io
-import json
 
 import pytest
 from pypdf import PdfWriter
 
 from app.core.config import settings
-from app.document_processing import config, service
+from app.document_processing import config
 from app.document_processing.engines import vision
 from app.services import processing_budget
-from tests.notebook_fixtures import make_asset, make_course, make_notebook
+from tests.notebook_fixtures import make_course, make_notebook
 
 pytest_plugins = ['tests.notebook_fixtures']
 
@@ -42,7 +41,7 @@ def test_primary_model_accepts_ai_upload_without_preflight(session, primary):
     source.seek(0)
     material, job = ingest_document(session, course_id=book.course_id, notebook_id=book.id,
         source=source, filename='synthetic.pdf', lecture_title='', topic_title='',
-        media_type='application/pdf', processing_route='llm')
+        media_type='application/pdf')
     assert material.processing_route == 'llm'
     assert job.status == 'pending'
     assert not vision._capability_path().exists()
@@ -57,69 +56,6 @@ def test_primary_model_ignores_independent_visual_connection(primary, monkeypatc
     assert vision.availability().available
 
 
-def test_plain_image_reader_preserves_provider_code_indentation(primary, monkeypatch):
-    import httpx
-
-    from app.ai.deepseek import DeepSeekClient
-    from app.document_processing.llm_reader import read_page_text
-
-    source = '    example_code()\n\n保留末尾换行。\n'
-
-    def respond(url, **kwargs):
-        return httpx.Response(200, request=httpx.Request('POST', url), json={
-            'choices': [{'finish_reason': 'stop', 'message': {'content': source}}],
-        })
-
-    monkeypatch.setattr(httpx, 'post', respond)
-    assert read_page_text(DeepSeekClient(), b'synthetic-image', 1).source_text == source
-
-
-@pytest.mark.parametrize('mode', ['vision', 'hybrid'])
-def test_both_readers_use_frozen_primary_identity_without_capability_cache(
-    session, primary, tmp_path, monkeypatch, mode,
-):
-    from app.ai.deepseek import DeepSeekClient
-    from app.document_processing import hybrid
-
-    book = make_notebook(session, make_course(session))
-    asset = make_asset(session, book, name='synthetic.pdf')
-    asset.processing_route = 'llm'
-    asset.processing_config_json = json.dumps({
-        'model': 'frozen-primary', 'base_url': 'https://frozen.example/v1', 'timeout_seconds': 23,
-        'reading_mode': mode, 'vision': {'model': 'obsolete-model', 'base_url': 'https://obsolete.example'},
-        'vision_capability_fingerprint': 'obsolete-unverified-fingerprint',
-    })
-    path = tmp_path / 'synthetic.pdf'
-    writer = PdfWriter()
-    writer.add_blank_page(width=200, height=200)
-    writer.write(path)
-    import fitz
-    with fitz.open(path) as pdf:
-        pdf[0].insert_text((20, 40), 'Synthetic evidence for primary image input.')
-        pdf.saveIncr()
-    monkeypatch.setattr(hybrid, 'local_pages', lambda *_a, **_k: {})
-    monkeypatch.setattr(hybrid, 'enhance_page', lambda *_a, **_k: None)
-    calls = []
-
-    def answer(self, messages, **kwargs):
-        calls.append((self.settings, messages))
-        return 'Synthetic page evidence.'
-
-    monkeypatch.setattr(DeepSeekClient, 'complete', answer)
-    session.commit()
-    run = service.create_parse_run(session, asset=asset)
-    outcome = service.execute_parse_run(session, run.id, source_path=path)
-    assert outcome.run.status == 'completed'
-    assert len(calls) == 1
-    captured, messages = calls[0]
-    assert captured.deepseek_model == 'frozen-primary'
-    assert captured.deepseek_base_url == 'https://frozen.example/v1'
-    assert captured.deepseek_timeout_seconds == 23
-    assert captured.deepseek_api_key == 'primary-synthetic-key'
-    assert messages[1]['content'][1]['type'] == 'image_url'
-    assert not vision._capability_path().exists()
-
-
 def test_image_tariff_uses_primary_prices_and_keeps_image_upper_bound(primary):
     processing_budget.ensure_budget_ready('vision')
     text = processing_budget._load_tariff('text', settings.deepseek_model)
@@ -129,7 +65,7 @@ def test_image_tariff_uses_primary_prices_and_keeps_image_upper_bound(primary):
     assert image.tariff_version == text.tariff_version
     assert image.tariff_source == text.tariff_source
     assert image.max_image_tokens > 0
-    assert config.provider_snapshot()['vision']['model'] == settings.deepseek_model
+    assert config.provider_snapshot()['model'] == settings.deepseek_model
 
 
 @pytest.mark.parametrize('budgeted', [True, False])
@@ -160,25 +96,3 @@ def test_mineru_image_enrichment_uses_primary_only_with_an_asset_budget(primary,
     assert bool(blocks) is budgeted
     assert len(calls) == int(budgeted)
     assert all(call is not None for call in calls)
-
-
-def test_standard_mineru_service_enters_asset_budget_before_parsing(session, primary, tmp_path, monkeypatch):
-    from tests.notebook_fixtures import simple_ir
-
-    book = make_notebook(session, make_course(session))
-    asset = make_asset(session, book, name='synthetic.pdf')
-    asset.processing_route = 'standard'
-    monkeypatch.setenv('NOTEBOOK_DOCUMENT_PARSER', 'mineru')
-    seen = []
-
-    def parse(_path, context):
-        seen.append(processing_budget.active_budget_guard())
-        return simple_ir(asset.id, context.parse_run_id)
-
-    monkeypatch.setattr(service, 'parse_with_mineru', parse)
-    run = service.create_parse_run(session, asset=asset)
-    service.execute_parse_run(session, run.id, source_path=tmp_path / 'synthetic.pdf')
-    assert len(seen) == 1
-    assert seen[0] is not None
-    assert seen[0].context.asset_ids == (asset.id,)
-    assert seen[0].context.kind == 'vision'

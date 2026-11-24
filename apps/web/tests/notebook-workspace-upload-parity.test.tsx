@@ -70,7 +70,7 @@ test('课程 Notebook 的资料上传走课程资料控件，并带上当前 not
   fireEvent.change(screen.getByLabelText('选择课程资料'), { target: { files: [file] } })
 
   await waitFor(() => expect(uploadMaterial).toHaveBeenCalledWith(
-    expect.any(File), '第一讲', 'book', '', false, expect.any(String), undefined,
+    expect.any(File), '第一讲', 'book', '', false, expect.any(String),
   ))
 })
 
@@ -94,5 +94,5 @@ test('两类 Notebook 都能上传图片资料（入口不同、能力一致）'
   // 未分类 Notebook：资料与生成面板同一入口，接受 pdf/pptx/docx/png/jpg
   const panel = screen.getByLabelText('学习资料与生成状态')
   expect(panel.textContent).toContain('支持 PDF / PPTX / DOCX / PNG / JPG')
-  expect(screen.getByRole('button', { name: '上传 PDF 或图片' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '上传资料' })).toBeTruthy()
 })

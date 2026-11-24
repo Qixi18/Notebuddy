@@ -153,8 +153,6 @@ def test_runtime_retry_preserves_two_legacy_validated_checkpoints(db, file_db, m
 
 
 @pytest.mark.parametrize('text', [
-    '![资料图](https://example.test/image.png)\n\n<details>保留 HTML 原文</details>',
-    '---\n\n正文' ,
     '$' + 'x' * 2100 + '$',
     'x' * 21000,
 ])
@@ -168,6 +166,72 @@ def test_unsupported_markdown_is_preserved_as_safe_literal_text(db, monkeypatch,
                        for child in node.get('content', []))
     assert rendered == text
     assert set(result.source_map) == {node['attrs']['blockId'] for node in document['content']}
+
+
+def test_markdown_divider_and_unsupported_markup_do_not_flatten_surrounding_notes():
+    from app.generation.markdown import safe_markdown_nodes
+
+    nodes = safe_markdown_nodes(
+        '1. 设 \\(B\\) 为方阵。\n'
+        '2. 计算特征方程。\n'
+        '   \\[\n   \\det(B-\\mu I)=0\n   \\]\n\n'
+        '---\n\n### 例题\n\n'
+        '函数满足 $x<y$。\n\n'
+        '\\[B=\\begin{bmatrix}\n\n    1 & 2 \\\\\n0 & 3\n\\end{bmatrix}\\]\n\n'
+        '![资料图](https://example.test/image.png)\n\n<details>保留 HTML 原文</details>\n\n'
+        '**解：**\n\n- 下一条结论'
+    )
+    assert [node['type'] for node in nodes] == [
+        'orderedList', 'blockMath', 'heading', 'paragraph', 'blockMath',
+        'paragraph', 'paragraph', 'paragraph', 'bulletList',
+    ]
+    first_item = nodes[0]['content'][0]['content'][0]['content']
+    assert first_item[1] == {'type': 'inlineMath', 'attrs': {'latex': 'B'}}
+    assert nodes[1]['attrs']['latex'] == r'\det(B-\mu I)=0'
+    assert nodes[3]['content'][1] == {'type': 'inlineMath', 'attrs': {'latex': 'x<y'}}
+    assert nodes[4]['attrs']['latex'].splitlines()[2].strip() == r'1 & 2 \\'
+    assert nodes[5]['content'] == [{'type': 'text', 'text': '![资料图](https://example.test/image.png)'}]
+    assert nodes[6]['content'] == [{'type': 'text', 'text': '<details>保留 HTML 原文</details>'}]
+    assert nodes[7]['content'] == [{'type': 'text', 'text': '解：', 'marks': [{'type': 'bold'}]}]
+
+
+@pytest.mark.parametrize('display_math', [
+    '$$\n\\frac{1}{2}mv^2\n$$', '$$ \\frac{1}{2}mv^2 $$',
+    '\\[\n\\frac{1}{2}mv^2\n\\]', '\\[ \\frac{1}{2}mv^2 \\]',
+])
+def test_generated_notebook_saves_renderable_equations_and_sources(db, file_db, monkeypatch, display_math):
+    book, job, _ = _prepare(db, route='llm')
+    _client(monkeypatch, TextClient(
+        '## 动能\n\n质量为 **\\(m\\)**，速度为 $v$。\n'
+        f'{display_math}\n\n- 保留说明。'
+    ))
+    monkeypatch.setattr(worker, 'SessionLocal', sessionmaker(
+        bind=file_db, autoflush=False, expire_on_commit=False))
+    assert worker.claim_next_generation_job() == job.id
+    worker.process_generation_job(job.id)
+    db.expire_all()
+
+    saved_job = db.get(NotebookGenerationJob, job.id)
+    assert saved_job.status == 'completed', saved_job.error_message
+    nodes = validate_document(load_document(db.get(Notebook, book.id).document_json).content)['content']
+    assert [node['type'] for node in nodes] == ['heading', 'paragraph', 'blockMath', 'bulletList']
+    assert [child['attrs']['latex'] for child in nodes[1]['content'] if child['type'] == 'inlineMath'] == ['m', 'v']
+    assert nodes[2]['attrs']['latex'] == r'\frac{1}{2}mv^2'
+    assert {row.block_id for row in db.scalars(select(NotebookBlockSource))} == {
+        node['attrs']['blockId'] for node in nodes
+    }
+
+
+def test_markdown_math_keeps_unpaired_delimiters_and_fenced_code_literal():
+    from app.generation.markdown import safe_markdown_nodes
+
+    nodes = safe_markdown_nodes(
+        '\\[\n缺少公式闭合符\n\n## 下一节\n\n'
+        '代码示例：\n\n```text\n$$ \\frac{1}{2} $$\n---\n```'
+    )
+    assert [node['type'] for node in nodes[-3:]] == ['heading', 'paragraph', 'codeBlock']
+    assert nodes[0]['content'][0]['text'] == r'\['
+    assert nodes[-1]['content'][0]['text'] == '$$ \\frac{1}{2} $$\n---'
 
 
 @pytest.mark.parametrize('reason,text,expected', [

@@ -153,6 +153,7 @@ export type UploadResponse = {
 }
 
 export type NotebookGenerationInputStatus = {
+  material_id?: string | null
   processing_route?: 'standard' | 'llm'
   completed_pages?: number
   total_pages?: number
@@ -208,6 +209,7 @@ export type AssetProcessingBudget = {
 }
 
 export type DocumentParseRunSummary = {
+  file_level_source?: boolean
   id: string; asset_id: string; status: string; is_current: boolean
   page_count: number; text_chars: number; quality_status: string
   quality: {

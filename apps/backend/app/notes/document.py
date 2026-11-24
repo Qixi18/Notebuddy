@@ -213,10 +213,14 @@ def _unique_id(candidate: Any, used: set[str], *, fallback: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+_INLINE_MATH = r"(?<![\\$])\$(?:\\.|[^\\$\n])+\$(?!\$)|(?<!\\)\\\([^\n]+?(?<!\\)\\\)"
+INLINE_MATH_RE = re.compile(_INLINE_MATH)
 INLINE_PATTERN = re.compile(
-    r"(\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|`[^`\n]+`|\$[^$\n]+\$"
-    r"|\[[^\]\n]+\]\([^)\s]+\)|\*[^*\n]+\*|_[^_\n]+_)"
+    r"\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|`[^`\n]+`|"
+    + _INLINE_MATH
+    + r"|!?\[[^\]\n]+\]\([^)\s]+\)|\*[^*\n]+\*|_[^_\n]+_"
 )
+DISPLAY_MATH_OPEN_RE = re.compile(r"^\s*(\$\$|\\\[)(.*)$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 BULLET_RE = re.compile(r"^\s*[-*+]\s+(.*)$")
 TASK_RE = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s+(.*)$")
@@ -267,6 +271,19 @@ def markdown_to_nodes(text: str, *, block_id: str | None = None) -> list[dict[st
                 "attrs": {"language": language} if language else {},
                 "content": [{"type": "text", "text": "\n".join(body)}] if body else [],
             }))
+            continue
+
+        display_math = display_math_at(lines, index)
+        if display_math:
+            latex, end = display_math
+            if len(latex) <= MAX_LATEX:
+                node = {"type": "blockMath", "attrs": {"latex": latex}}
+            else:
+                node = {"type": "paragraph", "content": [
+                    {"type": "text", "text": "\n".join(lines[index:end])},
+                ]}
+            nodes.append(with_block(node))
+            index = end
             continue
 
         heading = HEADING_RE.match(line)
@@ -368,13 +385,37 @@ def markdown_to_nodes(text: str, *, block_id: str | None = None) -> list[dict[st
 
 def _starts_block(lines: list[str], index: int) -> bool:
     line = lines[index]
-    if FENCE_RE.match(line) or HEADING_RE.match(line) or BULLET_RE.match(line):
+    if FENCE_RE.match(line) or HEADING_RE.match(line) or BULLET_RE.match(line) or DISPLAY_MATH_OPEN_RE.match(line):
         return True
     if ORDERED_RE.match(line) or QUOTE_RE.match(line):
         return True
     if re.match(r"^\s*([-*_])\s*\1\s*\1[\s\-*_]*$", line):
         return True
     return "|" in line and index + 1 < len(lines) and bool(TABLE_DIVIDER_RE.match(lines[index + 1]))
+
+
+def display_math_at(lines: list[str], index: int) -> tuple[str, int] | None:
+    """Return the LaTeX and next line for a complete display formula."""
+    opening = DISPLAY_MATH_OPEN_RE.match(lines[index])
+    if not opening:
+        return None
+    delimiter, remainder = opening.groups()
+    closer = "$$" if delimiter == "$$" else r"\]"
+    body: list[str] = []
+    for end in range(index, len(lines)):
+        line = (remainder if end == index else lines[end]).rstrip()
+        if end > index and line.strip() != closer and (
+            DISPLAY_MATH_OPEN_RE.match(line) or FENCE_RE.match(line) or HEADING_RE.match(line)
+        ):
+            break
+        if line.endswith(closer):
+            body.append(line.removesuffix(closer))
+            latex = "\n".join(body).strip()
+            return (latex, end + 1) if latex else None
+        if closer in line:
+            break
+        body.append(line)
+    return None
 
 
 def _paragraph(lines: list[str]) -> dict[str, Any]:
@@ -412,12 +453,12 @@ def _split_table_row(row: str) -> list[str]:
     return [cell.strip() for cell in value.split("|")]
 
 
-def _inline_nodes(text: str) -> list[dict[str, Any]]:
+def _inline_nodes(text: str, pattern: re.Pattern[str] = INLINE_PATTERN) -> list[dict[str, Any]]:
     if not text:
         return []
     nodes: list[dict[str, Any]] = []
     cursor = 0
-    for match in INLINE_PATTERN.finditer(text):
+    for match in pattern.finditer(text):
         if match.start() > cursor:
             nodes.append({"type": "text", "text": text[cursor:match.start()]})
         token = match.group(0)
@@ -437,8 +478,11 @@ def _inline_token(token: str) -> list[dict[str, Any]]:
         return _marked(token[2:-2], {"type": "strike"})
     if token.startswith("`") and token.endswith("`") and len(token) > 2:
         return _marked(token[1:-1], {"type": "code"})
-    if token.startswith("$") and token.endswith("$") and len(token) > 2:
-        return [{"type": "inlineMath", "attrs": {"latex": token[1:-1].strip()}}]
+    if token.startswith(("$", r"\(")):
+        width = 1 if token.startswith("$") else 2
+        latex = token[width:-width].strip()
+        if 0 < len(latex) <= MAX_LATEX:
+            return [{"type": "inlineMath", "attrs": {"latex": latex}}]
     if token.startswith("[") and "](" in token and token.endswith(")"):
         label, href = token[1:-1].split("](", 1)
         if LINK_PROTOCOL_RE.match(href):
@@ -454,8 +498,13 @@ def _inline_token(token: str) -> list[dict[str, Any]]:
 def _marked(text: str, mark: dict[str, Any]) -> list[dict[str, Any]]:
     if not text:
         return []
-    node: dict[str, Any] = {"type": "text", "text": text, "marks": [mark]}
-    return [node]
+    if mark["type"] in {"code", "link"}:
+        return [{"type": "text", "text": text, "marks": [mark]}]
+    nodes = _inline_nodes(text, INLINE_MATH_RE)
+    for node in nodes:
+        if node["type"] == "text":
+            node["marks"] = [mark]
+    return nodes
 
 
 def _merge_text(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:

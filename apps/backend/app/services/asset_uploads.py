@@ -54,7 +54,6 @@ def _upload_document(
     topic_title: str,
     media_type: str | None,
     batch_id: str,
-    processing_route: str | None,
     allow_duplicate: bool = False,
     idempotency_key: str | None = None,
 ) -> tuple[Material, ProcessingJob]:
@@ -71,7 +70,6 @@ def _upload_document(
             allow_duplicate=allow_duplicate,
             idempotency_key=idempotency_key,
             upload_batch_id=batch_id,
-            processing_route=processing_route,
         )
     except UploadRejected as exc:
         db.rollback()
@@ -105,7 +103,6 @@ def upload_course_material(
     allow_duplicate: bool,
     idempotency_key: str | None,
     upload_batch_id: str | None,
-    processing_route: str | None,
 ) -> MaterialUploadResult:
     course = _active_course(db, course_id)
     notebook = _active_notebook(db, notebook_id) if notebook_id else None
@@ -115,30 +112,24 @@ def upload_course_material(
         batch = ensure_upload_batch(
             db, notebook.id, upload_batch_id,
             close_if_new=upload_batch_id is None,
-            processing_route=processing_route,
         )
         batch_id = batch.id
-        route = batch.processing_route
     else:
         batch_id = None
-        route = processing_route
     try:
-        # ingest_document validates and snapshots this route. Batch policy is
-        # applied above so every file in one batch uses the same route.
         if notebook is None:
             material, job = ingest_document(
                 db, course_id=course.id, source=source, filename=filename,
                 lecture_title=lecture_title, topic_title=topic_title,
                 media_type=media_type, allow_duplicate=allow_duplicate,
                 idempotency_key=idempotency_key, notebook_id=None,
-                upload_batch_id=None, processing_route=route,
+                upload_batch_id=None,
             )
         else:
             material, job = _upload_document(
                 db, notebook=notebook, source=source, filename=filename,
                 lecture_title=lecture_title, topic_title=topic_title,
                 media_type=media_type, batch_id=batch_id,
-                processing_route=route,
                 allow_duplicate=allow_duplicate, idempotency_key=idempotency_key,
             )
     except UploadRejected as exc:
@@ -159,19 +150,16 @@ def upload_notebook_file(
     allow_duplicate: bool,
     idempotency_key: str | None,
     upload_batch_id: str | None,
-    processing_route: str | None,
 ) -> MaterialUploadResult:
     notebook = _active_notebook(db, notebook_id)
     batch = ensure_upload_batch(
         db, notebook.id, upload_batch_id,
         close_if_new=upload_batch_id is None,
-        processing_route=processing_route,
     )
     material, job = _upload_document(
         db, notebook=notebook, source=source, filename=filename,
         lecture_title=lecture_title, topic_title=topic_title,
         media_type=media_type, batch_id=batch.id,
-        processing_route=batch.processing_route,
         allow_duplicate=allow_duplicate, idempotency_key=idempotency_key,
     )
     return MaterialUploadResult(material, job, batch.id)
@@ -186,20 +174,18 @@ def upload_notebook_asset(
     image_data: bytes | None,
     media_type: str | None,
     upload_batch_id: str | None,
-    processing_route: str | None,
 ) -> AssetUploadResult:
     notebook = _active_notebook(db, notebook_id)
     batch = ensure_upload_batch(
         db, notebook.id, upload_batch_id,
         close_if_new=upload_batch_id is None,
-        processing_route=processing_route,
     )
     extension = Path(filename).suffix.lower()
     if extension in settings.allowed_extensions:
         material, job = _upload_document(
             db, notebook=notebook, source=source, filename=filename,
             lecture_title=filename, topic_title="", media_type=media_type,
-            batch_id=batch.id, processing_route=batch.processing_route,
+            batch_id=batch.id,
         )
         asset = db.get(Asset, material.asset_id)
         if asset is None:
@@ -212,7 +198,7 @@ def upload_notebook_asset(
     try:
         asset, job = ingest_source_image(
             db, notebook_id=notebook.id, filename=filename, data=data,
-            upload_batch_id=batch.id, processing_route=batch.processing_route,
+            upload_batch_id=batch.id,
         )
     except ImageUploadRejected as exc:
         db.rollback()

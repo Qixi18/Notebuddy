@@ -16,10 +16,11 @@ from app.api.v1.generation import create_generation_job
 from app.core.config import settings
 from app.db.database import Base
 from app.db.models import Notebook, NotebookBlockSource, NotebookGenerationJob
-from app.document_processing.service import create_parse_run, execute_parse_run
+from app.document_processing.service import create_parse_run
 from app.notes.document import load_document
 from app.schemas.generation import NotebookGenerationCreate
 from app.workers import notebook_generation_worker as worker
+from tests.local_document_evaluation import evaluate_local_parse
 from tests.notebook_fixtures import make_asset, make_notebook
 
 
@@ -104,7 +105,7 @@ def run(output: Path, parser: str, generator: str) -> None:
         db.commit()
         run = create_parse_run(db, asset=asset)
         try:
-            outcome = execute_parse_run(db, run.id)
+            outcome = evaluate_local_parse(db, run, asset, target)
             db.commit()
             result.update({"parse_run_id": run.id, "notebook_id": book.id, "asset_id": asset.id,
                            "quality": outcome.ir.quality.to_dict(),

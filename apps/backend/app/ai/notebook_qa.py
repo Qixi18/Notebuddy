@@ -115,6 +115,8 @@ def _notebook_chunks(db: Session, book: Notebook, question: str) -> list[Retriev
 
 
 def _document_chunks(db: Session, book: Notebook, question: str) -> list[RetrievedChunk]:
+    from app.document_processing.config import CLOUD_FILE_PARSER, ORIGINAL_FILE_LABEL
+
     terms = query_terms(question)
     statement = (
         select(DocumentChunk, Asset, DocumentParseRun)
@@ -137,12 +139,15 @@ def _document_chunks(db: Session, book: Notebook, question: str) -> list[Retriev
     rows = db.execute(statement).all()
     results = []
     for row, asset, run in rows:
+        original_file = run.parser_name == CLOUD_FILE_PARSER
         score = sum((row.text or "").casefold().count(term) for term in terms)
         if not score:
             continue
         try:
             pages = tuple(sorted({int(page) for page in json.loads(row.page_numbers_json or "[]") if int(page) > 0}))
         except (TypeError, ValueError, json.JSONDecodeError):
+            pages = ()
+        if original_file:
             pages = ()
         try:
             blocks = tuple(dict.fromkeys(str(value) for value in json.loads(row.block_ids_json or "[]") if value))
@@ -151,7 +156,8 @@ def _document_chunks(db: Session, book: Notebook, question: str) -> list[Retriev
         results.append(RetrievedChunk(
             material_id=None, lecture_title=asset.original_name, page_number=pages[0] if len(pages) == 1 else 0,
             text=row.text[:4000], score=float(score),
-            location_label=(f"第 {pages[0]} 页" if len(pages) == 1 else "跨页片段" if pages else None),
+            location_label=(ORIGINAL_FILE_LABEL if original_file else
+                            f"第 {pages[0]} 页" if len(pages) == 1 else "跨页片段" if pages else None),
             direct_support=True, kind="document", notebook_id=book.id,
             document_block_id=blocks[0] if len(blocks) == 1 else None,
             document_block_ids=blocks, parse_run_id=run.id, asset_id=asset.id, page_numbers=pages,

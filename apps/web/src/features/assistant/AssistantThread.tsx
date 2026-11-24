@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import type { ConversationMessage } from '../../types'
+import type { AssistantSource, ConversationMessage } from '../../types'
 import type { AgentSuggestion, AgentVerification } from '../../api/agentStream'
 import { modeLabels, noEvidenceLabels } from './answerMeta'
 import { AgentSteps } from './AgentSteps'
@@ -143,7 +143,7 @@ function AnswerCard({ message, personaName, onFeedback, onOpenMaterial, onRetry,
   message: ConversationMessage
   personaName: string
   onFeedback: (messageId: string, category: 'helpful' | 'not_helpful', comment?: string) => Promise<boolean>
-  onOpenMaterial?: (materialId: string, page: number) => void
+  onOpenMaterial?: (materialId: string, page: number, source?: AssistantSource) => void
   /** 失败卡的重试：回传原问题原文，由调用方重发 */
   onRetry?: (text: string) => void
   /** 可重试的原问题原文 */
@@ -287,7 +287,7 @@ export function AssistantThread({ ready, busy, messages, conversationId, persona
   starters: string[]
   onStarter: (prompt: string) => void
   onFeedback: (messageId: string, category: 'helpful' | 'not_helpful', comment?: string) => Promise<boolean>
-  onOpenMaterial?: (materialId: string, page: number) => void
+  onOpenMaterial?: (materialId: string, page: number, source?: AssistantSource) => void
   /** 失败卡的重试：回传原问题原文，由调用方重发 */
   onRetry?: (text: string) => void
   /** 追问 chips：只把话术填进草稿，不自动发送 */

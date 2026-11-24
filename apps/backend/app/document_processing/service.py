@@ -8,9 +8,6 @@ makes the run current without ever deleting older versions.
 from __future__ import annotations
 
 import json
-import logging
-import os
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,11 +27,6 @@ from app.db.models import (
     DocumentParseRun,
     DocumentSection,
 )
-from app.document_processing.adapters.image import parse_image
-from app.document_processing.adapters.mineru import MinerUUnavailable
-from app.document_processing.adapters.mineru import parse_document as parse_with_mineru
-from app.document_processing.adapters.office import parse_office
-from app.document_processing.adapters.pdf import ParseContext, parse_pdf
 from app.document_processing.chunking import build_chunks
 from app.document_processing.engines import ocr as ocr_engine
 from app.document_processing.engines import vision as vision_engine
@@ -50,21 +42,11 @@ from app.document_processing.ir import (
 from app.document_processing.normalization.markdown import render_markdown
 from app.document_processing.quality import EngineState, assess
 
-logger = logging.getLogger(__name__)
-
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
-DOCUMENT_EXTENSIONS = {".pdf", ".pptx", ".docx"}
-
 
 class DocumentProcessingError(RuntimeError):
     def __init__(self, message: str, *, code: str = "parse_failed") -> None:
         super().__init__(message)
         self.code = code
-
-
-class UnsupportedDocument(DocumentProcessingError):
-    def __init__(self, message: str) -> None:
-        super().__init__(message, code="unsupported_format")
 
 
 @dataclass
@@ -107,20 +89,12 @@ def create_parse_run(
         # Idempotent: a successful current parse is reused unless a reparse is
         # explicitly requested (retrying a failed run still creates a new one).
         return current
-    # The HTTP upload path records installed capabilities without loading OCR
-    # models; the isolated worker performs the inference preflight before parse.
     running = db.scalar(select(DocumentParseRun).where(
         DocumentParseRun.asset_id == asset.id, DocumentParseRun.status.in_(['pending', 'running'])
     ).order_by(DocumentParseRun.created_at.desc()).limit(1))
-    if route == 'llm' and running is not None and compatible(running):
+    if running is not None and compatible(running) and (not reparse or route == 'llm'):
         return running
-    states = engine_state(probe=False) if route != 'llm' else None
-    config = {
-        "ocr": states.ocr.to_dict() if states else {'available': False},
-        "vision": states.vision.to_dict() if states else {'available': True},
-        **expected_config,
-        **(config or {}),
-    }
+    config = {**expected_config, **(config or {})}
     run = DocumentParseRun(
         id=new_id(),
         asset_id=asset.id,
@@ -151,13 +125,7 @@ def execute_parse_run(
     run_id: str,
     *,
     source_path: Path | None = None,
-    title: str = "",
-    ocr_available: bool | None = None,
-    vision_available: bool | None = None,
-    ocr_recognize: Callable[..., object] | None = None,
-    vision_describe: Callable[..., object] | None = None,
     progress: Callable[[int, int], None] | None = None,
-    max_new_pages: int | None = None,
 ) -> ParseOutcome:
     run = db.get(DocumentParseRun, run_id)
     if run is None:
@@ -168,203 +136,33 @@ def execute_parse_run(
     if asset is None:
         raise DocumentProcessingError("资源不存在", code="asset_missing")
 
+    from app.document_processing.cloud_files import read_original_file
+    from app.document_processing.config import DIRECT_FILE_POLICY
+    from app.document_processing.engines.pdf_text import EngineInfo
+
+    provider = json.loads(run.config_json or '{}').get('provider', {})
+    if provider.get('direct_file') != DIRECT_FILE_POLICY:
+        raise DocumentProcessingError(
+            '此读取方式已停用，请重试以通过 DeepSeek 读取原件', code='processing_route_retired',
+        )
     run.status = "running"
     run.started_at = _now()
     run.error_code = run.error_message = None
-    # Model downloads/inference may take minutes. Publish the running state
-    # before that work so SQLite's write lock does not block the UI or other jobs.
     db.commit()
 
-    path = source_path or _asset_path(asset)
-    run_config = json.loads(run.config_json or '{}')
-    if run_config.get('processing_route', 'standard') == 'llm':
-        from app.document_processing.engines.pdf_text import EngineInfo
-        from app.document_processing.llm_reader import read_document
-        if run_config.get('provider', {}).get('reading_mode') == 'hybrid':
-            from app.document_processing.hybrid import read_hybrid_document as read_document
-        try:
-            document = read_document(db, run, asset, path, progress=progress, max_new_pages=max_new_pages)
-        except Exception as exc:
-            code = getattr(exc, "code", "")
-            if isinstance(code, str) and code.startswith("budget_"):
-                raise DocumentProcessingError(str(exc), code=code) from exc
-            raise
-        document.quality = assess(document, engines=EngineState(
-            ocr=EngineInfo('disabled', '0', False), vision=EngineInfo('primary-api', '1', True)),
-            doc_type=document.doc_type, notes=[])
-        document.seal()
-        _replace_children(db, run, document)
-        run.status = 'completed'
-        run.doc_type = document.doc_type
-        run.parser_name = document.parser_name
-        run.parser_version = document.parser_version
-        run.config_version = document.config_version
-        run.fingerprint = document.fingerprint
-        run.page_count = document.page_count
-        run.text_chars = document.quality.text_chars
-        run.quality_status = document.quality.status
-        run.quality_json = json.dumps(document.quality.to_dict(), ensure_ascii=False)
-        run.document_warnings_json = json.dumps(document.warnings, ensure_ascii=False)
-        run.markdown_text = render_markdown(document)
-        run.finished_at = _now()
-        _promote_current(db, run)
-        db.flush()
-        return ParseOutcome(run=run, ir=document)
-    extension = (asset.extension or path.suffix).lower()
-    parser_choice = (os.getenv("NOTEBOOK_DOCUMENT_PARSER", "native").strip().lower() or "native")
-    if parser_choice not in {"native", "mineru"}:
-        raise DocumentProcessingError(
-            "NOTEBOOK_DOCUMENT_PARSER 仅支持 native 或 mineru",
-            code="invalid_parser_config",
-        )
-    doc_type = (
-        "image" if asset.media_type == "image" or extension in IMAGE_EXTENSIONS
-        else "pdf" if extension == ".pdf"
-        else "pptx" if extension == ".pptx"
-        else "docx" if extension == ".docx"
-        else "unknown"
-    )
-    if doc_type == "unknown" and parser_choice == "mineru":
-        doc_type = extension.lstrip(".") or "document"
-    elif doc_type == "unknown":
-        raise UnsupportedDocument(
-            f"暂不支持该文件格式（{extension or '无扩展名'}）；本轮完整支持 PDF 与 PNG/JPG 图片"
-        )
-
-    states = engine_state()
-    ocr_ready = states.ocr.available if ocr_available is None else ocr_available
-    vision_ready = states.vision.available if vision_available is None else vision_available
-    context = ParseContext(
-        asset_id=asset.id,
-        parse_run_id=run.id,
-        doc_type=doc_type,
-        file_sha256=asset.sha256,
-        title=title or asset.original_name,
-    )
-    parse_started = time.perf_counter()
-
-    def render_store(page_number: int, png: bytes) -> str:
-        return _store_render(asset.id, run.id, page_number, png)
-
-    def figure_store(page_number: int, image: bytes, suffix: str) -> str:
-        return _store_figure(asset.id, run.id, page_number, image, suffix)
-
     try:
-        if parser_choice == "mineru":
-            from app.db.models import NotebookAsset
-            from app.services.processing_budget import budget_scope_if_active
-
-            owner_notebook_id = db.scalar(select(NotebookAsset.notebook_id).where(
-                NotebookAsset.asset_id == asset.id, NotebookAsset.is_owner.is_(True),
-                NotebookAsset.detached_at.is_(None),
-            ))
-            with budget_scope_if_active(asset_ids=[asset.id] if owner_notebook_id else [],
-                    notebook_id=owner_notebook_id or "", stage="parse", job_id=run.id,
-                    kind="vision"):
-                document = parse_with_mineru(path, context)
-        elif doc_type == "pdf":
-            from app.db.models import NotebookAsset
-            from app.services.processing_budget import budget_scope_if_active
-
-            owner_notebook_id = db.scalar(select(NotebookAsset.notebook_id).where(
-                NotebookAsset.asset_id == asset.id, NotebookAsset.is_owner.is_(True),
-                NotebookAsset.detached_at.is_(None),
-            ))
-            with budget_scope_if_active(asset_ids=[asset.id] if owner_notebook_id else [],
-                    notebook_id=owner_notebook_id or "", stage="parse", job_id=run.id,
-                    kind="vision"):
-                document = parse_pdf(
-                    path, context, render_store=render_store,
-                    ocr_available=ocr_ready, vision_available=vision_ready,
-                    ocr_recognize=ocr_recognize, vision_describe=vision_describe,
-                    figure_store=figure_store,
-                )
-        elif doc_type == "image":
-            from app.db.models import NotebookAsset
-            from app.services.processing_budget import budget_scope_if_active
-
-            owner_notebook_id = db.scalar(select(NotebookAsset.notebook_id).where(
-                NotebookAsset.asset_id == asset.id, NotebookAsset.is_owner.is_(True),
-                NotebookAsset.detached_at.is_(None),
-            ))
-            with budget_scope_if_active(asset_ids=[asset.id] if owner_notebook_id else [],
-                    notebook_id=owner_notebook_id or "", stage="parse", job_id=run.id,
-                    kind="vision"):
-                document = parse_image(
-                    path, context,
-                    ocr_available=ocr_ready, vision_available=vision_ready,
-                    ocr_recognize=ocr_recognize, vision_describe=vision_describe,
-                )
-        else:
-            document = parse_office(path, context)
-    except (UnsupportedDocument, DocumentProcessingError):
-        raise
-    except MinerUUnavailable as exc:
-        raise DocumentProcessingError(str(exc), code="parser_unavailable") from exc
+        document = read_original_file(db, run, asset, source_path or _asset_path(asset), progress=progress)
     except FileNotFoundError as exc:
-        raise DocumentProcessingError("原始文件不存在，无法解析", code="asset_missing") from exc
+        raise DocumentProcessingError('原始文件不存在，无法解析', code='asset_missing') from exc
     except Exception as exc:
         code = getattr(exc, "code", "")
-        if isinstance(code, str) and code.startswith("budget_"):
+        if isinstance(code, str) and code.startswith(("budget_", "deepseek_", "output_")):
             raise DocumentProcessingError(str(exc), code=code) from exc
-        raise DocumentProcessingError(f"解析失败：{type(exc).__name__}: {exc}", code="parse_failed") from exc
-
-    from app.document_processing.normalization.blocks import normalize_standard_blocks
-    from app.document_processing.normalization.sections import build_sections
-
-    normalize_standard_blocks(document)
-    document.sections = build_sections(document, document_title=title or asset.original_name)
-    document.quality = assess(
-        document,
-        engines=EngineState(
-            ocr=states.ocr if ocr_available is None else _override(
-                states.ocr, available=ocr_ready),
-            vision=states.vision if vision_available is None else _override(
-                states.vision, available=vision_ready),
-        ),
-        doc_type=doc_type,
-        notes=list(document.warnings),
-    )
-    document.seal()
-
-    _replace_children(db, run, document)
-    _markdown = render_markdown(document)
-    run.status = "completed"
-    run.doc_type = doc_type
-    run.parser_name = document.parser_name
-    run.parser_version = document.parser_version
-    run.config_version = document.config_version
-    run.fingerprint = document.fingerprint
-    run.page_count = document.page_count
-    run.text_chars = document.quality.text_chars
-    run.quality_status = document.quality.status
-    run.quality_json = json.dumps(document.quality.to_dict(), ensure_ascii=False)
-    run.document_warnings_json = json.dumps(document.warnings, ensure_ascii=False)
-    run.markdown_text = _markdown
-    run.finished_at = _now()
-    run.error_code = run.error_message = None
-    _promote_current(db, run)
-    db.flush()
-    try:
-        import psutil
-
-        rss_bytes = psutil.Process().memory_info().rss
-    except Exception:
-        rss_bytes = None
-    try:
-        source_bytes = path.stat().st_size
-    except OSError:
-        source_bytes = None
-    logger.info(
-        "document_parse_finished asset_id=%s parse_run_id=%s size_bytes=%s parser=%s "
-        "pages=%s pages_ok=%s pages_failed=%s blocks=%s quality=%s generation_allowed=%s "
-        "elapsed_seconds=%.3f rss_bytes=%s",
-        asset.id, run.id, source_bytes, run.parser_name, run.page_count,
-        document.quality.pages_ok, document.quality.pages_failed,
-        sum(len(page.blocks) for page in document.pages), document.quality.status,
-        document.quality.generation_allowed, time.perf_counter() - parse_started, rss_bytes,
-    )
-    return ParseOutcome(run=run, ir=document)
+        raise
+    document.quality = assess(document, engines=EngineState(
+        ocr=EngineInfo('disabled', '0', False), vision=EngineInfo('primary-api', '1', True)),
+        doc_type=document.doc_type, notes=[])
+    return _finish_parse_run(db, run, document)
 
 
 def persist_existing_ir(
@@ -388,6 +186,10 @@ def persist_existing_ir(
     document.quality = assess(
         document, engines=states, doc_type=document.doc_type, notes=list(document.warnings),
     )
+    return _finish_parse_run(db, run, document)
+
+
+def _finish_parse_run(db: Session, run: DocumentParseRun, document: DocumentIR) -> ParseOutcome:
     document.seal()
     _replace_children(db, run, document)
     run.status = "completed"
@@ -407,12 +209,6 @@ def persist_existing_ir(
     _promote_current(db, run)
     db.flush()
     return ParseOutcome(run=run, ir=document)
-
-
-def _override(info: Any, *, available: bool) -> Any:
-    from dataclasses import replace
-
-    return replace(info, available=available)
 
 
 def _replace_children(db: Session, run: DocumentParseRun, document: DocumentIR) -> None:

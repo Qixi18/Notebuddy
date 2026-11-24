@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AssistantSource } from '../../types'
-import { parseCitations, type CiteRef } from './citations'
+import { originalFileHref, parseCitations, type CiteRef } from './citations'
 
 /**
  * 回答卡底部的依据行：一行来源 chips + 可展开的原文。
@@ -15,7 +15,7 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
   /** 正文角标点击请求：值变化即定位到对应 chip（连点同一个角标也会重定位） */
   focus?: { no: number; seq: number }
   onActive: (no: number) => void
-  onOpenMaterial?: (materialId: string, page: number) => void
+  onOpenMaterial?: (materialId: string, page: number, source?: AssistantSource) => void
   onOpenNotebook?: (notebookId: string, blockId?: string, assetId?: string, page?: number) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -105,7 +105,8 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
                     {source?.page_number ? ` · p.${source.page_number}` : ''}
                   </strong>
                   {source?.snippet && <p>{source.snippet}</p>}
-                {source?.notebook_id && onOpenNotebook && (
+                {originalFileHref(source) ? <a className="workspace-source-open" href={originalFileHref(source)}
+                  target="_blank" rel="noreferrer">打开原文件 →</a> : source?.notebook_id && onOpenNotebook && (
                   <button type="button" className="workspace-source-open"
                     onClick={() => onOpenNotebook(source.notebook_id!, source.block_id ?? undefined,
                       source.asset_id ?? undefined, source.page_number ?? undefined)}>
@@ -116,7 +117,7 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
                     <button
                       type="button"
                       className="workspace-source-open"
-                      onClick={() => onOpenMaterial(source.material_id!, source.page_number!)}
+                      onClick={() => onOpenMaterial(source.material_id!, source.page_number!, source)}
                     >打开课件 →</button>
                   )}
                 </div>

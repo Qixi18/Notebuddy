@@ -119,7 +119,7 @@ def test_unsafe_primary_url_is_not_reflected_in_image_config_or_snapshotted(monk
     assert "password" not in serialized
     assert "private" not in serialized
     assert status["vision"]["base_url"] is None
-    assert snapshot["vision"]["base_url"] == ""
+    assert snapshot["base_url"] == ""
 
 
 def test_image_client_keeps_the_captured_primary_credentials_during_settings_change(monkeypatch, tmp_path):

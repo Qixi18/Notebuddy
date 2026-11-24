@@ -6,7 +6,6 @@ import type { SettingsStatus } from '../types'
 import { readSidebarQuote, saveSidebarQuote } from '../features/navigation/sidebarQuote'
 
 type Draft = {
-  NOTEBOOK_DOCUMENT_PROCESSING_ROUTE: string
   DEEPSEEK_BASE_URL: string
   DEEPSEEK_MODEL: string
   DEEPSEEK_TIMEOUT_SECONDS: string
@@ -36,7 +35,6 @@ type ConnectiveProvider = 'deepseek' | 'embedding'
 
 function buildDraft(status: SettingsStatus): Draft {
   return {
-    NOTEBOOK_DOCUMENT_PROCESSING_ROUTE: status.storage.processing_route ?? 'standard',
     DEEPSEEK_BASE_URL: status.deepseek.base_url ?? '',
     DEEPSEEK_MODEL: status.deepseek.model ?? '',
     DEEPSEEK_TIMEOUT_SECONDS: String(status.deepseek.timeout_seconds ?? ''),
@@ -112,7 +110,7 @@ export function useSettingsDraft() {
     if (secretTouched.length > 0 && !secretWriteReady) {
       setError(
         status?.limits.secret_write_enabled
-          ? '后端已开启口令校验：请先在下方填入口令，再保存密钥。'
+          ? '请填写设置口令后再保存密钥。'
           : '密钥写入未开启：需在 .env 中设置 NOTEBOOK_ALLOW_SECRET_WRITE=true 后重启后端。',
       )
       return
@@ -197,7 +195,7 @@ export function useSettingsDraft() {
 
   return {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
-    error, setError, notice, changeCount, secretTouched, secretWriteReady,
+    error, setError, notice, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
     sidebarQuote, setSidebarQuote,
   }

@@ -100,7 +100,7 @@ html, body, #root { background: var(--nb-paper); }
 .app-shell-garden :is(.material-dropzone, .job-progress-card) { background: #f1f2e4; border-color: #b9c5a4; }
 .app-shell-garden :is(.pet-nook, .pet-thread, .assistant-dock, .settings-panel, .course-gate-modal, .confirm-dialog, .course-create-drawer) { background: var(--nb-white); border-color: var(--garden-line); }
 .app-shell-garden :is(.pet-course, .pet-composer, .pet-thread-header, .assistant-dock-header, .assistant-dock-footer) { background: #f3f2e6; border-color: var(--garden-line); }
-.app-shell-garden :is(.settings-section, .status-card, .settings-details, .pet-message-bubble) { border-color: var(--garden-line); }
+.app-shell-garden :is(.settings-section, .settings-details, .pet-message-bubble) { border-color: var(--garden-line); }
 .app-shell-garden .assistant-fab { right: 28px; bottom: 24px; border-color: #c6cfb5; color: #284b39; background: #f9f7ed; box-shadow: 0 6px 20px #284b3912; }
 .app-shell-garden :is(.forest-page, .home-canvas) { background-color: var(--garden-paper); }
 .app-shell-garden :is(.forest-header, .forest-bottom-bar) { background: #f7f5eaf2; border-color: var(--garden-line); }

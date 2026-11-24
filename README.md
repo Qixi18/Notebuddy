@@ -10,7 +10,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 **图片输入统一配置（2026-11-10）**：文档图片读取复用主模型地址、模型与 Key，不再要求独立视觉配置或图片预检。图片/文本共用主模型价格，文件累计预算继续生效；旧诊断接口仅为兼容保留。见 [ADR-0007](docs/architecture-decisions/ADR-0007-primary-model-image-input.md)（Proposed）。
 
-**标准资料处理升级（2026-11-05）**：默认文档上限为 **200 MiB / 2,000 页**，已有配置优先；标准 CPU 路线改进混合扫描 OCR、双栏顺序、矢量图证据、逐页处理及长文本/表格完整性。来源仍为版本化 DocumentIR，正式正文仍经统一 revision/CAS 写入；无数据库迁移。方案见 [ADR-0005](docs/architecture-decisions/ADR-0005-standard-document-completeness.md)（Proposed），限制与验证见 [解析说明](docs/parsing.md) 和 [验收记录](docs/acceptance.md)。
+**历史标准解析升级（2026-11-05）**：默认文档上限为 **200 MiB / 2,000 页**，已有配置优先；标准 CPU 路线改进混合扫描 OCR、双栏顺序、矢量图证据、逐页处理及长文本/表格完整性。来源仍为版本化 DocumentIR，正式正文仍经统一 revision/CAS 写入；无数据库迁移。方案见 [ADR-0005](docs/architecture-decisions/ADR-0005-standard-document-completeness.md)（Proposed），限制与验证见 [解析说明](docs/parsing.md) 和 [验收记录](docs/acceptance.md)。
 
 当前正式可编辑 Notebook 正文以 `Notebook.document_json` 为唯一权威源，并通过 revision/CAS 保存。原始资料解析结果、目录、检索块和森林视图属于来源或派生数据，不是第二套正文。架构决策入口见 [ADR 索引](docs/architecture-decisions/README.md)；基线记录 ADR-0001 当前为 Proposed，尚未获协作者审核。任何全局架构变更必须按根目录 [AGENTS.md](AGENTS.md) 公示并同步契约、测试和跨 Agent 影响。
 
@@ -18,10 +18,10 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 当前能力与边界
 
-2026-11-08 混合 AI 处理：新上传选择“AI 增强”（API 仍为 `llm`）时默认先本地解析，疑难页交给已预检的视觉模型；成功读取及已验证生成批次可恢复。安装 MinerU 用 `pwsh -NoProfile -File .\scripts\setup.ps1 -WithMinerU`，重跑 setup 会保留已装的 MinerU extra。新上传可用 `NOTEBOOK_LLM_READING_MODE=vision` 回退全页视觉；旧任务快照不变。来源、预算、质量门禁及正文 revision/CAS 保持原路径。方案见 [ADR-0006](docs/architecture-decisions/ADR-0006-hybrid-ai-document-processing.md)（Proposed）；实际验证与限制见 [混合处理交付记录](docs/development/2026-11-08-hybrid-ai-processing.md)，真实材料/模型质量和费用节省仍须分别验收。
+**DeepSeek 原文件直读（2026-11-24）**。Notebook 的 PDF、PPTX、DOCX 和源图片统一交给 DeepSeek 读取。完成后可通过笔记引用打开原件，历史页级引用仍可定位旧解析页。[解析说明](docs/parsing.md)
 
 - 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。课程、资料、笔记、会话及修改记录保存在本地 SQLite。
-- 资料上传后进入持久任务队列，由独立执行器解析。解析结果保留来源位置与告警；扫描 PDF 等缺少可提取文字的情况需要检查或启用 OCR。
+- 资料上传后进入持久任务队列，由独立执行器解析。解析结果保留原件来源与告警，识别失败可用原件重试。
 - Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文；当前 Agent 答疑不修改正文，旧编辑建议数据与审核 API 暂保留兼容但不由 Agent 新建。
 - 课程答疑支持持久会话、资料检索、来源展示与可选的网络搜索。未配置外部模型时存在本地降级路径；降级结果不代表真实模型质量。
 - 首页展示近期课程知识树，森林页浏览全部课程。培养方案先预览再确认导入。

@@ -174,12 +174,12 @@ export function useWorkspaceState() {
     return created
   }
 
-  async function uploadMaterial(file: File, lectureTitle: string, notebookId: string, topicTitle = '', allowDuplicate = false, batchId?: string, processingRoute?: 'standard' | 'llm') {
+  async function uploadMaterial(file: File, lectureTitle: string, notebookId: string, topicTitle = '', allowDuplicate = false, batchId?: string) {
     if (!courseId) throw new Error('请先选择课程')
     try {
       setBusy(true)
       setError(undefined)
-      const result = await api.uploadMaterial(courseId, file, lectureTitle, notebookId, topicTitle, allowDuplicate, undefined, batchId, processingRoute)
+      const result = await api.uploadMaterial(courseId, file, lectureTitle, notebookId, topicTitle, allowDuplicate, undefined, batchId)
       if (currentCourseId.current === courseId) {
         setJob(result.job)
         setSelectedMaterialId(result.material.id)
@@ -218,17 +218,6 @@ export function useWorkspaceState() {
     }
   }
 
-  async function requestOCR(materialId: string) {
-    try {
-      setError(undefined)
-      const nextJob = await api.requestOCR(materialId)
-      setJob(nextJob)
-      await refreshMaterials(courseId!)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'OCR 请求失败')
-    }
-  }
-
   const workspace = useMemo(() => ({
     courses,
     courseId,
@@ -256,10 +245,9 @@ export function useWorkspaceState() {
     uploadMaterial,
     retryMaterial,
     reparseMaterial,
-    requestOCR,
     refreshCourses,
     refreshCurrentMaterials: () => courseId ? refreshMaterials(courseId) : Promise.resolve(),
-  }), [courses, courseId, conversationCourseId, course, coursesLoading, courseContentLoading, materials, selectedMaterialId, pages, selectedPageNumber, graph, job, conversation, busy, documentDirty, error, createCourse, uploadMaterial, retryMaterial, reparseMaterial, requestOCR, refreshCourses])
+  }), [courses, courseId, conversationCourseId, course, coursesLoading, courseContentLoading, materials, selectedMaterialId, pages, selectedPageNumber, graph, job, conversation, busy, documentDirty, error, createCourse, uploadMaterial, retryMaterial, reparseMaterial, refreshCourses])
 
   return workspace
 }

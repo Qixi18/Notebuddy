@@ -10,12 +10,10 @@ import type { Capabilities } from '../api/config'
 import type { Coverage, DeletionPreview, PageEvidence, NotebookSummary } from '../types'
 import { NotebookRootMenu } from '../features/notebook/NotebookRootMenu'
 import type { ForestCourse } from '../features/forest/types'
-import { ProcessingRouteControl, useProcessingRoute } from '../features/notebook/useProcessingRoute'
 
 const statusLabels: Record<string, string> = { pending: '等待处理', processing: '解析中', completed: '已完成', failed: '解析失败' }
 
 export function MaterialsPage() {
-  const { route, setRoute } = useProcessingRoute()
   const [query, setQuery] = useSearchParams()
   const location = useLocation()
   const targetBookId = query.get('notebook') ?? ''
@@ -36,7 +34,6 @@ export function MaterialsPage() {
     uploadMaterial,
     retryMaterial,
     reparseMaterial,
-    requestOCR,
     refreshCurrentMaterials,
   } = useWorkspace()
   const [file, setFile] = useState<File>()
@@ -121,7 +118,7 @@ export function MaterialsPage() {
     event.preventDefault()
     if (!file || !targetBook) return
     try {
-      await uploadMaterial(file, lectureTitle, targetBook.id, topicTitle, allowDuplicate, undefined, route)
+      await uploadMaterial(file, lectureTitle, targetBook.id, topicTitle, allowDuplicate)
       setFile(undefined)
       setAllowDuplicate(false)
       if (course) {
@@ -133,7 +130,7 @@ export function MaterialsPage() {
   }
 
   const selectedPage = pages.find((page) => page.page_number === selectedPageNumber)
-  const uploadLimit = capabilities?.processing_routes?.[route ?? capabilities.default_processing_route ?? 'standard']?.max_upload_bytes ?? capabilities?.max_upload_bytes
+  const uploadLimit = capabilities?.direct_file_max_upload_bytes
 
   async function startLearning() {
     if (!startLearningCourse) return
@@ -166,11 +163,11 @@ export function MaterialsPage() {
       </header>
 
       <form className="material-upload-card" onSubmit={(event) => void handleUpload(event)}>
-        <ProcessingRouteControl value={route} onChange={setRoute} disabled={busy} />
+
         <label>目标笔记本<select aria-label="目标笔记本" value={targetBook?.id ?? ''} disabled={booksLoading || busy} onChange={event => setQuery({ notebook: event.target.value }, { state: location.state })}><option value="" disabled>请选择本课程的笔记本</option>{notebooks.map(book => <option key={book.id} value={book.id}>{book.title}</option>)}</select></label>
         {!booksLoading && !notebooks.length && <p>此课程尚无笔记本。<button type="button" onClick={() => setRootOpen(true)}>新建笔记本</button></p>}
         {!booksLoading && targetBookId && !targetBook && <p role="alert">目标笔记本不存在或属于其他课程，请重新选择。</p>}
-        <div className="upload-card-heading"><span className="upload-card-icon">＋</span><div><h2>添加课程资料</h2><p>支持 {(capabilities?.allowed_extensions ?? ['.pptx', '.pdf', '.docx']).join('、')}，单文件上限 {uploadLimit ? `${Math.round(uploadLimit / 1024 / 1024)} MB` : '由后端配置'}。</p><small>{route === 'llm' ? '扫描页、图表和公式由当前模型读取，保留原页证据。' : capabilities?.ocr.status === 'ready' ? `扫描页可使用 OCR，每次最多 ${capabilities.ocr.max_pages} 页。` : '扫描页会标记为待检查，不会生成虚构文本。'}</small></div></div>
+        <div className="upload-card-heading"><span className="upload-card-icon">＋</span><div><h2>添加课程资料</h2><p>支持 {(capabilities?.allowed_extensions ?? ['.pptx', '.pdf', '.docx']).join('、')}，单文件上限 {uploadLimit ? `${Math.round(uploadLimit / 1024 / 1024)} MB` : '由后端配置'}。</p><small>DeepSeek 读取原文件，来源可回到原件。</small></div></div>
         <div className="material-upload-fields">
           <label className="material-file-field"><span>{file ? file.name : '选择课件文件'}</span><input type="file" accept={(capabilities?.allowed_extensions ?? ['.pptx', '.pdf', '.docx']).join(',')} onChange={(event) => setFile(event.target.files?.[0])} /></label>
           <button className="primary-button" type="submit" disabled={!file || busy || !targetBook}>{busy ? '上传中…' : '上传并解析'}</button>
@@ -203,16 +200,14 @@ export function MaterialsPage() {
                 <div className="material-row" key={material.id}>
                   <button className={`material-list-item ${selectedMaterialId === material.id ? 'material-list-item-active' : ''}`} onClick={() => setSelectedMaterialId(material.id)}>
                     <span className="material-list-icon">▱</span>
-                    <span className="material-list-copy"><strong>{material.lecture_title}</strong><small>{material.topic_title ? `${material.topic_title} · ` : ''}{material.original_filename} · {material.page_count} 页</small><time dateTime={material.created_at}>上传于 {new Date(material.created_at).toLocaleString('zh-CN')}</time></span>
+                    <span className="material-list-copy"><strong>{material.lecture_title}</strong><small>{material.topic_title ? `${material.topic_title} · ` : ''}{material.original_filename} · {material.parser_version === 'original-file-v1' ? '原文件' : `${material.page_count} 页`}</small><time dateTime={material.created_at}>上传于 {new Date(material.created_at).toLocaleString('zh-CN')}</time></span>
                     <span className={`status-pill status-pill-${material.status}`}>{statusLabels[material.status] ?? material.status}</span>
                   </button>
-                  {material.status === 'failed' && material.asset_id && material.processing_route !== 'llm' && <button className="material-retry-action" onClick={() => {
-                    void api.switchAssetProcessingRoute(material.asset_id!, 'llm').then(() => refreshCurrentMaterials()).catch(cause => setMaterialActionError(String(cause)))
-                  }}>改用 AI 增强</button>}
-                  {['pending', 'processing'].includes(material.status) && material.asset_id && material.processing_route === 'llm' && <button className="text-button" onClick={() => {
+
+                  {['pending', 'processing'].includes(material.status) && material.asset_id && <button className="text-button" onClick={() => {
                     void api.cancelAssetProcessing(material.asset_id!).then(() => refreshCurrentMaterials()).catch(cause => setMaterialActionError(String(cause)))
                   }}>取消读取</button>}
-                  {(material.status === 'failed' || material.status === 'completed') && <details className="material-row-actions"><summary>更多</summary>{material.status === 'failed' && <button className="material-retry-action" onClick={() => void retryMaterial(material.id)}>重试解析</button>}{material.status === 'completed' && <button className="material-retry-action" onClick={() => void reparseMaterial(material.id)}>重新解析</button>}<button className="text-button" disabled={Boolean(deletionPreviewingId || deletingMaterialId)} onClick={() => void deleteMaterial(material.id)}>{deletionPreviewingId === material.id ? '准备移除…' : '移除资料'}</button></details>}
+                  {(material.status === 'failed' || material.status === 'completed') && <details className="material-row-actions"><summary>更多</summary>{material.status === 'failed' && <button className="material-retry-action" onClick={() => void retryMaterial(material.id)}>用 DeepSeek 重试</button>}{material.status === 'completed' && <button className="material-retry-action" onClick={() => void reparseMaterial(material.id)}>用 DeepSeek 重新读取</button>}<button className="text-button" disabled={Boolean(deletionPreviewingId || deletingMaterialId)} onClick={() => void deleteMaterial(material.id)}>{deletionPreviewingId === material.id ? '准备移除…' : '移除资料'}</button></details>}
                 </div>
               ))}
             </div>
@@ -233,7 +228,7 @@ export function MaterialsPage() {
                   ))}
                 </div>
               )}
-              {selectedPage && <article className="material-page-detail"><span className="eyebrow">{selectedPage.location_label || `第 ${selectedPage.page_number} 页`} · {selectedPage.extraction_method}</span><h3>{selectedPage.title || '未识别标题'}</h3><p>{selectedPage.raw_text || '本位置没有可展示的文本。'}</p>{selectedPage.warning && <small className="form-error">{selectedPage.warning}</small>}{selectedPage.parse_status === 'ocr_candidate' && <button className="secondary-button" type="button" onClick={() => void requestOCR(selectedMaterialId!)}>请求 OCR</button>}{pageEvidence?.blocks.length ? <div className="page-block-list" aria-label="页面结构化块">{pageEvidence.blocks.map((block) => <div className="page-block-item" key={block.id}><strong>{block.block_type} · {block.location_label || `块 ${block.position + 1}`} · {block.extraction_method}</strong><small>{block.content || block.warning || '该对象没有可展示文本。'}</small>{block.note_titles.length > 0 && <small>关联笔记：{block.note_ids.map((id, i) => <Link key={id} to={`/courses/${course?.id}/notebooks/${id}`}>{block.note_titles[i] ?? '打开笔记'} </Link>)}</small>}</div>)}</div> : null}{pageEvidence?.note_titles.length ? <small className="evidence-empty">本位置关联笔记：{pageEvidence.note_ids.map((id, i) => <Link key={id} to={`/courses/${course?.id}/notebooks/${id}`}>{pageEvidence.note_titles[i] ?? '打开笔记'} </Link>)}</small> : null}</article>}
+              {selectedPage && <article className="material-page-detail"><span className="eyebrow">{selectedPage.location_label || `第 ${selectedPage.page_number} 页`} · {selectedPage.extraction_method}</span><h3>{selectedPage.title || '未识别标题'}</h3><p>{selectedPage.raw_text || '本位置没有可展示的文本。'}</p>{selectedPage.warning && <small className="form-error">{selectedPage.warning}</small>}{pageEvidence?.blocks.length ? <div className="page-block-list" aria-label="页面结构化块">{pageEvidence.blocks.map((block) => <div className="page-block-item" key={block.id}><strong>{block.block_type} · {block.location_label || `块 ${block.position + 1}`} · {block.extraction_method}</strong><small>{block.content || block.warning || '该对象没有可展示文本。'}</small>{block.note_titles.length > 0 && <small>关联笔记：{block.note_ids.map((id, i) => <Link key={id} to={`/courses/${course?.id}/notebooks/${id}`}>{block.note_titles[i] ?? '打开笔记'} </Link>)}</small>}</div>)}</div> : null}{pageEvidence?.note_titles.length ? <small className="evidence-empty">本位置关联笔记：{pageEvidence.note_ids.map((id, i) => <Link key={id} to={`/courses/${course?.id}/notebooks/${id}`}>{pageEvidence.note_titles[i] ?? '打开笔记'} </Link>)}</small> : null}</article>}
               {coverage && <details className="material-coverage-disclosure"><summary>查看来源覆盖</summary><CoverageGrid coverage={coverage} onOpenPage={setSelectedPageNumber} /></details>}
               {selectedMaterialId && <details className="material-web-sources"><summary>联网补充来源 · {webSources.length}</summary>{webSources.length ? <div className="source-card-list">{webSources.map((source) => <a className="source-card" key={source.id} href={source.url} target="_blank" rel="noreferrer"><span className="source-card-icon">↗</span><span className="source-card-body"><small className="source-card-meta">{source.site_name} · 检索于 {new Date(source.retrieved_at).toLocaleDateString('zh-CN')}</small><strong>{source.title}</strong><small>{source.snippet}</small></span></a>)}</div> : <p className="evidence-empty">此资料没有已保存的联网补充来源。搜索未配置或未找到可靠结果时不会显示虚构来源。</p>}</details>}
             </div>

@@ -21,7 +21,7 @@ Notebook 正文由 `apps/backend/app/notes/store.py` 的统一写入逻辑保存
 
 ## 请求与后台任务
 
-2026-11-08：新 `llm` 上传通过 provider 快照的 `reading_mode=hybrid` 选择 `document_processing/hybrid.py`：本地按页提取，必要时用已锁定本地 MinerU，再对未解决疑点调用原视觉 reader。原始数学几何、向量、小图或缺布局证据时保守读取原页，防止另一解析器的纯文本结果覆盖风险。旧快照缺此字段继续旧全视觉 reader。新混合生成使用 `generation/draft.py` 的受类型校验教学草稿、本地编译到 Tiptap；两条生成路线复用 `generation/resume.py`，已通过结构/公式/来源校验才缓存。每次 DeepSeek 非流式请求通过 `ai/request_control.py` 的任务检查，包括内部重试，正式正文仍原子调用 `write_document`。详见 ADR-0006（Proposed）；数据表/API 路线枚举不变。
+Notebook 资料和源图片经 DeepSeek Files API 与 Flash 读取，回执和解析文本分别保存检查点。已完成的旧来源仍由 DocumentIR 读取，旧任务可用原件重试。培养方案继续使用独立的课程表解析与预览确认流程。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
 
 ```text
 React 页面 / Feature → Web API Client → FastAPI Router
@@ -32,11 +32,11 @@ React 页面 / Feature → Web API Client → FastAPI Router
 
 这是当前代码的逻辑依赖方向，不要求每个 Router 一对一建立 Service，也不暗示存在独立 BFF。数据库保存 Notebook 正文与 revision、Asset/ParseRun/任务状态和关联关系；文件存储保存上传原件及可重建的派生文件。AI 答疑由会话/答疑应用服务协调范围化证据、Notebook 专属核验、模型调用和响应；Document Processing 从 Asset 原件生成带位置与质量状态的 DocumentIR，生成任务再从有效来源构造正文候选。
 
-`apps/backend/app/api/v1/routes.py` 注册 config、courses、materials、jobs、knowledge、notebook、generation、assistant、conversations、agent、feedback、backup、terms、forest、forest_imports、quiz 路由。Notebook 正文/历史、生命周期、阅读位置、资源、关系和建议用例位于相应 `app/services/notebook_*.py`；正文写入继续经 `notes/store.py`。Materials 子路由保留既有 HTTP 兼容入口，兼容文件聚合位于 `app/services/material_reads.py`，DocumentIR 查询、兼容页面/证据投影、页面渲染与图片路径解析位于 `app/services/document_reads.py`。上传批次查询由 `app/services/notebook_generation_inputs.py` 提供；解析重试、重解析、OCR、图片重试、任务/预算读取、路线切换和取消由 `app/services/asset_processing.py` 与 `app/services/processing_budget.py` 提供。会话查询、CRUD、幂等消息保存和失败记录位于 `app/services/conversations.py`，答疑用例编排位于 `app/services/assistant_execution.py`；Forest 的复杂读取及导入任务分别位于 `app/services/forest_reads.py`、`app/services/forest_imports.py`；Knowledge 图/结构/提案查询与审核位于 `app/services/knowledge_reads.py`；课程概览及创建、改名、访问、删除/恢复事务位于 `app/services/course_management.py`。课程简单列表读取仍允许路由直接查询。共享数据范围检查位于 `app/services/resource_scopes.py`。预期业务错误使用框架无关的 `ApplicationError`（Forest 领域层使用框架无关领域错误），由应用边界映射 HTTP 响应；路由保留 HTTP 参数校验、文件传输适配和响应模型。底层仍直接使用 SQLAlchemy Session，未引入 Repository。持久任务由 `apps/backend/app/workers/runner.py` 运行。缺少 Worker 时，异步解析/生成可滞留队列。
+`apps/backend/app/api/v1/routes.py` 注册 config、courses、materials、jobs、knowledge、notebook、generation、assistant、conversations、agent、feedback、backup、terms、forest、forest_imports、quiz 路由。Notebook 正文/历史、生命周期、阅读位置、资源、关系和建议用例位于相应 `app/services/notebook_*.py`；正文写入继续经 `notes/store.py`。Materials 子路由保留既有 HTTP 兼容入口，兼容文件聚合位于 `app/services/material_reads.py`，DocumentIR 查询、兼容页面/证据投影、页面渲染与图片路径解析位于 `app/services/document_reads.py`。上传批次查询由 `app/services/notebook_generation_inputs.py` 提供；解析重试、重新读取、图片重试、任务/预算读取和取消由 `app/services/asset_processing.py` 与 `app/services/processing_budget.py` 提供。会话查询、CRUD、幂等消息保存和失败记录位于 `app/services/conversations.py`，答疑用例编排位于 `app/services/assistant_execution.py`；Forest 的复杂读取及导入任务分别位于 `app/services/forest_reads.py`、`app/services/forest_imports.py`；Knowledge 图/结构/提案查询与审核位于 `app/services/knowledge_reads.py`；课程概览及创建、改名、访问、删除/恢复事务位于 `app/services/course_management.py`。课程简单列表读取仍允许路由直接查询。共享数据范围检查位于 `app/services/resource_scopes.py`。预期业务错误使用框架无关的 `ApplicationError`（Forest 领域层使用框架无关领域错误），由应用边界映射 HTTP 响应；路由保留 HTTP 参数校验、文件传输适配和响应模型。底层仍直接使用 SQLAlchemy Session，未引入 Repository。持久任务由 `apps/backend/app/workers/runner.py` 运行。缺少 Worker 时，异步解析/生成可滞留队列。
 
 Notebook 上传登记 Asset/资源归属和持久任务；批次完成后由后台协调解析与生成输入。解析结果通过 Asset 关联当前/历史 ParseRun。生成 Worker 对解析结果执行质量检查与来源校验，使用任务基准 revision 与当前正文合并；revision 冲突应保留用户修改。上传后初始/增量生成允许在门禁后写正文；Agent 对已有正文的主动改动通过 `NotebookEditSuggestion` 或受控操作，并核对基准 revision。
 
-课程资料接口接收 PDF、PPTX、DOCX；Notebook 图片资源使用独立上传接口接收 PNG、JPEG、WebP、GIF。PPTX/DOCX 当前通过受限兼容适配器生成 DocumentIR，不提供与 PDF/图片相同的完整结构质量保证；下游生成仍按 DocumentIR 质量报告门禁。
+课程资料接口接收 PDF、PPTX、DOCX；Notebook 图片资源使用独立上传接口接收 PNG、JPEG、WebP、GIF。这些资料经原文件直读生成 DocumentIR。笔记生成使用其质量报告和来源映射。
 
 ## Web 与知识森林
 

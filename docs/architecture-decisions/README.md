@@ -22,6 +22,8 @@
 
 - [ADR-0009：简化资料读取与学习笔记生成](ADR-0009-simplify-document-ai-flow.md) — Proposed，按用户要求移除模型 JSON、公式评分和计价元数据门槛，保留资料/正文基本边界。
 
+- [ADR-0011　DeepSeek 原文件直读](ADR-0011-deepseek-original-file-reading.md) — Proposed，Notebook 资料统一使用 Files API 直读。历史页级引用与原件继续可用。
+
 ## 状态含义
 
 
