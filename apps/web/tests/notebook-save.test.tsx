@@ -1,8 +1,9 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, ApiError } from '../src/api'
 import { useNotebookSave } from '../src/features/notebook-editor/useNotebookSave'
 import type { DocNode } from '../src/features/notebook-editor/document'
+import { readDraft, writeDraft } from '../src/features/notebook-editor/draftStore'
 
 vi.mock('../src/api', () => ({
   ApiError: class ApiError extends Error {
@@ -12,6 +13,8 @@ vi.mock('../src/api', () => ({
   api: {
     saveNotebookDocument: vi.fn(),
     getNotebookDocument: vi.fn(),
+    saveUnboundNotebookDocument: vi.fn(),
+    getUnboundNotebookDocument: vi.fn(),
   },
 }))
 
@@ -36,10 +39,136 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   vi.mocked(api.saveNotebookDocument).mockImplementation(async (_course, _book, content, revision) => savedResponse(content, revision + 1))
+  vi.mocked(api.saveUnboundNotebookDocument).mockImplementation(async (_book, content, revision) => savedResponse(content, revision + 1))
 })
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
   localStorage.clear()
+})
+
+describe('unbound Notebook saving', () => {
+  test('autosaves the body and clears its recovery draft after confirmation', async () => {
+    const { result } = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
+    act(() => result.current.reset(base, 1))
+    act(() => result.current.markEdited(edited))
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(550) })
+    expect(await readDraft(null, 'book')).toMatchObject({
+      key: 'notebook:unbound:book', content: edited, revision: 1,
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+
+    expect(result.current.state).toBe('saved')
+    expect(result.current.revision).toBe(2)
+    expect(api.saveUnboundNotebookDocument).toHaveBeenCalledWith('book', edited, 1)
+    expect(api.saveNotebookDocument).not.toHaveBeenCalled()
+    expect(await readDraft(null, 'book')).toBeNull()
+  })
+
+  test('manual save persists edits before the autosave delay', async () => {
+    const { result } = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
+    act(() => result.current.reset(base, 3))
+    act(() => result.current.markEdited(edited))
+    await act(async () => { expect(await result.current.saveNow()).toBe(true) })
+
+    expect(result.current.state).toBe('saved')
+    expect(result.current.revision).toBe(4)
+    expect(api.saveUnboundNotebookDocument).toHaveBeenCalledWith('book', edited, 3)
+  })
+
+  test('keeps an offline draft readable after remount and clears it after retry', async () => {
+    vi.mocked(api.saveUnboundNotebookDocument).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const first = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
+    act(() => first.result.current.reset(base, 2))
+    act(() => first.result.current.markEdited(edited))
+    await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+    expect(first.result.current.state).toBe('error')
+    first.unmount()
+    const draft = await readDraft(null, 'book')
+    expect(draft).toMatchObject({ content: edited, revision: 2 })
+
+    const second = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
+    act(() => second.result.current.reset(base, 2))
+    act(() => second.result.current.restoreDraft(draft!))
+    await act(async () => { await second.result.current.saveNow() })
+    expect(second.result.current.state).toBe('saved')
+    expect(second.result.current.revision).toBe(3)
+    expect(await readDraft(null, 'book')).toBeNull()
+  })
+
+  test('restores the historical unbound draft key with its original conflict baseline', async () => {
+    vi.mocked(api.saveUnboundNotebookDocument).mockImplementation(async (_book, content, revision) => {
+      if (revision !== 6) throw new ApiError('stale', 409)
+      return savedResponse(content, 7)
+    })
+    await writeDraft(null, 'book', edited, 1)
+    const draft = await readDraft(null, 'book')
+    const { result } = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
+    act(() => result.current.reset(base, 6))
+    act(() => result.current.restoreDraft(draft!))
+    await act(async () => { await vi.advanceTimersByTimeAsync(900) })
+
+    expect(result.current.state).toBe('conflict')
+    expect(result.current.conflictOpen).toBe(true)
+    expect(api.saveUnboundNotebookDocument).toHaveBeenCalledWith('book', edited, 1)
+    expect(await readDraft(null, 'book')).toMatchObject({ content: edited, revision: 1 })
+  })
+
+  test('previews the server version and overwrites only after explicit conflict resolution', async () => {
+    vi.mocked(api.saveUnboundNotebookDocument).mockRejectedValueOnce(new ApiError('stale', 409))
+    vi.mocked(api.getUnboundNotebookDocument).mockResolvedValue(savedResponse(base, 5))
+    const { result } = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
+    act(() => result.current.reset(base, 1))
+    act(() => result.current.markEdited(edited))
+    await act(async () => { await result.current.saveNow() })
+    expect(result.current.state).toBe('conflict')
+    expect(await result.current.fetchServer()).toMatchObject({ content: base, revision: 5 })
+
+    act(() => result.current.keepLocalDraft())
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(await readDraft(null, 'book')).toMatchObject({ content: edited, revision: 1 })
+    expect(api.saveUnboundNotebookDocument).toHaveBeenCalledTimes(1)
+
+    await act(async () => { await result.current.overwriteServer() })
+    expect(api.saveUnboundNotebookDocument).toHaveBeenLastCalledWith('book', edited, 5)
+    expect(result.current.state).toBe('saved')
+    expect(result.current.revision).toBe(6)
+    expect(await readDraft(null, 'book')).toBeNull()
+    expect(api.getNotebookDocument).not.toHaveBeenCalled()
+  })
+
+  test('warns before leaving and flushes the draft on a fast Notebook switch', async () => {
+    const { result, unmount } = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
+    act(() => result.current.reset(base, 1))
+    act(() => result.current.markEdited(edited))
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+
+    unmount()
+    await act(async () => { await Promise.resolve() })
+    expect(await readDraft(null, 'book')).toMatchObject({ content: edited, revision: 1 })
+    const afterUnmount = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(afterUnmount)
+    expect(afterUnmount.defaultPrevented).toBe(false)
+  })
+
+  test('waits for the identity to resolve before allowing a save', async () => {
+    const { result, rerender } = renderHook(({ courseId }: { courseId: string | null | undefined }) => (
+      useNotebookSave({ courseId, notebookId: 'book' })
+    ), { initialProps: { courseId: undefined } })
+    act(() => result.current.reset(base, 1))
+    act(() => result.current.markEdited(edited))
+    await act(async () => { expect(await result.current.saveNow()).toBe(false) })
+    expect(api.saveUnboundNotebookDocument).not.toHaveBeenCalled()
+    expect(api.saveNotebookDocument).not.toHaveBeenCalled()
+
+    rerender({ courseId: null })
+    await act(async () => { expect(await result.current.saveNow()).toBe(true) })
+    expect(result.current.state).toBe('saved')
+    expect(result.current.revision).toBe(2)
+  })
 })
 
 describe('useNotebookSave', () => {

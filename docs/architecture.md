@@ -4,6 +4,10 @@
 
 ## 正文与来源
 
+当前学习笔记正常链路已简化为读取文本/Markdown→本地分批→生成 Markdown→本地转换并保存。模型无需构造教学 JSON、编辑器节点或来源 ID，也不再运行 JSON 规划及公式评分阻断。批次来源由本地记录，取消、去重、来源归属与正文 revision/CAS 继续生效；计价是可选记录，不是模型调用门槛，见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
+
+图片读取和正文生成共用主模型连接身份；上传、纯模型和混合读页不依赖独立视觉配置或预检缓存。图片请求沿用主模型价格并记录每文件用量，不设置消费上限，旧预检接口仅作兼容诊断。该调整不改变正文/DocumentIR 边界、应用分层与数据库结构，见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)（Proposed）。
+
 ```text
 Notebook / Asset
   → 持久上传与处理任务

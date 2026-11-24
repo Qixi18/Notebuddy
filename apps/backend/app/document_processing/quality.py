@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from app.document_processing.engines.pdf_text import EngineInfo
 from app.document_processing.ir import (
+    MODEL_UNCERTAINTY_WARNING,
     BlockIR,
     DocumentIR,
     QualityIssue,
@@ -82,10 +83,13 @@ def assess(
     unstructured_tables: list[int] = []
     unlabelled_equations: list[int] = []
     unexplained_figures: list[int] = []
+    review_pages: list[int] = []
 
     for page in document.pages:
         page_text = _page_content(page)
         blocks = page.blocks
+        if any(MODEL_UNCERTAINTY_WARNING in block.warnings for block in blocks):
+            review_pages.append(page.page_number)
         page_chars = len(page_text)
         text_chars += page_chars
         usable = bool(page_text) or _has_structure(blocks)
@@ -115,6 +119,13 @@ def assess(
             ):
                 unexplained_figures.append(page.page_number)
 
+    if review_pages:
+        issues.append(QualityIssue(
+            code="content_needs_review", severity="warning",
+            message=f"第 {_ranges(review_pages)} 页部分识别内容需核对，已保留并继续整理",
+            page_numbers=review_pages, retry_hint="需要时对照原页核对标记内容，无需重新上传整份资料",
+        ))
+
     if needs_ocr_pages:
         issues.append(QualityIssue(
             code="ocr_required",
@@ -140,7 +151,7 @@ def assess(
             ),
             page_numbers=needs_vision_pages,
             retry_hint=(
-                "配置 NOTEBOOK_VISION_* 视觉服务后重新解析，或人工核对原图"
+                "配置支持图片输入的主模型后重新解析，或人工核对原图"
                 if not engines.vision.available else "重新解析以使用视觉结果"
             ),
         ))

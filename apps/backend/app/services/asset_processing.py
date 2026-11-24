@@ -47,8 +47,8 @@ def read_asset_processing_budget(
 ) -> dict:
     ensure_asset_access(db, asset_id, notebook_id)
     return budget_read(asset_id) or {
-        "asset_id": asset_id, "currency": "CNY", "limit_fen": 1000,
-        "settled_fen": 0, "reserved_fen": 0, "remaining_fen": 1000,
+        "asset_id": asset_id, "currency": "CNY", "limit_fen": None, "limit_enforced": False,
+        "settled_fen": 0, "reserved_fen": 0, "remaining_fen": None,
         "status": "active", "reservations": [],
     }
 
@@ -151,12 +151,12 @@ def switch_asset_processing_route(
     db: Session, asset_id: str, requested_route: str,
 ) -> dict[str, str]:
     """Change the parser route and enqueue the matching source parse atomically."""
-    from app.document_processing.config import ensure_vision_preflight
+    from app.document_processing.config import ensure_processing_ready
 
     try:
         route = resolve_route(requested_route)
         if route == "llm":
-            ensure_vision_preflight()
+            ensure_processing_ready()
     except ValueError as exc:
         status = 409 if "预检" in str(exc) or "视觉模型" in str(exc) else 422
         raise ApplicationError(status, str(exc)) from exc

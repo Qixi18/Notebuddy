@@ -1,14 +1,9 @@
-"""Compose a validated Tiptap fragment from planned knowledge units.
+"""Compose editor fragments from locally planned knowledge units.
 
-Two providers are supported:
-
-- ``deepseek``: the model writes the teaching content but must return a
-  ``sources`` map from every generated block to IR block ids.
-- ``offline-extractive``: a deterministic, clearly-labelled composer used for
-  tests/local verification without model calls.  It arranges the source content
-  into headings/paragraphs/lists/tables/equations and never invents facts.
-
-Both produce the same contract: top-level nodes + ``blockId -> IR block ids``.
+The normal model path writes Markdown; local conversion assigns editor IDs and
+coarse input-batch provenance. ``offline-extractive`` remains deterministic for
+local verification. Direct JSON helpers below remain legacy compatibility APIs
+and are not called by the runtime dispatcher.
 """
 
 from __future__ import annotations
@@ -56,7 +51,12 @@ def compose(
     if generator == "offline-extractive":
         return compose_offline(snapshot, plan, unit_ids)
     if generator == "deepseek":
-        return compose_deepseek(snapshot, plan, unit_ids)
+        from app.document_processing.config import provider_client
+        from app.generation.markdown import compose_markdown
+
+        client = (provider_client(snapshot.get('provider', {}))
+                  if snapshot.get('processing_route') == 'llm' else DeepSeekClient())
+        return compose_markdown(snapshot, plan, unit_ids, client=client)
     raise CompositionError(f"未知生成器：{generator}", code="generator_unknown")
 
 
@@ -430,6 +430,8 @@ def combine_compositions(compositions: list[Composition]) -> Composition:
         merged.generator = compositions[0].generator
         merged.generator_version = compositions[0].generator_version
     for composition in compositions:
+        if composition.generator_version == 'markdown-batch-v1':
+            merged.generator_version = 'markdown-batch-v1'
         for raw_node in composition.nodes:
             node = copy.deepcopy(raw_node)
             attrs = node.get("attrs") or {}

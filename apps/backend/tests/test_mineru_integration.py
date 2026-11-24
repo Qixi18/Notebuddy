@@ -253,13 +253,26 @@ def test_mineru_image_input_does_not_call_pdf_extraction(tmp_path, monkeypatch):
     assert (tmp_path / original.figure.image_key).read_bytes() == path.read_bytes()
 
 
-def test_mineru_vision_enrichment_uses_saved_crop(monkeypatch, tmp_path):
+@pytest.fixture()
+def primary_image_model(monkeypatch):
+    monkeypatch.setattr(settings, 'deepseek_base_url', 'https://vision.example/v1')
+    monkeypatch.setattr(settings, 'deepseek_model', 'vision-test')
+    monkeypatch.setattr(settings, 'deepseek_api_key', 'secret-test')
+
+
+@pytest.fixture()
+def image_budget(primary_image_model):
+    from app.services.processing_budget import processing_budget_scope
+
+    with processing_budget_scope(asset_ids=['asset-1'], notebook_id='book-1', stage='parse', kind='vision'):
+        yield
+
+
+def test_mineru_vision_enrichment_uses_saved_crop(monkeypatch, tmp_path, image_budget):
     from app.document_processing.adapters import mineru
     from app.document_processing.ir import FigureData
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setenv("NOTEBOOK_VISION_MODEL", "vision-test")
     image_key = "derived/figures/a/r/test.png"
     image_path = tmp_path / image_key
     image_path.parent.mkdir(parents=True)
@@ -291,13 +304,11 @@ def test_mineru_vision_enrichment_uses_saved_crop(monkeypatch, tmp_path):
     assert enriched.source.bbox == [100, 200, 800, 900]
 
 
-def test_mineru_vision_emits_searchable_equation_block(monkeypatch, tmp_path):
+def test_mineru_vision_emits_searchable_equation_block(monkeypatch, tmp_path, image_budget):
     from app.document_processing.adapters import mineru
     from app.document_processing.ir import FigureData
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setenv("NOTEBOOK_VISION_MODEL", "vision-test")
     image_key = "derived/figures/a/r/formula.png"
     image_path = tmp_path / image_key
     image_path.parent.mkdir(parents=True)
@@ -317,19 +328,10 @@ def test_mineru_vision_emits_searchable_equation_block(monkeypatch, tmp_path):
     assert equation.source and equation.source.asset_id == "asset-1"
 
 
-def test_vision_engine_sends_openai_compatible_image_and_parses_json(monkeypatch, tmp_path):
+def test_vision_engine_sends_openai_compatible_image_and_parses_json(monkeypatch, primary_image_model):
 
     from app.document_processing.engines import vision
 
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setenv("NOTEBOOK_VISION_API_KEY", "secret-test")
-    monkeypatch.setenv("NOTEBOOK_VISION_MODEL", "vision-test")
-    monkeypatch.setattr(vision, "_capability_path", lambda: tmp_path / "vision-capabilities.json")
-    monkeypatch.setattr(vision, "_capability_secret_path", lambda: tmp_path / "vision-capability-hmac.key")
-    config = vision._settings()
-    (tmp_path / "vision-capabilities.json").write_text(json.dumps({
-        vision.config_fingerprint(config): {"supports_image_input": True, "checked_at": "test"},
-    }), encoding="utf-8")
     captured = {}
 
     class Response:
@@ -358,7 +360,7 @@ def test_vision_engine_sends_openai_compatible_image_and_parses_json(monkeypatch
             return Response()
 
     monkeypatch.setattr("httpx.Client", Client)
-    result = vision.describe(b"png-bytes", mime="image/png")
+    result = vision.describe(b"png-bytes", mime="image/png", legacy_structured=True)
     assert captured["url"] == "https://vision.example/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer secret-test"
     assert captured["payload"]["messages"][0]["content"][1]["image_url"]["url"].endswith(

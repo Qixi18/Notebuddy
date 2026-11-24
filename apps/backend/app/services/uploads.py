@@ -216,9 +216,9 @@ def ingest_document(
     except ValueError as exc:
         raise UploadRejected(str(exc), 422) from exc
     if route == "llm":
-        from app.document_processing.config import ensure_vision_preflight
+        from app.document_processing.config import ensure_processing_ready
         try:
-            ensure_vision_preflight()
+            ensure_processing_ready()
         except ValueError as exc:
             raise UploadRejected(str(exc), 409) from exc
     max_bytes, _ = route_limits(route)

@@ -4,6 +4,12 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 当前架构基线 / 重大变更
 
+**简化 AI 处理（2026-11-10）**：资料图片读取与笔记正文直接使用文本/Markdown，不要求模型返回教学 JSON 或来源 ID；本地分批、转换编辑器格式并记录批次来源。公式质量评分、独立视觉预检、消费额度及计价元数据不再阻断内容生成。保留来源归属、取消、去重和正文 revision/CAS，见 [ADR-0009](docs/architecture-decisions/ADR-0009-simplify-document-ai-flow.md)（Proposed）。
+
+**移除文件消费上限（2026-11-10）**：文件处理不再受固定 10 元额度或预估金额限制，保留历史用量和费用记录；旧耗尽/超额任务可继续重试。无数据库迁移，见 [ADR-0008](docs/architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)（Proposed）。
+
+**图片输入统一配置（2026-11-10）**：文档图片读取复用主模型地址、模型与 Key，不再要求独立视觉配置或图片预检。图片/文本共用主模型价格，文件累计预算继续生效；旧诊断接口仅为兼容保留。见 [ADR-0007](docs/architecture-decisions/ADR-0007-primary-model-image-input.md)（Proposed）。
+
 **标准资料处理升级（2026-11-05）**：默认文档上限为 **200 MiB / 2,000 页**，已有配置优先；标准 CPU 路线改进混合扫描 OCR、双栏顺序、矢量图证据、逐页处理及长文本/表格完整性。来源仍为版本化 DocumentIR，正式正文仍经统一 revision/CAS 写入；无数据库迁移。方案见 [ADR-0005](docs/architecture-decisions/ADR-0005-standard-document-completeness.md)（Proposed），限制与验证见 [解析说明](docs/parsing.md) 和 [验收记录](docs/acceptance.md)。
 
 当前正式可编辑 Notebook 正文以 `Notebook.document_json` 为唯一权威源，并通过 revision/CAS 保存。原始资料解析结果、目录、检索块和森林视图属于来源或派生数据，不是第二套正文。架构决策入口见 [ADR 索引](docs/architecture-decisions/README.md)；基线记录 ADR-0001 当前为 Proposed，尚未获协作者审核。任何全局架构变更必须按根目录 [AGENTS.md](AGENTS.md) 公示并同步契约、测试和跨 Agent 影响。

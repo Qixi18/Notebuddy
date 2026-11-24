@@ -62,7 +62,6 @@ def test_changed_route_in_same_batch_generates_separate_jobs(session):
 def test_resuming_six_pages_renders_each_page_only_once(session, tmp_path, monkeypatch):
     from app.ai.deepseek import DeepSeekClient
     from app.document_processing import llm_reader, service
-    monkeypatch.setattr(llm_reader, 'require_image_capability', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(settings, 'data_dir', tmp_path)
     book = make_notebook(session, make_course(session))
     asset = make_asset(session, book)
@@ -83,16 +82,18 @@ def test_resuming_six_pages_renders_each_page_only_once(session, tmp_path, monke
                 return render(number)
             yield count, draw
     monkeypatch.setattr(llm_reader, 'page_images', tracked)
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', lambda *a, **k:
-        {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'A useful page of source evidence.'}]})
+    monkeypatch.setattr(DeepSeekClient, 'complete', lambda *a, **k:
+        'A useful page of source evidence.')
     run = service.create_parse_run(session, asset=asset)
     for tick in range(3):
         if tick < 2:
             with pytest.raises(llm_reader.ReadingPending):
                 service.execute_parse_run(session, run.id, source_path=path, max_new_pages=2)
         else:
-            service.execute_parse_run(session, run.id, source_path=path, max_new_pages=2)
+            outcome = service.execute_parse_run(session, run.id, source_path=path, max_new_pages=2)
     assert rendered == [1, 2, 3, 4, 5, 6]
+    assert [page.page_number for page in outcome.ir.pages] == [1, 2, 3, 4, 5, 6]
+    assert all(page.text == 'A useful page of source evidence.' for page in outcome.ir.pages)
 
 
 def test_long_relation_summary_fits_final_envelope():

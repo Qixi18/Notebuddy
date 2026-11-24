@@ -16,7 +16,15 @@
 
 - [ADR-0006：本地优先的 AI 增强资料处理](ADR-0006-hybrid-ai-document-processing.md) — Proposed，用户已批准实现方向；混合读页、紧凑教学草稿及统一批次缓存，正文/来源/预算边界保持，技术审查与真实材料验收分别记录。
 
+- [ADR-0007：图片输入复用主模型配置](ADR-0007-primary-model-image-input.md) — Proposed，按用户要求移除独立视觉模型与强制预检；图片和文本共用主模型及价格，保留文件预算和旧接口兼容。
+
+- [ADR-0008：移除每文件消费上限](ADR-0008-remove-file-spending-ceiling.md) — Proposed，按用户要求删除固定额度与超额拦截，保留用量审计和历史记录，无数据库迁移。
+
+- [ADR-0009：简化资料读取与学习笔记生成](ADR-0009-simplify-document-ai-flow.md) — Proposed，按用户要求移除模型 JSON、公式评分和计价元数据门槛，保留资料/正文基本边界。
+
 ## 状态含义
+
+
 
 - **Proposed**：记录现状或待审核决策，不代表批准实施。
 - **Accepted**：由审查者明确接受并记录日期。

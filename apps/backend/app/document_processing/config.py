@@ -33,36 +33,21 @@ def provider_snapshot() -> dict:
         raise ValueError("NOTEBOOK_LLM_READING_MODE 仅支持 hybrid 或 vision")
     from app.document_processing.adapters.mineru import availability
 
-    return {"model": settings.deepseek_model, "base_url": settings.deepseek_base_url,
-            "timeout_seconds": settings.deepseek_timeout_seconds,
+    return {"model": vision["model"], "base_url": vision["base_url"],
+            "timeout_seconds": vision["timeout_seconds"],
             "vision": vision,
-            "vision_capability_fingerprint": _vision_fingerprint(vision),
+            "image_provider": "primary",
             "prompt_version": "llm-document-v1", "reading_mode": mode,
             "local_parser": "mineru", "local_parser_version": availability()["version"],
             "local_tier": "basic", "reading_policy": "hybrid-v1"}
 
 
-def ensure_vision_preflight() -> None:
-    from app.document_processing.engines.vision import (
-        VisionCapabilityError,
-        require_image_capability,
-    )
-
-    try:
-        require_image_capability()
-        from app.services.processing_budget import ensure_budget_ready
-        ensure_budget_ready("vision")
-        ensure_budget_ready("text")
-    except VisionCapabilityError as exc:
-        raise ValueError(str(exc)) from exc
-    except Exception as exc:
-        raise ValueError(str(exc)) from exc
+def ensure_processing_ready() -> None:
+    """Compatibility hook; optional pricing and image preflight do not gate uploads."""
 
 
-def _vision_fingerprint(config: dict) -> str:
-    from app.document_processing.engines.vision import config_fingerprint
-
-    return config_fingerprint(config)
+# Compatibility for callers using the former helper name.
+ensure_vision_preflight = ensure_processing_ready
 
 
 def asset_config(asset) -> dict:
@@ -81,9 +66,11 @@ def vision_client(config: dict, effective_vision: dict | None = None):
     from app.ai.deepseek import DeepSeekClient
     from app.document_processing.engines.vision import _settings
 
-    vision = effective_vision or _settings(
-        config.get("vision") if isinstance(config.get("vision"), dict) else None
-    )
+    # Old snapshots can include a separate vision identity. Only the frozen
+    # primary identity controls image requests, just as it controls text calls.
+    vision = effective_vision or _settings({
+        key: config[key] for key in ("base_url", "model", "timeout_seconds") if key in config
+    })
     return DeepSeekClient(replace(settings,
         deepseek_model=vision["model"] or "",
         deepseek_base_url=vision["base_url"] or "",

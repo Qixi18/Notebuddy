@@ -30,7 +30,6 @@ def ledger(tmp_path, monkeypatch):
         'NOTEBOOK_BUDGET_FX_RATE_AS_OF': today, 'NOTEBOOK_BUDGET_FX_BUFFER_PERCENT': '0',
     }.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(budget, 'BUDGET_LIMIT_FEN', 5000)
     yield factory
     engine.dispose()
 
@@ -43,15 +42,38 @@ def reserve(asset_ids, *, max_tokens=40_000, kind='text', messages=None):
             messages=messages or [{'role': 'user', 'content': 'hello'}], max_tokens=max_tokens)
 
 
-def test_price_snapshot_is_required_and_expiry_fails_closed(ledger, monkeypatch):
+def test_missing_or_expired_prices_are_advisory(ledger, monkeypatch):
     budget.ensure_budget_ready('text')
     monkeypatch.setenv('DEEPSEEK_PRICE_VERSION', '')
-    with pytest.raises(budget.ProcessingBudgetError, match='版本号'):
-        budget.ensure_budget_ready('text')
+    budget.ensure_budget_ready('text')
+    assert reserve(['asset-a'], max_tokens=1)['tariff'] is None
     monkeypatch.setenv('DEEPSEEK_PRICE_VERSION', 'test-1')
     monkeypatch.setenv('NOTEBOOK_BUDGET_FX_RATE_AS_OF', '2000-01-01')
-    with pytest.raises(budget.ProcessingBudgetError, match='有效期'):
-        budget.ensure_budget_ready('text')
+    budget.ensure_budget_ready('text')
+    assert reserve(['asset-a'], max_tokens=1)['tariff'] is None
+
+
+@pytest.mark.parametrize('historical_status', ['exhausted', 'overrun'])
+def test_old_spending_ceiling_does_not_block_more_requests(ledger, historical_status):
+    with budget.SessionLocal() as db:
+        db.add(FileProcessingBudget(asset_id='asset-a', notebook_id='book-1', limit_fen=1000,
+            settled_fen=2000, reserved_fen=0, status=historical_status, currency='CNY'))
+        db.commit()
+    reservation = reserve(['asset-a'], max_tokens=100_000)
+    budget._settle(reservation, {'prompt_tokens': 100, 'completion_tokens': 50_000})
+    assert reserve(['asset-a'], max_tokens=100_000)['call_id'] != reservation['call_id']
+    state = budget.budget_read('asset-a')
+    assert state['settled_fen'] > 1000
+    assert state['limit_enforced'] is False
+    assert state['limit_fen'] is None
+    assert state['remaining_fen'] is None
+
+
+def test_single_request_above_old_ceiling_is_recorded_without_a_limit(ledger):
+    reservation = reserve(['asset-a'], max_tokens=200_000)
+    assert reservation['reserved_fen'] > 1000
+    assert budget.pricing_status()['limit_cny'] is None
+    assert budget.pricing_status()['limit_enforced'] is False
 
 
 def test_reservation_settlement_and_one_time_accounting(ledger):
@@ -71,23 +93,20 @@ def test_reservation_settlement_and_one_time_accounting(ledger):
 
 def test_missing_usage_marks_asset_uncertain_and_retains_reservation(ledger):
     reservation = reserve(['asset-a'], max_tokens=40_000)
-    with pytest.raises(budget.ProcessingBudgetError, match='未返回完整'):
-        budget._settle(reservation, None)
+    budget._settle(reservation, None)
     state = budget.budget_read('asset-a')
     assert state['status'] == 'uncertain'
     assert state['reserved_fen'] == reservation['reserved_fen']
-    with pytest.raises(budget.ProcessingBudgetError, match='已阻止'):
-        reserve(['asset-a'], max_tokens=1)
+    assert reserve(['asset-a'], max_tokens=1)['call_id'] != reservation['call_id']
 
 
-def test_provider_overrun_is_charged_and_permanently_gated(ledger):
+def test_usage_above_estimate_is_charged_without_blocking_more_calls(ledger):
     reservation = reserve(['asset-a'], max_tokens=1)
-    with pytest.raises(budget.ProcessingBudgetError) as exc:
-        budget._settle(reservation, {'prompt_tokens': 10, 'completion_tokens': 100_000})
-    assert exc.value.code == 'budget_overrun'
+    budget._settle(reservation, {'prompt_tokens': 10, 'completion_tokens': 100_000})
     state = budget.budget_read('asset-a')
-    assert state['status'] == 'overrun'
+    assert state['status'] == 'active'
     assert state['settled_fen'] > reservation['reserved_fen']
+    assert reserve(['asset-a'], max_tokens=1)['call_id'] != reservation['call_id']
 
 
 def test_shared_call_reserves_full_amount_against_each_asset(ledger):
@@ -97,7 +116,7 @@ def test_shared_call_reserves_full_amount_against_each_asset(ledger):
     assert budget.budget_read('asset-b')['reserved_fen'] == 4055
 
 
-def test_concurrent_reservations_cannot_overspend_one_asset(ledger):
+def test_concurrent_requests_are_recorded_without_a_spending_ceiling(ledger):
     def compete(_):
         try:
             return reserve(['asset-a'], max_tokens=40_000)['call_id']
@@ -105,10 +124,11 @@ def test_concurrent_reservations_cannot_overspend_one_asset(ledger):
             return exc.code
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(compete, range(2)))
-    assert sum(isinstance(value, str) and value not in {'budget_exhausted', 'budget_uncertain'} for value in outcomes) == 1
+    assert len(set(outcomes)) == 2
+    assert not {'budget_exhausted', 'budget_uncertain'} & set(outcomes)
     state = budget.budget_read('asset-a')
-    assert state['reserved_fen'] == 4055
-    assert state['status'] == 'exhausted'
+    assert state['reserved_fen'] == 8110
+    assert state['status'] == 'active'
 
 
 def test_deepseek_fake_provider_is_metered_before_return(ledger, monkeypatch):
@@ -139,7 +159,7 @@ def test_deepseek_fake_provider_is_metered_before_return(ledger, monkeypatch):
     assert state['settled_fen'] > 0
 
 
-def test_provider_timeout_marks_uncertain_and_prevents_retry_dispatch(ledger, monkeypatch):
+def test_provider_timeout_is_reported_without_a_financial_retry_gate(ledger, monkeypatch):
     import httpx
 
     from app.ai.deepseek import DeepSeekClient, DeepSeekError
@@ -151,6 +171,7 @@ def test_provider_timeout_marks_uncertain_and_prevents_retry_dispatch(ledger, mo
         calls.append(1)
         raise httpx.ReadTimeout('fake timeout')
     monkeypatch.setattr('app.ai.deepseek.httpx.post', timeout)
+    monkeypatch.setattr('time.sleep', lambda _: None)
     from copy import copy
     client_settings = copy(settings)
     client_settings.deepseek_api_key = 'fake-provider-key'
@@ -161,6 +182,6 @@ def test_provider_timeout_marks_uncertain_and_prevents_retry_dispatch(ledger, mo
           pytest.raises(DeepSeekError)):
         structured_call(client, [{'role': 'user', 'content': 'fake'}], max_tokens=100)
     state = budget.budget_read('asset-a')
-    assert len(calls) == 1
+    assert len(calls) == 3
     assert state['status'] == 'uncertain'
     assert state['reserved_fen'] > 0

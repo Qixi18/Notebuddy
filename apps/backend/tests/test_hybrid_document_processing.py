@@ -94,8 +94,8 @@ def test_hybrid_reads_only_failed_page_and_preserves_local_sources(session, tmp_
     calls = []
     def answer(self, messages, **kwargs):
         calls.append(messages)
-        return {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'Visual page two.'}]}
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', answer)
+        return 'Visual page two.'
+    monkeypatch.setattr(DeepSeekClient, 'complete', answer)
     run = service.create_parse_run(session, asset=asset)
     result = service.execute_parse_run(session, run.id, source_path=path)
     assert len(calls) == 1
@@ -122,8 +122,8 @@ def test_later_failure_reuses_local_and_visual_pages(session, tmp_path, monkeypa
         calls.append(messages[-1]['content'][0]['text'])
         if len(calls) == 2:
             raise DeepSeekError('synthetic failure', status_code=401)
-        return {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'Recovered evidence.'}]}
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', answer)
+        return 'Recovered evidence.'
+    monkeypatch.setattr(DeepSeekClient, 'complete', answer)
     run = service.create_parse_run(session, asset=asset)
     with pytest.raises(DeepSeekError):
         service.execute_parse_run(session, run.id, source_path=path)
@@ -140,10 +140,9 @@ def test_later_failure_reuses_local_and_visual_pages(session, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize('bad_result', [
-    {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'Maybe', 'uncertain': True}]},
-    {'status': 'unreadable', 'blocks': []}, {'status': 'blank', 'blocks': []},
+    '无法读取', '空白页',
 ])
-def test_visual_fallback_cannot_promote_uncertain_or_false_blank(session, tmp_path, monkeypatch, bad_result):
+def test_visual_fallback_still_rejects_unreadable_or_false_blank(session, tmp_path, monkeypatch, bad_result):
     from sqlalchemy import select
 
     from app.ai.deepseek import DeepSeekClient
@@ -152,7 +151,7 @@ def test_visual_fallback_cannot_promote_uncertain_or_false_blank(session, tmp_pa
     asset, path = setup_hybrid(session, tmp_path, monkeypatch, pages=1)
     monkeypatch.setattr(hybrid, 'local_pages', lambda *a, **k: {})
     monkeypatch.setattr(hybrid, 'enhance_page', lambda *a, **k: None)
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', lambda *a, **k: bad_result)
+    monkeypatch.setattr(DeepSeekClient, 'complete', lambda *a, **k: bad_result)
     run = service.create_parse_run(session, asset=asset)
     with pytest.raises(ValueError):
         service.execute_parse_run(session, run.id, source_path=path)
@@ -160,11 +159,69 @@ def test_visual_fallback_cannot_promote_uncertain_or_false_blank(session, tmp_pa
     assert session.scalar(select(ProcessingStep)) is None
 
 
+@pytest.mark.parametrize('mode', ['hybrid', 'vision'])
+@pytest.mark.parametrize('uncertain_block', [
+    {'type': 'paragraph', 'text': 'A partly unclear explanation.', 'uncertain': True},
+    {'type': 'equation', 'text': 'A partly unclear formula.', 'latex': 'x^2', 'uncertain': True},
+    {'type': 'figure', 'text': 'A partly unclear diagram.', 'uncertain': True},
+])
+def test_legacy_cached_uncertainty_is_a_warning_without_rereading(
+    session, tmp_path, monkeypatch, mode, uncertain_block,
+):
+    from app.ai.deepseek import DeepSeekClient
+    from app.document_processing import hybrid, service
+    from app.document_processing.checkpoints import fingerprint, put_step
+    from app.document_processing.engines import pdf_text
+    from app.document_processing.llm_reader import _validate_page, reading_page
+    from app.document_processing.rendering import page_images
+    from app.generation.context import _source_snapshot
+
+    asset, path = setup_hybrid(session, tmp_path, monkeypatch, pages=1)
+    config = json.loads(asset.processing_config_json)
+    config['reading_mode'] = mode
+    asset.processing_config_json = json.dumps(config)
+    session.commit()
+    monkeypatch.setattr(hybrid, 'local_pages', lambda *_a, **_k: {})
+    monkeypatch.setattr(hybrid, 'enhance_page', lambda *_a, **_k: None)
+    monkeypatch.setattr(DeepSeekClient, 'complete',
+                        lambda *_a, **_k: pytest.fail('Successful cached read was replayed'))
+    first = service.create_parse_run(session, asset=asset)
+    # A successful pre-Markdown checkpoint remains a valid evidence source.
+    parsed = _validate_page({'status': 'read', 'blocks': [
+        {'type': 'paragraph', 'text': 'Clearly readable source evidence.'}, uncertain_block,
+    ]}, 1)
+    if mode == 'vision':
+        identity = fingerprint([asset.sha256, config, 1, 'page-primary-v2'])
+        stage, payload = 'read', parsed.model_dump()
+    else:
+        engine_identity = [pdf_text.availability().to_dict(), hybrid.mineru.availability()]
+        identity = fingerprint([[asset.sha256, config, engine_identity, hybrid.POLICY_VERSION,
+                                 'primary-model-v2'], 1])
+        cached_page = reading_page(parsed, first, asset, 1, 0)
+        with page_images(path, asset.id, 10) as (_count, render):
+            cached_page.render_key = service._store_render(asset.id, first.id, 1, render(1))
+        stage, payload = 'hybrid-read', {'page': cached_page.to_dict(), 'strategy': 'vision',
+                                        'reasons': ['local_parse_missing']}
+    put_step(session, asset.id, stage, '1', identity, payload)
+    outcome = service.execute_parse_run(session, first.id, source_path=path)
+    assert outcome.run.status == 'completed'
+    assert outcome.ir.quality.generation_allowed
+    assert outcome.ir.quality.status == 'partial'
+    assert any(issue.code == 'content_needs_review' and issue.severity == 'warning'
+               for issue in outcome.ir.quality.issues)
+    source = _source_snapshot(session, asset)
+    assert any(block['warnings'] for section in source['sections'] for block in section['blocks'])
+    assert len(list(outcome.ir.all_blocks())) == 2
+    second = service.create_parse_run(session, asset=asset, reparse=True)
+    repeated = service.execute_parse_run(session, second.id, source_path=path)
+    assert repeated.ir.quality.generation_allowed
+
+
 def test_native_text_is_actually_read_without_paid_calls(session, tmp_path, monkeypatch):
     from app.ai.deepseek import DeepSeekClient
     from app.document_processing import service
     asset, path = setup_hybrid(session, tmp_path, monkeypatch, pages=1)
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', lambda *a, **k: pytest.fail('Unexpected paid reading'))
+    monkeypatch.setattr(DeepSeekClient, 'complete', lambda *a, **k: pytest.fail('Unexpected paid reading'))
     run = service.create_parse_run(session, asset=asset)
     outcome = service.execute_parse_run(session, run.id, source_path=path)
     assert 'Visible synthetic evidence' in outcome.ir.pages[0].text
@@ -179,7 +236,7 @@ def test_true_blank_is_confirmed_locally_without_a_model(session, tmp_path, monk
     writer = PdfWriter()
     writer.add_blank_page(width=200, height=200)
     writer.write(path)
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', lambda *a, **k: pytest.fail('Paid blank-page call'))
+    monkeypatch.setattr(DeepSeekClient, 'complete', lambda *a, **k: pytest.fail('Paid blank-page call'))
     run = service.create_parse_run(session, asset=asset)
     outcome = service.execute_parse_run(session, run.id, source_path=path)
     assert outcome.ir.pages[0].status == 'empty'
@@ -216,8 +273,8 @@ def test_model_snapshot_change_invalidates_successful_page_cache(session, tmp_pa
     calls = []
     def answer(*args, **kwargs):
         calls.append(1)
-        return {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'Valid evidence.'}]}
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', answer)
+        return 'Valid evidence.'
+    monkeypatch.setattr(DeepSeekClient, 'complete', answer)
     first = service.create_parse_run(session, asset=asset)
     service.execute_parse_run(session, first.id, source_path=path)
     session.commit()
@@ -244,11 +301,11 @@ def test_cancel_during_visual_request_discards_result(session, tmp_path, monkeyp
     def answer(*args, **kwargs):
         nonlocal cancelled
         cancelled = True
-        return {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'Too late.'}]}
+        return 'Too late.'
     def progress(done, total):
         if cancelled:
             raise RuntimeError('资料处理已停止')
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', answer)
+    monkeypatch.setattr(DeepSeekClient, 'complete', answer)
     with pytest.raises(RuntimeError, match='已停止'):
         service.execute_parse_run(session, run.id, source_path=path, progress=progress)
     assert service.current_run(session, asset.id) is None
@@ -267,7 +324,7 @@ def test_native_and_mineru_failure_still_uses_budgeted_visual_fallback(session, 
     def blocked(*args, **kwargs):
         calls.append(1)
         raise DeepSeekError('Budget gate blocked request', code='budget_exceeded')
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', blocked)
+    monkeypatch.setattr(DeepSeekClient, 'complete', blocked)
     run = service.create_parse_run(session, asset=asset)
     with pytest.raises(service.DocumentProcessingError) as caught:
         service.execute_parse_run(session, run.id, source_path=path)

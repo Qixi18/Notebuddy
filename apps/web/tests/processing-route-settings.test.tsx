@@ -27,7 +27,7 @@ test('settings offers both routes and saves the selected default', async () => {
   expect((select as HTMLSelectElement).value).toBe('llm')
 })
 
-test('vision preflight uses unsaved visual-model draft values', async () => {
+test('image processing uses the primary model without separate visual-model controls', async () => {
   const status: SettingsStatus = {
     deepseek: { configured: true, masked_key: '********', base_url: 'https://api.example.test', model: 'text-model', timeout_seconds: 60 },
     embedding: { configured: false, masked_key: null, base_url: null, model: null, timeout_seconds: null },
@@ -37,16 +37,15 @@ test('vision preflight uses unsaved visual-model draft values', async () => {
     source: { env_path: 'test.env', env_exists: true, override_keys: [] },
   }
   vi.spyOn(api, 'getSettings').mockResolvedValue(status)
-  const preflight = vi.spyOn(api, 'testVisionCapability').mockResolvedValue({
-    status: 'verified', supports_image_input: true, model: 'vision-draft', message: '图片输入预检通过',
-  })
+  const preflight = vi.spyOn(api, 'testVisionCapability')
   render(<SettingsPanel onClose={() => {}} />)
-  fireEvent.change(await screen.findByLabelText('视觉服务地址'), { target: { value: 'https://vision.example/v1' } })
-  fireEvent.change(screen.getByLabelText('视觉模型 ID'), { target: { value: 'vision-draft' } })
-  fireEvent.change(screen.getByLabelText('视觉 API Key'), { target: { value: 'draft-vision-key' } })
-  fireEvent.click(screen.getByRole('button', { name: '预检图片输入能力' }))
-  await waitFor(() => expect(preflight).toHaveBeenCalledWith({
-    base_url: 'https://vision.example/v1', model: 'vision-draft', timeout_seconds: 60, api_key: 'draft-vision-key',
-  }))
-  expect(await screen.findByText('图片输入可用')).toBeTruthy()
+  await screen.findByLabelText('DeepSeek 模型')
+  expect(screen.queryByText(/累计上限.*10\.00/)).toBeNull()
+  expect(screen.queryByLabelText('视觉服务地址')).toBeNull()
+  expect(screen.queryByLabelText('视觉模型 ID')).toBeNull()
+  expect(screen.queryByLabelText(/视觉 API Key/)).toBeNull()
+  expect(screen.queryByRole('button', { name: '预检图片输入能力' })).toBeNull()
+  expect(screen.queryByLabelText('视觉输入价（USD / 百万 Token）')).toBeNull()
+  expect(screen.getByText(/图片读取与笔记生成共用主模型/)).toBeTruthy()
+  expect(preflight).not.toHaveBeenCalled()
 })

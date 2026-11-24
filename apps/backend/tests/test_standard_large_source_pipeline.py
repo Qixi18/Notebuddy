@@ -18,6 +18,7 @@ pytest_plugins = ["tests.test_notebook_workspace"]
 def test_six_hundred_page_pdf_preserves_body_tail_and_exact_source_rows(env, monkeypatch):
     engine, _factory, tmp_path = env
     monkeypatch.setattr(settings, "notebook_generator", "offline-extractive")
+    monkeypatch.setattr(settings, "max_pages", 2000)
     monkeypatch.setenv("NOTEBOOK_DOCUMENT_PARSER", "native")
     monkeypatch.setenv("NOTEBOOK_OCR_ENGINE", "none")
     path = tmp_path / "large-standard.pdf"

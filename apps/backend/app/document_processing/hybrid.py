@@ -19,14 +19,8 @@ from app.document_processing.adapters.pdf import ParseContext, _is_white_page, p
 from app.document_processing.checkpoints import fingerprint, put_step
 from app.document_processing.config import asset_config, route_limits, vision_client
 from app.document_processing.engines import pdf_text
-from app.document_processing.engines.vision import (
-    VisionCapabilityError,
-    _settings,
-    config_fingerprint,
-    require_image_capability,
-)
 from app.document_processing.ir import DocumentIR, PageIR, QualityReport, SectionIR, SourceSpan
-from app.document_processing.llm_reader import ReadingPending, read_page_image, reading_page
+from app.document_processing.llm_reader import ReadingPending, read_page_text, reading_page
 from app.document_processing.rendering import page_images
 from app.services.processing_budget import processing_budget_scope
 
@@ -106,11 +100,7 @@ def _active(db, run):
 
 def read_hybrid_document(db, run, asset, path, *, progress=None, max_new_pages=None):
     config = asset_config(asset)
-    vision = _settings(config.get('vision'))
-    if config.get('vision_capability_fingerprint') != config_fingerprint(vision):
-        raise VisionCapabilityError('资料中的视觉模型快照校验失败，已阻止付费读取')
-    require_image_capability(vision)
-    client = vision_client(config, vision)
+    client = vision_client(config)
     def check_request():
         _active(db, run)
         if progress:
@@ -119,7 +109,7 @@ def read_hybrid_document(db, run, asset, path, *, progress=None, max_new_pages=N
     context = ParseContext(asset_id=asset.id, parse_run_id=run.id,
         file_sha256=asset.sha256, doc_type='pdf' if path.suffix.lower() == '.pdf' else 'image')
     engine_identity = [pdf_text.availability().to_dict(), mineru.availability()]
-    identity_base = [asset.sha256, config, engine_identity, POLICY_VERSION]
+    identity_base = [asset.sha256, config, engine_identity, POLICY_VERSION, 'primary-model-v2']
     with page_images(path, asset.id, route_limits('llm')[1]) as (count, render):
         run.page_count = count
         db.commit()
@@ -178,12 +168,10 @@ def read_hybrid_document(db, run, asset, path, *, progress=None, max_new_pages=N
                 db.commit()
                 with request_checkpoint(check_request), processing_budget_scope(asset_ids=[asset.id], notebook_id=owner,
                         stage='read', job_id=run.id, step_key=str(number), kind='vision'):
-                    parsed = read_page_image(client, png, number)
+                    parsed = read_page_text(client, png, number)
                 if progress:
                     progress(len(cached), count)
                 _active(db, run)
-                if any(block.uncertain for block in parsed.blocks):
-                    raise ValueError(f'第 {number} 页视觉读取仍有不确定内容，请核对原页')
                 if parsed.status == 'blank' and not _is_white_page(png):
                     raise ValueError(f'第 {number} 页可见内容与空白识别矛盾')
                 candidate = reading_page(parsed, run, asset, number, 0)

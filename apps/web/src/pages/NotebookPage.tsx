@@ -99,7 +99,7 @@ function NotebookPageBody() {
     refreshNotebookAfterUpload, restoreDraft, discardDraft, showServerVersion, useServerVersion,
   } = doc
   const {
-    bookMaterials, sourceImages, fileBudgets, assetResources, assetResourcesLoaded,
+    bookMaterials, sourceImages, assetResources, assetResourcesLoaded,
     materialRemoval, setMaterialRemoval, materialActionError, setMaterialActionError,
     materialBusyId, assetUploadError, setAssetUploadError, imageError, setImageError,
     assetRemoval, setAssetRemoval, deletedBookMaterials, detachedAssetResources,
@@ -342,7 +342,7 @@ function NotebookPageBody() {
                 to={courseId
                   ? `/courses/${courseId}/notebooks/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`
                   : `/notebooks/unbound/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`} title={material.original_filename}>
-                <span><strong>{material.original_filename}</strong><small>{material.status === 'completed' ? '已整理' : material.status === 'failed' ? `处理失败${material.document_warning ? ` · ${material.document_warning}` : ''}` : '正在整理'}{material.asset_id && fileBudgets[material.asset_id] ? ` · 文件预算 ¥${(fileBudgets[material.asset_id].remaining_fen / 100).toFixed(2)} 可用${fileBudgets[material.asset_id].status === 'active' ? '' : ` · ${fileBudgets[material.asset_id].status === 'exhausted' ? '已耗尽' : fileBudgets[material.asset_id].status === 'uncertain' ? '费用待核' : fileBudgets[material.asset_id].status === 'overrun' ? '超出上限' : '已关闭'}`}` : ''}</small></span>
+                <span><strong>{material.original_filename}</strong><small>{material.status === 'completed' ? '已整理' : material.status === 'failed' ? `处理失败${material.document_warning ? ` · ${material.document_warning}` : ''}` : '正在整理'}</small></span>
               </Link>
               <details className="notebook-document-material-actions"><summary aria-label={`管理${material.original_filename}`}>⋯</summary>
                 {material.status === 'failed' && material.asset_id && material.processing_route !== 'llm' && <button type="button" onClick={() => {
@@ -360,7 +360,7 @@ function NotebookPageBody() {
             {sourceImages.length > 0 && <div className="notebook-document-image-resources" aria-label="图片资源">
               <strong>图片资源</strong>
               {sourceImages.map((asset) => <div className="notebook-document-image-resource" key={asset.id}>
-                <span title={asset.original_name}>{asset.original_name}{fileBudgets[asset.id] && <small> · 预算可用 ¥{(fileBudgets[asset.id].remaining_fen / 100).toFixed(2)}{fileBudgets[asset.id].status === 'active' ? '' : ` · ${fileBudgets[asset.id].status === 'exhausted' ? '已耗尽' : fileBudgets[asset.id].status === 'uncertain' ? '费用待核' : fileBudgets[asset.id].status === 'overrun' ? '超出上限' : '已关闭'}`}</small>}</span>
+                <span title={asset.original_name}>{asset.original_name}</span>
                 <button type="button" disabled={Boolean(materialBusyId)}
                   onClick={() => void insertSourceAsset(asset)}>插入正文</button>
                 <button type="button" disabled={Boolean(materialBusyId)}
@@ -455,7 +455,10 @@ function NotebookPageBody() {
             onReady={(editor) => {
               editorReadyRef.current = true
               setEditorReady(true)
-              save.reset(editor.getJSON() as DocNode, save.revision, save.lastSavedAt)
+              // 草稿可能在编辑器初始化前恢复，此时仍须保留原保存基准。
+              if (!save.isDirty()) {
+                save.reset(editor.getJSON() as DocNode, save.revision, save.lastSavedAt)
+              }
             }}
           />
           </Suspense>

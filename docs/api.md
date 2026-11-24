@@ -1,5 +1,13 @@
 # API 路由现状（2026-11-03 源码核对）
 
+2026-11-10 简化 AI 流程：页面读取和正文生成采用文本/Markdown，接口仍返回既有 DocumentIR 和编辑器文档结构。模型正文来源关联由本地按实际输入批次建立，`generator_version=markdown-batch-v1`，来源置信度为 null，不声称逐句精确核验。价格/FX 缺失或过期、usage 不完整只影响计价记录，不使有效回答失败；实际 Token、可用的部分 usage 和未知费用状态保留。重试复用有效检查点，同时重新核对已完成来源，避免重复追加。见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
+
+2026-11-10 消费上限移除：`GET /settings` 的 `budget.limit_cny=null`、`limit_enforced=false`；`GET /assets/{asset_id}/processing-budget` 的 `limit_fen`、`remaining_fen` 为 null，新增 `limit_enforced=false`。历史费用与状态记录保留，但 exhausted/overrun 不再阻止新请求。前端不再展示剩余额度。详见 [ADR-0008](architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)。
+
+局部识别不确定以 quality issue `content_needs_review`（warning，包含页码）返回，保留有效内容并允许继续生成；不再仅因 `uncertain=true` 返回整份解析失败。完全不可读或没有有效内容仍失败，无请求/响应结构和数据库迁移变化。
+
+2026-11-10 图片输入调整：上传及读取不再以图片能力预检为前置条件。`GET /settings` 的 `vision` 字段保留兼容，其连接身份复用 `deepseek` 主模型；旧 `NOTEBOOK_VISION_BASE_URL/MODEL/API_KEY/TIMEOUT_SECONDS` 写入字段仍接收，但不控制请求路由。`POST /config/test-vision-capability` 仅保留为显式诊断接口，不由设置页或上传自动调用。读图计价复用主模型价格，`NOTEBOOK_VISION_MAX_IMAGE_TOKENS` 继续用于图片预算上界，留空默认 100000；预算失败仍通过既有 `budget_*` 错误报告。无数据库迁移，详见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)。
+
 2026-11-05 标准资料处理升级保持既有路由、请求/响应字段、归属校验与错误语义；默认文档大小/页数改为 **200 MiB / 2,000 页**，已有配置仍优先。客户端应读取 `GET /api/v1/config/capabilities` 的有效限制。重新解析后的 IR 可能有更多实际来源块和矢量图证据，未解读图形继续通过既有 quality/issues 字段报告；正文、引用、revision/CAS 契约不变。详见 [标准处理说明](parsing.md) 与 [ADR-0005](architecture-decisions/ADR-0005-standard-document-completeness.md)。
 
 前缀为 `/api/v1`，路由模块以 `apps/backend/app/api/v1/routes.py` 实际注册为准。此处的主路径/兼容分类不意味着兼容 API 已废弃，也不代表每个响应字段均已完成文档化。2026-11-03 核对的已注册模块中没有旧 `notes` API Router；当前 Notebook 正文以 Notebook 路由为准。

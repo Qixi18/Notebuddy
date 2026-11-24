@@ -1,5 +1,9 @@
 # 后端调用与业务数据契约
 
+**2026-11-10 简化流程补充：**正常读页和正文生成返回文本/Markdown，本地转换为既有 IR/编辑器契约，不以模型 JSON、公式评分或计价元数据阻断。来源为实际输入批次级关联，模型批次来源置信度为 null；不冒充逐句证据核验。未知价格不虚构费用，部分 usage 保留，并发记账采用原子增量。重试保留有效计划/检查点，仍防止已完成来源重复追加与覆盖用户编辑，无数据库迁移。该说明优先于下文历史质量门禁与 B2 阻断策略，见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
+
+**2026-11-10 当前补充：**按用户要求取消每文件消费上限，exhausted/overrun 不再阻止请求；历史 B2 的固定 1000 分消费闸门已由 [ADR-0008](architecture-decisions/ADR-0008-remove-file-spending-ceiling.md) 替代。用量计价、归属及历史账本保留，不清空数据。图片读取复用主模型配置和 Token 价格，独立视觉连接配置及强制图片预检不再参与上传/读取。历史 B1 的“独立视觉配置、缓存预检门槛”描述已被该行为替代，旧 settings 字段和显式诊断接口保留兼容。DocumentIR、正文 revision/CAS 和历史计费快照不变，无数据库迁移。见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)（Proposed）。
+
 **适用范围与时效：**本文包含 2026-10-30 的 `feat/debug-integration` 历史快照、后续 `feat/overall-inspection` 整改记录和仍为 Proposed 的目标，不能整体视为单一时间点的当前契约。历史段落保留其来源背景；当前字段、路由、服务行为和错误以当前分支 `apps/backend/app/schemas/`、`api/v1/`、`services/` 及数据模型源码为准。旧分支名称只表示历史记录；当前固定分支职责见协作指南。云端多用户安全不在当前本地实现保证范围内。涉及架构目标的状态见 [ADR 索引](architecture-decisions/README.md)。
 
 **阅读顺序：**“Notebook 答疑整改提案”记录目标和按批次实施情况；“B1 视觉模型”和“双路线处理补充”是带日期的历史实施快照；从“权威数据流”起描述正文与来源的稳定边界，并汇总实现核对及其他业务契约。快照中的测试结论仅适用于其标注的基线和日期，不能证明当前分支全量回归已通过。凡出现 Proposed 的内容都是待审目标，不是已生效的实现要求。

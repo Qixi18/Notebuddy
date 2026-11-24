@@ -179,14 +179,11 @@ def execute_parse_run(
     run_config = json.loads(run.config_json or '{}')
     if run_config.get('processing_route', 'standard') == 'llm':
         from app.document_processing.engines.pdf_text import EngineInfo
-        from app.document_processing.engines.vision import VisionCapabilityError
         from app.document_processing.llm_reader import read_document
         if run_config.get('provider', {}).get('reading_mode') == 'hybrid':
             from app.document_processing.hybrid import read_hybrid_document as read_document
         try:
             document = read_document(db, run, asset, path, progress=progress, max_new_pages=max_new_pages)
-        except VisionCapabilityError as exc:
-            raise DocumentProcessingError(str(exc), code="vision_preflight_required") from exc
         except Exception as exc:
             code = getattr(exc, "code", "")
             if isinstance(code, str) and code.startswith("budget_"):
@@ -254,7 +251,17 @@ def execute_parse_run(
 
     try:
         if parser_choice == "mineru":
-            document = parse_with_mineru(path, context)
+            from app.db.models import NotebookAsset
+            from app.services.processing_budget import budget_scope_if_active
+
+            owner_notebook_id = db.scalar(select(NotebookAsset.notebook_id).where(
+                NotebookAsset.asset_id == asset.id, NotebookAsset.is_owner.is_(True),
+                NotebookAsset.detached_at.is_(None),
+            ))
+            with budget_scope_if_active(asset_ids=[asset.id] if owner_notebook_id else [],
+                    notebook_id=owner_notebook_id or "", stage="parse", job_id=run.id,
+                    kind="vision"):
+                document = parse_with_mineru(path, context)
         elif doc_type == "pdf":
             from app.db.models import NotebookAsset
             from app.services.processing_budget import budget_scope_if_active

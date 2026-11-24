@@ -70,6 +70,7 @@ class DeepSeekClient:
         max_tokens: int = 3000,
         temperature: float = 0.2,
         thinking: bool | None = None,
+        preserve_whitespace: bool = False,
     ) -> str:
         from app.ai.request_control import check_request_allowed
         check_request_allowed()
@@ -139,7 +140,7 @@ class DeepSeekClient:
                 if self.last_finish_reason == 'length':
                     raise DeepSeekError('模型输出被截断，请减小批次后重试', code='output_truncated')
                 raise DeepSeekError("DeepSeek 返回了空内容", code='provider_empty')
-            return content.strip()
+            return content if preserve_whitespace else content.strip()
         except httpx.HTTPStatusError as exc:
             if guard is not None and reservation is not None:
                 guard.request_failed(reservation, exc)
