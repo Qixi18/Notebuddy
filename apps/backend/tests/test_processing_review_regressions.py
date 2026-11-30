@@ -2,14 +2,11 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from pypdf import PdfWriter
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.db.models import ForestJob, NotebookGenerationInput, NotebookGenerationJob
 from tests.notebook_fixtures import (
     make_asset,
@@ -45,7 +42,7 @@ def test_changed_route_in_same_batch_generates_separate_jobs(session):
         register_generation_input,
     )
     book = make_notebook(session, make_course(session))
-    batch = ensure_upload_batch(session, book.id, None, close_if_new=True, processing_route='standard')
+    batch = ensure_upload_batch(session, book.id, None, close_if_new=True)
     for route in ('standard', 'llm'):
         asset = make_asset(session, book, name=f'{route}.pdf')
         asset.processing_route = route
@@ -57,42 +54,6 @@ def test_changed_route_in_same_batch_generates_separate_jobs(session):
     jobs = list(session.scalars(select(NotebookGenerationJob)))
     assert {json.loads(job.input_snapshot_json)['processing_route'] for job in jobs} == {'standard', 'llm'}
     assert {row.status for row in session.scalars(select(NotebookGenerationInput))} == {'generating'}
-
-
-def test_resuming_six_pages_renders_each_page_only_once(session, tmp_path, monkeypatch):
-    from app.ai.deepseek import DeepSeekClient
-    from app.document_processing import llm_reader, service
-    monkeypatch.setattr(llm_reader, 'require_image_capability', lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(settings, 'data_dir', tmp_path)
-    book = make_notebook(session, make_course(session))
-    asset = make_asset(session, book)
-    asset.processing_route = 'llm'
-    path = tmp_path / 'six.pdf'
-    pdf = PdfWriter()
-    for _ in range(6):
-        pdf.add_blank_page(width=100, height=100)
-    pdf.write(path)
-    session.commit()
-    rendered = []
-    real_images = llm_reader.page_images
-    @contextmanager
-    def tracked(*args):
-        with real_images(*args) as (count, render):
-            def draw(number):
-                rendered.append(number)
-                return render(number)
-            yield count, draw
-    monkeypatch.setattr(llm_reader, 'page_images', tracked)
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', lambda *a, **k:
-        {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'A useful page of source evidence.'}]})
-    run = service.create_parse_run(session, asset=asset)
-    for tick in range(3):
-        if tick < 2:
-            with pytest.raises(llm_reader.ReadingPending):
-                service.execute_parse_run(session, run.id, source_path=path, max_new_pages=2)
-        else:
-            service.execute_parse_run(session, run.id, source_path=path, max_new_pages=2)
-    assert rendered == [1, 2, 3, 4, 5, 6]
 
 
 def test_long_relation_summary_fits_final_envelope():

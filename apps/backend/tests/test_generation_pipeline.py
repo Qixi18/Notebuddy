@@ -134,7 +134,7 @@ def test_offline_generation_appends_document_with_sources(db, file_db, monkeypat
     assert notebook.document_json.count('"type":"image"') == 0
 
 
-def test_deepseek_source_repair_completes_before_atomic_notebook_append(
+def test_deepseek_markdown_completes_before_atomic_notebook_append(
     db, file_db, monkeypatch,
 ):
     _, book, asset = _setup(db)
@@ -147,26 +147,9 @@ def test_deepseek_source_repair_completes_before_atomic_notebook_append(
         configured = True
         calls = 0
 
-        def complete_json(self, messages, **_kwargs):
+        def complete(self, messages, **_kwargs):
             self.calls += 1
-            if self.calls == 1:
-                payload = json.loads(messages[-1]["content"])
-                source_id = payload["units"][0]["blocks"][0]["block_id"]
-                return {
-                    "nodes": [{
-                        "type": "paragraph", "attrs": {"blockId": "duplicate"},
-                        "content": [{"type": "text", "text": "根据资料整理的正文。"}],
-                    }, {
-                        "type": "paragraph", "attrs": {"blockId": "duplicate"},
-                        "content": [{"type": "text", "text": "根据资料整理的补充说明。"}],
-                    }],
-                    "sources": {"duplicate": [source_id]},
-                }
-            repaired_nodes = json.loads(messages[-2]["content"])["nodes"]
-            source_id = json.loads(messages[-1]["content"])["allowed_source_block_ids"][0]
-            return {"sources": {
-                node["attrs"]["blockId"]: [source_id] for node in repaired_nodes
-            }}
+            return '根据资料整理的正文。\n\n根据资料整理的补充说明。'
 
     from app.generation import composer
 
@@ -181,7 +164,7 @@ def test_deepseek_source_repair_completes_before_atomic_notebook_append(
     sources = list(db.scalars(select(NotebookBlockSource).where(
         NotebookBlockSource.notebook_id == book.id,
     )).all())
-    assert client.calls == 2
+    assert client.calls == 1
     assert job.status == "completed", job.error_message
     assert notebook.document_revision == 1
     assert "根据资料整理的正文" in json.dumps(content, ensure_ascii=False)

@@ -153,6 +153,7 @@ export type UploadResponse = {
 }
 
 export type NotebookGenerationInputStatus = {
+  material_id?: string | null
   processing_route?: 'standard' | 'llm'
   completed_pages?: number
   total_pages?: number
@@ -198,15 +199,17 @@ export type AssetResource = {
 export type AssetProcessingBudget = {
   asset_id: string
   currency: 'CNY'
-  limit_fen: number
+  limit_fen: number | null
+  limit_enforced?: boolean
   settled_fen: number
   reserved_fen: number
-  remaining_fen: number
+  remaining_fen: number | null
   status: 'active' | 'exhausted' | 'uncertain' | 'overrun' | 'closed'
   reservations: Array<{ stage: string; reserved_fen: number; charged_fen: number | null; state: string }>
 }
 
 export type DocumentParseRunSummary = {
+  file_level_source?: boolean
   id: string; asset_id: string; status: string; is_current: boolean
   page_count: number; text_chars: number; quality_status: string
   quality: {
@@ -578,7 +581,7 @@ export type SettingsStatus = {
   deepseek: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null }
   embedding: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null }
   vision: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null; image_capability: { status: string; supports_image_input: boolean; model?: string | null; checked_at?: string | null } }
-  budget?: { limit_cny: string; currency: string; text: Record<string, string | number | boolean | null>; vision: Record<string, string | number | boolean | null>; fx_usd_cny: string; fx_source: string; fx_as_of: string; fx_buffer_percent: string }
+  budget?: { limit_cny: string | null; limit_enforced?: boolean; currency: string; text: Record<string, string | number | boolean | null>; vision: Record<string, string | number | boolean | null>; fx_usd_cny: string; fx_source: string; fx_as_of: string; fx_buffer_percent: string }
   storage: { data_dir: string; database: string; max_upload_mb: number; processing_route?: 'standard' | 'llm' }
   limits: { allowed_extensions: string[]; editable_keys: string[]; secret_write_enabled: boolean; token_required: boolean }
   source: { env_path: string; env_exists: boolean; override_keys: string[] }

@@ -2,7 +2,7 @@
 
 import { api } from '../../../api'
 import type {
-  AssetProcessingBudget, AssetProcessingJob, AssetResource, DeletionPreview, Material,
+  AssetProcessingJob, AssetResource, DeletionPreview, Material,
   NotebookAttachment,
 } from '../../../types'
 import type { NotebookEditorHandle } from '../../notebook-editor/NotebookEditor'
@@ -10,14 +10,14 @@ import type { NotebookEditorHandle } from '../../notebook-editor/NotebookEditor'
 type NotebookApi = ReturnType<typeof import('../adapters/notebookApiAdapter').notebookApiAdapter>
 
 /**
- * Notebook 的资料资源边界：课程资料、原始图片资产、来源预览、可恢复项与文件预算展示。
+ * Notebook 的资料资源边界：课程资料、原始图片资产、来源预览、可恢复项。
  *
  * 课程与未分类 Notebook 走同一套资源体验（路线图 §5.2 第 3 条）：未分类只是没有
- * 课程资料列表，图片资产、移除/恢复、预算展示都一致。
+ * 课程资料列表，图片资产、移除/恢复都一致。
  */
 export function useNotebookResources({
   notebookId, courseId, isUnbound, loaded, materials, refreshCurrentMaterials,
-  notebookApi, editorRef, onNotice, processingRoute,
+  notebookApi, editorRef, onNotice,
 }: {
   notebookId?: string
   courseId: string | null
@@ -28,7 +28,6 @@ export function useNotebookResources({
   notebookApi: NotebookApi
   editorRef: RefObject<NotebookEditorHandle | null>
   onNotice: (message: string) => void
-  processingRoute?: 'standard' | 'llm'
 }) {
   const [assetResources, setAssetResources] = useState<AssetResource[]>([])
   const [detachedAssetResources, setDetachedAssetResources] = useState<AssetResource[]>([])
@@ -38,7 +37,6 @@ export function useNotebookResources({
   const [materialActionError, setMaterialActionError] = useState<string>()
   const [materialBusyId, setMaterialBusyId] = useState<string>()
   const [assetJobs, setAssetJobs] = useState<Record<string, AssetProcessingJob>>({})
-  const [fileBudgets, setFileBudgets] = useState<Record<string, AssetProcessingBudget>>({})
   const [assetUploadError, setAssetUploadError] = useState<string>()
   const [imageError, setImageError] = useState<string>()
   const [assetRemoval, setAssetRemoval] = useState<AssetResource>()
@@ -71,23 +69,6 @@ export function useNotebookResources({
   const sourceImages = useMemo(() => assetResources.filter(
     (asset) => asset.role === 'source_material' && asset.media_type === 'image',
   ), [assetResources])
-
-  const budgetAssetIds = useMemo(() => Array.from(new Set([
-    ...bookMaterials.map(item => item.asset_id), ...assetResources.map(item => item.id),
-  ].filter((id): id is string => Boolean(id)))), [assetResources, bookMaterials])
-
-  /* 预算展示跟随生成状态刷新：解析/生成每个阶段都可能改变已用额度。 */
-  useEffect(() => {
-    if (!notebookId || !budgetAssetIds.length) { setFileBudgets({}); return }
-    let active = true
-    void Promise.all(budgetAssetIds.map(async assetId => {
-      try { return [assetId, await api.getAssetProcessingBudget(assetId, notebookId)] as const }
-      catch { return null }
-    })).then(rows => {
-      if (active) setFileBudgets(Object.fromEntries(rows.filter((row): row is NonNullable<typeof row> => row !== null)))
-    })
-    return () => { active = false }
-  }, [budgetAssetIds, notebookId])
 
   /* 图片资产的上传后处理状态：2.5s 轮询，直到任务结束。 */
   useEffect(() => {
@@ -200,10 +181,10 @@ export function useNotebookResources({
     if (!file || !notebookId) return
     setAssetUploadError(undefined)
     try {
-      const result = await api.uploadNotebookAsset(notebookId, file, undefined, processingRoute)
+      const result = await api.uploadNotebookAsset(notebookId, file)
       await refreshAssetResources()
       onNotice(result.processing_job?.status === 'pending'
-        ? `原始图片已保存，${result.asset.processing_route === 'llm' ? 'AI 读取' : '本地解析'}任务已排队。`
+        ? `原始图片已保存，DeepSeek 读取任务已排队。`
         : `原始图片已保存${result.asset.state === 'ready' ? '，等待解析' : ''}。`)
       return result
     } catch (cause) {
@@ -244,9 +225,9 @@ export function useNotebookResources({
   return {
     assetResources, detachedAssetResources, assetResourcesLoaded, deletedBookMaterials,
     materialRemoval, setMaterialRemoval, materialActionError, setMaterialActionError,
-    materialBusyId, assetJobs, fileBudgets, assetUploadError, setAssetUploadError,
+    materialBusyId, assetJobs, assetUploadError, setAssetUploadError,
     imageError, setImageError, assetRemoval, setAssetRemoval,
-    refreshAssetResources, bookMaterials, sourceImages, budgetAssetIds,
+    refreshAssetResources, bookMaterials, sourceImages,
     prepareMaterialRemoval, confirmMaterialRemoval, restoreBookMaterial, runMaterialOperation,
     removeNotebookAsset, restoreNotebookAsset, handleUploadSourceImage, insertSourceAsset, uploadImage,
   }

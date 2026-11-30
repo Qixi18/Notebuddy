@@ -21,12 +21,12 @@ from app.document_processing.ir import BlockIR, FigureData, SectionIR, SourceSpa
 from app.document_processing.service import (
     create_parse_run,
     current_run,
-    execute_parse_run,
-    load_ir,
+        load_ir,
     page_render,
     persist_existing_ir,
     rebuild_views,
 )
+from tests.local_document_evaluation import evaluate_local_parse
 from tests.notebook_fixtures import make_asset, make_course, make_material, make_notebook, simple_ir
 
 pytest_plugins = ["tests.notebook_fixtures"]
@@ -64,7 +64,7 @@ def _write_illustrated_pdf(path: Path) -> None:
     document.close()
 
 
-def test_execute_parse_run_persists_evidence_and_views(session, monkeypatch, tmp_path):
+def test_local_evidence_persists_evidence_and_views(session, monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     (tmp_path / "originals").mkdir()
     course = make_course(session)
@@ -76,7 +76,7 @@ def test_execute_parse_run_persists_evidence_and_views(session, monkeypatch, tmp
     session.commit()
 
     run = create_parse_run(session, asset=asset)
-    outcome = execute_parse_run(session, run.id, source_path=path, title="极限")
+    outcome = evaluate_local_parse(session, run, asset, path, title="极限")
     session.commit()
     assert outcome.run.status == "completed"
     assert outcome.ir.quality.generation_allowed is True
@@ -91,7 +91,7 @@ def test_execute_parse_run_persists_evidence_and_views(session, monkeypatch, tmp
     assert rendered is not None and rendered.is_file()
 
 
-def test_execute_parse_run_persists_embedded_figure_without_vision(
+def test_local_evidence_persists_embedded_figure_without_vision(
     session, monkeypatch, tmp_path,
 ):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
@@ -104,8 +104,7 @@ def test_execute_parse_run_persists_embedded_figure_without_vision(
     _write_illustrated_pdf(path)
 
     run = create_parse_run(session, asset=asset)
-    outcome = execute_parse_run(
-        session, run.id, source_path=path, ocr_available=False, vision_available=False,
+    outcome = evaluate_local_parse(session, run, asset, path, ocr_available=False, vision_available=False,
     )
     session.commit()
 
@@ -135,11 +134,11 @@ def test_reparse_creates_new_version_and_keeps_old(session, monkeypatch, tmp_pat
     _write_pdf(path)
     asset.storage_key = f"originals/{path.name}"
     first = create_parse_run(session, asset=asset)
-    execute_parse_run(session, first.id, source_path=path)
+    evaluate_local_parse(session, first, asset, path)
     session.commit()
 
     second = create_parse_run(session, asset=asset, reparse=True)
-    execute_parse_run(session, second.id, source_path=path)
+    evaluate_local_parse(session, second, asset, path)
     session.commit()
     runs = session.query(DocumentParseRun).filter_by(asset_id=asset.id).all()
     assert len(runs) == 2
@@ -158,7 +157,7 @@ def test_rebuild_views_is_idempotent(session, monkeypatch, tmp_path):
     _write_pdf(path)
     asset.storage_key = f"originals/{path.name}"
     run = create_parse_run(session, asset=asset)
-    execute_parse_run(session, run.id, source_path=path)
+    evaluate_local_parse(session, run, asset, path)
     session.commit()
     first_count = session.query(DocumentChunk).filter_by(parse_run_id=run.id).count()
     rebuild_views(session, run.id)

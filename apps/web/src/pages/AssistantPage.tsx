@@ -21,6 +21,7 @@ import { loadPetPlacement, savePetPlacement } from '../features/pet/petStorage'
 import { reportQuestion } from '../features/pet/petEggs'
 import type { AskScope } from '../features/conversation/useConversation'
 import type { AgentScope } from '../api/agent'
+import type { AssistantSource } from '../types'
 
 /**
  * 答疑桌宠 · 三区工作台：
@@ -313,7 +314,12 @@ export function AssistantPage() {
     }
   }
 
-  function openMaterial(materialId: string, page?: number) {
+  function openMaterial(materialId: string, page?: number, source?: AssistantSource) {
+    if (courseId && source?.notebook_id && source.asset_id && source.parse_run_id && page) {
+      const params = new URLSearchParams({ asset: source.asset_id, run: source.parse_run_id, page: String(page) })
+      navigate(`/courses/${encodeURIComponent(courseId)}/notebooks/${encodeURIComponent(source.notebook_id)}?${params}`)
+      return
+    }
     openMaterialSource(materialId, page)
     if (courseId) navigate(featurePath(courseId, 'materials'))
   }

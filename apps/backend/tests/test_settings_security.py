@@ -38,7 +38,8 @@ def test_get_settings_shape_is_sanitized() -> None:
     body = response.json()
     raw = response.text
     assert set(body) == {"deepseek", "embedding", "vision", "budget", "storage", "limits", "source"}
-    assert body["budget"]["limit_cny"] == "10.00"
+    assert body["budget"]["limit_cny"] is None
+    assert body["budget"]["limit_enforced"] is False
     # 只允许出现布尔/长度提示，不允许出现完整密钥
     assert "api_key" not in raw.lower() or "masked_key" in raw
     for section in ("deepseek", "embedding", "vision"):

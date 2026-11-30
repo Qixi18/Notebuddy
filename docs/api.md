@@ -1,5 +1,13 @@
 # API 路由现状（2026-11-03 源码核对）
 
+2026-11-10 简化 AI 流程：页面读取和正文生成采用文本/Markdown，接口仍返回既有 DocumentIR 和编辑器文档结构。模型正文来源关联由本地按实际输入批次建立，`generator_version=markdown-batch-v1`，来源置信度为 null，不声称逐句精确核验。价格/FX 缺失或过期、usage 不完整只影响计价记录，不使有效回答失败；实际 Token、可用的部分 usage 和未知费用状态保留。重试复用有效检查点，同时重新核对已完成来源，避免重复追加。见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
+
+2026-11-10 消费上限移除：`GET /settings` 的 `budget.limit_cny=null`、`limit_enforced=false`；`GET /assets/{asset_id}/processing-budget` 的 `limit_fen`、`remaining_fen` 为 null，新增 `limit_enforced=false`。历史费用与状态记录保留，但 exhausted/overrun 不再阻止新请求。前端不再展示剩余额度。详见 [ADR-0008](architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)。
+
+局部识别不确定以 quality issue `content_needs_review`（warning，包含页码）返回，保留有效内容并允许继续生成；不再仅因 `uncertain=true` 返回整份解析失败。完全不可读或没有有效内容仍失败，无请求/响应结构和数据库迁移变化。
+
+2026-11-10 图片输入调整：上传及读取不再以图片能力预检为前置条件。`GET /settings` 的 `vision` 字段保留兼容，其连接身份复用 `deepseek` 主模型；旧 `NOTEBOOK_VISION_BASE_URL/MODEL/API_KEY/TIMEOUT_SECONDS` 写入字段仍接收，但不控制请求路由。`POST /config/test-vision-capability` 仅保留为显式诊断接口，不由设置页或上传自动调用。读图计价复用主模型价格，`NOTEBOOK_VISION_MAX_IMAGE_TOKENS` 继续用于图片预算上界，留空默认 100000；预算失败仍通过既有 `budget_*` 错误报告。无数据库迁移，详见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)。
+
 2026-11-05 标准资料处理升级保持既有路由、请求/响应字段、归属校验与错误语义；默认文档大小/页数改为 **200 MiB / 2,000 页**，已有配置仍优先。客户端应读取 `GET /api/v1/config/capabilities` 的有效限制。重新解析后的 IR 可能有更多实际来源块和矢量图证据，未解读图形继续通过既有 quality/issues 字段报告；正文、引用、revision/CAS 契约不变。详见 [标准处理说明](parsing.md) 与 [ADR-0005](architecture-decisions/ADR-0005-standard-document-completeness.md)。
 
 前缀为 `/api/v1`，路由模块以 `apps/backend/app/api/v1/routes.py` 实际注册为准。此处的主路径/兼容分类不意味着兼容 API 已废弃，也不代表每个响应字段均已完成文档化。2026-11-03 核对的已注册模块中没有旧 `notes` API Router；当前 Notebook 正文以 Notebook 路由为准。
@@ -24,22 +32,16 @@
 
 # API 契约
 
-## 双路线文件处理（2026-10-30）
+## Notebook 原文件处理（2026-11-24）
 
-2026-11-08 兼容补充：公共路线值仍为 `standard` / `llm`，Notebook 界面的 `llm` 文案变为“AI 增强”。新上传的 provider 快照冻结 `reading_mode=hybrid|vision`、本地解析器版本/档位及读取策略版本；新默认 hybrid，环境变量 `NOTEBOOK_LLM_READING_MODE=vision` 可恢复新上传的全视觉行为。该环境变量不新增设置 API 可编辑键。旧上传没有 reading_mode 时保持原全视觉方式；已失败任务普通重试不会自动切换新策略。切换已有资料仍使用现有 processing-route 端点创建新 ParseRun，付费调用继续共用原 Asset 预算。无新路由、公共枚举或数据库迁移。
+以下端点均使用 `/api/v1` 前缀。原文件读取与历史版本兼容见 [ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)。
 
-以下地址均以 `/api/v1` 为前缀：
-
-- `PATCH /settings` 接受字符串键 `NOTEBOOK_DOCUMENT_PROCESSING_ROUTE`，值为 `standard` 或 `llm`。`GET /settings` 在 `storage.processing_route` 返回当前默认值。保存继续使用现有白名单、口令及原子写盘规则。
-- `GET /config/capabilities` 增加 `default_processing_route` 和 `processing_routes`，分别提供两条路线的 `max_upload_bytes`、`max_pages`。
-- `POST /courses/{course_id}/materials`、`/notebooks/{notebook_id}/files`、`/notebooks/{notebook_id}/assets` 的 multipart 表单均接受可选 `processing_route`。显式值优先，省略时使用新上传的设置默认值；后续同批文件省略值时沿用批次首个文件的路线，显式不匹配返回 409。
-- Material、Asset、上传批次与生成任务响应增加 `processing_route`；批次的输入增加 `phase`、`completed_pages`、`total_pages`。批次同时返回 `relation_jobs`（id/status/error_message），正文完成与关系分析完成分别呈现。
-- `POST /assets/{asset_id}/processing-route` 接受 JSON `{"processing_route":"llm"}`，为已有原件创建新读取任务，返回 asset_id/processing_route/job_id。活动任务存在时返回 409；保留旧成功读取版本，不自动重写已生成正文。
-- `POST /assets/{asset_id}/cancel-processing` 取消活动读取，成功返回 `{"cancelled":true}`；已成功页面保留，常规重试沿用原路线并继续读取。当前模型请求结束/超时后停止写入结果；生成阶段仍使用已有的 generation-jobs cancel 接口。
-
-旧持久记录迁移为 `standard`。模型配置、来源版本及路线在任务快照中冻结，密钥不进入快照；后续切换设置不改动活动或重试任务。
-
-三条并行开发线的调用顺序、共享约束和业务数据存储位置见 [后端调用与业务数据存储契约](backend-data-contract.md)。本页记录各接口的详细行为。
+- `POST /courses/{course_id}/materials`、`/notebooks/{notebook_id}/files`、`/notebooks/{notebook_id}/assets` 统一登记 DeepSeek 直读。旧客户端提交的 `processing_route` 表单项被忽略。
+- `GET /config/capabilities` 的 `direct_file_max_upload_bytes` 返回实际文档上传上限。`default_processing_route` 与 `processing_routes` 用于独立的培养方案导入。设置 API 中的 `NOTEBOOK_DOCUMENT_PROCESSING_ROUTE` 只决定培养方案默认方式。
+- `POST /materials/{material_id}/retry`、`/reparse` 和 `POST /assets/{asset_id}/parse-retries` 读取原件。移除切换路线和手动 OCR 的端点。旧未完成任务返回 `processing_route_retired`，由重试入口发起直读。
+- 上传批次保留处理阶段与任务状态。输入带 `material_id` 时可使用资料重新读取 API，图片使用资源重试 API。正文生成与藤蔓分析状态分别返回。
+- `POST /assets/{asset_id}/cancel-processing` 取消活动读取。既有原件和成功版本继续可用。生成阶段使用 generation-jobs 取消接口。
+- 解析版本的 `file_level_source=true` 表示只能定位原件。正文来源 API 返回 `page_number=null` 和 `original_url`。旧页级引用继续按已核实的页码定位。
 
 ## 多笔记本与续读（2026-10-15）
 
@@ -135,12 +137,9 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 | 页面块级证据 | `GET /materials/{material_id}/pages/{page_number}/evidence` | 返回页面块、对象位置、提取方式、告警及当前有效关联笔记 |
 | 资料来源覆盖 | `GET /materials/{material_id}/coverage` | 返回资料位置总数、已被有效来源引用的位置数、待检查位置数、位置明细和关联笔记 |
 | 笔记来源定位 | `GET /notes/{note_id}/sources`、`GET /sources/{source_ref_id}` | 返回课件位置、来源状态和目标标签；来源状态不是 `active` 时，前端显示待核对提示 |
-| 重新解析 | `POST /materials/{material_id}/reparse` | 沿用持久化任务；新解析版本成为活动页面，旧页面和来源保留并标记 `stale`，覆盖只统计活动版本 |
-| 请求 OCR | `POST /materials/{material_id}/ocr` | 对活动 PDF 扫描候选页启动受限 OCR 任务；未启用或缺少 Tesseract/PyMuPDF 时返回明确的 `501`，不改变原有可浏览页面 |
+| 重新读取 | `POST /materials/{material_id}/reparse` | 通过持久任务重新读取原件；成功后才将新结果设为当前版本。已有页级来源仍可打开对应的历史版本 |
 
-扫描型 PDF 没有文字层时只记录 OCR 候选和待检查告警，不生成伪造的文本或来源。OCR 是独立的可选适配器，受 `NOTEBOOK_OCR_ENABLED`、`NOTEBOOK_OCR_MAX_PAGES` 和 `NOTEBOOK_OCR_LANGUAGE` 控制。
-
-课程资料上传正式接收 PDF、PPTX、DOCX；独立 Notebook 图片资源上传接收 PNG、JPEG、WebP、GIF。PDF 与图片走当前 Document Processing 质量门禁。PPTX/DOCX 为保留格式兼容，现由旧解析器转换为 DocumentIR，功能受限：嵌入图片、公式、图表和表格结构不保证完整；接口接收成功不代表这些内容达到与 PDF 相同的解析质量。生成仍须通过 IR 质量门禁。
+课程资料接收 PDF、PPTX、DOCX，Notebook 源图片接收 PNG、JPEG。文件进入 DeepSeek 直读，生成须通过 DocumentIR 质量检查。正文内联图片附件使用独立接口。
 
 ## 知识森林接口
 

@@ -54,13 +54,11 @@ def test_refactored_write_routes_delegate_transaction_boundaries():
         APP / "api/v1/forest.py": ("create_relation", "refresh_relation", "delete_relation"),
         APP / "api/v1/generation.py": ("retry_generation_job", "cancel_generation_job"),
         APP / "api/v1/materials.py": (
-            "retry_material", "reparse_material", "request_material_ocr",
-            "switch_asset_processing_route",
+            "retry_material", "reparse_material",
         ),
         APP / "api/v1/material_routes/processing.py": (
-            "switch_asset_processing_route_route", "cancel_asset_processing_route",
+            "cancel_asset_processing_route",
             "retry_asset_parse_route", "retry_material", "reparse_material_route",
-            "request_material_ocr_route",
         ),
         APP / "api/v1/material_routes/uploads.py": (
             "upload_notebook_asset_route", "complete_notebook_upload_batch",

@@ -181,21 +181,56 @@ def retry_generation_job(db: Session, notebook_id: str, job_id: str) -> dict:
     if notebook is None or notebook.deleted_at is not None:
         raise ApplicationError(404, "笔记不存在")
     snapshot = json.loads(job.input_snapshot_json)
-    snapshot["base_document_revision"] = notebook.document_revision
+    try:
+        plan = json.loads(job.knowledge_plan_json or 'null')
+        units = plan['units']
+        unit_ids = {unit['unit_id'] for unit in units}
+        batched_ids = [unit_id for batch in plan['batches'] for unit_id in batch]
+        source_blocks = {
+            (source['asset_id'], source['parse_run_id'], section['section_id']):
+                {block['block_id'] for block in section['blocks']}
+            for source in snapshot['sources'] for section in source['sections']
+        }
+        # A persisted valid plan is also part of successful compose identities.
+        # Retain it and its immutable snapshot so retry only pays for missing
+        # batches. The worker rechecks source ownership and appends via CAS.
+        preserve_plan = (
+            isinstance(units, list) and bool(units) and len(unit_ids) == len(units)
+            and isinstance(plan['batches'], list)
+            and all(isinstance(batch, list) and batch and set(batch) <= unit_ids
+                    for batch in plan['batches'])
+            and len(batched_ids) == len(set(batched_ids))
+            and set(batched_ids) == {unit['unit_id'] for unit in units if unit['intent'] != 'skip'}
+            and all(unit['intent'] in {'new', 'extend', 'skip'} for unit in units)
+            and all(
+                isinstance(unit['block_ids'], list) and unit['block_ids']
+                and set(unit['block_ids']) <= (
+                    set().union(*(ids for (asset_id, run_id, _), ids in source_blocks.items()
+                                  if asset_id == unit['source_asset_id'] and run_id == unit['parse_run_id']))
+                    if unit['section_id'] == '__all__' else source_blocks.get(
+                        (unit['source_asset_id'], unit['parse_run_id'], unit['section_id']), set())
+                ) for unit in units
+            )
+        )
+    except (KeyError, TypeError, ValueError):
+        preserve_plan = False
     from app.generation.context import current_outline
     from app.notes.document import load_document
 
-    snapshot["current_document"] = load_document(notebook.document_json).content
-    snapshot["current_outline"] = current_outline(snapshot["current_document"])
+    if not preserve_plan:
+        snapshot["base_document_revision"] = notebook.document_revision
+        snapshot["current_document"] = load_document(notebook.document_json).content
+        snapshot["current_outline"] = current_outline(snapshot["current_document"])
     now = datetime.now(UTC)
     retried = db.execute(update(NotebookGenerationJob).where(
         NotebookGenerationJob.id == job.id,
         NotebookGenerationJob.status.in_(("failed", "conflict", "cancelled")),
         NotebookGenerationJob.attempt_count == job.attempt_count,
     ).values(
-        input_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
-        base_document_revision=notebook.document_revision, status="pending",
-        error_code=None, error_message=None, knowledge_plan_json=None,
+        input_snapshot_json=(job.input_snapshot_json if preserve_plan else json.dumps(snapshot, ensure_ascii=False)),
+        base_document_revision=(job.base_document_revision if preserve_plan else notebook.document_revision), status="pending",
+        error_code=None, error_message=None,
+        knowledge_plan_json=job.knowledge_plan_json if preserve_plan else None,
         source_map_json=None, finished_at=None, updated_at=now,
     ).execution_options(synchronize_session=False))
     if not retried.rowcount:

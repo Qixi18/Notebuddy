@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import json
 
 
 def test_vision_preflight_verifies_image_and_persists_only_non_secret_metadata(monkeypatch, tmp_path):
@@ -108,39 +107,36 @@ def test_vision_fingerprint_binds_credentials_without_persisting_them(monkeypatc
     assert vision.config_fingerprint(first) != vision.config_fingerprint(second)
 
 
-def test_unsafe_environment_vision_url_is_not_reflected_or_snapshotted(monkeypatch):
+def test_unsafe_primary_url_is_not_reflected_in_image_config_or_snapshotted(monkeypatch):
+    from app.core.config import settings
     from app.core.settings_store import build_status
     from app.document_processing.routes import provider_snapshot
 
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://user:password@vision.example/v1?token=private")
+    monkeypatch.setattr(settings, "deepseek_base_url", "https://user:password@vision.example/v1?token=private")
     status = build_status()
     snapshot = provider_snapshot()
     serialized = repr((status["vision"], snapshot))
     assert "password" not in serialized
     assert "private" not in serialized
     assert status["vision"]["base_url"] is None
-    assert snapshot["vision"]["base_url"] == ""
+    assert snapshot["base_url"] == ""
 
 
-def test_vision_client_uses_the_same_captured_credentials_that_passed_preflight(monkeypatch, tmp_path):
+def test_image_client_keeps_the_captured_primary_credentials_during_settings_change(monkeypatch, tmp_path):
+    from app.core.config import settings
     from app.document_processing.engines import vision
     from app.document_processing.routes import vision_client
 
     monkeypatch.setattr(vision, "_capability_secret_path", lambda: tmp_path / "vision-capability-hmac.key")
     monkeypatch.setattr(vision, "_capability_path", lambda: tmp_path / "vision-capabilities.json")
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setenv("NOTEBOOK_VISION_MODEL", "vision-model")
-    monkeypatch.setenv("NOTEBOOK_VISION_API_KEY", "credential-key-original")
+    monkeypatch.setattr(settings, "deepseek_base_url", "https://primary.example/v1")
+    monkeypatch.setattr(settings, "deepseek_model", "primary-model")
+    monkeypatch.setattr(settings, "deepseek_api_key", "credential-key-original")
     snapshot = vision.config_snapshot()
     effective = vision._settings(snapshot)
     fingerprint = vision.config_fingerprint(effective)
-    (tmp_path / "vision-capabilities.json").write_text(json.dumps({fingerprint: {
-        "supports_image_input": True, "checked_at": "test",
-    }}), encoding="utf-8")
-
-    vision.require_image_capability(effective)
-    monkeypatch.setenv("NOTEBOOK_VISION_API_KEY", "credential-key-rotated")
-    client = vision_client({"vision": snapshot}, effective)
+    monkeypatch.setattr(settings, "deepseek_api_key", "credential-key-rotated")
+    client = vision_client(snapshot, effective)
 
     assert client.settings.deepseek_api_key == "credential-key-original"
     assert vision.config_fingerprint(vision._settings()) != fingerprint

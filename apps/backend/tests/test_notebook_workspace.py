@@ -9,13 +9,17 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai.deepseek import DeepSeekClient
+from app.core.config import settings
 from app.db.database import Base, get_db
 from app.db.models import (
     Material,
     NotebookGenerationJob,
     ProcessingJob,
 )
+from app.document_processing import cloud_files
 from app.main import app
+from app.services import processing_budget
 from app.workers import material_worker, notebook_generation_worker
 
 pymupdf = pytest.importorskip("pymupdf")
@@ -34,6 +38,24 @@ def env(tmp_path):
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(material_worker, "SessionLocal", factory)
     monkeypatch.setattr(notebook_generation_worker, "SessionLocal", factory)
+    monkeypatch.setattr(processing_budget, "SessionLocal", factory)
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "deepseek_base_url", "https://api.deepseek.com")
+    monkeypatch.setattr(settings, "deepseek_model", "deepseek-flash")
+    monkeypatch.setattr(settings, "deepseek_api_key", "synthetic-key")
+    monkeypatch.setattr(cloud_files, "upload_source", lambda *_args, **_kwargs:
+                        {"id": "file-api-unit-test", "expires_at": 4_000_000_000})
+
+    def complete(client, messages, **kwargs):
+        client.last_finish_reason = "stop"
+        content = messages[-1]["content"]
+        if isinstance(content, list):
+            assert content[0] == {"type": "file", "file_id": "file-api-unit-test"}
+        else:
+            assert "Chapter 1 Limits" in content
+        return "## Chapter 1 Limits\n\nA limit describes a function in calculus and analysis."
+
+    monkeypatch.setattr(DeepSeekClient, "complete", complete)
 
     def override():
         session = factory()
@@ -81,15 +103,19 @@ def _upload(client: TestClient, notebook_id: str, content: bytes, name: str = "l
 
 
 def _run_until_generation(engine) -> None:
-    from app.services.notebook_generation_inputs import coordinate_generation_inputs
+    for _ in range(2):  # Keep upload and file reading on separate worker turns.
+        with Session(engine) as db:
+            job = db.scalar(select(ProcessingJob).where(ProcessingJob.status == "pending"))
+            assert job is not None
+            job.status = "processing"
+            job_id = job.id
+            db.commit()
+        material_worker.process_material(job_id)
+    _generate_ready_sources(engine)
 
-    with Session(engine) as db:
-        job = db.scalar(select(ProcessingJob).where(ProcessingJob.status == "pending"))
-        assert job is not None
-        job.status = "processing"
-        job_id = job.id
-        db.commit()
-    material_worker.process_material(job_id)
+
+def _generate_ready_sources(engine) -> None:
+    from app.services.notebook_generation_inputs import coordinate_generation_inputs
     with Session(engine) as db:
         coordinate_generation_inputs(db)
         db.commit()

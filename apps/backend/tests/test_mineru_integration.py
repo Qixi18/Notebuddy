@@ -7,11 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.config import settings
-from app.db.models import DocumentPage, MaterialPage
 from app.document_processing.adapters.mineru import _map_item
 from tests.notebook_fixtures import (
     make_asset,
-    make_material,
     make_notebook,
     persist_ir,
 )
@@ -253,13 +251,26 @@ def test_mineru_image_input_does_not_call_pdf_extraction(tmp_path, monkeypatch):
     assert (tmp_path / original.figure.image_key).read_bytes() == path.read_bytes()
 
 
-def test_mineru_vision_enrichment_uses_saved_crop(monkeypatch, tmp_path):
+@pytest.fixture()
+def primary_image_model(monkeypatch):
+    monkeypatch.setattr(settings, 'deepseek_base_url', 'https://vision.example/v1')
+    monkeypatch.setattr(settings, 'deepseek_model', 'vision-test')
+    monkeypatch.setattr(settings, 'deepseek_api_key', 'secret-test')
+
+
+@pytest.fixture()
+def image_budget(primary_image_model):
+    from app.services.processing_budget import processing_budget_scope
+
+    with processing_budget_scope(asset_ids=['asset-1'], notebook_id='book-1', stage='parse', kind='vision'):
+        yield
+
+
+def test_mineru_vision_enrichment_uses_saved_crop(monkeypatch, tmp_path, image_budget):
     from app.document_processing.adapters import mineru
     from app.document_processing.ir import FigureData
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setenv("NOTEBOOK_VISION_MODEL", "vision-test")
     image_key = "derived/figures/a/r/test.png"
     image_path = tmp_path / image_key
     image_path.parent.mkdir(parents=True)
@@ -291,13 +302,11 @@ def test_mineru_vision_enrichment_uses_saved_crop(monkeypatch, tmp_path):
     assert enriched.source.bbox == [100, 200, 800, 900]
 
 
-def test_mineru_vision_emits_searchable_equation_block(monkeypatch, tmp_path):
+def test_mineru_vision_emits_searchable_equation_block(monkeypatch, tmp_path, image_budget):
     from app.document_processing.adapters import mineru
     from app.document_processing.ir import FigureData
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setenv("NOTEBOOK_VISION_MODEL", "vision-test")
     image_key = "derived/figures/a/r/formula.png"
     image_path = tmp_path / image_key
     image_path.parent.mkdir(parents=True)
@@ -317,19 +326,10 @@ def test_mineru_vision_emits_searchable_equation_block(monkeypatch, tmp_path):
     assert equation.source and equation.source.asset_id == "asset-1"
 
 
-def test_vision_engine_sends_openai_compatible_image_and_parses_json(monkeypatch, tmp_path):
+def test_vision_engine_sends_openai_compatible_image_and_parses_json(monkeypatch, primary_image_model):
 
     from app.document_processing.engines import vision
 
-    monkeypatch.setenv("NOTEBOOK_VISION_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setenv("NOTEBOOK_VISION_API_KEY", "secret-test")
-    monkeypatch.setenv("NOTEBOOK_VISION_MODEL", "vision-test")
-    monkeypatch.setattr(vision, "_capability_path", lambda: tmp_path / "vision-capabilities.json")
-    monkeypatch.setattr(vision, "_capability_secret_path", lambda: tmp_path / "vision-capability-hmac.key")
-    config = vision._settings()
-    (tmp_path / "vision-capabilities.json").write_text(json.dumps({
-        vision.config_fingerprint(config): {"supports_image_input": True, "checked_at": "test"},
-    }), encoding="utf-8")
     captured = {}
 
     class Response:
@@ -358,7 +358,7 @@ def test_vision_engine_sends_openai_compatible_image_and_parses_json(monkeypatch
             return Response()
 
     monkeypatch.setattr("httpx.Client", Client)
-    result = vision.describe(b"png-bytes", mime="image/png")
+    result = vision.describe(b"png-bytes", mime="image/png", legacy_structured=True)
     assert captured["url"] == "https://vision.example/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer secret-test"
     assert captured["payload"]["messages"][0]["content"][1]["image_url"]["url"].endswith(
@@ -419,44 +419,6 @@ def test_document_figure_endpoint_serves_only_current_run_image(session, tmp_pat
         app.dependency_overrides.pop(get_db, None)
 
 
-def test_mineru_ocr_retry_does_not_require_separate_ocr_engine(monkeypatch):
-    monkeypatch.setenv("NOTEBOOK_DOCUMENT_PARSER", "mineru")
-    from app.services import asset_processing
-
-    monkeypatch.setattr(asset_processing, "_material", lambda *_: SimpleNamespace(id="material-1"))
-    monkeypatch.setattr(asset_processing.mineru_adapter, "configured", lambda: True)
-    monkeypatch.setattr(asset_processing.mineru_adapter, "availability", lambda: {"available": True})
-    job = SimpleNamespace(id="job-1")
-    calls = []
-    monkeypatch.setattr(asset_processing, "reparse_material", lambda db, mid: calls.append(mid) or job)
-
-    def unexpected_ocr_check():
-        raise AssertionError("MinerU must not depend on the separate OCR capability")
-
-    monkeypatch.setattr(asset_processing, "ocr_status", unexpected_ocr_check)
-    assert asset_processing.request_material_ocr(object(), "material-1") is job
-    assert calls == ["material-1"]
-
-
-def test_native_ocr_retry_uses_current_ir_pages(session, monkeypatch, tmp_path):
-    from app.services.asset_processing import request_material_ocr
-
-    monkeypatch.setenv("NOTEBOOK_DOCUMENT_PARSER", "native")
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr("app.services.asset_processing.ocr_status", lambda: {"status": "ready"})
-    book = make_notebook(session, None)
-    asset = make_asset(session, book)
-    material = make_material(session, book, asset)
-    run = persist_ir(session, book, asset)
-    page = session.query(DocumentPage).filter_by(parse_run_id=run.id).one()
-    page.status = "needs_ocr"
-    session.commit()
-    assert session.query(MaterialPage).count() == 0
-    job = request_material_ocr(session, material.id)
-    assert job.kind == "ocr_material"
-    assert job.status == "pending"
-
-
 def test_pdf_preview_is_available_before_render_is_cached(monkeypatch):
     from app.api.v1.material_routes import documents
     from app.services import document_reads
@@ -498,10 +460,10 @@ def test_model_inference_does_not_hold_sqlite_write_lock(monkeypatch, tmp_path):
     from sqlalchemy.orm import Session
 
     from app.db.database import Base
-    from app.document_processing import service
+    from app.document_processing import cloud_files, service
+    from app.document_processing.config import SOURCE_ROUTE, provider_snapshot
     from tests.notebook_fixtures import simple_ir
 
-    monkeypatch.setenv("NOTEBOOK_DOCUMENT_PARSER", "mineru")
     db_path = tmp_path / "isolated.sqlite3"
     engine = create_engine(f"sqlite:///{db_path.as_posix()}")
     Base.metadata.create_all(engine)
@@ -509,10 +471,12 @@ def test_model_inference_does_not_hold_sqlite_write_lock(monkeypatch, tmp_path):
         with Session(engine, expire_on_commit=False) as db:
             book = make_notebook(db, None)
             asset = make_asset(db, book)
+            asset.processing_route = SOURCE_ROUTE
+            asset.processing_config_json = json.dumps(provider_snapshot(for_source=True))
             run = service.create_parse_run(db, asset=asset)
             db.commit()
 
-            def slow_parser(_path, context):
+            def slow_reader(_db, run, asset, _path, *, progress):
                 with sqlite3.connect(db_path, timeout=0.2) as other:
                     status = other.execute(
                         "SELECT status FROM document_parse_runs WHERE id=?", (run.id,),
@@ -522,9 +486,9 @@ def test_model_inference_does_not_hold_sqlite_write_lock(monkeypatch, tmp_path):
                         "UPDATE document_parse_runs SET config_version=config_version WHERE id=?",
                         (run.id,),
                     )
-                return simple_ir(asset.id, context.parse_run_id)
+                return simple_ir(asset.id, run.id)
 
-            monkeypatch.setattr(service, "parse_with_mineru", slow_parser)
+            monkeypatch.setattr(cloud_files, "read_original_file", slow_reader)
             outcome = service.execute_parse_run(db, run.id, source_path=tmp_path / "source.pdf")
             assert outcome.run.status == "completed"
     finally:

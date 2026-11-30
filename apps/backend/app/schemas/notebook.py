@@ -162,8 +162,9 @@ class BlockSourceRead(BaseModel):
     parse_version: str | None = None
     asset_id: str
     asset_name: str
-    page_number: int
+    page_number: int | None
     location_label: str
+    original_url: str | None = None
     quote: str
     block_type: str
     confidence: float | None = None

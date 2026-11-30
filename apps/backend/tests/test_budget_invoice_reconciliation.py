@@ -65,25 +65,18 @@ def test_invoice_below_reservation_only_charges_actual_usage(ledger):
     assert entry['charged_fen'] == state['settled_fen']
 
 
-def test_invoice_above_reservation_marks_overrun_and_blocks_future_calls(ledger):
+def test_invoice_above_estimate_records_actual_usage_and_allows_future_calls(ledger):
     reservation = _reserve(max_tokens=10)
-    with pytest.raises(budget.ProcessingBudgetError) as exc:
-        _settle(reservation, {'prompt_tokens': 100_000, 'completion_tokens': 100_000})
-    assert exc.value.code == 'budget_overrun'
+    _settle(reservation, {'prompt_tokens': 100_000, 'completion_tokens': 100_000})
     state = budget.budget_read('asset-invoice')
-    assert state['status'] == 'overrun'
+    assert state['status'] == 'active'
     assert state['settled_fen'] > reservation['reserved_fen']
-    # overrun 之后不能再发新的付费请求
-    with pytest.raises(budget.ProcessingBudgetError) as blocked:
-        _reserve()
-    assert blocked.value.code in {'budget_exhausted', 'budget_uncertain'}
+    assert _reserve()['call_id'] != reservation['call_id']
 
 
 def test_missing_usage_keeps_reservation_and_flags_uncertain(ledger):
     reservation = _reserve()
-    with pytest.raises(budget.ProcessingBudgetError) as exc:
-        _settle(reservation, None)
-    assert exc.value.code == 'budget_usage_unknown'
+    _settle(reservation, None)
     state = budget.budget_read('asset-invoice')
     assert state['status'] == 'uncertain'
     assert state['reserved_fen'] == reservation['reserved_fen']
@@ -100,13 +93,11 @@ def test_fx_buffer_and_rate_are_frozen_into_the_ledger_snapshot(ledger):
     assert state['currency'] == 'CNY'
 
 
-def test_stale_fx_snapshot_fails_closed_before_spending(ledger, monkeypatch):
+def test_stale_fx_is_recorded_as_unknown_pricing(ledger, monkeypatch):
     monkeypatch.setenv('NOTEBOOK_BUDGET_FX_RATE_AS_OF', '2000-01-01')
-    with pytest.raises(budget.ProcessingBudgetError, match='有效期'):
-        _reserve()
+    assert _reserve()['tariff'] is None
 
 
-def test_missing_price_version_fails_closed_before_spending(ledger, monkeypatch):
+def test_missing_price_version_is_recorded_as_unknown_pricing(ledger, monkeypatch):
     monkeypatch.setenv('DEEPSEEK_PRICE_VERSION', '')
-    with pytest.raises(budget.ProcessingBudgetError, match='版本号'):
-        _reserve()
+    assert _reserve()['tariff'] is None

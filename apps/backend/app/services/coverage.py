@@ -57,6 +57,9 @@ def material_coverage(db: Session, material_id: str) -> dict:
             (notebook_id, title, body_block_id, status),
         )
 
+    from app.document_processing.config import CLOUD_FILE_PARSER, ORIGINAL_FILE_LABEL
+
+    original_file = run.parser_name == CLOUD_FILE_PARSER
     locations: dict[int, dict] = {}
     for document_block_id, _block_id, page_number, text in rows:
         citations = by_document_block.get(document_block_id, [])
@@ -64,9 +67,9 @@ def material_coverage(db: Session, material_id: str) -> dict:
         bucket = locations.setdefault(page_number, {
             "page_id": f"page-{page_number}",
             "page_number": page_number,
-            "location_type": "page",
-            "location_label": f"第 {page_number} 页",
-            "stable_location_key": f"pdf-page:{page_number}",
+            "location_type": "file" if original_file else "page",
+            "location_label": ORIGINAL_FILE_LABEL if original_file else f"第 {page_number} 页",
+            "stable_location_key": "original" if original_file else f"pdf-page:{page_number}",
             "status": "review",
             "citation_count": 0,
             "note_ids": [],

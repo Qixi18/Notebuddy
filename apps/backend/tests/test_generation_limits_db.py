@@ -15,7 +15,14 @@ from app.notes.document import load_document, normalize_document
 from app.notes.store import write_document
 from app.workers import notebook_generation_worker as worker
 from tests.notebook_fixtures import make_asset, make_course, make_notebook, persist_ir
-from tests.test_generation_limits import _client, _response, _valid_result
+from tests.test_generation_limits import _client, _response
+
+
+def _markdown_result(payload):
+    assert 'response_format' not in payload
+    blocks = [block for unit in json.loads(payload['messages'][1]['content'])['materials']
+              for block in unit['blocks']]
+    return _response('\n\n'.join(block['text'] for block in blocks))
 
 
 @pytest.fixture()
@@ -62,10 +69,10 @@ def _run(job_id):
     worker.process_generation_job(job_id)
 
 
-def test_model_ids_reused_across_planner_batches_keep_exact_sources(generation_db, monkeypatch):
+def test_markdown_planner_batches_keep_local_batch_sources(generation_db, monkeypatch):
     db = generation_db
     book, job = _job(db, batch_chars=600)
-    _client(monkeypatch, _valid_result)
+    _client(monkeypatch, _markdown_result)
     _run(job.id)
     db.expire_all()
     db.refresh(job)
@@ -80,16 +87,19 @@ def test_model_ids_reused_across_planner_batches_keep_exact_sources(generation_d
         for source in json.loads(job.input_snapshot_json)["sources"]
         for section in source["sections"] for block in section["blocks"]
     }
-    mapped = {row.block_id: db.get(DocumentBlock, row.document_block_id).block_id for row in rows}
-    assert len(rows) == 4
+    mapped = {}
+    for row in rows:
+        mapped.setdefault(row.block_id, set()).add(db.get(DocumentBlock, row.document_block_id).block_id)
+    assert len(rows) == 8
     assert len(mapped) == 4
     for node in doc["content"][1:]:
         text = node["content"][0]["text"]
-        assert source_text[mapped[node["attrs"]["blockId"]]] == text
+        assert text in {source_text[source_id] for source_id in mapped[node['attrs']['blockId']]}
+    assert all(row.confidence is None for row in rows)
     assert doc["content"][0]["content"][0]["text"] == "用户自己保存的正文"
 
 
-def test_uncertain_provider_failure_keeps_append_atomic_and_blocks_paid_retry(generation_db, monkeypatch):
+def test_uncertain_provider_failure_keeps_append_atomic_and_allows_retry(generation_db, monkeypatch):
     from app.api.v1.generation import retry_generation_job
 
     db = generation_db
@@ -99,13 +109,13 @@ def test_uncertain_provider_failure_keeps_append_atomic_and_blocks_paid_retry(ge
 
     def responder(payload):
         provider_calls.append(1)
-        units = json.loads(payload["messages"][1]["content"])["units"]
+        units = json.loads(payload["messages"][1]["content"])["materials"]
         blocks = [block for unit in units for block in unit["blocks"]]
         if len(blocks) > 2:
-            return _response('{"nodes":[', "length")
+            return _response('尚未完成的正文', "length")
         if should_fail and any("乙" in block["text"] for block in blocks):
             raise httpx.ConnectError("synthetic provider unavailable")
-        return _valid_result(payload)
+        return _markdown_result(payload)
 
     _client(monkeypatch, responder)
     _run(job.id)
@@ -120,58 +130,44 @@ def test_uncertain_provider_failure_keeps_append_atomic_and_blocks_paid_retry(ge
     _run(job.id)
     db.expire_all()
     db.refresh(job)
-    assert job.status == "failed"
-    assert job.error_code == "budget_uncertain"
-    assert len(provider_calls) == failed_call_count
+    assert job.status == "completed", job.error_message
+    assert len(provider_calls) > failed_call_count
     notebook = db.get(Notebook, book.id)
-    assert notebook.document_revision == 1
-    assert db.scalar(select(NotebookBlockSource)) is None
+    assert notebook.document_revision == 2
+    assert db.scalar(select(NotebookBlockSource)) is not None
     assert "用户自己保存的正文" in notebook.document_json
 
 
-@pytest.mark.parametrize("repair_succeeds", [True, False])
-def test_math_normalization_failure_runs_one_atomic_format_repair(
-    generation_db, monkeypatch, repair_succeeds,
+@pytest.mark.parametrize('markdown', ['$' + 'x' * 2_001 + '$', r'$\frac{1}{2$'])
+def test_markdown_math_is_saved_without_model_format_repair(
+    generation_db, monkeypatch, markdown,
 ):
     db = generation_db
     book, job = _job(db, batch_chars=600)
-    repairs = []
+    calls = []
 
     def responder(payload):
-        request = json.loads(payload["messages"][1]["content"])
-        if "units" in request:
-            result = json.loads(_valid_result(payload)["choices"][0]["message"]["content"])
-            result["nodes"][0] = {"type": "blockMath", "attrs": {
-                "blockId": "p0", "latex": "x" * 2_001,
-            }}
-            return _response(json.dumps(result))
-        repairs.append(request)
-        for node in request["nodes"]:
-            if node["type"] == "blockMath":
-                node["attrs"]["latex"] = "x^2" if repair_succeeds else ""
-        return _response(json.dumps({"nodes": request["nodes"], "sources": request["sources"]}))
+        request = json.loads(payload['messages'][1]['content'])
+        assert 'materials' in request and 'nodes' not in request
+        assert 'response_format' not in payload
+        calls.append(request)
+        return _response(markdown)
 
     _client(monkeypatch, responder)
     _run(job.id)
     db.expire_all()
     db.refresh(job)
-    assert len(repairs) == 1, (job.status, job.error_code, job.error_message)
+    assert len(calls) == 2, (job.status, job.error_code, job.error_message)
     notebook = db.get(Notebook, book.id)
     assert "用户自己保存的正文" in notebook.document_json
     rows = list(db.scalars(select(NotebookBlockSource)))
-    if repair_succeeds:
-        assert job.status == "completed", job.error_message
-        assert notebook.document_revision == 2
-        assert len(rows) == 4
-        assert len({row.block_id for row in rows}) == 4
-        worker.process_generation_job(job.id)
-        db.expire_all()
-        assert db.get(Notebook, book.id).document_revision == 2
-    else:
-        assert job.status == "failed"
-        assert job.error_code == "document_format_repair_failed"
-        assert notebook.document_revision == 1
-        assert rows == []
+    assert job.status == 'completed', job.error_message
+    assert notebook.document_revision == 2
+    assert len(rows) == 4
+    assert len({row.block_id for row in rows}) == 2
+    worker.process_generation_job(job.id)
+    db.expire_all()
+    assert db.get(Notebook, book.id).document_revision == 2
 
 
 def test_remote_math_and_callout_normalization_preserves_block_ids():
@@ -219,7 +215,7 @@ def test_standard_retry_reuses_valid_batches_without_partial_body_write(generati
     assert db.get(Notebook, book.id).document_revision == 2
 
 
-def test_cancel_during_first_draft_response_prevents_repair_request(generation_db, monkeypatch):
+def test_cancel_during_markdown_response_prevents_append(generation_db, monkeypatch):
     from app.db.models import ProviderUsageReservation
     from app.document_processing import config
     from app.generation.planner import build_plan
@@ -239,13 +235,12 @@ def test_cancel_during_first_draft_response_prevents_repair_request(generation_d
             task = other.get(NotebookGenerationJob, job.id)
             task.status = 'cancel_requested'
             other.commit()
-        return _response(json.dumps({'blocks': []}))
+        return _response('用户已经取消，返回的正文不应写入。')
     client = _client(monkeypatch, responder)
     monkeypatch.setattr(config, 'provider_client', lambda _: client)
-    monkeypatch.setattr(worker, 'provider_client', lambda _: client)
     _run(job.id)
     db.expire_all()
     assert db.get(NotebookGenerationJob, job.id).status == 'cancelled'
-    assert len(calls) == 1, 'Cancellation must be checked before any draft-repair HTTP request'
+    assert len(calls) == 1, 'Cancellation must be checked after the text response'
     assert len(list(db.scalars(select(ProviderUsageReservation)))) == 1
     assert db.get(Notebook, book.id).document_revision == 1

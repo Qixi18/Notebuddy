@@ -27,12 +27,12 @@ def compose_batch(db, scope, snapshot, plan, batch, generator, *, compose_impl=N
         ids = {(node.get('attrs') or {}).get('blockId') for node in document['content']}
         if None in ids or ids != set(result.source_map) or any(not v for v in result.source_map.values()):
             raise CompositionError('生成批次的来源覆盖不完整', code='missing_sources')
-        if not inspect_generated_math(document).passed:
+        if generator != 'deepseek' and not inspect_generated_math(document).passed:
             raise DocumentValidationError('生成批次公式需要校验')
     except (DocumentValidationError, CompositionError):
         if allow_uncached_invalid:
-            # Preserve the standard worker's existing final format-repair gate,
-            # but never cache an invalid fragment as a successful paid step.
+            # Let the worker report final storage validation, but never cache
+            # an invalid fragment as a successful paid step.
             return result
         raise
     result.nodes = document['content']

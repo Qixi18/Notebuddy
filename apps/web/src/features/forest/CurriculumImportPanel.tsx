@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../../api'
 import { ForestDialog } from './ForestDialog'
-import { ProcessingRouteControl, useProcessingRoute } from '../notebook/useProcessingRoute'
+import { CurriculumRouteControl, useCurriculumRoute } from './useCurriculumRoute'
 import { compareCurriculum, reviewCurriculum } from './curriculumReview'
 import {
   levelLabels,
@@ -31,7 +31,7 @@ export function CurriculumImportPanel({
   const [revertImpact, setRevertImpact] = useState<CurriculumRevertImpact>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const { route, setRoute } = useProcessingRoute()
+  const { route, setRoute } = useCurriculumRoute()
   useEffect(() => {
     void api
       .listCurriculumImports()
@@ -144,7 +144,7 @@ export function CurriculumImportPanel({
       {!current ? (
         <>
           <form className="forest-import-form" onSubmit={parse}>
-            <ProcessingRouteControl value={route} onChange={setRoute} disabled={busy} purpose="curriculum" />
+            <CurriculumRouteControl value={route} onChange={setRoute} disabled={busy} />
             <label>
               培养方案文件
               <input

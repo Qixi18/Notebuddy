@@ -6,15 +6,39 @@ import { DocumentSourcePreview } from '../src/features/notebook-editor/DocumentS
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
+test('file-level Direct File reading links to the original without exposing page one', async () => {
+  const run = {
+    id: 'run-file', asset_id: 'asset-1', status: 'completed', is_current: true,
+    file_level_source: true, page_count: 1, text_chars: 10, quality_status: 'complete',
+    quality: { status: 'complete', warnings: [] }, created_at: '2026-10-27T00:00:00Z',
+  }
+  vi.spyOn(api, 'listAssetParseRuns').mockResolvedValue([run])
+  vi.spyOn(api, 'getAssetDocument').mockResolvedValue({ run, sections: [], pages: [{
+    page_number: 1, status: 'parsed', extraction: 'vision', confidence: null, warnings: [],
+    text_chars: 10, render_url: null,
+  }] })
+  vi.spyOn(api, 'getAssetCoverage').mockRejectedValue(new Error('Coverage unavailable'))
+  vi.spyOn(api, 'getAssetPageEvidence').mockResolvedValue([])
+  render(<DocumentSourcePreview assetId="asset-1" notebookId="book-1"
+    fileName="lesson.docx" onClose={() => undefined} />)
+  const original = await screen.findByRole('link', { name: '打开原文件' })
+  expect(original.getAttribute('href')).toBe('/api/v1/notebooks/book-1/assets/asset-1/content')
+  expect(screen.queryByText(/第 1 页/)).toBeNull()
+})
+
 test('loads scoped parse version, page evidence and coverage in the Notebook preview', async () => {
   vi.spyOn(api, 'listAssetParseRuns').mockResolvedValue([{
-    id: 'run-1', asset_id: 'asset-1', status: 'completed', is_current: true,
+    id: 'run-1', asset_id: 'asset-1', status: 'completed', is_current: false,
     page_count: 2, text_chars: 40, quality_status: 'complete', quality: { status: 'complete', warnings: [] },
     created_at: '2026-10-27T00:00:00Z',
+  }, {
+    id: 'run-new', asset_id: 'asset-1', status: 'completed', is_current: true, file_level_source: true,
+    page_count: 1, text_chars: 40, quality_status: 'complete', quality: { status: 'complete', warnings: [] },
+    created_at: '2026-11-03T00:00:00Z',
   }])
   vi.spyOn(api, 'getAssetDocument').mockResolvedValue({
     run: {
-      id: 'run-1', asset_id: 'asset-1', status: 'completed', is_current: true,
+      id: 'run-1', asset_id: 'asset-1', status: 'completed', is_current: false,
       page_count: 2, text_chars: 40, quality_status: 'complete', quality: { status: 'complete', warnings: [] },
       created_at: '2026-10-27T00:00:00Z',
     },
@@ -39,7 +63,7 @@ test('loads scoped parse version, page evidence and coverage in the Notebook pre
   vi.spyOn(api, 'listMaterialWebSources').mockResolvedValue([])
 
   render(<DocumentSourcePreview assetId="asset-1" notebookId="book-1" materialId="material-1"
-    initialPage={2} fileName="limits.pdf" mimeType="application/pdf" onClose={() => undefined} />)
+    initialPage={2} initialRunId="run-1" fileName="limits.pdf" mimeType="application/pdf" onClose={() => undefined} />)
 
   expect(await screen.findByText('极限证据')).toBeTruthy()
   expect(screen.getByText(/解析质量：complete/)).toBeTruthy()

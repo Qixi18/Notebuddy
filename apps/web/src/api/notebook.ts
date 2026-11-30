@@ -21,7 +21,8 @@ export const notebookApi = {
     body: JSON.stringify({ decision, expected_revision: expectedRevision, ...(selectedOperationIndices ? { selected_operation_indices: selectedOperationIndices } : {}) }),
   }),
   getNotebookBlockSources: (notebookId: string, blockId: string) => request<Array<{
-    asset_name: string; quote: string; page_number: number; parse_run_id: string; status: string
+    asset_name: string; quote: string; page_number: number | null; parse_run_id: string; status: string
+    original_url?: string | null
   }>>(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/blocks/${encodeURIComponent(blockId)}/sources`),
   getNotebookSections: (courseId: string, notebookId: string) => request<Array<{
     block_id: string; heading: string; level: number; order: number; revision: number; excerpt: string

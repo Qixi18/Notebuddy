@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.database import Base
-from app.document_processing.service import create_parse_run, execute_parse_run, load_ir
+from app.document_processing.service import create_parse_run, load_ir
+from tests.local_document_evaluation import evaluate_local_parse
 from tests.notebook_fixtures import make_asset, make_notebook
 
 
@@ -151,7 +152,7 @@ def evaluate(
                 "manual_assessment": "pending_human_review",
             }
             try:
-                outcome = execute_parse_run(db, run.id, source_path=source_path)
+                outcome = evaluate_local_parse(db, run, asset, source_path)
                 db.commit()
                 document = load_ir(db, outcome.run)
                 blocks = list(document.all_blocks())

@@ -3,11 +3,12 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api'
 import type { AssetDocument, DocumentBlock, DocumentCoverage, DocumentParseRunSummary, Page, WebSource } from '../../types'
 
-export function DocumentSourcePreview({ assetId, notebookId, materialId, initialPage, fileName, mimeType, originalUrl, onClose }: {
+export function DocumentSourcePreview({ assetId, notebookId, materialId, initialPage, initialRunId, fileName, mimeType, originalUrl, onClose }: {
   assetId: string
   notebookId: string
   materialId?: string
   initialPage?: number
+  initialRunId?: string
   fileName?: string
   mimeType?: string
   originalUrl?: string
@@ -21,8 +22,6 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
   const [coverage, setCoverage] = useState<DocumentCoverage>()
   const [webSources, setWebSources] = useState<WebSource[]>([])
   const [legacyPages, setLegacyPages] = useState<Page[]>([])
-  const [ocrBusy, setOcrBusy] = useState(false)
-  const [ocrNotice, setOcrNotice] = useState<string>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(false)
 
@@ -31,13 +30,18 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
     void api.listAssetParseRuns(assetId, notebookId).then((items) => {
       if (!active) return
       setRuns(items)
+      if (initialRunId) {
+        if (items.some((item) => item.id === initialRunId && item.status === 'completed')) setRunId(initialRunId)
+        else setError('引用指向的解析版本已不可用。')
+        return
+      }
       const current = items.find((item) => item.is_current && item.status === 'completed')
       setRunId(current?.id ?? items.find((item) => item.status === 'completed')?.id)
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : '读取解析版本失败')
     })
     return () => { active = false }
-  }, [assetId, notebookId])
+  }, [assetId, notebookId, initialRunId])
 
   useEffect(() => {
     if (!materialId) { setWebSources([]); return }
@@ -88,6 +92,7 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
   const page = document?.pages.find((item) => item.page_number === pageNumber)
   const legacyPage = legacyPages.find((item) => item.page_number === pageNumber)
   const run = document?.run
+  const fileLevel = run?.file_level_source === true
   const renderUrl = api.assetPageRenderUrl(assetId, notebookId, pageNumber, runId)
   const isPdf = (mimeType ?? '').toLowerCase().includes('pdf') || (fileName ?? '').toLowerCase().endsWith('.pdf')
 
@@ -108,47 +113,41 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
         </select>
       </label>}
       {run && <div className="document-source-quality">
-        <p>解析质量：{run.quality_status} · {run.page_count} 页 · {run.text_chars.toLocaleString('zh-CN')} 字</p>
-        {run.quality_status === 'partial' && run.quality?.generation_allowed &&
+        <p>解析质量：{run.quality_status} · {fileLevel ? '原文件' : `${run.page_count} 页`} · {run.text_chars.toLocaleString('zh-CN')} 字</p>
+        {!fileLevel && run.quality_status === 'partial' && run.quality?.generation_allowed &&
           <p role="status">部分页面未能完整解析；生成内容仅依据已识别页面，请先检查下方页码状态与提示。</p>}
-        {run.quality_status === 'partial' && !run.quality?.generation_allowed &&
-          <p role="alert">解析不完整，当前已阻止生成；请先检查失败页面或重新运行 OCR。</p>}
+        {!fileLevel && run.quality_status === 'partial' && !run.quality?.generation_allowed &&
+          <p role="alert">旧解析不完整。可检查下方页面，或从资料列表用 DeepSeek 重新读取。</p>}
         {run.quality?.generation_block_reason && <p role="alert">{run.quality.generation_block_reason}</p>}
         {run.quality?.issues?.filter((issue) => issue.severity === 'blocking' || issue.severity === 'warning')
           .map((issue) => <p key={issue.code}>{issue.message}</p>)}
       </div>}
       {loading && <p role="status">正在读取解析内容…</p>}
       {document && <div className="document-source-body">
-        <nav className="document-source-pages" aria-label="资料页码">
+        {!fileLevel && <nav className="document-source-pages" aria-label="资料页码">
           {document.pages.map((item) => <button key={item.page_number} type="button"
             className={pageNumber === item.page_number ? 'is-active' : ''}
             onClick={() => setPageNumber(item.page_number)}>
             第 {item.page_number} 页 {item.confidence !== null ? `· ${Math.round(item.confidence * 100)}%` : ''}
           </button>)}
-        </nav>
+        </nav>}
         <main className="document-source-page">
           <div className="document-source-page-heading">
-            <h3>第 {pageNumber} 页</h3>
+            <h3>{fileLevel ? '原文件' : `第 ${pageNumber} 页`}</h3>
             {page?.extraction && <small>{page.extraction}{page.status !== 'parsed' ? ` · ${page.status}` : ''}</small>}
           </div>
           {page?.warnings.length ? <p className="document-source-warning">{page.warnings.join('；')}</p> : null}
-          {legacyPage?.parse_status === 'ocr_candidate' && <div className="document-source-ocr">
-            <span>{legacyPage.warning ?? '此页未提取到可靠文字，可尝试 OCR。'}</span>
-            <button type="button" disabled={!materialId || ocrBusy} onClick={() => {
-              if (!materialId) return
-              setOcrBusy(true); setOcrNotice(undefined)
-              void api.requestOCR(materialId).then(() => setOcrNotice('OCR 任务已加入队列。'))
-                .catch((cause: unknown) => setOcrNotice(cause instanceof Error ? cause.message : 'OCR 请求失败'))
-                .finally(() => setOcrBusy(false))
-            }}>{ocrBusy ? '提交中…' : '请求 OCR'}</button>
-            {ocrNotice && <small role="status">{ocrNotice}</small>}
+          {!fileLevel && legacyPage?.parse_status === 'ocr_candidate' && <div className="document-source-ocr">
+            <span>{legacyPage.warning ?? '旧解析结果在这一页没有可靠文本。'}</span>
           </div>}
-          {page?.render_url ? isPdf
+          {fileLevel ? <a className="document-source-original"
+            href={originalUrl ?? `/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/${encodeURIComponent(assetId)}/content`}
+            target="_blank" rel="noreferrer">打开原文件</a> : page?.render_url ? isPdf
             ? <img className="document-source-render" src={renderUrl} alt={`${fileName ?? '资料'} 第 ${pageNumber} 页`} />
             : <a className="document-source-original" href={renderUrl} target="_blank" rel="noreferrer">在新标签打开原始文件</a>
             : <p className="document-source-warning">此解析版本没有保存页面预览；可查看下方解析块。{originalUrl && <> <a href={originalUrl} target="_blank" rel="noreferrer">打开原始文件</a></>}</p>}
           <section className="document-source-evidence">
-            <h4>本页解析块 · {blocks.length}</h4>
+            <h4>{fileLevel ? '原文件解析块' : '本页解析块'} · {blocks.length}</h4>
             {blocks.length ? blocks.map((block) => {
               const citations = coverage?.blocks.find((item) => item.block_id === block.block_id)?.citations ?? []
               return <article key={block.block_id}>
@@ -163,13 +162,13 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
           </section>
           {coverage && <section className="document-source-coverage" aria-label="资料来源覆盖">
             <h4>来源覆盖 · {coverage.cited_blocks}/{coverage.total_blocks} 个解析块已关联</h4>
-            {coverage.pages.length > 0 ? <div className="document-source-coverage-pages">
+            {!fileLevel && (coverage.pages.length > 0 ? <div className="document-source-coverage-pages">
               {coverage.pages.map((item) => <button key={item.page_number} type="button"
                 className={pageNumber === item.page_number ? 'is-active' : ''}
                 onClick={() => setPageNumber(item.page_number)}>
                 第 {item.page_number} 页 · {item.cited}/{item.total}
               </button>)}
-            </div> : <p>当前解析版本没有可统计的页级来源覆盖。</p>}
+            </div> : <p>当前解析版本没有可统计的页级来源覆盖。</p>)}
           </section>}
           <details className="document-source-web-sources"><summary>联网补充来源 · {webSources.length}</summary>
             {webSources.length ? webSources.map((source) => <a key={source.id} href={source.url} target="_blank" rel="noreferrer">

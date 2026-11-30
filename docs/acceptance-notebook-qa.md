@@ -8,7 +8,7 @@
 
 ## 1. 历史发布契约（仅适用于上述基线）
 
-以下流程图保留当时的自动测试证据，不描述当前 SSE 时序。现行流式事件和编辑建议以 [API 契约](api.md) 与 [ADR-0007](architecture-decisions/ADR-0007-restore-agent-streaming-and-notebook-edit-suggestions.md) 为准。
+以下流程图保留当时的自动测试证据，不描述当前 SSE 时序。现行流式事件和编辑建议以 [API 契约](api.md) 与 [ADR-0010](architecture-decisions/ADR-0010-restore-agent-streaming-and-notebook-edit-suggestions.md) 为准。
 
 ```text
 提问 + 会话范围（notebook / course / global / 历史 note）

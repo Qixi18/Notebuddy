@@ -1,8 +1,8 @@
-"""Fail-closed per-Asset CNY reservations around document-processing model calls.
+"""Per-Asset usage accounting around document-processing model calls.
 
 All prices are operator supplied and snapshotted per call. Shared requests are
 charged in full to every participating Asset before dispatch; this deliberately
-overstates per-file cost to guarantee no Asset borrows another Asset's budget.
+overstates per-file cost; recorded charges do not enforce a spending ceiling.
 """
 from __future__ import annotations
 
@@ -18,13 +18,12 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from app.db.database import SessionLocal
 from app.db.models import FileProcessingBudget, ProviderUsageReservation, new_id, utc_now
 
-BUDGET_LIMIT_FEN = 1000
 FX_MAX_AGE_DAYS = 30
 
 
@@ -86,23 +85,19 @@ def _safe_source(name: str) -> str:
 def _load_tariff(kind: str, model: str) -> Tariff:
     if kind not in {"text", "vision"} or not model:
         raise ProcessingBudgetError("没有可用于该模型请求的价格配置")
-    if kind == "text":
-        input_rate = _decimal("DEEPSEEK_INPUT_COST_PER_MILLION")
-        output_rate = _decimal("DEEPSEEK_OUTPUT_COST_PER_MILLION")
-        version = os.getenv("DEEPSEEK_PRICE_VERSION", "").strip()
-        source = _safe_source("DEEPSEEK_PRICE_SOURCE")
-        image_tokens = 0
-    else:
-        input_rate = _decimal("NOTEBOOK_VISION_INPUT_COST_PER_MILLION")
-        output_rate = _decimal("NOTEBOOK_VISION_OUTPUT_COST_PER_MILLION")
-        version = os.getenv("NOTEBOOK_VISION_PRICE_VERSION", "").strip()
-        source = _safe_source("NOTEBOOK_VISION_PRICE_SOURCE")
+    # Image and text requests use the same primary model and token tariff.
+    input_rate = _decimal("DEEPSEEK_INPUT_COST_PER_MILLION")
+    output_rate = _decimal("DEEPSEEK_OUTPUT_COST_PER_MILLION")
+    version = os.getenv("DEEPSEEK_PRICE_VERSION", "").strip()
+    source = _safe_source("DEEPSEEK_PRICE_SOURCE")
+    image_tokens = 0
+    if kind == "vision":
         try:
-            image_tokens = int(os.getenv("NOTEBOOK_VISION_MAX_IMAGE_TOKENS", "0"))
+            image_tokens = int(os.getenv("NOTEBOOK_VISION_MAX_IMAGE_TOKENS", "").strip() or "100000")
         except ValueError as exc:
             raise ProcessingBudgetError("NOTEBOOK_VISION_MAX_IMAGE_TOKENS 必须是整数") from exc
         if not 1 <= image_tokens <= 100_000:
-            raise ProcessingBudgetError("视觉模型每张图片的最大计价 Token 必须配置在 1 至 100000")
+            raise ProcessingBudgetError("每张图片的最大计价 Token 必须配置在 1 至 100000")
     if input_rate <= 0 or output_rate <= 0 or not version:
         raise ProcessingBudgetError(f"{kind} 模型价格、版本号必须完整且价格大于零")
     fx = _decimal("NOTEBOOK_BUDGET_USD_CNY_RATE")
@@ -123,10 +118,10 @@ def _load_tariff(kind: str, model: str) -> Tariff:
 
 
 def pricing_status() -> dict[str, Any]:
-    result: dict[str, Any] = {"limit_cny": "10.00", "currency": "CNY", "fx_max_age_days": FX_MAX_AGE_DAYS}
+    result: dict[str, Any] = {"limit_cny": None, "limit_enforced": False, "currency": "CNY", "fx_max_age_days": FX_MAX_AGE_DAYS}
     for kind, model, prefix in (
         ("text", os.getenv("DEEPSEEK_MODEL", ""), "DEEPSEEK"),
-        ("vision", os.getenv("NOTEBOOK_VISION_MODEL", ""), "NOTEBOOK_VISION"),
+        ("vision", os.getenv("DEEPSEEK_MODEL", ""), "DEEPSEEK"),
     ):
         try:
             tariff = _load_tariff(kind, model)
@@ -149,11 +144,11 @@ def pricing_status() -> dict[str, Any]:
         })
     if not result["vision"]["ready"]:
         result["vision"].update({
-            "input_usd_per_million": os.getenv("NOTEBOOK_VISION_INPUT_COST_PER_MILLION", ""),
-            "output_usd_per_million": os.getenv("NOTEBOOK_VISION_OUTPUT_COST_PER_MILLION", ""),
-            "max_image_tokens": os.getenv("NOTEBOOK_VISION_MAX_IMAGE_TOKENS", ""),
-            "tariff_version": os.getenv("NOTEBOOK_VISION_PRICE_VERSION", ""),
-            "price_source": os.getenv("NOTEBOOK_VISION_PRICE_SOURCE", ""),
+            "input_usd_per_million": os.getenv("DEEPSEEK_INPUT_COST_PER_MILLION", ""),
+            "output_usd_per_million": os.getenv("DEEPSEEK_OUTPUT_COST_PER_MILLION", ""),
+            "max_image_tokens": os.getenv("NOTEBOOK_VISION_MAX_IMAGE_TOKENS", "").strip() or "100000",
+            "tariff_version": os.getenv("DEEPSEEK_PRICE_VERSION", ""),
+            "price_source": os.getenv("DEEPSEEK_PRICE_SOURCE", ""),
         })
     result["fx_usd_cny"] = os.getenv("NOTEBOOK_BUDGET_USD_CNY_RATE", "")
     result["fx_source"] = os.getenv("NOTEBOOK_BUDGET_FX_RATE_SOURCE", "")
@@ -163,8 +158,7 @@ def pricing_status() -> dict[str, Any]:
 
 
 def ensure_budget_ready(kind: str) -> None:
-    model = os.getenv("NOTEBOOK_VISION_MODEL", "") if kind == "vision" else os.getenv("DEEPSEEK_MODEL", "")
-    _load_tariff(kind, model.strip())
+    """Compatibility hook: optional pricing is never an admission requirement."""
 
 
 def _ceil_fen(cny: Decimal) -> int:
@@ -268,81 +262,55 @@ def _reserve(context: BudgetContext, *, provider: str, model: str, messages: Any
              max_tokens: int) -> dict[str, Any]:
     if not context.asset_ids or not context.notebook_id:
         raise ProcessingBudgetError("文件模型调用缺少 Notebook/Asset 预算归属", code="budget_context_missing")
-    tariff = _load_tariff(context.kind, model)
+    try:
+        tariff = _load_tariff(context.kind, model)
+    except ProcessingBudgetError:
+        tariff = None
     prompt_tokens, image_count = _payload_bounds(messages)
-    reserved_fen, _ = _quote(tariff, prompt_upper_tokens=prompt_tokens,
-                             max_tokens=max_tokens, image_count=image_count)
-    if reserved_fen <= 0:
-        raise ProcessingBudgetError("无法计算本次模型调用的保守费用上界")
+    reserved_fen = (_quote(tariff, prompt_upper_tokens=prompt_tokens,
+                          max_tokens=max_tokens, image_count=image_count)[0] if tariff else 0)
     call_id = str(uuid.uuid4())
     now = utc_now()
     fx_json = json.dumps({"usd_cny": str(tariff.fx_usd_cny), "source": tariff.fx_source,
-                          "as_of": tariff.fx_as_of, "buffer_percent": str(tariff.fx_buffer_percent)},
+                          "as_of": tariff.fx_as_of, "buffer_percent": str(tariff.fx_buffer_percent)}
+                         if tariff else {"pricing_status": "unavailable"},
                          ensure_ascii=False, sort_keys=True)
-    pricing_json = json.dumps({**tariff.snapshot(), "prompt_upper_tokens": prompt_tokens,
-                               "image_count": image_count, "max_output_tokens": max_tokens,
+    pricing_json = json.dumps({**(tariff.snapshot() if tariff else {"pricing_status": "unavailable"}),
+                               "prompt_upper_tokens": prompt_tokens, "image_count": image_count,
+                               "max_output_tokens": max_tokens,
                                "shared_request_policy": "full_charge_to_each_asset"},
                               ensure_ascii=False, sort_keys=True)
     with SessionLocal() as db:
         db.execute(insert(FileProcessingBudget).values(
             asset_id=context.asset_ids[0], notebook_id=context.notebook_id,
-            limit_fen=BUDGET_LIMIT_FEN, settled_fen=0, reserved_fen=0,
+            limit_fen=0, settled_fen=0, reserved_fen=0,
             status="active", currency="CNY", created_at=now, updated_at=now,
         ).on_conflict_do_nothing(index_elements=["asset_id"]))
         for asset_id in context.asset_ids[1:]:
             db.execute(insert(FileProcessingBudget).values(
                 asset_id=asset_id, notebook_id=context.notebook_id,
-                limit_fen=BUDGET_LIMIT_FEN, settled_fen=0, reserved_fen=0,
+                limit_fen=0, settled_fen=0, reserved_fen=0,
                 status="active", currency="CNY", created_at=now, updated_at=now,
             ).on_conflict_do_nothing(index_elements=["asset_id"]))
         db.flush()
-        exhausted_asset = None
         for asset_id in context.asset_ids:
             budget = db.get(FileProcessingBudget, asset_id)
             if budget is None or budget.notebook_id not in {None, context.notebook_id}:
                 db.rollback()
-                raise ProcessingBudgetError("文件预算 Notebook 归属不匹配", code="budget_scope_conflict")
-            if budget.status != "active":
-                db.rollback()
-                raise ProcessingBudgetError(
-                    f"本文件预算状态为 {budget.status}，已阻止新的付费请求",
-                    code="budget_exhausted" if budget.status == "exhausted" else "budget_uncertain",
-                )
+                raise ProcessingBudgetError("文件用量 Notebook 归属不匹配", code="budget_scope_conflict")
             result = db.execute(update(FileProcessingBudget).where(
                 FileProcessingBudget.asset_id == asset_id,
-                FileProcessingBudget.status == "active",
-                FileProcessingBudget.limit_fen - FileProcessingBudget.settled_fen
-                - FileProcessingBudget.reserved_fen >= reserved_fen,
             ).values(reserved_fen=FileProcessingBudget.reserved_fen + reserved_fen,
+                     status=case((FileProcessingBudget.status == "uncertain", "uncertain"), else_="active"),
                      notebook_id=context.notebook_id, updated_at=now))
             if result.rowcount != 1:
-                exhausted_asset = asset_id
                 db.rollback()
-                break
-        if exhausted_asset is not None:
-            # Rollback may also have removed a just-created ledger row. Recreate
-            # the row before marking it exhausted so repeated attempts stay gated.
-            db.execute(insert(FileProcessingBudget).values(
-                asset_id=exhausted_asset, notebook_id=context.notebook_id,
-                limit_fen=BUDGET_LIMIT_FEN, settled_fen=0, reserved_fen=0,
-                status="active", currency="CNY", created_at=now, updated_at=now,
-            ).on_conflict_do_nothing(index_elements=["asset_id"]))
-            budget = db.get(FileProcessingBudget, exhausted_asset)
-            if budget is not None and budget.status == "active":
-                db.execute(update(FileProcessingBudget).where(
-                    FileProcessingBudget.asset_id == exhausted_asset,
-                    FileProcessingBudget.status == "active",
-                ).values(status="exhausted", updated_at=now))
-            db.commit()
-            raise ProcessingBudgetError(
-                "已达到本文件 10.00 元预算上限，未发起新的模型请求",
-                code="budget_exhausted",
-            )
+                raise ProcessingBudgetError("用量记录状态已变化，请重试", code="budget_settlement_conflict")
         for asset_id in context.asset_ids:
             db.add(ProviderUsageReservation(
                 id=new_id(), call_id=call_id, asset_id=asset_id, notebook_id=context.notebook_id,
                 stage=context.stage, job_id=context.job_id, step_key=context.step_key,
-                provider=provider, model=model, tariff_version=tariff.tariff_version,
+                provider=provider, model=model, tariff_version=tariff.tariff_version if tariff else "unpriced",
                 currency="CNY", fx_snapshot_json=fx_json, pricing_snapshot_json=pricing_json,
                 reserved_fen=reserved_fen, state="reserved", created_at=now,
             ))
@@ -355,64 +323,63 @@ def _reserve(context: BudgetContext, *, provider: str, model: str, messages: Any
 def _settle(reservation: dict[str, Any], usage: dict[str, int] | None) -> None:
     if (not isinstance(usage, dict) or "prompt_tokens" not in usage
             or "completion_tokens" not in usage):
-        _mark_uncertain(reservation, "usage_missing")
-        raise ProcessingBudgetError(
-            "供应商未返回完整 Token 用量；本次额度已保留并停止后续付费请求",
-            code="budget_usage_unknown",
-        )
-    tariff: Tariff = reservation["tariff"]
-    image_token_allowance = reservation["image_count"] * tariff.max_image_tokens
-    # Never clamp provider usage down to the reserved input bound: a provider
-    # mismatch must increase the booked charge and mark an overrun.
-    prompt_tokens = max(0, int(usage["prompt_tokens"]) - image_token_allowance)
-    # Image price is reserved and settled at the configured per-image upper bound.
-    _, charged_fen = _quote(tariff, prompt_upper_tokens=prompt_tokens,
-                            max_tokens=max(0, int(usage["completion_tokens"])),
-                            image_count=reservation["image_count"])
-    charged_fen = max(1, charged_fen)
+        _mark_uncertain(reservation, "usage_missing", usage)
+        return
+    tariff: Tariff | None = reservation["tariff"]
+    charged_fen = None
+    if tariff is not None:
+        # Reported prompt usage already includes image tokens. Reservation image
+        # bounds and FX buffers are estimates, never substitute them for usage.
+        usd = (Decimal(max(0, int(usage["prompt_tokens"]))) * tariff.input_usd_per_million
+               + Decimal(max(0, int(usage["completion_tokens"]))) * tariff.output_usd_per_million) / Decimal(1_000_000)
+        charged_fen = _ceil_fen(usd * tariff.fx_usd_cny)
     now = utc_now()
     with SessionLocal() as db:
         rows = list(db.scalars(select(ProviderUsageReservation).where(
             ProviderUsageReservation.call_id == reservation["call_id"],
         )).all())
         if not rows or any(row.state != "reserved" for row in rows):
-            raise ProcessingBudgetError("模型用量账单状态不一致，已停止处理", code="budget_settlement_conflict")
-        overrun = charged_fen > reservation["reserved_fen"]
+            raise ProcessingBudgetError("模型用量账单状态不一致", code="budget_settlement_conflict")
         for row in rows:
-            budget = db.get(FileProcessingBudget, row.asset_id)
-            if budget is None:
-                raise ProcessingBudgetError("文件预算账本缺失", code="budget_settlement_conflict")
-            budget.reserved_fen = max(0, budget.reserved_fen - row.reserved_fen)
-            budget.settled_fen += charged_fen
-            if overrun or budget.settled_fen + budget.reserved_fen > budget.limit_fen:
-                budget.status = "overrun"
-                row.state = "overrun"
-            else:
-                row.state = "settled"
-                if budget.settled_fen + budget.reserved_fen >= budget.limit_fen:
-                    budget.status = "exhausted"
-            budget.updated_at = now
-            row.charged_fen = charged_fen
-            row.provider_usage_json = json.dumps(usage, ensure_ascii=False, sort_keys=True)
-            row.settled_at = now
+            state = ("uncertain" if charged_fen is None else
+                     "overrun" if charged_fen > reservation["reserved_fen"] else "settled")
+            transitioned = db.execute(update(ProviderUsageReservation).where(
+                ProviderUsageReservation.id == row.id, ProviderUsageReservation.state == "reserved",
+            ).values(state=state, charged_fen=charged_fen,
+                     provider_usage_json=json.dumps(usage, ensure_ascii=False, sort_keys=True), settled_at=now))
+            if transitioned.rowcount != 1:
+                raise ProcessingBudgetError("模型用量已被记录", code="budget_settlement_conflict")
+            recorded = db.execute(update(FileProcessingBudget).where(
+                FileProcessingBudget.asset_id == row.asset_id,
+            ).values(
+                reserved_fen=case((FileProcessingBudget.reserved_fen >= row.reserved_fen,
+                                   FileProcessingBudget.reserved_fen - row.reserved_fen), else_=0),
+                settled_fen=FileProcessingBudget.settled_fen + (charged_fen or 0),
+                status="uncertain" if charged_fen is None else FileProcessingBudget.status,
+                updated_at=now,
+            ))
+            if recorded.rowcount != 1:
+                raise ProcessingBudgetError("文件用量记录不存在", code="budget_settlement_conflict")
         db.commit()
-    if charged_fen > reservation["reserved_fen"]:
-        raise ProcessingBudgetError("供应商 usage 超过调用前保守预留上界，预算已标记超额", code="budget_overrun")
 
 
-def _mark_uncertain(reservation: dict[str, Any], reason: str) -> None:
+def _mark_uncertain(reservation: dict[str, Any], reason: str, usage: dict[str, int] | None = None) -> None:
     now = utc_now()
+    metadata = {key: value for key, value in (usage or {}).items()
+                if key in {"prompt_tokens", "completion_tokens", "total_tokens"}}
+    metadata["uncertainty"] = reason
     with SessionLocal() as db:
         rows = list(db.scalars(select(ProviderUsageReservation).where(
             ProviderUsageReservation.call_id == reservation["call_id"],
         )).all())
         for row in rows:
-            row.state = "uncertain"
-            row.provider_usage_json = json.dumps({"uncertainty": reason}, sort_keys=True)
-            budget = db.get(FileProcessingBudget, row.asset_id)
-            if budget is not None:
-                budget.status = "uncertain"
-                budget.updated_at = now
+            changed = db.execute(update(ProviderUsageReservation).where(
+                ProviderUsageReservation.id == row.id, ProviderUsageReservation.state == "reserved",
+            ).values(state="uncertain", provider_usage_json=json.dumps(metadata, sort_keys=True)))
+            if changed.rowcount:
+                db.execute(update(FileProcessingBudget).where(
+                    FileProcessingBudget.asset_id == row.asset_id,
+                ).values(status="uncertain", updated_at=now))
         db.commit()
 
 
@@ -448,12 +415,13 @@ def budget_read(asset_id: str) -> dict[str, Any] | None:
         rows = list(db.scalars(select(ProviderUsageReservation).where(
             ProviderUsageReservation.asset_id == asset_id,
         ).order_by(ProviderUsageReservation.created_at)).all())
+        unsatisfied_page_usage = any(row.stage in {'ocr', 'files-upload'} and row.state == 'reserved' for row in rows)
         return {
             "asset_id": budget.asset_id, "notebook_id": budget.notebook_id,
-            "currency": budget.currency, "limit_fen": budget.limit_fen,
+            "currency": budget.currency, "limit_fen": None, "limit_enforced": False,
             "settled_fen": budget.settled_fen, "reserved_fen": budget.reserved_fen,
-            "remaining_fen": max(0, budget.limit_fen - budget.settled_fen - budget.reserved_fen),
-            "status": budget.status,
+            "remaining_fen": None,
+            "status": "uncertain" if unsatisfied_page_usage else budget.status,
             "reservations": [{
                 "call_id": row.call_id, "stage": row.stage, "job_id": row.job_id,
                 "step_key": row.step_key, "provider": row.provider, "model": row.model,

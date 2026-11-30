@@ -34,7 +34,6 @@ def test_source_image_upload_registers_the_parse_job_and_generation_input(
         image_data=PNG_1PX,
         media_type="image/png",
         upload_batch_id=None,
-        processing_route="standard",
     )
 
     row = session.scalar(select(NotebookGenerationInput).where(
@@ -63,7 +62,6 @@ def test_failed_image_upload_does_not_leave_an_empty_batch_or_asset(session, mon
             image_data=b"not-an-image",
             media_type="image/png",
             upload_batch_id=None,
-            processing_route="standard",
         )
 
     assert error.value.status_code == 422

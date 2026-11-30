@@ -75,6 +75,10 @@ test('strict KaTeX accepts the supported analysis formula set with trust disable
     String.raw`\frac{1}{2}mv^2`,
     String.raw`\sqrt{x^2+y^2}`,
     String.raw`\begin{aligned}a&=b+c\\&=d\end{aligned}`,
+    String.raw`B=\begin{bmatrix}
+      1 & 2 \\
+      0 & 3
+    \end{bmatrix}`,
     String.raw`x \text{ 在中文说明中}`,
   ]
 

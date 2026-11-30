@@ -1,15 +1,12 @@
 import type { AssetDocument, AssetProcessingBudget, AssetProcessingJob, AssetResource, Coverage, DeletionPreview, DocumentBlock, DocumentCoverage, DocumentParseRunSummary, Job, Material, Page, PageEvidence, UploadResponse, WebSource } from '../types'
 import { request } from './http'
-import type { ProcessingRoute } from './config'
 
 export const materialApi = {
-  switchAssetProcessingRoute: (assetId: string, route: ProcessingRoute) => request<{ asset_id: string; processing_route: ProcessingRoute; job_id: string }>(`/api/v1/assets/${assetId}/processing-route`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ processing_route: route }) }),
   cancelAssetProcessing: (assetId: string) => request<{ cancelled: boolean }>(`/api/v1/assets/${assetId}/cancel-processing`, { method: 'POST' }),
   listNotebookAssets: (notebookId: string) => request<AssetResource[]>(`/api/v1/notebooks/${notebookId}/assets`),
   listDetachedNotebookAssets: (notebookId: string) => request<AssetResource[]>(`/api/v1/notebooks/${notebookId}/detached-assets`),
-  uploadNotebookAsset: (notebookId: string, file: File, batchId?: string, route?: ProcessingRoute) => {
+  uploadNotebookAsset: (notebookId: string, file: File, batchId?: string) => {
     const body = new FormData(); body.append('file', file)
-    if (route) body.append('processing_route', route)
     return request<{ asset: AssetResource; processing_job: AssetProcessingJob | null; upload_batch_id?: string }>(`/api/v1/notebooks/${notebookId}/assets`, {
       method: 'POST', headers: batchId ? { 'X-Upload-Batch-ID': batchId } : undefined, body,
     })
@@ -25,25 +22,23 @@ export const materialApi = {
   previewMaterialDeletion: (id: string) => request<DeletionPreview>(`/api/v1/materials/${id}/deletion-preview`),
   deleteMaterial: (id: string) => request<DeletionPreview>(`/api/v1/materials/${id}`, { method: 'DELETE' }),
   restoreMaterial: (id: string) => request<Material>(`/api/v1/materials/${id}/restore`, { method: 'POST' }),
-  uploadMaterial: (courseId: string, file: File, lectureTitle: string, notebookId: string, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string, route?: ProcessingRoute) => {
+  uploadMaterial: (courseId: string, file: File, lectureTitle: string, notebookId: string, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string) => {
     const form = new FormData()
     form.append('file', file)
     form.append('lecture_title', lectureTitle)
     form.append('topic_title', topicTitle)
     form.append('allow_duplicate', String(allowDuplicate))
     form.append('notebook_id', notebookId)
-    if (route) form.append('processing_route', route)
     return request<UploadResponse>(`/api/v1/courses/${courseId}/materials`, {
       method: 'POST', headers: { 'Idempotency-Key': idempotencyKey, ...(batchId ? { 'X-Upload-Batch-ID': batchId } : {}) }, body: form,
     })
   },
-  uploadNotebookFile: (notebookId: string, file: File, lectureTitle = file.name, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string, route?: ProcessingRoute) => {
+  uploadNotebookFile: (notebookId: string, file: File, lectureTitle = file.name, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string) => {
     const form = new FormData()
     form.append('file', file)
     form.append('lecture_title', lectureTitle)
     form.append('topic_title', topicTitle)
     form.append('allow_duplicate', String(allowDuplicate))
-    if (route) form.append('processing_route', route)
     return request<UploadResponse>(`/api/v1/notebooks/${notebookId}/files`, {
       method: 'POST', headers: { 'Idempotency-Key': idempotencyKey, ...(batchId ? { 'X-Upload-Batch-ID': batchId } : {}) }, body: form,
     })
@@ -71,5 +66,4 @@ export const materialApi = {
   assetPageRenderUrl: (assetId: string, notebookId: string, pageNumber: number, runId?: string) =>
     `/api/v1/assets/${assetId}/document/pages/${pageNumber}/render?notebook_id=${encodeURIComponent(notebookId)}${runId ? `&run_id=${encodeURIComponent(runId)}` : ''}`,
   reparseMaterial: (materialId: string) => request<Job>(`/api/v1/materials/${materialId}/reparse`, { method: 'POST' }),
-  requestOCR: (materialId: string) => request<Job>(`/api/v1/materials/${materialId}/ocr`, { method: 'POST' }),
 }

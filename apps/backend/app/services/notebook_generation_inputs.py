@@ -20,6 +20,7 @@ from app.db.models import (
     NotebookUploadBatch,
     ProcessingJob,
 )
+from app.document_processing.config import SOURCE_ROUTE
 from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_notebook
 
@@ -42,7 +43,6 @@ def cancel_generation_inputs(db: Session, job_id: str) -> None:
 
 def ensure_upload_batch(
     db: Session, notebook_id: str, batch_id: str | None, *, close_if_new: bool = False,
-    processing_route: str | None = None,
 ) -> NotebookUploadBatch:
     now = datetime.now(UTC)
     identity = (batch_id or new_id()).strip()
@@ -54,19 +54,12 @@ def ensure_upload_batch(
             raise ApplicationError(409, "上传批次不属于当前笔记")
         if batch.closed_at is not None:
             raise ApplicationError(409, "上传批次已关闭")
-        if isinstance(processing_route, str) and processing_route != batch.processing_route:
-            raise ApplicationError(409, "同一上传批次必须使用同一处理路线")
         batch.updated_at = now
         return batch
-    from app.document_processing.config import resolve_route
-    try:
-        route = resolve_route(processing_route)
-    except ValueError as exc:
-        raise ApplicationError(422, str(exc)) from exc
     batch = NotebookUploadBatch(
         id=identity, notebook_id=notebook_id, created_at=now, updated_at=now,
         closed_at=now if close_if_new else None,
-        processing_route=route,
+        processing_route=SOURCE_ROUTE,
     )
     db.add(batch)
     db.flush()
@@ -139,7 +132,8 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
     def reading_progress(row):
         model = ProcessingJob if row.parse_kind == 'material' else AssetProcessingJob
         task = db.get(model, row.parse_job_id) if row.parse_job_id else None
-        return {'phase': getattr(task, 'phase', None),
+        return {'material_id': task.material_id if isinstance(task, ProcessingJob) else None,
+                'phase': getattr(task, 'phase', None),
                 'completed_pages': getattr(task, 'completed_pages', 0),
                 'total_pages': getattr(task, 'total_pages', 0)}
     return {

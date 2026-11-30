@@ -29,23 +29,14 @@ from app.db.models import (
     NotebookGenerationInput,
     NotebookGenerationJob,
 )
-from app.document_processing.checkpoints import (
-    WorkPending,
-    fingerprint,
-    get_step,
-    put_step,
-    structured_call,
-)
-from app.document_processing.config import provider_client
+from app.document_processing.checkpoints import WorkPending
 from app.generation.composer import (
     CompositionError,
     combine_compositions,
     compose,
-    repair_deepseek_document_format,
 )
 from app.generation.context import GenerationInputError, current_outline
 from app.generation.figures import append_source_figures
-from app.generation.llm_planner import build_llm_plan
 from app.generation.planner import build_plan, units_by_id
 from app.generation.quality_gate import inspect_generated_math
 from app.generation.resume import compose_batch
@@ -63,7 +54,7 @@ from app.services.processing_budget import (
     processing_budget_scope,
 )
 
-PROMPT_VERSION = "notebook-generation-v4-math-contract"
+PROMPT_VERSION = "notebook-generation-markdown-batch-v1"
 logger = logging.getLogger(__name__)
 
 
@@ -108,39 +99,11 @@ def process_generation_job(job_id: str) -> None:
             return
         snapshot = _parse_json(job.input_snapshot_json) or {}
         llm_route = snapshot.get('processing_route') == 'llm'
-        source_asset_ids = sorted({source['asset_id'] for source in snapshot.get('sources') or []
-                                   if isinstance(source, dict) and isinstance(source.get('asset_id'), str)})
         model_steps = 0
         def check_provider_request():
             if not _checkpoint(db, job, attempt):
                 raise CompositionError('任务已停止', code='cancelled')
             db.commit()
-        def cached_model_call(messages, *, max_tokens=6000, validator=None):
-            nonlocal model_steps
-            identity = fingerprint([messages, snapshot.get('provider'), 'plan-v1'])
-            cached = get_step(db, job.id, 'plan', identity, identity)
-            if cached is not None:
-                if validator:
-                    validator(cached)
-                return cached
-            if model_steps >= 2:
-                raise WorkPending()
-            if not _checkpoint(db, job, attempt):
-                raise CompositionError('任务已停止', code='cancelled')
-            db.commit()
-            client = provider_client(snapshot.get('provider', {}))
-            from app.ai.request_control import request_checkpoint
-            with request_checkpoint(check_provider_request), processing_budget_scope(asset_ids=source_asset_ids,
-                    notebook_id=job.notebook_id, stage='plan', job_id=job.id,
-                    step_key=identity, kind='text'):
-                result = structured_call(client, messages, max_tokens=max_tokens)
-            if validator:
-                validator(result)
-            if not _checkpoint(db, job, attempt):
-                raise CompositionError('任务已停止', code='cancelled')
-            put_step(db, job.id, 'plan', identity, identity, result, client.last_usage)
-            model_steps += 1
-            return result
         try:
             _validate_snapshot_sources(db, job.notebook_id, snapshot)
         except GenerationInputError as exc:
@@ -171,12 +134,7 @@ def process_generation_job(job_id: str) -> None:
             job.input_snapshot_json = json.dumps(snapshot, ensure_ascii=False)
             job.base_document_revision = notebook.document_revision
             try:
-                plan = build_llm_plan(snapshot, cached_model_call) if llm_route else build_plan(snapshot)
-            except WorkPending:
-                job.status = 'pending'
-                job.updated_at = datetime.now(UTC)
-                db.commit()
-                return
+                plan = build_plan(snapshot)
             except Exception as exc:
                 code = getattr(exc, "code", "")
                 if not isinstance(code, str) or not code.startswith("budget_"):
@@ -186,6 +144,18 @@ def process_generation_job(job_id: str) -> None:
             job.knowledge_plan_json = json.dumps(plan, ensure_ascii=False)
             job.input_snapshot_json = json.dumps(snapshot, ensure_ascii=False)
             db.commit()
+        # A different job may have completed these versions while this job was
+        # failed or yielded. Keep the immutable cache inputs, but dispatch only
+        # units whose source versions still need an append.
+        consumed_runs = set(_consumed_parse_runs(db, job.notebook_id))
+        active_units = {
+            unit['unit_id']: unit for unit in plan.get('units') or []
+            if unit.get('intent') != 'skip' and unit.get('parse_run_id') not in consumed_runs
+        }
+        if plan.get('units') and not active_units:
+            _complete_without_append(db, job, attempt)
+            return
+        append_plan = {**plan, 'units': list(active_units.values())}
         generator = job.generator or settings.notebook_generator
         try:
             compositions = []
@@ -200,18 +170,16 @@ def process_generation_job(job_id: str) -> None:
                 with request_checkpoint(check_provider_request), processing_budget_scope(asset_ids=assets, notebook_id=job.notebook_id,
                         stage='compose', job_id=job.id, step_key=','.join(batch), kind='text'):
                     result = compose(snapshot, plan, batch, generator=generator)
-                try:
+                if generator != 'deepseek':
                     result.nodes = _normalize_model_blocks(result.nodes)
-                except DocumentValidationError:
-                    if llm_route:
-                        raise
-                    # The standard path has a bounded final format repair;
-                    # keep malformed output uncached for that existing gate.
                 if not _checkpoint(db, job, attempt):
                     raise CompositionError('任务已停止', code='cancelled')
                 model_steps += 1
                 return result
-            for batch in plan.get("batches") or []:
+            for original_batch in plan.get("batches") or []:
+                batch = [unit_id for unit_id in original_batch if unit_id in active_units]
+                if not batch:
+                    continue
                 if not _checkpoint(db, job, attempt):
                     return
                 # Do not hold a read transaction across a network/model call.
@@ -250,56 +218,20 @@ def process_generation_job(job_id: str) -> None:
                 return
             _fail_inputs(db, job, "empty_generation", "没有可追加的正文内容（资料可能已全部覆盖）", attempt)
             return
-        format_repair_count = 0
         normalized_nodes = nodes
         try:
-            normalized_nodes = _normalize_model_blocks(nodes)
+            normalized_nodes = nodes if generator == 'deepseek' else _normalize_model_blocks(nodes)
             candidate_document = normalize_document({"type": "doc", "content": normalized_nodes})
-            math_report = inspect_generated_math(candidate_document)
-            if not _accept_generated_math(db, job, generator, math_report, attempt, format_repair_count):
-                return
+            if generator != 'deepseek':
+                math_report = inspect_generated_math(candidate_document)
+                if not _accept_generated_math(db, job, generator, math_report, attempt, 0):
+                    return
             fragment = validate_document(candidate_document)
             _reject_images(fragment)
             _validate_source_map(fragment, source_map)
         except DocumentValidationError as first_validation_error:
-            if generator != "deepseek":
-                _fail_inputs(db, job, "document_validation_failed", str(first_validation_error)[:1000], attempt)
-                return
-            allowed_source_ids = {
-                block["block_id"]
-                for source in snapshot.get("sources") or []
-                if isinstance(source, dict)
-                for section in source.get("sections") or []
-                if isinstance(section, dict)
-                for block in section.get("blocks") or []
-                if isinstance(block, dict) and isinstance(block.get("block_id"), str)
-            }
-            try:
-                from app.ai.request_control import request_checkpoint
-                with request_checkpoint(check_provider_request), processing_budget_scope(asset_ids=source_asset_ids, notebook_id=job.notebook_id,
-                        stage='repair', job_id=job.id, kind='text'):
-                    repaired = repair_deepseek_document_format(
-                        normalized_nodes, source_map, allowed_source_ids, str(first_validation_error),
-                    )
-                format_repair_count = 1
-                source_map = repaired.source_map
-                normalized_nodes = _normalize_model_blocks(repaired.nodes)
-                candidate_document = normalize_document({"type": "doc", "content": normalized_nodes})
-                math_report = inspect_generated_math(candidate_document)
-                if not _accept_generated_math(
-                    db, job, generator, math_report, attempt, format_repair_count,
-                ):
-                    return
-                fragment = validate_document(candidate_document)
-                _reject_images(fragment)
-                _validate_source_map(fragment, source_map)
-            except (CompositionError, DocumentValidationError) as repair_error:
-                _fail_inputs(
-                    db, job, "document_format_repair_failed",
-                    f"初次正文格式校验失败：{first_validation_error}；自动矫正后仍未通过：{repair_error}"[:2000],
-                    attempt,
-                )
-                return
+            _fail_inputs(db, job, "document_validation_failed", str(first_validation_error)[:1000], attempt)
+            return
 
         allowed_runs = {
             source["parse_run_id"] for source in snapshot.get("sources") or []
@@ -310,15 +242,15 @@ def process_generation_job(job_id: str) -> None:
             _fail_inputs(db, job, "invalid_sources", "生成内容引用了本次输入之外的原文块", attempt)
             return
 
-        if llm_route:
-            notebook = db.get(Notebook, job.notebook_id, populate_existing=True)
-            if notebook is not None and notebook.document_revision != snapshot['base_document_revision']:
-                job.knowledge_plan_json = None
-                job.status = 'pending'
-                db.commit()
-                return
         try:
-            merged = _merge_with_retry(db, job, fragment, source_map, attempt, snapshot, plan)
+            merged = _merge_with_retry(db, job, fragment, source_map, attempt, snapshot, append_plan)
+        except WorkPending:
+            # A completion observed under the write lock changed the active
+            # sources. Reevaluate on the next turn, retaining every paid step.
+            job.status = 'pending'
+            job.updated_at = datetime.now(UTC)
+            db.commit()
+            return
         except DocumentValidationError as exc:
             db.rollback()
             _fail_inputs(db, job, "invalid_figure", str(exc)[:1000], attempt)
@@ -338,6 +270,7 @@ def process_generation_job(job_id: str) -> None:
             _write_sources(db, notebook, job, source_rows, source_map)
             job.status = "completed"
             job.generator = generator
+            job.generator_version = combined.generator_version
             job.source_map_json = json.dumps(source_map, ensure_ascii=False)
             job.error_code = job.error_message = None
             job.finished_at = job.updated_at = datetime.now(UTC)
@@ -363,6 +296,9 @@ def _merge_with_retry(
             db.rollback()
             _checkpoint(db, job, attempt)
             return None
+        consumed_runs = set(_consumed_parse_runs(db, job.notebook_id))
+        if any(unit.get('parse_run_id') in consumed_runs for unit in plan.get('units') or []):
+            raise WorkPending()
         notebook = db.scalar(select(Notebook).where(
             Notebook.id == job.notebook_id, Notebook.deleted_at.is_(None),
         ).execution_options(populate_existing=True))
@@ -733,7 +669,7 @@ def _write_sources(
                 parse_run_id=block.parse_run_id,
                 document_block_id=block.id,
                 page_number=page_number,
-                confidence=block.confidence,
+                confidence=None if job.generator == 'deepseek' else block.confidence,
                 body_fingerprint=fingerprints.get(body_block_id),
                 status="active",
                 created_at=datetime.now(UTC),

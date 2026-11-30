@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 IR_VERSION = 1
+MODEL_UNCERTAINTY_WARNING = "模型识别存在不确定内容，请核对原页"
 
 BLOCK_TYPES = {
     "heading",

@@ -30,7 +30,6 @@ router = APIRouter()
 async def upload_notebook_asset_route(
     notebook_id: str,
     file: UploadFile = File(...),
-    processing_route: str | None = Form(default=None),
     upload_batch_id: str | None = Header(default=None, alias="X-Upload-Batch-ID"),
     db: Session = Depends(get_db),
 ):
@@ -40,7 +39,7 @@ async def upload_notebook_asset_route(
     result = upload_notebook_asset(
         db, notebook_id=notebook_id, filename=filename, source=file.file,
         image_data=image_data, media_type=file.content_type,
-        upload_batch_id=upload_batch_id, processing_route=processing_route,
+        upload_batch_id=upload_batch_id,
     )
     job = result.job
     return {
@@ -82,7 +81,6 @@ def upload_material_route(
     topic_title: str = Form(default=""),
     allow_duplicate: bool = Form(default=False),
     notebook_id: str | None = Form(default=None),
-    processing_route: str | None = Form(default=None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     upload_batch_id: str | None = Header(default=None, alias="X-Upload-Batch-ID"),
     db: Session = Depends(get_db),
@@ -93,7 +91,6 @@ def upload_material_route(
             topic_title=topic_title, media_type=file.content_type,
             notebook_id=notebook_id, allow_duplicate=allow_duplicate,
             idempotency_key=idempotency_key, upload_batch_id=upload_batch_id,
-            processing_route=processing_route,
         )
     return UploadMaterialResponse(
         material=result.material, job=result.job,
@@ -112,7 +109,6 @@ def upload_notebook_file_route(
     lecture_title: str = Form(default=""),
     topic_title: str = Form(default=""),
     allow_duplicate: bool = Form(default=False),
-    processing_route: str | None = Form(default=None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     upload_batch_id: str | None = Header(default=None, alias="X-Upload-Batch-ID"),
     db: Session = Depends(get_db),
@@ -123,7 +119,6 @@ def upload_notebook_file_route(
             lecture_title=lecture_title or filename or "资料", topic_title=topic_title,
             media_type=file.content_type, allow_duplicate=allow_duplicate,
             idempotency_key=idempotency_key, upload_batch_id=upload_batch_id,
-            processing_route=processing_route,
         )
     return UploadMaterialResponse(
         material=result.material, job=result.job,

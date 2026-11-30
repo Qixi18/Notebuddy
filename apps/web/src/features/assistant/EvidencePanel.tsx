@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 
 import type { ConversationMessage } from '../../types'
 import { noEvidenceLabels } from './answerMeta'
+import { originalFileHref } from './citations'
 
 /** support_level 的前端文案，取值与 apps/backend/app/ai/evidence.py 对应 */
 const SUPPORT_LABELS: Record<string, { label: string; tone: string }> = {
@@ -145,7 +146,7 @@ function EvidenceCard({ item, active, onActive, register, onOpenMaterial }: {
         <span className="workspace-evidence-meta">
           {isWeb
             ? `${source.site_name ?? '网络'}${source.published_at ? ` · ${new Date(source.published_at).toLocaleDateString('zh-CN')}` : ''}`
-            : `第 ${source.page_number ?? '?'} 页${source.location_label ? ` · ${source.location_label}` : ''}`}
+            : source.location_label ?? (source.page_number ? `第 ${source.page_number} 页` : '原文件')}
         </span>
         {source.snippet && <p className="workspace-evidence-snippet">{source.snippet}</p>}
       </div>
@@ -156,6 +157,9 @@ function EvidenceCard({ item, active, onActive, register, onOpenMaterial }: {
             打开来源 <span aria-hidden="true">↗</span>
           </a>
         )}
+        {!isWeb && originalFileHref(source) && <a className="workspace-evidence-open"
+          href={originalFileHref(source)} target="_blank" rel="noreferrer"
+          onClick={(event) => event.stopPropagation()}>打开原文件</a>}
         {!isWeb && source.material_id && source.page_number && (
           <button
             type="button"

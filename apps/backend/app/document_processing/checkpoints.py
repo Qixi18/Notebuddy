@@ -29,12 +29,13 @@ def get_step(db, scope: str, stage: str, key: str, identity: str):
 
 
 def put_step(db, scope: str, stage: str, key: str, identity: str, result, usage=None):
-    db.execute(insert(ProcessingStep).values(
+    inserted = db.execute(insert(ProcessingStep).values(
         id=new_id(), scope=scope, stage=stage, step_key=key, fingerprint=identity,
         result_json=json.dumps(result, ensure_ascii=False),
         usage_json=json.dumps(usage) if usage else None, created_at=utc_now(),
     ).on_conflict_do_nothing(index_elements=['scope', 'stage', 'step_key', 'fingerprint']))
     db.commit()
+    return inserted.rowcount == 1
 
 
 def structured_call(client, messages, *, max_tokens=8000):

@@ -14,9 +14,19 @@
 
 - [ADR-0006：本地优先的 AI 增强资料处理](ADR-0006-hybrid-ai-document-processing.md) — Proposed，用户已批准实现方向；混合读页、紧凑教学草稿及统一批次缓存，正文/来源/预算边界保持，技术审查与真实材料验收分别记录。
 
-- [ADR-0007：恢复答疑过程可见性与 Notebook 编辑建议工具](ADR-0007-restore-agent-streaming-and-notebook-edit-suggestions.md) — Proposed，原编号 ADR-0005；因与标准资料处理 ADR 编号冲突而重编号，决策内容与状态不变。修订 ADR-0002 S2（P0-QA-02）"过程不可见"部分并保留其核验留档契约；等待技术把关者与原作者复核。
+- [ADR-0007：图片输入复用主模型配置](ADR-0007-primary-model-image-input.md) — Proposed，按用户要求移除独立视觉模型与强制预检；图片和文本共用主模型及价格，保留文件预算和旧接口兼容。
+
+- [ADR-0008：移除每文件消费上限](ADR-0008-remove-file-spending-ceiling.md) — Proposed，按用户要求删除固定额度与超额拦截，保留用量审计和历史记录，无数据库迁移。
+
+- [ADR-0009：简化资料读取与学习笔记生成](ADR-0009-simplify-document-ai-flow.md) — Proposed，按用户要求移除模型 JSON、公式评分和计价元数据门槛，保留资料/正文基本边界。
+
+- [ADR-0010：恢复答疑过程可见性与 Notebook 编辑建议工具](ADR-0010-restore-agent-streaming-and-notebook-edit-suggestions.md) — Proposed，原编号 ADR-0005；因编号冲突调整为 ADR-0010，决策内容与状态不变。修订 ADR-0002 S2（P0-QA-02）"过程不可见"部分并保留其核验留档契约；等待技术把关者与原作者复核。
+
+- [ADR-0011　DeepSeek 原文件直读](ADR-0011-deepseek-original-file-reading.md) — Proposed，Notebook 资料统一使用 Files API 直读。历史页级引用与原件继续可用。
 
 ## 状态含义
+
+
 
 - **Proposed**：记录现状或待审核决策，不代表批准实施。
 - **Accepted**：由审查者明确接受并记录日期。
