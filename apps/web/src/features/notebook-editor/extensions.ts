@@ -10,6 +10,21 @@ import { Plugin, TextSelection } from '@tiptap/pm/state'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { CalloutView } from './CalloutView'
 import { newBlockId } from './document'
+import { LegacyMathDisplay, notebookKatexOptions, renderWrappedMath } from './legacyMath'
+
+const NotebookBlockMath = BlockMath.extend({
+  addNodeView() {
+    const render = this.parent?.()
+    return render ? renderWrappedMath(render) : null
+  },
+})
+
+const NotebookInlineMath = InlineMath.extend({
+  addNodeView() {
+    const render = this.parent?.()
+    return render ? renderWrappedMath(render) : null
+  },
+})
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -251,8 +266,9 @@ export function buildExtensions(): AnyExtension[] {
     TableHeader,
     TableCell,
     NotebookImage,
-    BlockMath.configure({ katexOptions: { displayMode: true, throwOnError: true, strict: false, trust: false } }),
-    InlineMath.configure({ katexOptions: { displayMode: false, throwOnError: true, strict: false, trust: false } }),
+    NotebookBlockMath.configure({ katexOptions: { ...notebookKatexOptions, displayMode: true } }),
+    NotebookInlineMath.configure({ katexOptions: { ...notebookKatexOptions, displayMode: false } }),
+    LegacyMathDisplay,
     Placeholder.configure({
       placeholder: ({ node }) => {
         if (node.type.name === 'heading') return '输入标题'

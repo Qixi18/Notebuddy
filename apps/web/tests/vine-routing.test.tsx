@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
-import { buildVine, vinePoint, type Cubic, type Point } from '../src/features/tree/vineGeometry'
+import { buildVine, stableHash, vinePoint, type Cubic, type Point } from '../src/features/tree/vineGeometry'
 import { TreeVines } from '../src/features/tree/TreeVines'
 import { courseCanopyGeometry } from '../src/features/tree/courseCanopyGeometry'
-import { sceneBlockId } from '../src/features/forest/notebookRelations'
+import { notebookVineAnchorId, sceneBlockId } from '../src/features/forest/notebookRelations'
+import { pointAt } from '../src/features/tree/naturalBranchGeometry'
 import type { TreeRelation } from '../src/features/forest/types'
 import type { NotebookRead } from '../src/types'
 
@@ -50,14 +51,51 @@ it.each([.35, .8, 1.6])('keeps a real three-tree route out of the middle root be
     source_course_name: '课程a', target_course_name: '课程c',
     source_title: '知识a', target_title: '知识c', status: 'confirmed', stale: false, origin: 'ai', relation_type: 'related', reason: '课程关系', created_at: '',
   } as TreeRelation
-  const endpoints = new Map([[sceneBlockId('book-a', 'note-a'), { x: 100, y: 300 }], [sceneBlockId('book-c', 'note-c'), { x: 1100, y: 300 }]])
-  const noteBooks = new Map([[sceneBlockId('book-a', 'note-a'), 'book-a'], [sceneBlockId('book-c', 'note-c'), 'book-c']])
   const rootAndStone = { x: 250, y: 515, width: 700, height: 300 }
-  const { container } = render(<svg><TreeVines relations={[relation]} endpoints={endpoints} noteBooks={noteBooks}
+  const { container } = render(<svg><TreeVines relations={[relation]}
     courseGeometry={geometry} layout="grove" zoom={zoom} onRelation={vi.fn()}
     leafExclusions={[{ rect: rootAndStone }]} /></svg>)
   const action = container.querySelector('[data-vine-members="real-across"]')!
   expect(action).toBeTruthy()
   const curves = curvesFromPath(action.querySelector('.vine-focus')!.getAttribute('d')!)
   for (let i = 0; i <= 1000; i++) expect(overlaps(vinePoint(curves, i / 1000), rootAndStone, 8)).toBe(false)
+})
+
+it('grafts section and whole-notebook relations to both fixed owning branches', () => {
+  const books = ['a', 'b'].map(id => ({
+    id: `book-${id}`, course_id: id, title: id, tree_slot: 0, chapters: [], historical_sections: [],
+  })) as NotebookRead[]
+  const courseGeometry = new Map(books.map((book, i) => [
+    book.course_id, { x: i * 630, y: 600, canopy: courseCanopyGeometry(book.course_id, [book]) },
+  ]))
+  const blockId = sceneBlockId('book-a', 'selected-leaf')
+  const targetId = notebookVineAnchorId('book-b')
+  const relation = {
+    id: 'selected', source_course_id: 'a', target_course_id: 'b', source_notebook_id: 'book-a', target_notebook_id: 'book-b',
+    source_block_id: blockId, target_block_id: targetId, source_section_anchor: true, target_section_anchor: false,
+    source_title: '笔记本甲', target_title: '笔记本乙', source_section_title: '具体知识点',
+    source_course_name: '甲课', target_course_name: '乙课', origin: 'manual', stale: false, status: 'confirmed',
+    relation_type: 'related', reason: '依据', created_at: '',
+  } satisfies TreeRelation
+  const route = vi.fn()
+  const props = { relations: [relation], selectedId: relation.id, onRelation: vi.fn(), onLocatedRoute: route, zoom: .7 }
+  const view = render(<svg><TreeVines {...props} courseGeometry={new Map([...courseGeometry].slice(0, 1))} /></svg>)
+  expect(view.container.querySelector('.kt-vine')).toBeNull()
+  view.rerender(<svg><TreeVines {...props} courseGeometry={courseGeometry} /></svg>)
+  expect(view.container.querySelector('.vine-located-route')).toBeNull()
+  expect(route).not.toHaveBeenCalled()
+  const permanentPath = view.container.querySelector('.vine-focus')!.getAttribute('d')!
+  const curves = curvesFromPath(permanentPath)
+  const profile = stableHash(view.container.querySelector('[data-vine-id]')!.getAttribute('data-vine-id')!) % 4
+  const expected = [...courseGeometry.values()].map(course => {
+    const local = pointAt(course.canopy.items[0].branch.primary.curves, [.70, .63, .76, .84][profile])
+    return { x: course.x + local.x, y: course.y + local.y }
+  })
+  for (const [index, point] of expected.entries()) {
+    expect(vinePoint(curves, index).x).toBeCloseTo(point.x, 2)
+    expect(vinePoint(curves, index).y).toBeCloseTo(point.y, 2)
+  }
+  view.rerender(<svg><TreeVines {...props} courseGeometry={courseGeometry} locatedRelationId={relation.id} /></svg>)
+  expect(view.container.querySelector('.vine-located-route')?.getAttribute('d')).toBe(permanentPath)
+  expect(route).toHaveBeenCalledWith(relation.id, expect.arrayContaining(expected))
 })

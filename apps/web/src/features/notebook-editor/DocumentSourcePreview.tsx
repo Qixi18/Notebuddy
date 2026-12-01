@@ -93,6 +93,7 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
   const legacyPage = legacyPages.find((item) => item.page_number === pageNumber)
   const run = document?.run
   const fileLevel = run?.file_level_source === true
+  const originalFileUrl = originalUrl ?? `/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/${encodeURIComponent(assetId)}/content`
   const renderUrl = api.assetPageRenderUrl(assetId, notebookId, pageNumber, runId)
   const isPdf = (mimeType ?? '').toLowerCase().includes('pdf') || (fileName ?? '').toLowerCase().endsWith('.pdf')
 
@@ -123,7 +124,7 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
           .map((issue) => <p key={issue.code}>{issue.message}</p>)}
       </div>}
       {loading && <p role="status">正在读取解析内容…</p>}
-      {document && <div className="document-source-body">
+      {document && <div className={`document-source-body${fileLevel ? ' is-file-level' : ''}`}>
         {!fileLevel && <nav className="document-source-pages" aria-label="资料页码">
           {document.pages.map((item) => <button key={item.page_number} type="button"
             className={pageNumber === item.page_number ? 'is-active' : ''}
@@ -141,7 +142,7 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
             <span>{legacyPage.warning ?? '旧解析结果在这一页没有可靠文本。'}</span>
           </div>}
           {fileLevel ? <a className="document-source-original"
-            href={originalUrl ?? `/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/${encodeURIComponent(assetId)}/content`}
+            href={originalFileUrl}
             target="_blank" rel="noreferrer">打开原文件</a> : page?.render_url ? isPdf
             ? <img className="document-source-render" src={renderUrl} alt={`${fileName ?? '资料'} 第 ${pageNumber} 页`} />
             : <a className="document-source-original" href={renderUrl} target="_blank" rel="noreferrer">在新标签打开原始文件</a>
@@ -152,6 +153,11 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
               const citations = coverage?.blocks.find((item) => item.block_id === block.block_id)?.citations ?? []
               return <article key={block.block_id}>
                 <small>{block.type}{block.confidence !== null ? ` · 置信度 ${Math.round(block.confidence * 100)}%` : ''}</small>
+                {fileLevel && <small className="document-source-location">
+                  {isPdf && block.original_pdf_page
+                    ? <a href={`${originalFileUrl}#page=${block.original_pdf_page}`} target="_blank" rel="noreferrer">第 {block.original_pdf_page} 页</a>
+                    : '整份资料'}
+                </small>}
                 <p>{block.text || block.latex || '该块没有可展示文本。'}</p>
                 {block.figure?.image_key && <img className="document-source-render"
                   src={block.figure.image_key} alt={block.figure.description || '解析出的图像区域'} />}

@@ -1,6 +1,6 @@
 import { Editor } from '@tiptap/core'
 import { afterEach, expect, test, vi } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { fireEvent, render, waitFor } from '@testing-library/react'
 import katex from 'katex'
 
 import { buildExtensions } from '../src/features/notebook-editor/extensions'
@@ -40,6 +40,90 @@ test('keeps explanatory prose containing an inline LaTeX command as a paragraph'
   })
 
   expect(normalized.content?.[0].type).toBe('paragraph')
+})
+
+test('renders pre-math-node paragraphs without changing their stored text or selection offsets', () => {
+  const host = document.createElement('div')
+  const editor = new Editor({
+    element: host,
+    extensions: buildExtensions(),
+    content: { type: 'doc', content: [
+      { type: 'paragraph', attrs: { blockId: 'old-inline' }, content: [
+        { type: 'text', text: String.raw`条件为 \(x > 0\)，结论成立。` },
+      ] },
+      { type: 'paragraph', attrs: { blockId: 'old-block' }, content: [
+        { type: 'text', text: String.raw`\[` },
+        { type: 'hardBreak' },
+        { type: 'text', text: String.raw`\frac{1}{2}mv^2` },
+        { type: 'hardBreak' },
+        { type: 'text', text: String.raw`\]` },
+      ] },
+      { type: 'paragraph', attrs: { blockId: 'old-dollar' }, content: [
+        { type: 'text', text: '$' },
+        { type: 'inlineMath', attrs: { latex: 'E=mc^2' } },
+        { type: 'text', text: '$' },
+      ] },
+    ] },
+  })
+  try {
+    expect(host.querySelector('[data-block-id="old-inline"] .katex annotation')?.textContent).toBe('x > 0')
+    expect(host.querySelector('[data-block-id="old-block"] .katex-display annotation')?.textContent).toBe(String.raw`\frac{1}{2}mv^2`)
+    expect(host.querySelector('[data-block-id="old-dollar"] .katex-display annotation')?.textContent).toBe('E=mc^2')
+    expect(editor.getJSON().content?.[0].content?.[0].text).toBe(String.raw`条件为 \(x > 0\)，结论成立。`)
+    expect(editor.getJSON().content?.[1].content?.map((node) => node.type)).toEqual(['text', 'hardBreak', 'text', 'hardBreak', 'text'])
+    editor.commands.setTextSelection({ from: 1, to: 15 })
+    expect(editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to)).toBe(String.raw`条件为 \(x > 0\)，`)
+    const formula = host.querySelector('[data-block-id="old-inline"] [data-type="inline-math"]')
+    expect(formula).toBeTruthy()
+    fireEvent.doubleClick(formula!)
+    expect(editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to)).toBe(String.raw`\(x > 0\)`)
+    expect(host.querySelector('[data-block-id="old-inline"] .katex')).toBeNull()
+  } finally {
+    editor.destroy()
+  }
+})
+
+test('renders wrapped legacy math attributes while preserving their original value', () => {
+  const host = document.createElement('div')
+  const editor = new Editor({
+    element: host,
+    extensions: buildExtensions(),
+    content: { type: 'doc', content: [
+      { type: 'blockMath', attrs: { blockId: 'old-math-node', latex: String.raw`$$\frac{a}{b}$$` } },
+      { type: 'paragraph', content: [{ type: 'inlineMath', attrs: { latex: String.raw`\(x^2\)` } }] },
+    ] },
+  })
+  try {
+    expect(host.querySelector('[data-type="block-math"] .katex-display annotation')?.textContent).toBe(String.raw`\frac{a}{b}`)
+    expect(host.querySelector('[data-type="inline-math"] .katex annotation')?.textContent).toBe('x^2')
+    expect(editor.getJSON().content?.[0].attrs?.latex).toBe(String.raw`$$\frac{a}{b}$$`)
+  } finally {
+    editor.destroy()
+  }
+})
+
+test('preserves formulas in code, escaped delimiters, and unsupported legacy source', () => {
+  const host = document.createElement('div')
+  const unsupported = '\\(\\notARealCommand{x}\\)'
+  const editor = new Editor({
+    element: host,
+    extensions: buildExtensions(),
+    content: { type: 'doc', content: [
+      { type: 'paragraph', content: [
+        { type: 'text', text: '\\[x^2\\]', marks: [{ type: 'code' }] },
+        { type: 'text', text: ' Escaped \\$x\\$ remains text. ' + unsupported },
+      ] },
+      { type: 'blockMath', attrs: { latex: unsupported } },
+    ] },
+  })
+  try {
+    expect(host.querySelector('.katex, .nb-legacy-math-source')).toBeNull()
+    expect(host.querySelector('code')?.textContent).toBe('\\[x^2\\]')
+    expect(host.querySelector('p')?.textContent).toContain('\\$x\\$')
+    expect(host.querySelector('.block-math-error')?.textContent).toBe(unsupported)
+  } finally {
+    editor.destroy()
+  }
 })
 
 test('renders block formulas in KaTeX display mode and preserves block IDs in editor JSON', () => {

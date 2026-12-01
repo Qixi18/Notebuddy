@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,8 @@ def env(tmp_path):
             assert content[0] == {"type": "file", "file_id": "file-api-unit-test"}
         else:
             assert "Chapter 1 Limits" in content
+            if "draft_markdown" in json.loads(content):
+                return "PASS"
         return "## Chapter 1 Limits\n\nA limit describes a function in calculus and analysis."
 
     monkeypatch.setattr(DeepSeekClient, "complete", complete)

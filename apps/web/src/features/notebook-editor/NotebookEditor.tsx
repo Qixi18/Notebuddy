@@ -22,6 +22,7 @@ export type NotebookEditorHandle = {
   replaceContent: (doc: DocNode) => void
   focusBlock: (blockId: string) => void
   getSelection: () => SelectionAnchor | null
+  getCurrentBlockId: () => string | undefined
   insertMarkdown: (text: string, position?: number) => void
   replaceRange: (text: string, from: number, to: number) => boolean
   undo: () => void
@@ -46,12 +47,13 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
   onChange: (doc: DocNode) => void
   onSelectionChange?: (selection: SelectionAnchor | null) => void
   onRequestAI?: (action: AIAction, text: string) => void
+  onRequestRevision?: () => void
   onUploadImage: (file: File) => Promise<{ src: string; attachmentId?: string; assetId?: string } | null>
   onSaveShortcut?: () => void
   onReady?: (editor: Editor) => void
 }>(function NotebookEditor({
   initialContent, editable = true, onChange, onSelectionChange, onRequestAI,
-  onUploadImage, onSaveShortcut, onReady,
+  onUploadImage, onSaveShortcut, onReady, onRequestRevision,
 }, ref) {
   const callbacks = useRef({ onChange, onSelectionChange, onRequestAI, onSaveShortcut, onReady, onUploadImage })
   callbacks.current = { onChange, onSelectionChange, onRequestAI, onSaveShortcut, onReady, onUploadImage }
@@ -115,8 +117,10 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
         return false
       },
     },
-    onUpdate: ({ editor: instance }) => {
-      callbacks.current.onChange(instance.getJSON() as DocNode)
+    onUpdate: ({ editor: instance, transaction }) => {
+      // Focus and selection can make Tiptap append its trailing paragraph.
+      // Save only when the originating action edited the document.
+      if (transaction.docChanged) callbacks.current.onChange(instance.getJSON() as DocNode)
       updateSlash(instance)
     },
     onSelectionUpdate: ({ editor: instance }) => {
@@ -140,7 +144,7 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
 
   useEffect(() => {
     if (!editor) return
-    editor.setEditable(editable)
+    editor.setEditable(editable, false)
   }, [editable, editor])
 
   useEffect(() => {
@@ -277,6 +281,13 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
       if (empty) return null
       return { from, to, text: editor.state.doc.textBetween(from, to, '\n') }
     },
+    getCurrentBlockId: () => {
+      if (!editor) return
+      const { $from } = editor.state.selection
+      const node = $from.depth > 0 ? $from.node(1) : $from.nodeAfter
+      const blockId: unknown = node?.attrs.blockId
+      return typeof blockId === 'string' ? blockId : undefined
+    },
     insertMarkdown: (text: string, position?: number) => {
       if (!editor || !text.trim()) return
       const nodes = markdownToNodes(text).map((node) => node.attrs?.blockId ? node : { ...node, attrs: { ...(node.attrs ?? {}), blockId: newBlockId(node.type) } })
@@ -317,6 +328,8 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
       <button type="button" className={editor.isActive('strike') ? 'is-active' : ''} onClick={() => editor.chain().focus().toggleStrike().run()} aria-label="删除线" title="删除线"><s>S</s></button>
       <button type="button" className={editor.isActive('code') ? 'is-active' : ''} onClick={() => editor.chain().focus().toggleCode().run()} aria-label="行内代码" title="行内代码">‹›</button>
       <button type="button" className={editor.isActive('link') ? 'is-active' : ''} onClick={setLink} aria-label="链接" title="链接">↗</button>
+      {onRequestRevision && <button type="button" onMouseDown={(event) => event.preventDefault()}
+        onClick={onRequestRevision}>AI 修订选区</button>}
       {editor.isActive('image') && <>
         <span className="nb-menu-divider" aria-hidden="true" />
         <button type="button" onClick={() => {

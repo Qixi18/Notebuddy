@@ -68,7 +68,7 @@ it('frames a grounded three-tree grove with root-attached stones and all three A
   const onViewChange = vi.fn()
   const grouped = Array.from({ length: 3 }, (_, index) => ({ ...course, course_id: `grove-${index}`, name: `课程${index}`, position: index }))
   const directories = grouped.map((row, index) => ({ course_id: row.course_id, notebooks: [{ ...book, id: `grove-book-${index}`, course_id: row.course_id, chapters: [{ ...book.chapters[0], sections: [{ ...section, id: `grove-note-${index}`, notebook_id: `grove-book-${index}` }] }] }] }))
-  const edge = { id: 'grove-edge', source_course_id: grouped[0].course_id, target_course_id: grouped[2].course_id, source_block_id: 'grove-note-0', target_block_id: 'grove-note-2', source_title: '起点', target_title: '终点', status: 'confirmed', origin: 'ai', stale: false } as TreeRelation
+  const edge = { id: 'grove-edge', source_course_id: grouped[0].course_id, target_course_id: grouped[2].course_id, source_notebook_id: 'grove-book-0', target_notebook_id: 'grove-book-2', source_block_id: 'grove-note-0', target_block_id: 'grove-note-2', source_title: '起点', target_title: '终点', status: 'confirmed', origin: 'ai', stale: false } as TreeRelation
   const { container } = render(<KnowledgeTreeScene {...props} courses={grouped} trees={directories} relations={[edge]} onViewChange={onViewChange} />)
   const roots = [...container.querySelectorAll('.kt-forest-botanical')].map(element => {
     const [x, y] = element.getAttribute('transform')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
@@ -105,19 +105,24 @@ it('uses the course caption to enter an operable detail view without a duplicate
   vi.restoreAllMocks()
 })
 
-it('reframes a different relation sharing the same two real notes after a reader pans', async () => {
+it('keeps the camera fixed when switching relation details and reframes only on explicit location', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   const otherCourse = { ...course, course_id: 'other', name: '数字逻辑' }
   const otherNote = { ...section, id: 'other-note', notebook_id: 'other-book' }
   const otherBook = { ...book, id: 'other-book', course_id: 'other', chapters: [{ ...book.chapters[0], sections: [otherNote] }] }
-  const relation: TreeRelation = { id: 'r1', source_course_id: 'c', target_course_id: 'other', source_block_id: section.id, target_block_id: otherNote.id, source_title: section.title, target_title: otherNote.title, source_course_name: course.name, target_course_name: otherCourse.name, relation_type: 'related', reason: '真实联系', status: 'confirmed', origin: 'ai', activation_mode: 'automatic', evidence_fingerprint: null, source_revision: 1, target_revision: 1, stale: false, source_ref_ids: [], target_ref_ids: [] }
+  const relation: TreeRelation = { id: 'r1', source_course_id: 'c', target_course_id: 'other', source_notebook_id: book.id, target_notebook_id: otherBook.id, source_block_id: section.id, target_block_id: otherNote.id, source_title: section.title, target_title: otherNote.title, source_course_name: course.name, target_course_name: otherCourse.name, relation_type: 'related', reason: '真实联系', status: 'confirmed', origin: 'ai', activation_mode: 'automatic', evidence_fingerprint: null, source_revision: 1, target_revision: 1, stale: false, source_ref_ids: [], target_ref_ids: [] }
   const shared = { ...props, courses: [course, otherCourse], trees: [...props.trees, { course_id: 'other', notebooks: [otherBook] }], relations: [relation, { ...relation, id: 'r2' }] }
   const view = render(<KnowledgeTreeScene {...shared} selectedRelationId="r1" />)
-  await waitFor(() => expect(view.container.querySelector('.vine-leaf.is-selected')?.getAttribute('data-relation-id')).toBe('r1'))
+  await waitFor(() => expect(view.container.querySelector('.vine-focus')).toBeTruthy())
+  const path = view.container.querySelector('.vine-focus')!.getAttribute('d')
   fireEvent.click(screen.getByRole('button', { name: '向右浏览课程' }))
   const moved = view.container.querySelector('.kt-canvas > g')!.getAttribute('transform')
   view.rerender(<KnowledgeTreeScene {...shared} selectedRelationId="r2" />)
+  expect(view.container.querySelector('.kt-canvas > g')!.getAttribute('transform')).toBe(moved)
+  expect(view.container.querySelector('.vine-focus')!.getAttribute('d')).toBe(path)
+  view.rerender(<KnowledgeTreeScene {...shared} selectedRelationId="r2" relationLocation={{ id: 'r2', request: 1 }} />)
   await waitFor(() => expect(view.container.querySelector('.kt-canvas > g')!.getAttribute('transform')).not.toBe(moved))
+  expect(view.container.querySelector('.vine-focus')!.getAttribute('d')).toBe(path)
   vi.restoreAllMocks()
 })
 

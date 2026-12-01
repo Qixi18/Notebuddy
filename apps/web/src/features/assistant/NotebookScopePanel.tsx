@@ -68,15 +68,6 @@ export function NotebookScopePanel({ courseId, notebook, onExit }: {
     '正文里哪些地方缺少原始资料支持？',
   ], [notebook.title])
 
-  const handleFeedback = useCallback(async (messageId: string, category: 'helpful' | 'not_helpful', comment?: string) => {
-    try {
-      await api.saveFeedback(courseId, { target_type: 'assistant_message', target_id: messageId, category, comment })
-      return true
-    } catch {
-      return false
-    }
-  }, [courseId])
-
   return (
     <>
       <div className="workspace-context" aria-label="Notebook 提问上下文">
@@ -100,9 +91,7 @@ export function NotebookScopePanel({ courseId, notebook, onExit }: {
         personaName={persona.name}
         starters={starters}
         onStarter={(prompt) => { setDraft(prompt); composerRef.current?.focus() }}
-        onFeedback={handleFeedback}
         onRetry={send}
-        onFollowUp={(prompt) => { setDraft(prompt); composerRef.current?.focus() }}
         agentRun={agentRun}
         suggestionsByMessage={conversation.agentSuggestionsByMessage}
         highlightMessageId={conversation.pendingMessageId}
@@ -128,8 +117,6 @@ export function NotebookScopePanel({ courseId, notebook, onExit }: {
           onTermClick={() => undefined}
           onComposerFocus={() => undefined}
           textareaRef={composerRef}
-          quickPrompts={[]}
-          onQuickPrompt={(prompt) => { setDraft(prompt); composerRef.current?.focus() }}
         />
       </div>
     </>

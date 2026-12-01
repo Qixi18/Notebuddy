@@ -27,7 +27,7 @@ from app.notes.document import (
     validate_document,
 )
 from app.notes.history import get_snapshot, list_snapshots
-from app.notes.index import sections_for_notebook
+from app.notes.index import section_preview_excerpts, sections_for_notebook
 from app.notes.store import DocumentConflict, block_source_payload, write_document
 from app.schemas.notebook import NotebookDocumentUpdate
 from app.services.errors import ApplicationError
@@ -57,10 +57,11 @@ def get_notebook_sections(
     db: Session, notebook_id: str, course_id: str,
 ) -> list[dict]:
     require_notebook(db, notebook_id, course_id=course_id)
+    rows = sections_for_notebook(db, notebook_id)
     return [{
         "block_id": row.block_id, "heading": row.heading, "level": row.level,
-        "order": row.order, "revision": row.revision, "excerpt": row.text[:300],
-    } for row in sections_for_notebook(db, notebook_id)]
+        "order": row.order, "revision": row.revision, "excerpt": excerpt,
+    } for row, excerpt in zip(rows, section_preview_excerpts(rows), strict=True)]
 
 
 def list_notebook_revisions(

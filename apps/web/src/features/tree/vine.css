@@ -1,36 +1,36 @@
-/* Shared renderer styles, extracted from forest.css. Rebuild instead of editing. */
-.nb-vines {
-  --bg: oklch(96.8692% 0.014678 98.2839);
-  --fg: oklch(38.0360% 0.051598 160.1586);
-  --nav: var(--fg);
-  --on-nav: var(--bg);
-  --hover: oklch(from var(--bg) calc(l - .065) c h);
-  --focus: oklch(from var(--fg) calc(l + .08) c h);
-  --vine: #66804b;
-  --vine-dark: oklch(from var(--vine) calc(l - .12) c h);
-  --vine-light: #bac28a;
-  --leaf-dark: oklch(from var(--vine) calc(l - .08) c h);
-  --leaf-mid: oklch(from var(--vine) calc(l + .04) c h);
-  --leaf-light: oklch(from var(--vine) calc(l + .12) calc(c * .8) h);
+.vine-grain, .vine-tendril, .vine-petiole, .vine-focus, .vine-located-route { fill: none; stroke-linecap: round; }
+.vine-outline { fill: #65764a; }
+.vine-texture { opacity: .85; }
+.vine-grain { stroke: #c4c28a; stroke-width: .85; opacity: .4; }
+.vine-petiole { stroke: #79834f; stroke-width: 2.2; }
+.vine-tendril { stroke: #788451; stroke-width: 1.65; opacity: .82; }
+.vine-control, .vine-leaf { outline: none; cursor: pointer; }
+.vine-control:is(:hover, .is-selected) .vine-texture { opacity: 1; }
+.vine-focus { stroke: transparent; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.vine-control:focus-visible .vine-focus { stroke: #64481d; stroke-dasharray: 3 5; }
+.vine-located-route { stroke: #ab874c; stroke-width: 1.4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.relation-leaf-focus { fill: none; stroke: transparent; stroke-width: 1.7; vector-effect: non-scaling-stroke; }
+.vine-leaf:focus-visible .relation-leaf-focus { stroke: #715325; stroke-dasharray: 2 2; }
+.vine-leaf:hover .vine-leaf-art, .vine-leaf.is-selected .vine-leaf-art { filter: drop-shadow(0 0 3px #d4b976); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .vine-leaf-breeze {
+    transform-origin: 0 0;
+    animation: vine-leaf-breeze 9s ease-in-out infinite;
+  }
+  .vine-leaf:nth-of-type(3n + 2) .vine-leaf-breeze { animation-delay: -2.2s; }
+  .vine-leaf:nth-of-type(3n + 3) .vine-leaf-breeze { animation-delay: -4.6s; }
+  .vine-leaf:is(:hover, :focus-visible) .vine-leaf-breeze { animation-play-state: paused; }
 }
-.vine-outline { fill:var(--vine); stroke:var(--vine-dark); stroke-width:.45; }
-.vine-grain { stroke:var(--vine-light); fill:none; stroke-width:.7; opacity:.8; }
-.vine-grain:nth-child(even) { stroke:var(--vine-dark); stroke-width:.6; opacity:.65; }
-.vine-tendril,.vine-petiole { stroke:var(--vine); fill:none; stroke-width:1.5; stroke-linecap:round; }
-.vine-control { outline:none; cursor:pointer; }
-.vine-control:hover .vine-outline,.vine-control:focus-visible .vine-outline,.vine-control.is-selected .vine-outline { fill:var(--vine-dark); }
-.vine-focus { fill:none; stroke:transparent; stroke-width:1.8; vector-effect:non-scaling-stroke; pointer-events:none; }
-.vine-control:focus-visible .vine-focus { stroke:var(--fg); stroke-dasharray:3 5; }
-.vine-leaf { outline:none; cursor:pointer; }
-.relation-leaf-shape { stroke:var(--vine-dark); stroke-width:.7; }
-.leaf-variant-1 { fill:url(#vine-leaf-1); }
-.leaf-variant-2 { fill:url(#vine-leaf-2); }
-.relation-leaf-wash { fill:var(--vine-light); opacity:.14; }
-.relation-vein { fill:none; stroke:var(--vine-light); stroke-width:.8; opacity:.9; }
-.relation-side-vein { fill:none; stroke:var(--vine-light); stroke-width:.45; opacity:.65; }
-.relation-leaf-focus { fill:none; stroke:transparent; stroke-width:2; vector-effect:non-scaling-stroke; }
-.vine-leaf:hover .relation-leaf-focus,.vine-leaf:focus-visible .relation-leaf-focus,.vine-leaf.is-selected .relation-leaf-focus { stroke:var(--fg); }
-.vine-leaf:hover .relation-leaf-shape,.vine-leaf:focus-visible .relation-leaf-shape,.vine-leaf.is-selected .relation-leaf-shape { fill:var(--vine-dark); }
-.vine-leaf:hover .relation-leaf-texture,.vine-leaf:focus-visible .relation-leaf-texture,.vine-leaf.is-selected .relation-leaf-texture { filter:brightness(.83) saturate(1.1); }
-.selected-dot { fill:var(--bg); stroke:var(--fg); stroke-width:1.5; vector-effect:non-scaling-stroke; }
-@media (prefers-reduced-motion:reduce) { .nb-vines * { animation:none!important;transition:none!important; } }
+
+@keyframes vine-leaf-breeze {
+  0%, 100% { transform: rotate(0deg); }
+  18% { transform: rotate(9deg); }
+  36% { transform: rotate(-6deg); }
+  55% { transform: rotate(4deg); }
+  76% { transform: rotate(-2deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-vines * { animation: none !important; transition: none !important; }
+}

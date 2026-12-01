@@ -73,6 +73,8 @@ class NotebookRelationRead(BaseModel):
     target_notebook_id: str
     source_title: str
     target_title: str
+    source_section_title: str | None = None
+    target_section_title: str | None = None
     source_course_name: str
     target_course_name: str
     relation_type: RelationType

@@ -172,6 +172,29 @@ describe('unbound Notebook saving', () => {
 })
 
 describe('useNotebookSave', () => {
+  test.each([100, 550])('undoing to the saved body removes recovery edits after %i ms', async (elapsed) => {
+    const { result, unmount } = renderHook(() => useNotebookSave({ courseId: 'course', notebookId: 'book' }))
+    act(() => result.current.reset(base, 1))
+    act(() => result.current.markEdited(edited))
+    await act(async () => { await vi.advanceTimersByTimeAsync(elapsed) })
+    act(() => result.current.markEdited(base))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    unmount()
+    expect(await readDraft('course', 'book')).toBeNull()
+    expect(api.saveNotebookDocument).not.toHaveBeenCalled()
+  })
+
+  test('undoing to the saved body keeps a draft since replaced by another editor', async () => {
+    const { result } = renderHook(() => useNotebookSave({ courseId: 'course', notebookId: 'book' }))
+    act(() => result.current.reset(base, 1))
+    act(() => result.current.markEdited(edited))
+    await act(async () => { await vi.advanceTimersByTimeAsync(550) })
+    await writeDraft('course', 'book', editedAgain, 1)
+    act(() => result.current.markEdited(base))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(await readDraft('course', 'book')).toMatchObject({ content: editedAgain, revision: 1 })
+  })
+
   test('restoring an old local draft retains its original conflict baseline', async () => {
     vi.mocked(api.saveNotebookDocument).mockImplementation(async (_course, _book, content, revision) => {
       if (revision !== 6) throw new ApiError('stale', 409)

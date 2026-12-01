@@ -1,6 +1,12 @@
 # 后端调用与业务数据契约
 
+**2026-12-01 课程笔记本容量**　生命周期服务按 `Notebook.course_id` 归属及 `deleted_at IS NULL` 计算课程名额，在增加归属的写事务中检查最多三本。历史超额记录继续可读写和移出，回收站记录保留原有唯一树位。数据库结构无变化。见 [ADR-0015](architecture-decisions/ADR-0015-course-notebook-capacity.md)。
+
+**2026-11-30 审读版笔记生成**　新 DeepSeek 任务的 `input_snapshot_json.generation_workflow` 和 `prompt_version` 记录 `reviewed-markdown-v2`，成功生成后 `generator_version` 记录相同版本。消费既有 DocumentIR 与章节提纲，审读和 KaTeX 通过后才提交批次检查点，最终通过统一正文写入路径合并。审读意见仅用于当批修正，无 API 结构或数据库迁移，历史快照和检查点保持兼容。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+
 **2026-11-24 原文件直读**　新上传的 Notebook 来源在 provider 快照记录 `direct_file`。Worker 经 DeepSeek Files API 和 Flash 读取原件，解析正文和临时上传凭据各用 `ProcessingStep` 管理。临时文件使用有效期，上传回复丢失时尝试按本地请求记录找回结果。`DocumentIR` 和正文仍使用现有存储结构，内部块编号不对外当作页码。未核实页码的引用只返回原文件。旧路线的未完成任务通过现有重试入口切换至直读，已完成版本保留历史路线值。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
+
+**2026-11-24 PDF 试点补充**　`DocumentParseRun.config_json` 的 provider 快照可记录 `pdf_batch` 策略。OCR 与多图读取的已验证页使用现有 `ProcessingStep`，仍以原始 Asset 和原页号构建本地来源。用量保存在既有 `ProviderUsageReservation` 中，OCR 每次请求保留计费页数、单价版本和精确估算，累计到文件后再折算为分。响应丢失时费用为未知。公开 API、IR 格式和数据库表结构无调整。[ADR-0010](architecture-decisions/ADR-0010-deepseek-pdf-batch-reading.md)
 
 **2026-11-10 简化流程补充：**正常读页和正文生成返回文本/Markdown，本地转换为既有 IR/编辑器契约，不以模型 JSON、公式评分或计价元数据阻断。来源为实际输入批次级关联，模型批次来源置信度为 null；不冒充逐句证据核验。未知价格不虚构费用，部分 usage 保留，并发记账采用原子增量。重试保留有效计划/检查点，仍防止已完成来源重复追加与覆盖用户编辑，无数据库迁移。该说明优先于下文历史质量门禁与 B2 阻断策略，见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
 
@@ -113,6 +119,8 @@ Notebook
 
 ## 生成与冲突保护
 
+Notebook 选区修订复用 `NotebookEditSuggestion`。选区由服务器按正文 revision、块 ID 与相对位置解析。选区替换操作保留目标块指纹及实际引用的当前 ParseRun，采纳或批量重放前重新校验。通过检查后仍由 `write_document` 提交新修订。无数据库迁移。[ADR-0012](architecture-decisions/ADR-0012-notebook-selection-revision.md)
+
 上传后初始/增量生成通过 `NotebookGenerationInput` 追踪每个 Asset 的幂等和恢复状态。Worker 使用持久化 ParseRun/DocumentIR 快照，先检查解析质量与来源；生成后验证结构、公式及引用，再按任务保存的 `base_document_revision` 对当前正文合并。revision 已变化时须处理冲突，不能覆盖用户新编辑。任务状态、重试和取消由持久 API/Worker 管理。实现声称的具体质量门禁以 Worker 与 generation/context 代码为准；本契约不声称真实模型输出已验收。
 
 失败任务的“未部分写入”行为应以事务边界和自动测试确认；不能从文档推定。若需要修改，应补测试覆盖截断、公式/表格/图片节点、无效来源、重试幂等、用户并发编辑和失败回滚。
@@ -122,6 +130,10 @@ Notebook
 提问人设由单次答疑、普通会话和 Agent 流式请求共用的 `TeacherPersonaId` 校验：当前值及默认值均为 `vodyanitsa`，历史 `elf` / `doubao` / `feiyu` 在请求边界归一为当前角色，未知值拒绝。此兼容不迁移历史会话或修改数据库结构。
 
 Notebook 页面从 document API 读 JSON 与 revision，编辑器提交预期版本；未知/不可渲染节点及数学错误的具体表现由当前编辑器组件负责，真实浏览器边界仍待验收。`NotebookSection` 由 `document_json` 重建，供树、搜索、阅读位置等定位；稳定 block ID 用于锚定正文。
+
+首页及知识森林悬停时读取小节接口生成的短摘要。接口从小节索引保留完整公式，预览以 KaTeX 显示。[ADR-0014](architecture-decisions/ADR-0014-leaf-preview-math.md)
+
+关系端点与正文跳转使用 Notebook ID 和稳定块 ID，画布按 Notebook ID 对连接两端枝干。关系读取可返回当前端点的小节标题。正文生成和来源保存成功时，可有条件地在同一事务登记 `ForestJob`，通过 `NotebookGenerationJob.relation_job_id` 和上传批次状态暴露。关系模型独立执行，用量归入相关源文件，继续校验当前端点、正文指纹与用户隐藏决定。数据库结构无变更。[ADR-0016](architecture-decisions/ADR-0016-notebook-vines.md)
 
 知识森林读课程/Notebook 及目录和关系，不另存正文。Agent 服务端工具按会话课程及可选 Notebook 范围加载现有正文、目录、已处理资料和证据；上传解析流程由后台任务处理，Agent 不应重复解析，也不应把浏览器临时内容当作权威。来源和范围须由服务端校验。
 

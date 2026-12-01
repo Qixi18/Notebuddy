@@ -22,7 +22,19 @@
 
 - [ADR-0009：简化资料读取与学习笔记生成](ADR-0009-simplify-document-ai-flow.md) — Proposed，按用户要求移除模型 JSON、公式评分和计价元数据门槛，保留资料/正文基本边界。
 
+- [ADR-0010　DeepSeek 批量读取 PDF](ADR-0010-deepseek-pdf-batch-reading.md) — 历史试点，已由 ADR-0011 的原文件直读方案替代。
+
 - [ADR-0011　DeepSeek 原文件直读](ADR-0011-deepseek-original-file-reading.md) — Proposed，Notebook 资料统一使用 Files API 直读。历史页级引用与原件继续可用。
+
+- [ADR-0012　Notebook 选区修订](ADR-0012-notebook-selection-revision.md) — Proposed，编辑器将单个内容块内的修改交给待审建议，复用现有来源范围、正文 revision/CAS 及历史。
+
+- [ADR-0013　学习笔记的教学审读与公式渲染验收](ADR-0013-reviewed-notebook-generation.md) — Proposed，新 DeepSeek 任务对照资料审读正文，并用编辑器的 KaTeX 验收公式。
+
+- [ADR-0014　笔记叶子预览保留完整公式](ADR-0014-leaf-preview-math.md) — Proposed，调整小节摘要的公式截取和显示。
+
+- [ADR-0015　课程笔记本容量](ADR-0015-course-notebook-capacity.md) — Proposed，每门课最多接收 3 本有效笔记。
+
+- [ADR-0016　小节藤蔓生成与定位](ADR-0016-notebook-vines.md) — Proposed，恢复正文提交后关联分析，并完善小节端点与预览。
 
 ## 状态含义
 

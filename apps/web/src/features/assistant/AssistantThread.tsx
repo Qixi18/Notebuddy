@@ -12,13 +12,7 @@ import { SourcesRow } from './SourcesRow'
 import type { AgentRunState } from '../conversation/useConversation'
 
 function PetMark() {
-  return (
-    <svg className="workspace-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M4.3 12.3c2.9-3.8 7.5-4.8 11.8-2.4 1.1.6 2 1.5 2.7 2.6-1 .4-1.9.6-2.9.6-4.2 0-8-.3-11.6-.8Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-      <path d="M18.3 13.2c1.5-1.5 3-2.1 4.4-2-.5 1.5-1.3 2.7-2.5 3.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <circle cx="7.3" cy="11.7" r=".9" fill="currentColor" />
-    </svg>
-  )
+  return <img className="workspace-mark" src="/assets/pet/wake-portrait.png" alt="" width="30" height="30" draggable={false} />
 }
 
 function ThreadSkeleton() {
@@ -66,7 +60,6 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 /** 追问建议：点一下只把话术填进输入框，由用户决定要不要发 */
-const FOLLOW_UPS = ['再展开讲讲', '能举个例子吗', '就这个内容考考我', '这和上一讲有什么关系'] as const
 
 /** 核验状态文案：必须让「已核实 / 部分未核实 / 未核验」在界面上可区分 */
 const VERIFICATION_LABELS: Record<string, string> = {
@@ -139,25 +132,19 @@ function MessageProcess({ process }: { process: NonNullable<ConversationMessage[
   )
 }
 
-function AnswerCard({ message, personaName, onFeedback, onOpenMaterial, onRetry, retryText, onFollowUp }: {
+function AnswerCard({ message, personaName, onOpenMaterial, onRetry, retryText }: {
   message: ConversationMessage
   personaName: string
-  onFeedback: (messageId: string, category: 'helpful' | 'not_helpful', comment?: string) => Promise<boolean>
   onOpenMaterial?: (materialId: string, page: number, source?: AssistantSource) => void
   /** 失败卡的重试：回传原问题原文，由调用方重发 */
   onRetry?: (text: string) => void
   /** 可重试的原问题原文 */
   retryText?: string
-  /** 追问 chips：只填草稿，不自动发送 */
-  onFollowUp?: (prompt: string) => void
 }) {
   const [activeNo, setActiveNo] = useState<number>()
   /* 每次点击角标都递增序号：同一个角标连点两次也要能重新定位（只靠 activeNo 不会触发副作用） */
   const [citeFocus, setCiteFocus] = useState<{ no: number; seq: number }>()
   const citeSeq = useRef(0)
-  const [feedbackSaved, setFeedbackSaved] = useState(false)
-  const [feedbackBusy, setFeedbackBusy] = useState(false)
-  const [reasonOpen, setReasonOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const sources = message.sources ?? []
 
@@ -165,17 +152,6 @@ function AnswerCard({ message, personaName, onFeedback, onOpenMaterial, onRetry,
     setActiveNo(no)
     citeSeq.current += 1
     setCiteFocus({ no, seq: citeSeq.current })
-  }
-
-  async function handleFeedback(category: 'helpful' | 'not_helpful', comment?: string) {
-    if (feedbackBusy) return
-    setFeedbackBusy(true)
-    const saved = await onFeedback(message.id, category, comment)
-    setFeedbackBusy(false)
-    if (saved) {
-      setFeedbackSaved(true)
-      setReasonOpen(false)
-    }
   }
 
   async function handleCopy() {
@@ -232,53 +208,19 @@ function AnswerCard({ message, personaName, onFeedback, onOpenMaterial, onRetry,
 
         {message.status !== 'failed' && message.id !== 'local-greeting' && (
           <footer className="workspace-msg-foot">
-            {reasonOpen && !feedbackSaved && (
-              <div className="workspace-msg-reasons" role="group" aria-label="选择不理想的原因">
-                {['答非所问', '引用不准', '太啰嗦', '有错误', '其他'].map((reason) => (
-                  <button
-                    key={reason}
-                    type="button"
-                    disabled={feedbackBusy}
-                    onClick={() => void handleFeedback('not_helpful', reason)}
-                  >{reason}</button>
-                ))}
-              </div>
-            )}
-            <div className="workspace-msg-feedback">
-              <button
-                type="button"
-                disabled={feedbackBusy}
-                aria-pressed={feedbackSaved}
-                onClick={() => void handleFeedback('helpful')}
-              >有帮助</button>
-              <button
-                type="button"
-                disabled={feedbackBusy}
-                aria-pressed={feedbackSaved}
-                onClick={() => setReasonOpen((open) => !open)}
-              >需改进</button>
-              {feedbackSaved && <small>反馈已保存</small>}
-            </div>
             <button type="button" className="workspace-msg-copy" onClick={() => void handleCopy()}>
               {copied ? '已复制' : '复制'}
             </button>
           </footer>
         )}
 
-        {message.status !== 'failed' && message.id !== 'local-greeting' && onFollowUp && (
-          <div className="workspace-msg-chips">
-            {FOLLOW_UPS.map((prompt) => (
-              <button key={prompt} type="button" onClick={() => onFollowUp(prompt)}>{prompt}</button>
-            ))}
-          </div>
-        )}
       </div>
     </article>
   )
 }
 
-/** 对话主线：欢迎态 / 用户气泡 / 回答卡（角标 + 依据行 + 反馈）/ agent 实时块 */
-export function AssistantThread({ ready, busy, messages, conversationId, personaName, starters, onStarter, onFeedback, onOpenMaterial, onRetry, onFollowUp, agentRun, suggestionsByMessage, skillCourseId, onSkillAsk, extras, highlightMessageId, onHighlightConsumed }: {
+/** 对话主线：欢迎态 / 用户气泡 / 回答卡（角标与依据行）/ agent 实时块 */
+export function AssistantThread({ ready, busy, messages, conversationId, personaName, starters, onStarter, onOpenMaterial, onRetry, agentRun, suggestionsByMessage, skillCourseId, onSkillAsk, extras, highlightMessageId, onHighlightConsumed }: {
   ready: boolean
   busy: boolean
   messages: ConversationMessage[]
@@ -286,12 +228,9 @@ export function AssistantThread({ ready, busy, messages, conversationId, persona
   personaName: string
   starters: string[]
   onStarter: (prompt: string) => void
-  onFeedback: (messageId: string, category: 'helpful' | 'not_helpful', comment?: string) => Promise<boolean>
   onOpenMaterial?: (materialId: string, page: number, source?: AssistantSource) => void
   /** 失败卡的重试：回传原问题原文，由调用方重发 */
   onRetry?: (text: string) => void
-  /** 追问 chips：只把话术填进草稿，不自动发送 */
-  onFollowUp?: (prompt: string) => void
   /** agent 执行中的实时状态：步骤时间线 + 流式正文（final 到达后由历史消息接管） */
   agentRun?: AgentRunState | null
   /** 按助手消息 id 分桶的技能建议：卡片挂在产生它的那轮回答下方 */
@@ -386,11 +325,9 @@ export function AssistantThread({ ready, busy, messages, conversationId, persona
             <AnswerCard
               message={message}
               personaName={personaName}
-              onFeedback={onFeedback}
               onOpenMaterial={onOpenMaterial}
               onRetry={onRetry}
               retryText={retryTextFor(index)}
-              onFollowUp={onFollowUp}
             />
             {/* 该轮回答产出的技能卡，紧跟在本轮回答下方 */}
             <MessageSkillCards

@@ -48,6 +48,34 @@
   font-weight: 400;
 }
 
+.workspace-course-switch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 48%;
+  color: var(--nb-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.workspace-course-switch select {
+  min-width: 0;
+  max-width: 180px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid var(--nb-line);
+  border-radius: 8px;
+  background: var(--nb-white);
+  color: var(--nb-forest-deep);
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 680px) {
+  .assistant-page .workspace-course-switch { order: 1; flex-basis: 100%; max-width: 100%; }
+  .assistant-page .workspace-course-switch select { max-width: calc(100% - 64px); }
+}
+
 /* 用「父级 + 自身」把特异性抬到 (0,2,0)，压过基础规则的 .workspace-topbar-actions button，
    不必再用 !important —— 之前那四个 !important 就是被基础规则压掉后的补丁。 */
 .workspace-topbar-actions .workspace-topbar-changes {
@@ -149,9 +177,6 @@
   font-size: 13px;
 }
 
-.workspace-history-body > .workspace-conv-item { margin-left: 16px; }
-.workspace-history-note > .workspace-conv-item { margin-left: 32px; }
-
 /* ---- 回答卡内：依据行 ---- */
 .workspace-sources {
   margin-top: 14px;
@@ -181,11 +206,15 @@
   align-items: center;
   gap: 6px;
   margin-top: 8px;
-  overflow: hidden;
+  max-width: 100%;
+  padding: 3px 3px 5px;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .workspace-source-chip {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   min-height: 32px;
@@ -225,7 +254,7 @@
 
 .workspace-source-detail { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 
-.workspace-source-detail li {
+.workspace-source-detail > li {
   display: flex;
   gap: 8px;
   padding: 8px 10px;
@@ -233,9 +262,14 @@
   background: var(--ws-tint-2);
 }
 
-.workspace-source-detail li.is-active { box-shadow: inset 0 0 0 1px var(--nb-sage); }
+.workspace-source-detail > li.is-active { box-shadow: inset 0 0 0 1px var(--nb-sage); }
 .workspace-source-detail-no { flex: none; color: var(--nb-forest); font-family: var(--nb-mono); font-size: 11px; }
-.workspace-source-detail strong { display: block; font-size: 13px; color: var(--nb-ink); }
+.workspace-source-detail-body { flex: 1; min-width: 0; }
+.workspace-source-snippet { overflow-wrap: anywhere; }
+.workspace-source-snippet p { overflow-x: auto; }
+.workspace-source-snippet .katex-display { max-width: 100%; margin: .5em 0; overflow-x: auto; overflow-y: hidden; }
+.workspace-source-snippet .katex-display > .katex { width: max-content; min-width: 100%; }
+.workspace-source-detail-body > strong { display: block; font-size: 13px; color: var(--nb-ink); }
 .workspace-source-detail p { margin: 2px 0 0; color: var(--ws-ink-2); font-size: 12px; line-height: 1.6; }
 .workspace-source-open { margin-top: 4px; border: 0; background: none; padding: 2px 0; color: var(--nb-forest); font-size: 12px; cursor: pointer; }
 
@@ -526,11 +560,12 @@
   100% { background: transparent; box-shadow: 0 0 0 3px transparent; }
 }
 
-/* ---- 能力行（WorkBuddy 式）：输入框上方的任务与模式 chips ---- */
+/* ---- 输入框工具栏 ---- */
 .workspace-quick-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   padding: 0 2px 8px;
 }
@@ -551,9 +586,8 @@
   color: var(--nb-forest-deep);
   font-weight: 600;
 }
-.workspace-quick-spacer { flex: 1; }
 
-/* ---- P10 自测卷（考卷形态：卷头/题号/选项状态色/答案区与题目分离）+ P11 反馈原因 ---- */
+/* ---- P10 自测卷（考卷形态：卷头/题号/选项状态色/答案区与题目分离） ---- */
 .quiz-paper { border-left: 3px solid var(--nb-forest); }
 .quiz-paper-head {
   display: flex;
@@ -678,17 +712,6 @@
 .quiz-verdict.is-wrong { background: var(--ws-warn-bg); color: var(--ws-warn); }
 .quiz-verdict-line { margin: 0; font-weight: 600; }
 .quiz-verdict-why { margin: 3px 0 0; opacity: 0.92; }
-.workspace-msg-reasons { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
-.workspace-msg-reasons button {
-  border: 1px solid var(--nb-line);
-  background: var(--nb-white);
-  color: var(--nb-muted-strong, var(--ws-ink-2));
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-.workspace-msg-reasons button:hover { border-color: var(--nb-sage); color: var(--nb-forest); }
 
 /* ---- P4 多目标建议：卡片标注目标笔记 + 改动栏按笔记分组 ---- */
 .agent-card-note {
@@ -710,7 +733,7 @@
 }
 .workspace-change-group:first-child { margin-top: 0; }
 
-/* ---- P2 回答卡二次操作：复制 / 重试 / 追问 chips / 用户气泡时间 ---- */
+/* ---- P2 回答卡二次操作：复制 / 重试 / 用户气泡时间 ---- */
 .workspace-msg-copy {
   margin-left: auto;
   border: 0;
@@ -733,17 +756,6 @@
   cursor: pointer;
 }
 .workspace-msg-retry:hover { border-color: var(--nb-sage); }
-.workspace-msg-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-.workspace-msg-chips button {
-  border: 1px solid var(--nb-line);
-  background: var(--nb-white);
-  color: var(--nb-muted-strong);
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-.workspace-msg-chips button:hover { border-color: var(--nb-sage); color: var(--nb-forest); }
 .workspace-msg-user time {
   align-self: flex-end;
   color: var(--nb-muted);

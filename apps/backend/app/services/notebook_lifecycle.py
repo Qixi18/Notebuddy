@@ -21,6 +21,8 @@ from app.services.errors import ApplicationError
 from app.services.notebook_order import reorder_notebook as reorder_notebook_service
 from app.services.resource_scopes import require_notebook
 
+COURSE_NOTEBOOK_LIMIT = 3
+
 
 def list_unbound_notebooks(db: Session) -> list[Notebook]:
     return list(db.scalars(select(Notebook).where(
@@ -114,6 +116,25 @@ def _active_course(db: Session, course_id: str) -> Course:
     return course
 
 
+def _reserve_course_notebook_slots(db: Session, course_id: str, incoming: int = 1) -> tuple[int, int]:
+    """Serialize admission and keep historical tree slots out of the active quota."""
+    locked = db.execute(update(Course).where(
+        Course.id == course_id, Course.deleted_at.is_(None),
+    ).values(notebook_order_revision=Course.notebook_order_revision))
+    if locked.rowcount != 1:
+        raise ApplicationError(404, "课程不存在")
+    active_count, last_slot = db.execute(select(
+        func.count(Notebook.id).filter(Notebook.deleted_at.is_(None)),
+        func.max(Notebook.tree_slot),
+    ).where(Notebook.course_id == course_id)).one()
+    if active_count + incoming > COURSE_NOTEBOOK_LIMIT:
+        raise ApplicationError(409, {
+            "code": "course_notebook_limit",
+            "message": f"每门课程最多容纳 {COURSE_NOTEBOOK_LIMIT} 本笔记。请先腾出名额，或选择其他课程。",
+        })
+    return (0 if last_slot is None else last_slot + 1), active_count
+
+
 def _ensure_course_default(db: Session, course_id: str, excluding_ids: list[str] | None = None) -> None:
     has_default = db.scalar(select(Notebook.id).where(
         Notebook.course_id == course_id,
@@ -143,15 +164,16 @@ def bind_notebook(db: Session, notebook_id: str, course_id: str) -> Notebook:
     book = db.get(Notebook, notebook_id)
     if book is None or book.course_id is not None or book.deleted_at is not None:
         raise ApplicationError(404, "未绑定的笔记不存在")
+    slot, active_count = _reserve_course_notebook_slots(db, course_id)
     next_order_revision = course.notebook_order_revision + 1
     db.execute(update(Course).where(Course.id == course_id).values(
         notebook_order_revision=next_order_revision,
     ))
-    slot = db.scalar(select(func.max(Notebook.tree_slot)).where(Notebook.course_id == course_id))
     book.course_id = course.id
-    book.tree_slot = 0 if slot is None else slot + 1
+    book.tree_slot = slot
     book.display_order = book.tree_slot
     book.order_revision = next_order_revision
+    book.is_default = active_count == 0
     db.flush()
     db.execute(update(NotebookSection).where(
         NotebookSection.notebook_id == notebook_id,
@@ -196,18 +218,12 @@ def unbind_notebook(db: Session, notebook_id: str) -> Notebook:
 
 
 def create_course_notebook(db: Session, course_id: str, title: str) -> Notebook:
-    course = _active_course(db, course_id)
     normalized = title.strip()
     if not normalized:
         raise ApplicationError(422, "笔记本名称不能为空")
-    db.execute(update(Course).where(Course.id == course_id).values(
-        notebook_order_revision=Course.notebook_order_revision,
-    ))
-    slot = db.scalar(select(func.max(Notebook.tree_slot)).where(Notebook.course_id == course_id))
-    book = Notebook(course_id=course.id, title=normalized,
-                    tree_slot=0 if slot is None else slot + 1,
-                    display_order=0 if slot is None else slot + 1,
-                    is_default=slot is None)
+    slot, active_count = _reserve_course_notebook_slots(db, course_id)
+    book = Notebook(course_id=course_id, title=normalized, tree_slot=slot,
+                    display_order=slot, is_default=active_count == 0)
     db.add(book)
     db.commit()
     db.refresh(book)
@@ -225,15 +241,15 @@ def move_notebook(db: Session, notebook_id: str, course_id: str) -> Notebook:
     was_default = book.is_default
     if book.course_id == course.id:
         raise ApplicationError(409, "笔记已经属于该课程")
+    slot, active_count = _reserve_course_notebook_slots(db, course.id)
     db.execute(update(Course).where(Course.id == course.id).values(
         notebook_order_revision=Course.notebook_order_revision + 1,
     ))
-    slot = db.scalar(select(func.max(Notebook.tree_slot)).where(Notebook.course_id == course.id))
     book.course_id = course.id
-    book.tree_slot = 0 if slot is None else slot + 1
+    book.tree_slot = slot
     book.display_order = book.tree_slot
     book.order_revision = course.notebook_order_revision + 1
-    book.is_default = slot is None
+    book.is_default = active_count == 0
     db.execute(update(NotebookSection).where(
         NotebookSection.notebook_id == notebook_id,
     ).values(course_id=course.id))
@@ -260,19 +276,23 @@ def restore_deleted_notebook(db: Session, notebook_id: str, course_id: str | Non
         book.order_revision = 0
         book.is_default = False
         book.deleted_at = None
+        db.execute(update(NotebookSection).where(
+            NotebookSection.notebook_id == notebook_id,
+        ).values(course_id=None))
         db.commit()
         db.refresh(book)
         return book
     course = _active_course(db, course_id)
-    slot = db.scalar(select(func.max(Notebook.tree_slot)).where(
-        Notebook.course_id == course.id, Notebook.deleted_at.is_(None),
-    ))
+    slot, active_count = _reserve_course_notebook_slots(db, course.id)
     book.course_id = course.id
-    book.tree_slot = 0 if slot is None else slot + 1
+    book.tree_slot = slot
     book.display_order = book.tree_slot
     book.order_revision = course.notebook_order_revision + 1
-    book.is_default = slot is None
+    book.is_default = active_count == 0
     book.deleted_at = None
+    db.execute(update(NotebookSection).where(
+        NotebookSection.notebook_id == notebook_id,
+    ).values(course_id=course.id))
     db.execute(update(Course).where(Course.id == course.id).values(
         notebook_order_revision=Course.notebook_order_revision + 1,
     ))
@@ -335,6 +355,7 @@ def bulk_manage_notebooks(
     if not moving:
         return {"action": "move", "affected": 0}
 
+    first_slot, target_count = _reserve_course_notebook_slots(db, target_id, len(moving)) if target_id else (0, 0)
     source_courses = {book.course_id for book in moving if book.course_id}
     defaults_leaving = {book.course_id for book in moving if book.course_id and book.is_default}
     for changed_course_id in source_courses | ({target_id} if target_id else set()):
@@ -342,16 +363,13 @@ def bulk_manage_notebooks(
             notebook_order_revision=Course.notebook_order_revision + 1,
         ))
 
-    last_slot = db.scalar(select(func.max(Notebook.tree_slot)).where(
-        Notebook.course_id == target_id, Notebook.deleted_at.is_(None),
-    )) if target_id else None
-    next_slot = (last_slot + 1) if last_slot is not None else 0
+    next_slot = first_slot
     for book in moving:
         book.course_id = target_id
         book.tree_slot = next_slot if target_id else 0
         book.display_order = next_slot if target_id else 0
         book.order_revision = (target.notebook_order_revision + 1) if target else 0
-        book.is_default = bool(target_id and next_slot == 0)
+        book.is_default = bool(target_id and target_count == 0 and next_slot == first_slot)
         if target_id:
             next_slot += 1
         db.execute(

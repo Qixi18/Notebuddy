@@ -5,7 +5,12 @@ import json
 import pytest
 from sqlalchemy import select
 
-from app.db.models import ForestJob, NotebookGenerationJob, NotebookRelation
+from app.db.models import (
+    ForestJob,
+    NotebookGenerationJob,
+    NotebookRelation,
+    ProviderUsageReservation,
+)
 from app.forest import jobs, notebook_relations
 from app.forest.notebook_relations import enqueue_notebook_relations
 from app.notes.store import write_document
@@ -47,8 +52,9 @@ class Client:
 
     def complete_json(self, messages, **kwargs):
         payload = json.loads(messages[1]["content"])
-        assert all("notebook_id" in row and "block_id" in row for row in payload["sources"])
-        assert "note_id" not in messages[1]["content"]
+        assert all(row.get("title") and row.get("excerpt") for row in payload["sources"])
+        assert all("block_id" not in row for row in payload["sources"])
+        assert "file_usage" not in payload
         return {"relations": [{
             "source_key": payload["sources"][0]["key"],
             "target_key": payload["targets"][0]["key"],
@@ -89,7 +95,7 @@ def test_invalid_automatic_links_never_commit(session, engine, monkeypatch, mode
         def complete_json(self, *args, **kwargs):
             result = super().complete_json(*args, **kwargs)
             if mode == "invented_key":
-                result["relations"][0]["target_key"] = "not-in-input"
+                result["relations"].append({**result["relations"][0], "target_key": "not-in-input"})
             else:
                 write_document(session, source, _document("用户已经修改了此处正文"), expected_revision=1)
                 session.commit()
@@ -109,13 +115,17 @@ def test_relation_job_requires_live_body_in_two_courses(session):
     assert enqueue_notebook_relations(session, book.course_id) is None
 
 
-def test_file_generation_does_not_enqueue_unbudgeted_relations(session, engine, monkeypatch):
+@pytest.mark.parametrize("external_notebook", [True, False])
+def test_file_generation_enqueues_relations_only_with_two_courses(session, engine, monkeypatch, external_notebook):
     from app.api.v1.generation import create_generation_job
     from app.schemas.generation import NotebookGenerationCreate
     from app.workers import notebook_generation_worker
     from tests.notebook_fixtures import make_asset, persist_ir
 
-    source, _target = _setup(session)
+    if external_notebook:
+        source, _target = _setup(session)
+    else:
+        source = make_notebook(session, make_course(session))
     asset = make_asset(session, source)
     persist_ir(session, source, asset)
     created = create_generation_job(source.id, NotebookGenerationCreate(asset_ids=[asset.id]),
@@ -124,11 +134,141 @@ def test_file_generation_does_not_enqueue_unbudgeted_relations(session, engine, 
     assert notebook_generation_worker.claim_next_generation_job() == created["id"]
     notebook_generation_worker.process_generation_job(created["id"])
     session.expire_all()
-    task = session.scalar(select(ForestJob).where(ForestJob.kind == "notebook_relations"))
-    assert task is None
     generated = session.get(NotebookGenerationJob, created["id"])
     assert generated.status == "completed"
-    assert generated.relation_job_id is None
+    if not external_notebook:
+        assert generated.relation_job_id is None
+        assert session.scalar(select(ForestJob)) is None
+        return
+    assert generated.relation_job_id
+    task = session.get(ForestJob, generated.relation_job_id)
+    assert task.kind == "notebook_relations"
+    assert task.status == "pending"
+    assert task.course_id == source.course_id
+    snapshot = json.loads(task.source_snapshot_json)
+    assert {row["notebook_id"] for row in snapshot["sources"]} == {source.id}
+    assert any(row["block_id"] != "h-1" for row in snapshot["sources"])
+    notebook_generation_worker.process_generation_job(created["id"])
+    assert list(session.scalars(select(ForestJob.id))) == [task.id]
+
+
+def test_automatic_forest_failure_and_retry_are_independent_and_attributed(session, engine, monkeypatch):
+    from dataclasses import replace
+
+    import httpx
+
+    from app.ai.deepseek import DeepSeekClient
+    from app.api.v1.forest_imports import retry_forest_job
+    from app.api.v1.generation import create_generation_job
+    from app.core.config import settings
+    from app.schemas.generation import NotebookGenerationCreate
+    from app.services import processing_budget
+    from app.workers import notebook_generation_worker
+    from tests.notebook_fixtures import make_asset, persist_ir
+
+    source, _target = _setup(session)
+    asset = make_asset(session, source)
+    persist_ir(session, source, asset)
+    created = create_generation_job(source.id, NotebookGenerationCreate(asset_ids=[asset.id]),
+                                    "auto-relations-retry", session)
+    client = DeepSeekClient(replace(settings, deepseek_api_key="fixture"))
+    _configure(monkeypatch, engine, client)
+    monkeypatch.setattr(notebook_generation_worker, "SessionLocal", make_sessionmaker(engine))
+    monkeypatch.setattr(processing_budget, "SessionLocal", make_sessionmaker(engine))
+    assert notebook_generation_worker.claim_next_generation_job() == created["id"]
+    notebook_generation_worker.process_generation_job(created["id"])
+    session.expire_all()
+    revision = source.document_revision
+    generation = session.get(NotebookGenerationJob, created["id"])
+    forest_id = generation.relation_job_id
+    assert forest_id
+
+    def truncated(url, *, json, **kwargs):
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "choices": [{"finish_reason": "length", "message": {"content": '{"relations":['}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 200},
+        })
+
+    monkeypatch.setattr(httpx, "post", truncated)
+    assert jobs.claim_next_forest_job() == forest_id
+    jobs.process_forest_job(forest_id)
+    session.expire_all()
+    assert session.get(ForestJob, forest_id).status == "failed"
+    assert generation.status == "completed"
+    assert source.document_revision == revision
+    assert session.scalar(select(NotebookRelation)) is None
+    usage = session.scalar(select(ProviderUsageReservation))
+    assert (usage.notebook_id, usage.asset_id, usage.job_id, usage.stage) == (source.id, asset.id, forest_id, "relations")
+
+    def finished(url, *, json, **kwargs):
+        assert json["thinking"] == {"type": "disabled"}
+        message = '{"relations":[{"source_key":"s0","target_key":"t0","relation_type":"application",'
+        message += '"reason":"s0 中的导数可用于 t0 的梯度下降。"}]}'
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "choices": [{"finish_reason": "stop", "message": {"content": message}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 40},
+        })
+
+    monkeypatch.setattr(httpx, "post", finished)
+    retry_forest_job(forest_id, session)
+    assert jobs.claim_next_forest_job() == forest_id
+    jobs.process_forest_job(forest_id)
+    session.expire_all()
+    assert session.get(ForestJob, forest_id).status == "completed"
+    assert generation.status == "completed" and source.document_revision == revision
+    reason = session.scalar(select(NotebookRelation)).description
+    assert "导数" in reason and "梯度下降" in reason
+    assert "s0" not in reason and "t0" not in reason
+
+
+def test_relation_candidates_keep_coverage_across_target_notebooks(session):
+    source, target = _setup(session)
+    large_document = {"type": "doc", "content": []}
+    for index in range(32):
+        nodes = _document("导数与优化讨论梯度下降。 ")["content"]
+        for node in nodes:
+            node["attrs"]["blockId"] += f"-{index}"
+        large_document["content"].extend(nodes)
+    write_document(session, target, large_document, expected_revision=1)
+    smaller = make_notebook(session, make_course(session, "数值方法"), "数值方法笔记")
+    smaller_document = _document("梯度下降用导数判断迭代方向。")
+    smaller_document["content"][0]["content"][0]["text"] = "一阶方法"
+    write_document(session, smaller, smaller_document, expected_revision=0)
+
+    task = enqueue_notebook_relations(session, source.course_id)
+    targets = json.loads(task.source_snapshot_json)["targets"]
+    assert {row["notebook_id"] for row in targets} == {target.id, smaller.id}
+    assert len(targets) <= 24
+
+
+@pytest.mark.parametrize("origin", ["manual", "ai"])
+def test_related_links_are_not_duplicated_in_the_reverse_direction(session, engine, monkeypatch, origin):
+    from app.forest.service import relation_anchor_fingerprint
+
+    source, target = _setup(session)
+    first = NotebookRelation(
+        source_notebook_id=target.id, target_notebook_id=source.id,
+        source_block_id="h-1", target_block_id="h-1", relation_type="related", origin=origin,
+        source_fingerprint=relation_anchor_fingerprint(target, "h-1"),
+        target_fingerprint=relation_anchor_fingerprint(source, "h-1"), description="原有依据",
+    )
+    session.add(first)
+    task = enqueue_notebook_relations(session, source.course_id)
+    session.commit()
+
+    class RelatedClient(Client):
+        def complete_json(self, *args, **kwargs):
+            result = super().complete_json(*args, **kwargs)
+            result["relations"][0]["relation_type"] = "related"
+            return result
+
+    _configure(monkeypatch, engine, RelatedClient())
+    assert jobs.claim_next_forest_job() == task.id
+    jobs.process_forest_job(task.id)
+    session.expire_all()
+    assert task.status == "completed"
+    assert list(session.scalars(select(NotebookRelation.id))) == [first.id]
+    assert first.description == "原有依据"
 
 
 def test_retry_commits_pending_state_and_keeps_attempt_identity(session, engine):

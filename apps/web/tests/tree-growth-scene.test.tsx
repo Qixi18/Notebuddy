@@ -8,6 +8,7 @@ import type { CourseTree } from '../src/types'
 import type { TreeRelation, ForestCourse } from '../src/features/forest/types'
 import { projectDirectory, sceneBlockId } from '../src/features/forest/notebookRelations'
 import { KnowledgeTreeScene } from '../src/features/tree/KnowledgeTreeScene'
+import { vineTestCourse } from './vine-test-course'
 
 const course = { course_id: 'growth-course', name: '生长课程', learning_state: 'learning', note_count: 1 } as ForestCourse
 const book = (id: string) => ({ id, course_id: course.course_id, title: id, tree_slot: id === 'old-book' ? 0 : 1, chapters: [{ id: 'm', title: '第一讲', status: 'completed', sections: [{ id: `note-${id}`, block_id: `note-${id}`, title: `知识-${id}`, notebook_id: id, material_id: 'm', tree_slot: 0 }] }], historical_sections: [], removed_chapters: [] })
@@ -72,10 +73,10 @@ test('a new relation grows its stem, adding to an existing stem only unfolds the
     return { x: left, y: 0, top: 0, left, right: left + 600, bottom: 600, width: 600, height: 600, toJSON() {} }
   })
   const other = { ...course, course_id: 'other-course', name: '其他课程' }
-  const relation = (id: string) => ({ id, source_course_id: course.course_id, target_course_id: other.course_id, source_notebook_id: 'old-book', target_notebook_id: 'other-book', source_block_id: sceneBlockId('old-book', 'note-old-book'), target_block_id: sceneBlockId('other-book', 'note-other-book'), source_title: '来源', target_title: '目标', status: 'confirmed', stale: false, origin: 'manual', relation_type: 'related', reason: '关系', created_at: '' }) as TreeRelation
+  const relation = (id: string) => ({ id, source_course_id: course.course_id, target_course_id: other.course_id, source_notebook_id: 'old-book', target_notebook_id: 'other-book', source_block_id: sceneBlockId('old-book', 'note-old-book'), target_block_id: sceneBlockId('other-book', `note-other-book-${id}`), source_title: '来源', target_title: '目标', status: 'confirmed', stale: false, origin: 'manual', relation_type: 'related', reason: '关系', created_at: '' }) as TreeRelation
   growthLedger.observeRelations([])
-  const endpoints = new Map([[sceneBlockId('old-book', 'note-old-book'), { x: 20, y: 200 }], [sceneBlockId('other-book', 'note-other-book'), { x: 850, y: 200 }]])
-  const scene = (relations: TreeRelation[]) => <svg><TreeVines relations={relations} endpoints={endpoints} zoom={1} viewKey="fixed" onRelation={() => {}} /></svg>
+  const courseGeometry = new Map([[course.course_id, vineTestCourse('old-book', 20, 200)], [other.course_id, vineTestCourse('other-book', 850, 200)]])
+  const scene = (relations: TreeRelation[]) => <svg><TreeVines relations={relations} courseGeometry={courseGeometry} zoom={1} viewKey="fixed" onRelation={() => {}} /></svg>
   const view = render(scene([]))
   growthLedger.observeRelations([relation('r1')])
   view.rerender(scene([relation('r1')]))
@@ -87,6 +88,13 @@ test('a new relation grows its stem, adding to an existing stem only unfolds the
   await waitFor(() => expect(view.container.querySelector('[data-growth-relation-leaf="r2"][style]')).not.toBeNull())
   expect(view.container.querySelector('[data-growth-vine-path][mask]')).toBeNull()
   expect(view.container.querySelector('[data-growth-relation-leaf="r1"][style]')).toBeNull()
+  const duplicate = { ...relation('r2'), id: 'r3', relation_type: 'application' } as const
+  const withDuplicate = [relation('r1'), relation('r2'), duplicate]
+  growthLedger.observeRelations(withDuplicate)
+  view.rerender(scene(withDuplicate))
+  await waitFor(() => expect(growthLedger.pending()).toEqual([]))
+  expect(view.container.querySelector('[data-growth-relation-leaf="r3"]')).toBeNull()
+  expect(view.container.querySelector('.kt-vine')?.getAttribute('data-vine-leaf-count')).toBe('2')
 })
 test('an old visible vine cannot consume a different offscreen new group', async () => {
   let offscreen = true
@@ -95,9 +103,10 @@ test('an old visible vine cannot consume a different offscreen new group', async
     return { x: left, y: 0, top: 0, left, right: left + 600, bottom: 600, width: 600, height: 600, toJSON() {} }
   })
   const row = (id: string) => ({ id, source_course_id: `${id}-a`, target_course_id: `${id}-b`, source_notebook_id: `${id}-book-a`, target_notebook_id: `${id}-book-b`, source_block_id: sceneBlockId(`${id}-book-a`, `${id}-n1`), target_block_id: sceneBlockId(`${id}-book-b`, `${id}-n2`), source_title: id, target_title: id, status: 'confirmed', stale: false, origin: 'manual', relation_type: 'related', reason: '关系', created_at: '' }) as TreeRelation
-  const endpoints = new Map([[sceneBlockId('old-book-a', 'old-n1'), { x: 0, y: 200 }], [sceneBlockId('old-book-b', 'old-n2'), { x: 800, y: 200 }], [sceneBlockId('off-book-a', 'off-n1'), { x: 5000, y: 200 }], [sceneBlockId('off-book-b', 'off-n2'), { x: 5800, y: 200 }]])
+  const courseGeometry = new Map([['old-a', vineTestCourse('old-book-a', 0, 200)], ['old-b', vineTestCourse('old-book-b', 800, 200)],
+    ['off-a', vineTestCourse('off-book-a', 5000, 200)], ['off-b', vineTestCourse('off-book-b', 5800, 200)]])
   growthLedger.observeRelations([row('old')])
-  const scene = (relations: TreeRelation[]) => <svg><TreeVines relations={relations} endpoints={endpoints} zoom={1} viewKey="fixed" onRelation={() => {}} /></svg>
+  const scene = (relations: TreeRelation[]) => <svg><TreeVines relations={relations} courseGeometry={courseGeometry} zoom={1} viewKey="fixed" onRelation={() => {}} /></svg>
   const view = render(scene([row('old')]))
   growthLedger.observeRelations([row('old'), row('off')])
   view.rerender(scene([row('old'), row('off')]))
@@ -111,9 +120,12 @@ test('an old visible vine cannot consume a different offscreen new group', async
 })
 test('three new visible stems consume overflow statically instead of scheduling a second wave', async () => {
   const rows = ['one', 'two', 'three'].map(id => ({ id, source_course_id: `${id}-a`, target_course_id: `${id}-b`, source_notebook_id: `${id}-book-a`, target_notebook_id: `${id}-book-b`, source_block_id: sceneBlockId(`${id}-book-a`, `${id}-n1`), target_block_id: sceneBlockId(`${id}-book-b`, `${id}-n2`), source_title: id, target_title: id, status: 'confirmed', stale: false, origin: 'manual', relation_type: 'related', reason: '关系', created_at: '' })) as TreeRelation[]
-  const endpoints = new Map(rows.flatMap((r, index) => [[r.source_block_id, { x: 10, y: 140 + index * 110 }], [r.target_block_id, { x: 850, y: 140 + index * 110 }]] as [string, { x: number; y: number }][]))
+  const courseGeometry = new Map(rows.flatMap((r, index) => [
+    [r.source_course_id, vineTestCourse(r.source_notebook_id, 10, 140 + index * 110)] as const,
+    [r.target_course_id, vineTestCourse(r.target_notebook_id, 850, 140 + index * 110)] as const,
+  ]))
   growthLedger.observeRelations([])
-  const scene = (relations: TreeRelation[]) => <svg><TreeVines relations={relations} endpoints={endpoints} zoom={1} viewKey="fixed" onRelation={() => {}} /></svg>
+  const scene = (relations: TreeRelation[]) => <svg><TreeVines relations={relations} courseGeometry={courseGeometry} zoom={1} viewKey="fixed" onRelation={() => {}} /></svg>
   const view = render(scene([]))
   growthLedger.observeRelations(rows)
   view.rerender(scene(rows))

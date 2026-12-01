@@ -5,11 +5,14 @@ import type { ForestCourse, TreeRelation } from '../src/features/forest/types'
 import type { CourseTree } from '../src/types'
 import { courseCanopyGeometry } from '../src/features/tree/courseCanopyGeometry'
 import { pointAt } from '../src/features/tree/naturalBranchGeometry'
+import { stableHash } from '../src/features/tree/vineGeometry'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear() })
 const courses = ['a', 'b', 'c'].map((id, i) => ({ course_id: id, name: `课程${id}`, position: i, learning_state: 'learning' })) as ForestCourse[]
 const trees = courses.map(course => ({ course_id: course.course_id, notebooks: Array.from({ length: 5 }, (_, b) => ({ id: `${course.course_id}-book-${b}`, course_id: course.course_id, tree_slot: b, title: `笔记本${b}`, chapters: [{ id: `m-${b}`, sections: [{ id: `${course.course_id}-note-${b}`, title: `知识${b}`, notebook_id: `${course.course_id}-book-${b}`, tree_slot: 0 }] }], historical_sections: [] })) })) as CourseTree[]
-const relations = Array.from({ length: 5 }, (_, i) => ({ id: `relation-${i}`, source_course_id: 'a', target_course_id: 'b', source_block_id: `a-note-${i}`, target_block_id: `b-note-${i}`, source_title: `起点${i}`, target_title: `终点${i}`, source_course_name: '课程a', target_course_name: '课程b', status: 'confirmed', stale: false, reason: `原始依据${i}`, origin: 'ai' })) as TreeRelation[]
+const relations = Array.from({ length: 5 }, (_, i) => ({ id: `relation-${i}`, source_course_id: 'a', target_course_id: 'b',
+  source_notebook_id: `a-book-${i}`, target_notebook_id: `b-book-${i}`, source_block_id: `a-note-${i}`, target_block_id: `b-note-${i}`,
+  source_title: `起点${i}`, target_title: `终点${i}`, source_course_name: '课程a', target_course_name: '课程b', status: 'confirmed', stale: false, reason: `原始依据${i}`, origin: 'ai' })) as TreeRelation[]
 function sizes(width = 480) {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1000, height: 600, left: 0, top: 0 } as DOMRect)
   vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: SVGSVGElement) {
@@ -22,10 +25,11 @@ it('draws the same grouped vines on home and opens the exact original relation',
   sizes()
   const onRelation = vi.fn()
   const { container } = render(<HomeCourseGarden courses={courses} trees={trees} relations={relations} onRelation={onRelation} onRoot={vi.fn()} onNotebook={vi.fn()} onNote={vi.fn()} />)
-  await waitFor(() => expect(container.querySelectorAll('.kt-vine')).toHaveLength(4))
-  expect(new Set([...container.querySelectorAll('[data-vine-members]')].flatMap(el => el.getAttribute('data-vine-members')!.split('|'))).size).toBe(5)
+  await waitFor(() => expect(container.querySelectorAll('.kt-vine')).toHaveLength(2))
+  expect([...container.querySelectorAll('[data-vine-members]')].flatMap(el => el.getAttribute('data-vine-members')!.split('|')).sort()).toEqual(relations.map(row => row.id))
   fireEvent.click(screen.getAllByRole('button', { name: /查看课程a与课程b的/ })[0])
-  const item = screen.getAllByRole('button', { name: /起点\d+.*终点\d+/ })[0]
+  const picker = screen.getByRole('dialog', { name: '藤蔓上的知识联系' })
+  const item = within(picker).getAllByRole('button', { name: /起点\d+.*终点\d+/ })[0]
   const index = Number(item.textContent!.match(/起点(\d+)/)![1])
   fireEvent.click(item)
   expect(onRelation).toHaveBeenCalledExactlyOnceWith(relations[index])
@@ -35,7 +39,7 @@ it('draws the same grouped vines on home and opens the exact original relation',
 
 it('keeps the third course and its vine available in the same home view', async () => {
   sizes(300)
-  const third = { ...relations[0], id: 'third', source_course_id: 'b', target_course_id: 'c', source_block_id: 'b-note-0', target_block_id: 'c-note-0', source_course_name: '课程b', target_course_name: '课程c' }
+  const third = { ...relations[0], id: 'third', source_course_id: 'b', target_course_id: 'c', source_notebook_id: 'b-book-0', target_notebook_id: 'c-book-0', source_block_id: 'b-note-0', target_block_id: 'c-note-0', source_course_name: '课程b', target_course_name: '课程c' }
   const onRelation = vi.fn()
   const { container } = render(<HomeCourseGarden courses={courses} trees={trees} relations={[third]} onRelation={onRelation} onRoot={vi.fn()} onNotebook={vi.fn()} onNote={vi.fn()} />)
   await waitFor(() => expect(container.querySelector('[data-vine-members="third"]')).toBeTruthy())
@@ -47,18 +51,19 @@ it('keeps the third course and its vine available in the same home view', async 
 
 it('retains the third side of a three-course triangle', async () => {
   sizes(300)
-  const across = { ...relations[0], id: 'across', source_course_id: 'a', target_course_id: 'c', source_block_id: 'a-note-0', target_block_id: 'c-note-0', target_course_name: '课程c' }
+  const across = { ...relations[0], id: 'across', source_course_id: 'a', target_course_id: 'c', target_notebook_id: 'c-book-0', source_block_id: 'a-note-0', target_block_id: 'c-note-0', target_course_name: '课程c' }
   const { container } = render(<HomeCourseGarden courses={courses} trees={trees} relations={[across]} onRelation={vi.fn()} onRoot={vi.fn()} onNotebook={vi.fn()} onNote={vi.fn()} />)
   await waitFor(() => expect(container.querySelector('[data-vine-members="across"]')).toBeTruthy())
 })
 
-it('updates vine grafts after a different preview notebook is selected', async () => {
+it('draws a legacy pair once both owning notebooks are shown via the notebook picker', async () => {
   sizes()
-  const { container } = render(<HomeCourseGarden courses={courses.slice(0, 2)} trees={trees} relations={relations} onRelation={vi.fn()} onRoot={vi.fn()} onNotebook={vi.fn()} onNote={vi.fn()} />)
-  await waitFor(() => expect(container.querySelector('.vine-outline')).toBeTruthy())
-  const before = container.querySelector('.vine-outline')!.getAttribute('d')
+  const { container } = render(<HomeCourseGarden courses={courses.slice(0, 2)} trees={trees} relations={[relations[4]]} onRelation={vi.fn()} onRoot={vi.fn()} onNotebook={vi.fn()} onNote={vi.fn()} />)
+  await waitFor(() => expect(screen.getByLabelText('课程a的笔记本目录')).toBeTruthy())
   fireEvent.change(screen.getByLabelText('课程a的笔记本目录'), { target: { value: 'a-book-4' } })
-  await waitFor(() => expect(container.querySelector('.vine-outline')!.getAttribute('d')).not.toBe(before))
+  expect(container.querySelector('[data-vine-members="relation-4"]')).toBeNull()
+  fireEvent.change(screen.getByLabelText('课程b的笔记本目录'), { target: { value: 'b-book-4' } })
+  await waitFor(() => expect(container.querySelector('[data-vine-members="relation-4"]')).toBeTruthy())
 })
 
 it('grafts runtime AI results onto their own notebook branches and follows updated endpoints', async () => {
@@ -71,20 +76,43 @@ it('grafts runtime AI results onto their own notebook branches and follows updat
     const [x, y, width, height] = svg.getAttribute('viewBox')!.split(' ').map(Number)
     const scale = Math.min(480 / width, 390 / height)
     const root = { x: ((480 - width * scale) / 2 - x * scale) / scale, y: (390 - height * scale - y * scale) / scale }
-    const branch = canopy.items.find(item => item.book.id === bookId)?.branch
-    const local = branch ? pointAt(branch.primary.curves, .7) : { x: -8, y: -180 }
+    const branch = canopy.items.find(item => item.book.id === bookId)!.branch
     await waitFor(() => {
-      const path = view.container.querySelector('.vine-focus')!.getAttribute('d')!
+      const stem = view.container.querySelector('[data-vine-id]')!
+      const order = stableHash(stem.getAttribute('data-vine-id')!) % 4
+      const local = pointAt(branch.primary.curves, [.70, .63, .76, .84][order])
+      const path = stem.querySelector('.vine-focus')!.getAttribute('d')!
       const [startX, startY] = path.match(/^M([^ ]+)/)![1].split(',').map(Number)
       expect(startX).toBeCloseTo(root.x + local.x, 2)
       expect(startY).toBeCloseTo(root.y + local.y, 2)
     })
   }
   await expectSource('a-book-0')
-  view.rerender(<HomeCourseGarden {...props} relations={[{ ...relations[0], id: 'new-ai-result', source_block_id: 'a-note-2', target_block_id: 'b-note-2' }]} />)
+  view.rerender(<HomeCourseGarden {...props} relations={[{ ...relations[2], id: 'new-ai-result' }]} />)
   await expectSource('a-book-2')
-  view.rerender(<HomeCourseGarden {...props} relations={[{ ...relations[0], id: 'outside-preview', source_block_id: 'a-note-4', target_block_id: 'b-note-4' }]} />)
-  await expectSource('a-book-4')
-  view.rerender(<HomeCourseGarden {...props} relations={[]} />)
+  view.rerender(<HomeCourseGarden {...props} relations={[{ ...relations[4], id: 'outside-preview' }]} />)
   await waitFor(() => expect(view.container.querySelector('.kt-vine')).toBeNull())
+})
+
+it('keeps the existing crown, stem and wind layer fixed when a relation is selected', async () => {
+  sizes()
+  const props = { courses: courses.slice(0, 2), trees, relations, onRelation: vi.fn(), onRoot: vi.fn(), onNotebook: vi.fn(), onNote: vi.fn() }
+  const view = render(<HomeCourseGarden {...props} />)
+  const firstLeaf = view.container.querySelector('[data-note-id="a-note-0"]')!
+  const firstPaint = firstLeaf.querySelector('[data-canopy-breeze]')!
+  expect(firstPaint).toBeTruthy()
+  expect(view.container.querySelector('[data-note-id="a-note-4"]')).toBeNull()
+
+  await waitFor(() => expect(view.container.querySelector('[data-vine-members^="relation-0"]')).toBeTruthy())
+  const stem = view.container.querySelector('[data-vine-members^="relation-0"] .vine-focus')!
+  const path = stem.getAttribute('d')
+  view.rerender(<HomeCourseGarden {...props} selectedRelationId="relation-4" />)
+  expect(view.container.querySelector('.vine-located-route')).toBeNull()
+  expect(view.container.querySelector('[data-note-id="a-note-4"], [data-vine-members="relation-4"]')).toBeNull()
+  expect(stem.getAttribute('d')).toBe(path)
+  expect(firstLeaf.querySelector('[data-canopy-breeze]')).toBe(firstPaint)
+  expect(firstLeaf.querySelector('[data-home-leaf-id]')!.closest('[data-canopy-breeze]')).toBeNull()
+  const hit = within(firstLeaf as HTMLElement).getByRole('button', { name: '打开知识点：知识0' })
+  fireEvent.click(hit)
+  expect(props.onNote.mock.lastCall?.slice(0, 2)).toEqual(['a', 'a-book-0'])
 })

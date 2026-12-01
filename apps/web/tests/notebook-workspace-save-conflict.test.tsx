@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -6,6 +6,12 @@ import { api } from '../src/api'
 import { WorkspaceProvider, type WorkspaceContextValue } from '../src/components/AppLayout'
 import { clearDraft } from '../src/features/notebook-editor/draftStore'
 import { NotebookPage } from '../src/pages/NotebookPage'
+
+const editorControl = vi.hoisted(() => ({
+  focusedBlock: vi.fn(),
+  delayReady: false,
+  ready: undefined as (() => void) | undefined,
+}))
 
 vi.mock('../src/api', () => ({
   ApiError: class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } },
@@ -34,9 +40,13 @@ vi.mock('../src/features/notebook-editor/NotebookEditor', async () => {
       React.useImperativeHandle(ref, () => ({
         editor: editor.current,
         replaceContent: (next: typeof initialContent) => { content.current = next },
-        focusBlock: () => undefined,
+        focusBlock: editorControl.focusedBlock,
       }))
-      React.useEffect(() => { onReady(editor.current) }, [])
+      React.useEffect(() => {
+        if (editorControl.delayReady) editorControl.ready = () => onReady(editor.current)
+        else onReady(editor.current)
+        return () => { editorControl.ready = undefined }
+      }, [])
       return <button type="button" onClick={() => {
         content.current = { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'edited' }, content: [{ type: 'text', text: '本地新写的正文' }] }] }
         onChange(content.current)
@@ -50,13 +60,13 @@ const outline = {
   chapters: [], historical_sections: [], removed_chapters: [],
 }
 
-function mount() {
+function mount(search = '') {
   const workspace = {
     course: { id: 'course', name: '数学分析（上）' }, materials: [], busy: false,
     uploadMaterial: vi.fn(), refreshCurrentMaterials: vi.fn(), setDocumentDirty: vi.fn(),
   } as unknown as WorkspaceContextValue
   return render(
-    <MemoryRouter initialEntries={['/courses/course/notebooks/book']}>
+    <MemoryRouter initialEntries={[`/courses/course/notebooks/book${search}`]}>
       <WorkspaceProvider value={workspace}>
         <Routes><Route path="/courses/:courseId/notebooks/:notebookId" element={<NotebookPage />} /></Routes>
       </WorkspaceProvider>
@@ -67,6 +77,7 @@ function mount() {
 beforeEach(async () => {
   await clearDraft('course', 'book')
   vi.clearAllMocks()
+  editorControl.delayReady = false
   vi.mocked(api.getNotebookById).mockResolvedValue(outline as never)
   vi.mocked(api.getNotebookDocument).mockResolvedValue({
     schema_version: 2,
@@ -79,6 +90,44 @@ beforeEach(async () => {
   } as never)
 })
 afterEach(async () => { cleanup(); await clearDraft('course', 'book'); vi.useRealTimers() })
+
+function setHeadingDocument() {
+  const content = [
+    { type: 'heading', attrs: { blockId: 'part-a', level: 1 }, content: [{ type: 'text', text: '习题' }] },
+    { type: 'heading', attrs: { blockId: 'part-b', level: 1 }, content: [{ type: 'text', text: '习题' }] },
+  ]
+  vi.mocked(api.getNotebookDocument).mockResolvedValue({
+    schema_version: 2, content: { type: 'doc', content }, revision: 4, updated_at: '2026-11-01T10:00:00Z',
+  } as never)
+  vi.mocked(api.getNotebookById).mockResolvedValue({
+    ...outline,
+    chapters: content.map(({ attrs }) => ({ id: attrs.blockId, title: '习题', sections: [] })),
+  } as never)
+}
+
+test('来自森林的叶子链接等待编辑器就绪才定位', async () => {
+  setHeadingDocument()
+  editorControl.delayReady = true
+  mount('?section=part-b')
+  await waitFor(() => expect(editorControl.ready).toBeTypeOf('function'))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 160)))
+  expect(editorControl.focusedBlock).not.toHaveBeenCalled()
+  act(() => editorControl.ready?.())
+  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('part-b'))
+})
+
+test('没有标题的笔记也能通过正文块链接定位', async () => {
+  mount('?section=p1')
+  await screen.findByRole('button', { name: '模拟编辑正文' })
+  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('p1'))
+})
+
+test('同名章节按块 ID 定位到对应章节', async () => {
+  setHeadingDocument()
+  mount('?chapter=part-b')
+  await screen.findByRole('button', { name: '模拟编辑正文' })
+  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('part-b'))
+})
 
 test('保存遇到 409 时进入冲突态，弹出冲突面板且不静默覆盖', async () => {
   const { ApiError } = await import('../src/api')

@@ -24,3 +24,17 @@ test('a failed notebook-directory request can be retried without reopening the d
   expect(await screen.findByText('尚无笔记本，请选择新建笔记本。')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+test('a course at capacity opens the existing-note picker without allowing another book', async () => {
+  vi.mocked(api.listNotebooks).mockResolvedValue(['甲', '乙', '丙'].map((title, index) => ({
+    id: `book-${index}`, title,
+  })) as Awaited<ReturnType<typeof api.listNotebooks>>)
+  render(<MemoryRouter><NotebookRootMenu courseId="c" courseName="数学" onClose={vi.fn()} /></MemoryRouter>)
+
+  expect((await screen.findByRole('combobox', { name: '选择笔记本' }) as HTMLSelectElement).options).toHaveLength(3)
+  const create = screen.getByRole('button', { name: '新建笔记本' }) as HTMLButtonElement
+  expect(create.disabled).toBe(true)
+  fireEvent.click(create)
+  expect(screen.queryByRole('textbox', { name: '笔记本名称' })).toBeNull()
+  expect(api.createNotebook).not.toHaveBeenCalled()
+})

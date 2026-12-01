@@ -31,6 +31,15 @@ _MATH_DELIMITER = re.compile(r"(?<!\\)\$|\\[()]|\\[\[\]]")
 _LEFT_RIGHT = re.compile(r"\\(?:left|right)(?![A-Za-z])")
 
 
+def formula_syntax_issue(latex: str) -> str | None:
+    """Check delimiters and commands that the editor's math nodes must not contain."""
+    if _MATH_DELIMITER.search(latex):
+        return "math_delimiter_invalid"
+    if _FORBIDDEN_COMMAND.search(latex):
+        return "math_command_forbidden"
+    return None
+
+
 @dataclass(frozen=True)
 class MathIssue:
     code: str
@@ -99,10 +108,8 @@ def inspect_generated_math(document: dict[str, Any]) -> MathQualityReport:
                 or _has_unbalanced_left_right(latex)
             ):
                 issue_code = "math_structure_invalid"
-            elif _MATH_DELIMITER.search(latex):
-                issue_code = "math_delimiter_invalid"
-            elif _FORBIDDEN_COMMAND.search(latex):
-                issue_code = "math_command_forbidden"
+            else:
+                issue_code = formula_syntax_issue(latex)
             if issue_code:
                 report.issues.append(MathIssue(issue_code, block_id, path, str(node_type)))
 

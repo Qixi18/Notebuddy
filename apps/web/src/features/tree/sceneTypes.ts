@@ -24,6 +24,7 @@ export type KnowledgeTreeSceneProps = {
   pinnedNoteIds?: string[]
   relations?: TreeRelation[]
   selectedRelationId?: string
+  relationLocation?: { id: string; request: number }
   onVisibleCourseIdsChange?: (courseIds: string[]) => void
   onRoot: (courseId: string) => void
   onNotebook: (courseId: string, notebookId: string) => void
@@ -31,6 +32,7 @@ export type KnowledgeTreeSceneProps = {
   onRelation: (relation: TreeRelation) => void
   className?: string
   toolbar?: ReactNode
+  bottomControls?: ReactNode
   backdrop?: ReactNode
   onToggleHome?: (courseId: string) => void
   homeBusyCourseId?: string

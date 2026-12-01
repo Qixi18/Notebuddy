@@ -5,9 +5,8 @@ import { useForestCamera } from './useForestCamera'
 import { BOTANICAL_SPACING, fitPoints, notebookGeometry, overviewLeaves, overviewBranches, sceneInitialCamera, type Point } from './treeGeometry'
 import { WatercolorTree } from './WatercolorTree'
 import { ForestBotanicalTree } from './ForestBotanicalTree'
-import { forestCanopyGeometry } from './courseCanopyGeometry'
-import { groupForestVines } from './vineGroups'
-import { TreeVines } from './TreeVines'
+import { canopyLeafCenter, forestCanopyGeometry } from './courseCanopyGeometry'
+import { TreeVines, type VineCourseGeometry } from './TreeVines'
 import { TreeContents, type TreeContentsSelection } from './TreeContents'
 import type { KnowledgeTreeSceneProps } from './sceneTypes'
 import { detailInteraction } from './treeInteraction'
@@ -26,7 +25,7 @@ function frameScene(points: Point[], viewport: { width: number; height: number }
   return { ...frame, y: frame.y + top }
 }
 
-export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialView, onViewChange, focusCourseId, onFocusCourse, search = '', pinnedNoteIds = [], relations = [], selectedRelationId, onVisibleCourseIdsChange, onRoot, onNotebook, onNote, onRelation, className = '', toolbar, backdrop, onToggleHome, homeBusyCourseId }: KnowledgeTreeSceneProps) {
+export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialView, onViewChange, focusCourseId, onFocusCourse, search = '', pinnedNoteIds = [], relations = [], selectedRelationId, relationLocation, onVisibleCourseIdsChange, onRoot, onNotebook, onNote, onRelation, className = '', toolbar, bottomControls, backdrop, onToggleHome, homeBusyCourseId }: KnowledgeTreeSceneProps) {
   const spacing = mode === 'forest' ? FOREST_SPACING : BOTANICAL_SPACING
   const framingMode = toolbar ? 'toolbar' : mode
   const compatibleView = mode !== 'forest' || initialView?.layoutVersion === FOREST_LAYOUT_VERSION ? initialView : undefined
@@ -39,8 +38,10 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
   const firstCamera = useRef<{ x: number; y: number; k: number } | undefined>(undefined)
   const [selection, setSelection] = useState<TreeContentsSelection>()
   const [revealed, setRevealed] = useState(initialView?.revealedNoteId)
-  const [relationFocus, setRelationFocus] = useState<{ id: string; point: Point }>()
-  const rememberRelationPoint = useCallback((id: string, point: Point) => setRelationFocus(previous => previous?.id === id && previous.point.x === point.x && previous.point.y === point.y ? previous : { id, point }), [])
+  const [relationFocus, setRelationFocus] = useState<{ id: string; points: Point[] }>()
+  const rememberRelationRoute = useCallback((id: string, points: Point[]) => setRelationFocus(previous =>
+    previous?.id === id && previous.points.length === points.length && previous.points.every((point, i) => point.x === points[i].x && point.y === points[i].y)
+      ? previous : { id, points }), [])
   const restoredContents = useRef(initialView?.contents)
   const contentsRestored = useRef(!initialView?.contents)
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
@@ -57,11 +58,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
   }, [courses, mode, spacing])
   const treeMap = useMemo(() => new Map(trees.map(tree => [tree.course_id, tree])), [trees])
   const branchMap = useMemo(() => new Map(trees.map(tree => [tree.course_id, tree.notebooks.filter(book => book.course_id === tree.course_id).sort((a, b) => a.tree_slot - b.tree_slot).map(notebookGeometry)])), [trees])
-  const noteBooks = useMemo(() => new Map([...branchMap.values()].flatMap(branches => branches.flatMap(branch => branch.leaves.map(leaf => [leaf.section.id, branch.book.id] as const)))), [branchMap])
-  const relationGroups = useMemo(() => {
-    const known = new Map([...branchMap.values()].flatMap(branches => branches.flatMap(branch => branch.leaves.map(leaf => [leaf.section.id, { x: leaf.x, y: leaf.y }] as const))))
-    return groupForestVines(relations, known, noteBooks)
-  }, [branchMap, relations, noteBooks])
+  const focusPins = useMemo(() => new Set(revealed ? [revealed] : []), [revealed])
   useEffect(() => {
     if (contentsRestored.current || !restoredContents.current) return
     const saved = restoredContents.current
@@ -71,38 +68,42 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
     contentsRestored.current = true
     setSelection({ courseId: saved.courseId, courseName: course.name, books: directory.notebooks, notebookId: saved.notebookId && directory.notebooks.some(book => book.id === saved.notebookId) ? saved.notebookId : undefined, trigger: null })
   }, [treeMap, courses])
-  const pins = useMemo(() => {
-    const result = new Set(pinnedNoteIds)
-    if (mode === 'forest') for (const group of relationGroups) { result.add(group.relations[0].source_block_id); result.add(group.relations[0].target_block_id) }
-    if (revealed) result.add(revealed)
-    const selected = relations.find(relation => relation.id === selectedRelationId && relation.status === 'confirmed' && !relation.stale)
-    if (selected) { result.add(selected.source_block_id); result.add(selected.target_block_id) }
-    return result
-  }, [pinnedNoteIds, revealed, relations, selectedRelationId, relationGroups, mode])
+  const pins = useMemo(() => new Set([...pinnedNoteIds, ...focusPins]), [pinnedNoteIds, focusPins])
   const canopies = useMemo(() => new Map(positions.map(tree => [tree.course.course_id, forestCanopyGeometry(tree.course.course_id, branchMap.get(tree.course.course_id) ?? [], pins, search, selection?.notebookId)])), [positions, branchMap, pins, search, selection?.notebookId])
-  const vineCourses = useMemo(() => new Map(positions.map(tree => [tree.course.course_id, { x: tree.x, y: tree.y, grove: tree.grove, canopy: canopies.get(tree.course.course_id)! }])), [positions, canopies])
-  const captionExclusions = useMemo(() => mode === 'forest' ? positions.map(tree => ({ rect: { x: tree.x - 290, y: (tree.captionY ?? tree.y + 76) - 36, width: 580, height: FOREST_CAPTION_BOTTOM + 36 } })) : [], [positions, mode])
+  const vineCourses = useMemo(() => new Map<string, VineCourseGeometry>(positions.map(tree => {
+    const id = tree.course.course_id
+    const position = { x: tree.x, y: tree.y, grove: tree.grove }
+    return [id, mode === 'forest'
+      ? { ...position, canopy: canopies.get(id)! }
+      : { ...position, branches: new Map(overviewBranches(branchMap.get(id) ?? [], pins, search).map(branch => [branch.book.id, branch.anchor])) }]
+  })), [positions, mode, canopies, branchMap, pins, search])
+  const leafExclusions = useMemo(() => mode === 'forest' ? positions.flatMap(tree => [
+    { rect: { x: tree.x - 290, y: (tree.captionY ?? tree.y + 76) - 36, width: 580, height: FOREST_CAPTION_BOTTOM + 36 } },
+    ...(canopies.get(tree.course.course_id)?.items ?? []).flatMap(item => item.leaves.map(leaf => {
+      const center = canopyLeafCenter(leaf)
+      return { center: { x: tree.x + center.x, y: tree.y + center.y }, radius: 34 }
+    })),
+  ]) : [], [positions, canopies, mode])
   const endpoints = useMemo(() => {
     const result = new Map<string, Point>()
     if (mode === 'forest') {
       for (const tree of positions) for (const item of canopies.get(tree.course.course_id)?.items ?? []) for (const leaf of item.leaves) {
-        const radians = leaf.angle * Math.PI / 180
-        result.set(leaf.section.id, { x: tree.x + leaf.x + Math.sin(radians) * 30, y: tree.y + leaf.y - Math.cos(radians) * 30 })
+        result.set(leaf.section.id, { x: tree.x + leaf.stem.x, y: tree.y + leaf.stem.y })
       }
       return result
     }
     for (const tree of positions) for (const branch of overviewBranches(branchMap.get(tree.course.course_id) ?? [], pins, search)) for (const leaf of overviewLeaves(branch, pins, search, selection?.notebookId === branch.book.id)) result.set(leaf.section.id, { x: tree.x + leaf.x, y: tree.y + leaf.y - 25 })
     return result
   }, [positions, branchMap, pins, search, selection?.notebookId, mode, canopies])
-  const selectedCourses = useMemo(() => {
-    const selected = relations.find(relation => relation.id === selectedRelationId && relation.status === 'confirmed' && !relation.stale)
-    return new Set(selected ? [selected.source_course_id, selected.target_course_id] : [])
-  }, [relations, selectedRelationId])
+  const locatingCourses = useMemo(() => {
+    const relation = relations.find(row => row.id === relationLocation?.id && row.status === 'confirmed' && !row.stale)
+    return new Set(relation ? [relation.source_course_id, relation.target_course_id] : [])
+  }, [relations, relationLocation?.id])
   const visible = useMemo(() => {
     const left = -camera.camera.x / camera.camera.k - BOTANICAL_SPACING
     const right = (viewport.width - camera.camera.x) / camera.camera.k + BOTANICAL_SPACING
-    return positions.filter(tree => tree.x + 300 >= left && tree.x - 300 <= right || selectedCourses.has(tree.course.course_id) || tree.course.course_id === focusCourseId || (branchMap.get(tree.course.course_id) ?? []).some(branch => branch.leaves.some(leaf => pins.has(leaf.section.id))))
-  }, [positions, camera.camera.x, camera.camera.k, viewport.width, focusCourseId, branchMap, pins, selectedCourses])
+    return positions.filter(tree => tree.x + 300 >= left && tree.x - 300 <= right || locatingCourses.has(tree.course.course_id) || tree.course.course_id === focusCourseId || (branchMap.get(tree.course.course_id) ?? []).some(branch => branch.leaves.some(leaf => pins.has(leaf.section.id))))
+  }, [positions, camera.camera.x, camera.camera.k, viewport.width, focusCourseId, branchMap, pins, locatingCourses])
   const visibleKey = visible.map(tree => tree.course.course_id).join('|')
   const visibleCallback = useRef(onVisibleCourseIdsChange)
   visibleCallback.current = onVisibleCourseIdsChange
@@ -231,31 +232,23 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
       if (tree && viewport.ready) { focusTree(tree); previousFocus.current = focusCourseId }
     }
   }, [focusCourseId, positions, viewport.ready, focusTree])
-  // Ambient automatic vines can reveal a bounded set of leaves but must not
-  // move a camera the reader is using. Only an explicit selection frames it.
-  const focusPins = useMemo(() => {
-    const ids = new Set<string>(revealed ? [revealed] : [])
-    const selected = relations.find(relation => relation.id === selectedRelationId && relation.status === 'confirmed' && !relation.stale)
-    if (selected) { ids.add(selected.source_block_id); ids.add(selected.target_block_id) }
-    return ids
-  }, [revealed, relations, selectedRelationId])
-  // Different relations may share both notes but occupy different vine leaves.
-  const pinKey = focusPins.size ? `${[...focusPins].sort().join('|')}::${selectedRelationId ?? ''}` : ''
-  const lastPinFocus = useRef(compatibleView ? pinKey : '')
+  const lastRevealed = useRef(compatibleView?.revealedNoteId)
   useEffect(() => {
-    if (!viewport.ready || !pinKey || pinKey === lastPinFocus.current) return
-    const points = [...focusPins].flatMap(id => endpoints.has(id) ? [endpoints.get(id)!] : [])
-    // A selected relation can load its two directories separately. Do not mark
-    // this pin set framed until every requested real endpoint is available.
-    if (points.length !== focusPins.size) return
-    const selected = relations.find(relation => relation.id === selectedRelationId && relation.status === 'confirmed' && !relation.stale)
-    if (mode === 'forest' && selected) {
-      if (relationFocus?.id !== selected.id) return
-      points.push(relationFocus.point)
-    }
-    camera.move(frameScene(points, viewport, framingMode, 100))
-    lastPinFocus.current = pinKey
-  }, [pinKey, focusPins, endpoints, viewport, camera.move, selectedRelationId, relations, relationFocus, mode, framingMode])
+    if (!revealed) { lastRevealed.current = undefined; return }
+    if (!viewport.ready || revealed === lastRevealed.current) return
+    const point = endpoints.get(revealed)
+    if (!point) return
+    camera.move(frameScene([point], viewport, framingMode, 100))
+    lastRevealed.current = revealed
+  }, [revealed, endpoints, viewport, camera.move, framingMode])
+  const lastLocated = useRef<KnowledgeTreeSceneProps['relationLocation']>(undefined)
+  useEffect(() => {
+    if (!relationLocation) { lastLocated.current = undefined; return }
+    if (!viewport.ready || relationFocus?.id !== relationLocation.id
+      || lastLocated.current?.id === relationLocation.id && lastLocated.current.request === relationLocation.request) return
+    camera.move(frameScene(relationFocus.points, viewport, framingMode, 100))
+    lastLocated.current = relationLocation
+  }, [relationLocation, relationFocus, viewport, camera.move, framingMode])
   const closeContents = () => {
     const trigger = selection?.trigger
     contentsRestored.current = true
@@ -299,7 +292,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
         if (event.key === 'Escape') { setRevealed(undefined); fit() }
       }}>
       <g ref={camera.sceneRef}>
-        <TreeVines relations={relations} endpoints={endpoints} noteBooks={noteBooks} courseGeometry={mode === 'forest' ? vineCourses : undefined} layout={mode === 'forest' ? 'grove' : 'row'} leafExclusions={captionExclusions} viewKey={`${camera.camera.x},${camera.camera.y},${camera.camera.k}`} zoom={camera.camera.k} selectedId={selectedRelationId} onSelectedPoint={rememberRelationPoint} onRelation={relation => { rememberView(); onRelation(relation) }} />
+        <TreeVines relations={relations} courseGeometry={vineCourses} layout={mode === 'forest' ? 'grove' : 'row'} leafExclusions={leafExclusions} viewKey={`${camera.camera.x},${camera.camera.y},${camera.camera.k}`} zoom={camera.camera.k} selectedId={selectedRelationId} locatedRelationId={relationLocation?.id} onLocatedRoute={rememberRelationRoute} onRelation={onRelation} />
         {visible.map(tree => {
           const Tree = mode === 'forest' ? ForestBotanicalTree : WatercolorTree
           return <Tree key={tree.course.course_id} tree={tree} canopy={canopies.get(tree.course.course_id)!} viewKey={`${camera.camera.x},${camera.camera.y},${camera.camera.k}`} garden={mode === 'home'} branches={branchMap.get(tree.course.course_id) ?? []} zoom={camera.camera.k} pins={mode === 'forest' ? focusPins : pins} growingNotes={growingNotes} growingBooks={growingBooks} search={search} expandedBookId={selection?.notebookId} onToggleHome={onToggleHome ? () => onToggleHome(tree.course.course_id) : undefined} homeBusy={Boolean(homeBusyCourseId)}
@@ -314,7 +307,10 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
     {(mode === 'forest' ? camera.camera.k < .3 : !detailInteraction(camera.camera.k)) && courses.length > 0 && <div className="kt-overview-controls" role="group" aria-label="课程概览，选择课程放大查看">
       {visible.map(tree => <button key={tree.course.course_id} onClick={() => { onFocusCourse?.(tree.course.course_id); focusTree(tree) }} aria-label={`聚焦课程：${tree.course.name}`}>{tree.course.name}<span>放大查看</span></button>)}
     </div>}
-    <p className="kt-hint">根部创建或扩充 · 枝干继续阅读 · 叶片打开知识点</p>
+    <div className="kt-bottom-controls">
+      {bottomControls}
+      <p className="kt-hint">根部创建或扩充 · 枝干继续阅读 · 叶片打开知识点</p>
+    </div>
     {selection && <TreeContents selection={{ ...selection, books: allBooks(selection.courseId) }} onClose={closeContents} onNotebook={(courseId, notebookId) => { rememberView(); onNotebook(courseId, notebookId) }} onNote={(courseId, notebookId, section) => { rememberView(); onNote(courseId, notebookId, section) }} onReveal={(_courseId, noteId) => setRevealed(noteId)} />}
   </div>
   return toolbar ? <div className="kt-workspace"><div className="kt-toolbar">{toolbar}{controls}</div>{scene}</div> : scene

@@ -644,33 +644,12 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 
 /* Home screen follows the course-first layout from the approved reference. */
 .app-shell-home { background: #fbfaf7; }
-.app-sidebar-home { background: #f8f7f1; }
-.app-sidebar-home .brand-mark { color: #305b3c; background: #e8f0e3; box-shadow: none; }
-.app-sidebar-home .brand-mark svg { width: 26px; fill: #6f9b60; stroke: #315c3d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.app-sidebar-home .sidebar-section-label { color: #9b9b89; }
-.app-sidebar-home .sidebar-link { color: #4e584e; }
-.app-sidebar-home .sidebar-link:hover, .app-sidebar-home .sidebar-link-active { color: #315c3d; background: #e9f1e4; }
-.app-sidebar-home .sidebar-link-icon { color: #5b665b; }
-.app-sidebar-home .sidebar-link-active .sidebar-link-icon { color: #315c3d; }
-.app-sidebar-home .sidebar-footer { border-color: #e8e6dc; color: #8b8d80; }
 .app-main-home { display: flex; align-items: stretch; padding: 26px clamp(22px, 3.2vw, 48px) 34px; background: #fbfaf7; }
-.home-sidebar-doodle { width: 100%; max-height: 138px; flex: none; margin-top: auto; padding: 5px 4px 8px; }
 @media (max-width: 900px) {
   .app-main-home { padding-inline: 24px; }
 }
 @media (max-width: 760px) {
   .app-main-home { padding: 24px 16px 32px; }
-  .app-sidebar-home .home-sidebar-doodle { display: none; }
-  .app-sidebar-home .sidebar-footer { display: none; }
-  .app-sidebar-home { scrollbar-width: none; }
-  .app-sidebar-home::-webkit-scrollbar { display: none; }
-  .app-sidebar-home .brand-lockup { gap: 7px; padding-inline: 3px; }
-  .app-sidebar-home .brand-lockup small { display: none; }
-  .app-sidebar-home .brand-lockup strong { font-size: 14px; }
-  .app-sidebar-home .brand-mark { width: 32px; height: 32px; border-radius: 10px; }
-  .app-sidebar-home .brand-mark svg { width: 22px; }
-  .app-sidebar-home .sidebar-link { gap: 4px; padding-inline: 6px; font-size: 11px; }
-  .app-sidebar-home .sidebar-link-icon { width: 16px; font-size: 14px; }
 }
 
 @media (max-width: 1100px) {
@@ -705,7 +684,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .app-shell-with-assistant { grid-template-columns: 236px minmax(0,1fr) var(--dock-w, 340px); }
 .app-shell-sidebar-collapsed { grid-template-columns: 76px minmax(0,1fr); }
 .app-shell-sidebar-collapsed.app-shell-with-assistant { grid-template-columns: 76px minmax(0,1fr) var(--dock-w, 340px); }
-.app-sidebar { transition: padding .2s ease; }
 .brand-mark svg { width: 25px; fill: #8aaf78; stroke: #e6f0df; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* 侧边栏顶部：品牌块靠左、收起按钮贴右上角。按钮是 30×30 方形纯图标，不带文字 */
 .sidebar-header { display: flex; align-items: center; gap: 8px; }
@@ -725,7 +703,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .app-shell-sidebar-collapsed .sidebar-footer { justify-content: center; padding-inline: 0; }
 .app-shell-sidebar-collapsed .sidebar-settings-button { margin-right: 0; }
 .app-shell-sidebar-collapsed .sidebar-settings-label { display: none; }
-.app-shell-sidebar-collapsed .home-sidebar-doodle { display: none; }
 .assistant-dock { position: sticky; top: 0; display: flex; height: 100vh; min-height: 560px; flex-direction: column; overflow: hidden; border-left: 1px solid #e5e5d9; padding: 22px 16px 15px; background: #fbfaf5; }
 .assistant-dock-heading { display: flex; align-items: center; gap: 10px; }
 .assistant-dock-heading strong, .assistant-dock-heading small { display: block; }

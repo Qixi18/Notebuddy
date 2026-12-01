@@ -105,19 +105,23 @@ export function AppLayout() {
   const dockSupported = !isAssistantPage
   const showAssistantDock = dockSupported && dock.open
 
+  function navigateToPage(path: string) {
+    if (location.pathname !== path || location.search || location.hash) navigate(path)
+  }
+
   function handleNav(id: SidebarNavId) {
     switch (id) {
-      case 'home': navigate('/'); return
+      case 'home': navigateToPage('/'); return
       // 新建是命令而不是页面：跳课程页并让页面打开新建课程弹窗，不留在侧边栏高亮。
       case 'create': navigate('/courses', { state: { openCreateCourse: true } }); return
-      case 'courses': navigate('/courses'); return
-      case 'forest': navigate('/forest'); return
-      case 'recycle': navigate('/recycle'); return
+      case 'courses': navigateToPage('/courses'); return
+      case 'forest': navigateToPage('/forest'); return
+      case 'recycle': navigateToPage('/recycle'); return
       case 'assistant': {
         // 与悬浮坞同一课程落点（URL 课程 → 最近访问 → 第一门）：跳到与 dock 会话
         // 相同的课程，否则 useConversation 会因课程参数变化重置、中止进行中的流。
         const target = conversationCourseId ?? courses[0]?.id
-        navigate(target ? featurePath(target, 'assistant') : '/courses')
+        navigateToPage(target ? featurePath(target, 'assistant') : '/courses')
         return
       }
       case 'settings': setSettingsOpen(true); return
@@ -131,7 +135,7 @@ export function AppLayout() {
       /* 抽屉宽度只在这一处写进 CSS 变量，网格第三列引用它，拖拽即改一格变量 */
       style={{ '--dock-w': `${dock.width}px` } as CSSProperties}
     >
-      <AppSidebar isHome={isHome} collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed}
+      <AppSidebar collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed}
         onNavigate={handleNav}
         onCreateCourse={() => navigate('/courses', { state: { openCreateCourse: true } })}
         onCreateNote={() => navigate('/courses', { state: { openCreateNote: true } })} />
@@ -143,7 +147,7 @@ export function AppLayout() {
             <button onClick={() => setError(undefined)} aria-label="关闭提示">×</button>
           </div>
         )}
-        <Outlet />
+        <Outlet context={() => setSettingsOpen(true)} />
       </main>
       {showAssistantDock && <Suspense fallback={null}><AssistantDock
         width={dock.width}
@@ -158,16 +162,9 @@ export function AppLayout() {
         type="button"
         onClick={() => dock.setOpen(true)}
         aria-label="打开课程学习助手"
-        title="打开课程学习助手"
       >
-        <span className="assistant-fab-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false">
-            <path d="M3.5 12.2c2.8-3.8 7.3-4.8 11.5-2.4 1.1.6 2 1.5 2.6 2.6-.9.4-1.9.6-2.9.6-4 0-7.7-.3-11.2-.8Z" />
-            <path d="M17.6 13.1c1.5-1.5 3-2.1 4.4-2-.5 1.5-1.3 2.7-2.5 3.7" />
-            <circle cx="6.8" cy="11.6" r=".8" fill="currentColor" stroke="none" />
-          </svg>
-        </span>
-        <span className="assistant-fab-label" aria-hidden="true">叫桌宠来</span>
+        <img className="assistant-fab-icon" src="/assets/pet/wake-portrait.png" alt="" width="54" height="54" draggable={false} />
+        <span className="assistant-fab-label" aria-hidden="true">唤醒桌宠</span>
       </button>}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
       <NotebookNavigationGuard dirty={documentDirty} onDiscard={() => setDocumentDirty(false)} />

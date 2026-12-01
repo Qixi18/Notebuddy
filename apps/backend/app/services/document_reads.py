@@ -429,6 +429,7 @@ def _block_payload(block) -> dict:
     return {
         "block_id": block.block_id,
         "page_number": block.page_number,
+        "original_pdf_page": block.source.original_pdf_page if block.source else None,
         "type": block.type,
         "level": block.level,
         "text": block.text,

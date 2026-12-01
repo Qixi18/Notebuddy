@@ -11,6 +11,7 @@ from app.forest.service import (
     notebook_relation_display,
     update_profile,
 )
+from app.notes.index import SectionDraft
 from app.notes.notebook import list_course_notebooks, notebook_outline
 from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_course
@@ -68,5 +69,6 @@ def patch_profile(db: Session, course_id: str, *, expected_revision: int, change
 def get_relations(db: Session) -> list[dict]:
     relations = db.scalars(select(NotebookRelation).order_by(
         NotebookRelation.created_at, NotebookRelation.id)).all()
+    sections: dict[str, dict[str, SectionDraft]] = {}
     return [row for relation in relations
-            if (row := notebook_relation_display(db, relation)) is not None]
+            if (row := notebook_relation_display(db, relation, section_cache=sections)) is not None]

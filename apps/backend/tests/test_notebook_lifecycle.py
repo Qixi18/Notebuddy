@@ -18,6 +18,65 @@ from tests.notebook_fixtures import make_course, make_notebook
 pytest_plugins = ["tests.notebook_fixtures"]
 
 
+@pytest.mark.parametrize("action", ["create", "bind", "move", "bulk", "restore"])
+def test_course_notebook_admission_rejects_a_fourth_active_book(session, action):
+    from datetime import UTC, datetime
+
+    from app.services.errors import ApplicationError
+    from app.services.notebook_lifecycle import (
+        bind_notebook,
+        bulk_manage_notebooks,
+        create_course_notebook,
+        create_unbound_notebook,
+        move_notebook,
+        restore_deleted_notebook,
+    )
+
+    course = make_course(session, "目标课程")
+    ids = [create_course_notebook(session, course.id, f"笔记{number}").id for number in range(3)]
+    other = create_unbound_notebook(session, "待加入")
+    if action == "restore":
+        other.deleted_at = datetime.now(UTC)
+        session.commit()
+    operations = {
+        "create": lambda: create_course_notebook(session, course.id, "额外笔记"),
+        "bind": lambda: bind_notebook(session, other.id, course.id),
+        "move": lambda: move_notebook(session, other.id, course.id),
+        "bulk": lambda: bulk_manage_notebooks(session, [ids[0], other.id], action="move", course_id=course.id),
+        "restore": lambda: restore_deleted_notebook(session, other.id, course.id),
+    }
+
+    with pytest.raises(ApplicationError) as caught:
+        operations[action]()
+
+    assert caught.value.status_code == 409
+    assert caught.value.detail["code"] == "course_notebook_limit"
+    session.rollback()
+    assert set(session.scalars(select(Notebook.id).where(
+        Notebook.course_id == course.id, Notebook.deleted_at.is_(None),
+    ))) == set(ids)
+    assert session.get(Notebook, other.id).course_id is None
+
+
+def test_create_notebook_route_exposes_the_course_limit(session):
+    course = make_course(session, "容量验收")
+    session.commit()
+    path = f"/api/v1/courses/{course.id}/notebooks"
+    app.dependency_overrides[get_db] = lambda: session
+    try:
+        client = TestClient(app)
+        for index in range(3):
+            created = client.post(path, json={"title": f"笔记 {index + 1}"})
+            assert created.status_code == 201
+        response = client.post(path, json={"title": "第四本"})
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "course_notebook_limit"
+        session.rollback()
+        assert len(client.get(path).json()) == 3
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
 def test_course_notebook_rename_requires_active_course(session):
     course = make_course(session, "有效课程")
     book = make_notebook(session, course, "原名")
@@ -43,6 +102,64 @@ def test_course_notebook_rename_requires_active_course(session):
         assert book.title == "新名"
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+def test_deleted_books_free_a_place_and_historical_slots_remain_unique(session, monkeypatch):
+    from app.services.notebook_lifecycle import (
+        bulk_manage_notebooks,
+        create_course_notebook,
+        create_unbound_notebook,
+        delete_course_notebook,
+    )
+
+    monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
+    course = make_course(session, "目标课程")
+    books = [create_course_notebook(session, course.id, f"笔记{number}") for number in range(3)]
+    last_slot = books[-1].tree_slot
+    delete_course_notebook(session, course.id, books[-1].id)
+    other = create_unbound_notebook(session, "待加入")
+
+    result = bulk_manage_notebooks(session, [books[0].id, other.id], action="move", course_id=course.id)
+
+    assert result["affected"] == 1
+    assert other.tree_slot > last_slot
+
+
+def test_concurrent_create_requests_cannot_overbook_the_last_branch(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.db.database import Base
+    from app.services.errors import ApplicationError
+    from app.services.notebook_lifecycle import create_course_notebook, get_course_notebooks
+
+    engine = create_engine(f"sqlite:///{(tmp_path / 'capacity.sqlite3').as_posix()}")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            course_id = make_course(db, "同一门课").id
+            create_course_notebook(db, course_id, "第一本")
+            create_course_notebook(db, course_id, "第二本")
+        gate = Barrier(2, timeout=5)
+
+        def compete(title):
+            with Session(engine) as db:
+                gate.wait()
+                try:
+                    create_course_notebook(db, course_id, title)
+                    return 201
+                except ApplicationError as exc:
+                    return exc.status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(compete, ["尝试 A", "尝试 B"])) == [201, 409]
+        with Session(engine) as db:
+            assert len(get_course_notebooks(db, course_id)) == 3
+    finally:
+        engine.dispose()
 
 
 def test_delete_default_notebook_selects_stable_replacement(session):

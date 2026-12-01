@@ -1,3 +1,8 @@
+.nb-prosemirror .nb-legacy-math-source,
+.nb-prosemirror [data-type].nb-legacy-math-source {
+  display: none;
+}
+
 .nb-prosemirror [data-type="inline-math"].inline-math-error,
 .nb-prosemirror [data-type="block-math"].block-math-error {
   border-radius: 3px;

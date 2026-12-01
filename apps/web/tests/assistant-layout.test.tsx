@@ -1,5 +1,5 @@
 ﻿import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 
 vi.mock('../src/api', () => ({
@@ -34,6 +34,7 @@ import { PET_STORAGE_KEY } from '../src/features/pet/petStorage'
 afterEach(cleanup)
 
 const course = { id: 'c1', name: '数据结构与算法', description: null, created_at: '2026-01-01T00:00:00Z' }
+function CurrentPath() { return <output data-testid="assistant-path">{useLocation().pathname}</output> }
 const material = { id: 'm1', course_id: 'c1', lecture_title: '第 3 讲 树与二叉树', topic_title: null, original_filename: 'l3.pptx', media_type: 'pptx', size_bytes: 1, status: 'completed', page_count: 30, created_at: '2026-01-01T00:00:00Z' }
 const page = { id: 'p1', material_id: 'm1', page_number: 1, title: '红黑树', raw_text: '', parse_status: 'ok', warning: null, location_type: 'page', location_label: null, stable_location_key: null, extraction_method: 'text', confidence: 1 }
 
@@ -69,6 +70,7 @@ const failed: ConversationMessage = {
 }
 
 function renderPage(overrides: {
+  courses?: (typeof course)[]
   messages?: ConversationMessage[]
   materials?: unknown[]
   conversations?: Array<{ id: string; title: string; updated_at: string; created_at: string; course_id: string; default_scope: string; scope?: string; note_id?: string | null; note_title?: string | null }>
@@ -99,13 +101,15 @@ function renderPage(overrides: {
     agentRun: (overrides.agentRun ?? null) as never,
     agentSuggestionsByMessage: (overrides.agentSuggestionsByMessage ?? {}) as never,
     selectConversation: vi.fn(async () => {}),
+    renameConversation: vi.fn(async (_id: string, _title: string) => true),
+    deleteConversation: vi.fn(async (_id: string) => true),
     startNewConversation: vi.fn(async () => {}),
     ask: overrides.ask ?? vi.fn(async () => true),
     askAgent: overrides.askAgent ?? vi.fn(async () => true),
     stopAgent: overrides.stopAgent ?? vi.fn(),
   }
   const workspace = {
-    courses: [course],
+    courses: overrides.courses ?? [course],
     courseId: 'c1',
     conversationCourseId: 'c1',
     course,
@@ -149,11 +153,44 @@ function renderPage(overrides: {
     <MemoryRouter initialEntries={['/courses/c1/assistant']}>
       <WorkspaceProvider value={workspace}>
         <AssistantPage />
+        <CurrentPath />
       </WorkspaceProvider>
     </MemoryRouter>,
   )
   return { ...renderResult, conversation }
 }
+
+test('会话范围锁定后仍能从顶栏切换课程', () => {
+  renderPage({ courses: [course, { ...course, id: 'c2', name: '最优化理论' }], hasMessages: true })
+  const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: '切换课程' })
+  expect(picker.value).toBe('c1')
+  fireEvent.change(picker, { target: { value: 'c2' } })
+  expect(screen.getByTestId('assistant-path').textContent).toBe('/courses/c2/assistant')
+})
+
+test('旧会话的菜单和删除确认都锚定该行，取消后恢复焦点', async () => {
+  const { conversation } = renderPage()
+  const trigger = screen.getByRole('button', { name: '“堆排序的时间复杂度”的会话操作' })
+  const row = trigger.closest('.workspace-conv-row')!
+  row.getBoundingClientRect = () => new DOMRect(220, 370, 160, 32)
+  fireEvent.click(trigger)
+  const menu = screen.getByRole('menu', { name: '堆排序的时间复杂度 操作菜单' })
+  expect(menu.parentElement).toBe(document.body)
+  expect(menu.style.top).toBe('370px')
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除会话' }))
+  const dialog = screen.getByRole('dialog', { name: '删除会话' })
+  expect(dialog.style.top).toBe('370px')
+  expect(dialog.textContent).toContain('堆排序的时间复杂度')
+  fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  expect(document.activeElement).toBe(trigger)
+  expect(conversation.deleteConversation).not.toHaveBeenCalled()
+
+  fireEvent.contextMenu(row.querySelector('.workspace-conv-item')!)
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除会话' }))
+  fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '删除会话' })).toBeNull())
+  expect(conversation.deleteConversation).toHaveBeenCalledExactlyOnceWith('conv-0')
+})
 
 test('a floating pet keeps its identity visible on narrow screens and returns to floating when widened', () => {
   let wide = true
@@ -193,7 +230,7 @@ test('助手页面渲染主对话区且隐藏旧的建议改动栏', () => {
   expect(screen.queryByLabelText('待确认改动')).toBeNull()
   /* 上下文条：可见的「上下文」二字已去掉，靠 aria-label 定位 */
   expect(screen.getByLabelText('提问上下文')).toBeTruthy()
-  expect(screen.getByText('数据结构与算法')).toBeTruthy()
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '切换课程' }).selectedOptions[0].text).toBe('数据结构与算法')
   expect(screen.getAllByText('整门课程').length).toBeGreaterThan(0)
   expect(screen.getByText('可以从这里开始')).toBeTruthy()
 })
@@ -260,6 +297,8 @@ test('回答正文不露出机器标记，点角标会定位并展开卡底依�
   renderPage({ messages: [greeting, { ...greeting, id: 'u1', role: 'user', content: '问题' }, answered] })
   expect(screen.queryByText(/课程资料：/)).toBeNull()
   expect(screen.getByLabelText('回答依据')).toBeTruthy()
+  expect(screen.getByRole('group', { name: '横向浏览回答依据' }).tabIndex).toBe(0)
+  expect(document.querySelector('.workspace-msg-mark img')?.getAttribute('src')).toBe('/assets/pet/wake-portrait.png')
   /* 初始收起：原文不出现在 DOM 里 */
   expect(document.querySelector('.workspace-source-detail')).toBeNull()
 
@@ -273,6 +312,8 @@ test('回答正文不露出机器标记，点角标会定位并展开卡底依�
   /* 展开后仍可手动收起 */
   fireEvent.click(screen.getByRole('button', { name: /收起原文/ }))
   expect(document.querySelector('.workspace-source-detail')).toBeNull()
+  fireEvent.click(document.querySelector('.workspace-source-chip')!)
+  expect(screen.getByText('插入只会破坏性质 4')).toBeTruthy()
 })
 
 test('课程没有资料时给出上传引导，而不是空屏', () => {
@@ -281,9 +322,24 @@ test('课程没有资料时给出上传引导，而不是空屏', () => {
   expect(screen.getByRole('link', { name: /去上传课程资料/ })).toBeTruthy()
 })
 
+test('旧会话依据渲染行内和独立公式，并在截断的公式前标记省略', () => {
+  const { container } = renderPage({ messages: [{
+    ...answered,
+    sources: [{ ...answered.sources![0], snippet: String.raw`若 $x^*>0$，则 $$f(x^*) \le f(x)$$。另有 \(y=x^*\)。末尾 $$\frac{a}{` }],
+  }] })
+  fireEvent.click(screen.getByRole('button', { name: /查看原文/ }))
+  const excerpt = container.querySelector('.workspace-source-snippet')!
+  const formulas = Array.from(excerpt.querySelectorAll('.katex-mathml annotation'), (node) => node.textContent)
+  expect(formulas).toEqual(['x^*>0', String.raw`f(x^*) \le f(x)`, 'y=x^*'])
+  expect(excerpt.querySelectorAll('.katex-display')).toHaveLength(1)
+  expect(excerpt.querySelector('.katex-error')).toBeNull()
+  expect(excerpt.textContent).toContain('末尾…')
+  expect(excerpt.textContent).not.toContain('frac')
+})
+
 test('点击会话历史切换会话；顶栏搜索按钮打开命令面板并按标题过滤', async () => {
   const { conversation } = renderPage()
-  fireEvent.click(screen.getByRole('button', { name: /堆排序的时间复杂度/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^堆排序的时间复杂度/ }))
   await waitFor(() => expect(conversation.selectConversation).toHaveBeenCalledWith('conv-0'))
 
   fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
@@ -349,14 +405,15 @@ test('失败的回答给出「重试」按钮，重发的是它前面那条原�
   expect(askAgent.mock.calls[0][0]).toBe('红黑树插入最多旋转几次？')
 })
 
-test('追问 chips 只把话术填进输入框，不自动发送', () => {
-  const askAgent = vi.fn(async () => true)
-  renderPage({ messages: [greeting, asked, answered], askAgent })
+test('答疑页仅保留实际工具，不显示反馈、追问和快捷话术按钮', () => {
+  renderPage({ messages: [greeting, asked, answered] })
 
-  fireEvent.click(screen.getByRole('button', { name: '能举个例子吗' }))
-  const textarea = screen.getByLabelText('课程问题') as HTMLTextAreaElement
-  expect(textarea.value).toBe('能举个例子吗')
-  expect(askAgent).not.toHaveBeenCalled()
+  for (const name of ['有帮助', '需改进', '再展开讲讲', '能举个例子吗', '就这个内容考考我', '这和上一讲有什么关系', '考考我', '复习提纲', '易混概念']) {
+    expect(screen.queryByRole('button', { name, exact: true })).toBeNull()
+  }
+  expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '术语' })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: '课程问题' })).toBeTruthy()
 })
 
 test('用户气泡显示提问时间', () => {

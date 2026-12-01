@@ -1472,7 +1472,8 @@ def default_notebook_id(connection, course_id: str) -> str:
     connection.execute(Course.__table__.update().where(Course.id == course_id).values(
         notebook_order_revision=Course.notebook_order_revision))
     book_id = connection.scalar(select(Notebook.id).where(
-        Notebook.course_id == course_id, Notebook.is_default.is_(True)))
+        Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
+    ).order_by(Notebook.is_default.desc(), Notebook.display_order, Notebook.id).limit(1))
     if book_id is None:
         course = connection.execute(select(Course.name, Course.notebook_order_revision).where(
             Course.id == course_id)).one()

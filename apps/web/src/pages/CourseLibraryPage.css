@@ -179,7 +179,6 @@
 .course-group-menu-trigger:focus-visible { border-color: #c8d8c9; outline: 2px solid var(--nb-focus); outline-offset: 2px; background: #f1f5ef; }
 .course-group-menu-trigger span { display: flex; align-items: center; gap: 4px; }
 .course-group-menu-trigger i { display: block; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
-.course-group-menu { width: 180px; }
 .course-group-menu button { min-height: 40px; }
 .course-group-menu button:disabled { cursor: wait; opacity: .6; }
 .course-delete-impact { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: -8px 0 22px; }
@@ -304,7 +303,8 @@
 .course-note-menu-trigger svg { display: block; width: 20px; height: 20px; fill: currentColor; }
 .course-note-menu-trigger:hover,.course-note-menu-trigger[aria-expanded="true"] { background: #e9efe8; }
 .course-note-menu-trigger:focus-visible { outline: 2px solid var(--nb-focus); outline-offset: 2px; }
-.course-note-menu { position: fixed; z-index: 200; width: 164px; padding: 6px; border: 1px solid #e6ebe4; border-radius: 13px; background: #fff; box-shadow: 0 12px 30px rgba(31,42,34,.16); }
+.course-note-menu { position: fixed; z-index: 200; width: 164px; max-width: calc(100vw - 24px); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid #e6ebe4; border-radius: 13px; background: #fff; box-shadow: 0 12px 30px rgba(31,42,34,.16); }
+.course-note-menu.course-group-menu { width: 180px; }
 .course-note-menu button { display: block; width: 100%; min-height: 36px; border: 0; border-radius: 8px; padding: 0 10px; color: #344b3c; background: transparent; text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
 .course-note-menu button:hover,.course-note-menu button:focus-visible { background: #f1f5ee; outline: none; }
 .course-note-menu .course-note-menu-danger { color: #a3483d; }
@@ -326,6 +326,8 @@
   line-height: 1.7;
 }
 .course-notes-error { color: #9a553c; }
+.course-notes-notice { position: sticky; top: 12px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid #d8e2d6; border-radius: 10px; color: #2f5d45; background: #f1f5ef; font-size: 14px; }
+.course-notes-notice a { color: inherit; text-decoration: underline; }
 
 .course-notes-empty { padding: 70px 0; }
 .course-notes-empty h2 { margin: 0 0 10px; color: #1f2a22; font-family: inherit; font-size: 24px; }

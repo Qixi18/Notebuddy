@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from sqlalchemy import delete, select
 
 from app.ai.deepseek import DeepSeekError
 from app.ai.request_control import request_checkpoint
+from app.core.config import settings
 from app.db.models import NotebookAsset, ProcessingStep
 from app.document_processing.adapters.deepseek_files import (
     FILE_LIMIT_BYTES,
@@ -35,6 +37,7 @@ from app.document_processing.llm_reader import (
     reading_page,
 )
 from app.document_processing.normalization.blocks import normalize_standard_blocks
+from app.document_processing.pdf_source_pages import verify_pdf_source_pages
 from app.services.processing_budget import active_budget_guard, processing_budget_scope
 
 _UPLOAD_STAGE = 'deepseek-file-upload'
@@ -42,6 +45,23 @@ _UPLOAD_INTENT_STAGE = 'deepseek-file-intent'
 _READ_STAGE = 'deepseek-file-read'
 _STEP = 'original'
 _MAX_OUTPUT_TOKENS = 64_000
+
+
+def _pdf_passages(parsed: ReadPage) -> ReadPage:
+    """Use Markdown paragraph boundaries to keep source passages page-sized."""
+    passages = []
+    for block in parsed.blocks:
+        start = 0
+        for separator in re.finditer(r"\n(?:[ \t]*\n)+", block.text):
+            end = separator.end()
+            if block.text[start:end].strip():
+                passages.append(block.model_copy(update={"text": block.text[start:end]}))
+                start = end
+        if start < len(block.text):
+            passages.append(block.model_copy(update={"text": block.text[start:]}))
+        if len(passages) > 500:
+            return parsed
+    return parsed.model_copy(update={"blocks": passages})
 
 
 def _clear_step(db, asset_id, stage, identity):
@@ -149,14 +169,22 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
     else:
         parsed = ReadPage.model_validate(cached)
 
-    evidence = reading_page(parsed, run, asset, 1, 0)
-    for block in evidence.blocks:
-        block.source.location_label = ORIGINAL_FILE_LABEL
+    is_pdf = asset.extension.lower() == ".pdf"
+    passages = _pdf_passages(parsed) if is_pdf else parsed
+    evidence = reading_page(passages, run, asset, 1, 0)
     document = DocumentIR(document_id=asset.id, asset_id=asset.id, parse_run_id=run.id,
         doc_type=asset.extension.lstrip('.'), file_sha256=asset.sha256,
         parser_name=CLOUD_FILE_PARSER, parser_version='original-file-v1', config_version='original-file-v1',
         page_count=1, pages=[evidence], sections=[], quality=QualityReport())
     normalize_standard_blocks(document)
+    if is_pdf:
+        verify_pdf_source_pages(path, evidence.blocks, max_pages=settings.max_pages)
+        if passages.blocks != parsed.blocks and not any(block.source.original_pdf_page for block in evidence.blocks):
+            evidence = reading_page(parsed, run, asset, 1, 0)
+            document.pages = [evidence]
+            normalize_standard_blocks(document)
+    for block in evidence.blocks:
+        block.source.location_label = ORIGINAL_FILE_LABEL
     document.sections = [SectionIR(section_id='original', order=0, title=asset.original_name,
         page_start=1, page_end=1, block_ids=[block.block_id for block in evidence.blocks])]
     check(1)

@@ -6,7 +6,6 @@ import type { Conversation, Course } from '../../types'
 import { buildHistory, conversationTime, conversationTimeLabel } from '../conversation/conversationGroups'
 import {
   ConversationContextMenu,
-  DeleteConversationDialog,
   RenameConversationDialog,
   type ConversationMenuState,
 } from './ConversationContextMenu'
@@ -101,7 +100,6 @@ export function ConversationList({ conversations, courses, conversationId, busy,
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [menu, setMenu] = useState<ConversationMenuState>(null)
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [actionError, setActionError] = useState<string>()
 
@@ -124,10 +122,9 @@ export function ConversationList({ conversations, courses, conversationId, busy,
     setRenameTarget({ id, title })
   }
 
-  function requestDelete(id: string, title: string) {
-    setMenu(null)
+  function requestDelete() {
     setActionError(undefined)
-    setDeleteTarget({ id, title })
+    setMenu((current) => current && { ...current, mode: 'delete' })
   }
 
   /* 失败时保留对话框并把原因显示出来，避免「点了没反应」 */
@@ -142,33 +139,46 @@ export function ConversationList({ conversations, courses, conversationId, busy,
   }
 
   async function confirmDelete() {
-    if (!deleteTarget) return
+    if (menu?.mode !== 'delete' || saving) return
     setSaving(true)
     setActionError(undefined)
-    const ok = await onDelete(deleteTarget.id)
+    const ok = await onDelete(menu.id)
     setSaving(false)
-    if (ok) setDeleteTarget(null)
+    if (ok) setMenu(null)
     else setActionError(error || '删除失败，请检查后端服务后重试。')
   }
 
   function renderItem(item: Conversation) {
     const active = item.id === conversationId
+    const actionOpen = menu?.id === item.id
+    function openMenu(anchor: HTMLButtonElement) {
+      if (busy || saving) return
+      setActionError(undefined)
+      setMenu({ anchor, id: item.id, title: item.title, mode: 'menu' })
+    }
     return (
-      <button
-        key={item.id}
-        type="button"
-        className={`workspace-conv-item${active ? ' is-active' : ''}`}
-        aria-current={active ? 'true' : undefined}
-        disabled={busy}
-        onClick={() => onSelect(item.id)}
-        onContextMenu={(event) => {
-          event.preventDefault()
-          setMenu({ x: event.clientX, y: event.clientY, id: item.id, title: item.title })
-        }}
-      >
-        <ConversationTitle text={item.title || '未命名会话'} />
-        <span className="workspace-conv-time">{conversationTimeLabel(item)}</span>
-      </button>
+      <div className="workspace-conv-row" key={item.id}>
+        <button
+          type="button"
+          className={`workspace-conv-item${active ? ' is-active' : ''}`}
+          aria-current={active ? 'true' : undefined}
+          disabled={busy || saving}
+          onClick={() => { setMenu(null); onSelect(item.id) }}
+          onContextMenu={(event) => { event.preventDefault(); openMenu(event.currentTarget) }}
+        >
+          <ConversationTitle text={item.title || '未命名会话'} />
+          <span className="workspace-conv-time">{conversationTimeLabel(item)}</span>
+        </button>
+        <button
+          type="button"
+          className="workspace-conv-more"
+          aria-label={`“${item.title || '未命名会话'}”的会话操作`}
+          aria-haspopup={actionOpen && menu.mode === 'delete' ? 'dialog' : 'menu'}
+          aria-expanded={actionOpen}
+          disabled={busy || saving}
+          onClick={(event) => { if (actionOpen) setMenu(null); else openMenu(event.currentTarget) }}
+        >⋯</button>
+      </div>
     )
   }
 
@@ -242,9 +252,12 @@ export function ConversationList({ conversations, courses, conversationId, busy,
 
       <ConversationContextMenu
         state={menu}
+        saving={saving}
+        error={actionError}
         onClose={() => setMenu(null)}
         onRename={requestRename}
         onDelete={requestDelete}
+        onConfirm={() => void confirmDelete()}
       />
       <RenameConversationDialog
         open={renameTarget !== null}
@@ -253,14 +266,6 @@ export function ConversationList({ conversations, courses, conversationId, busy,
         error={actionError}
         onSubmit={(title) => void confirmRename(title)}
         onCancel={() => setRenameTarget(null)}
-      />
-      <DeleteConversationDialog
-        open={deleteTarget !== null}
-        title={deleteTarget?.title ?? ''}
-        saving={saving}
-        error={actionError}
-        onConfirm={() => void confirmDelete()}
-        onCancel={() => setDeleteTarget(null)}
       />
     </>
   )
