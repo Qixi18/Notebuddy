@@ -7,17 +7,40 @@ import { WorkspaceProvider } from '../src/components/AppLayout'
 import { AssistantDock } from '../src/features/assistant/AssistantDock'
 import { AssistantPage } from '../src/pages/AssistantPage'
 import { NotebookBridgeProvider, useNotebookBridge, useRegisterNotebookBridge, type NotebookBridgeValue } from '../src/features/notebook-editor/NotebookBridge'
+import { useWorkspaceState } from '../src/features/workspace/useWorkspaceState'
+import { streamAgentMessage } from '../src/api/agent'
+
+vi.mock('../src/api/agent', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/api/agent')>(),
+  streamAgentMessage: vi.fn(async () => undefined),
+}))
 
 vi.mock('../src/api', () => ({
   api: {
+    listCourses: vi.fn(async () => [
+      { id: 'c1', name: '逻辑电路' }, { id: 'c2', name: '数学' },
+    ]),
+    listMaterials: vi.fn(async () => []),
+    listConversations: vi.fn(async (courseId: string) => [
+      { id: `conv-${courseId}`, course_id: courseId, title: '整门课的对话', scope: 'course' },
+    ]),
     listNotebookEditSuggestions: vi.fn(async () => []),
     getWebSearchStatus: vi.fn(async () => ({ configured: false, provider: 'none', status: 'ok' })),
-    listNotebooks: vi.fn(async () => []),
-    listNotebookConversations: vi.fn(async () => []),
-    createNotebookConversation: vi.fn(async () => ({
+    listNotebooks: vi.fn(async (courseId: string) => courseId === 'c1' ? [
+      { id: 'book-1', course_id: 'c1', title: '真实编辑上下文' },
+      { id: 'nb1', course_id: 'c1', title: '组合逻辑笔记' },
+    ] : [{ id: 'nb2', course_id: 'c2', title: '极限笔记' }]),
+    listNotebookConversations: vi.fn(async () => [{
       id: 'conv-nb', course_id: null, notebook_id: 'nb1', title: '新对话',
       scope: 'notebook', default_scope: 'notebook',
-    })),
+    }, {
+      id: 'conv-older', course_id: null, notebook_id: 'nb1', title: '较早的对话',
+      scope: 'notebook', default_scope: 'notebook',
+    }]),
+    listConversationMessages: vi.fn(async (id: string) => id === 'conv-older' ? [{
+      id: 'old-answer', conversation_id: id, role: 'assistant', status: 'completed',
+      content: '较早的笔记答疑回复', evidence: [], created_at: '2026-01-01T00:00:00Z',
+    }] : []),
     getNotebookDocument: vi.fn(async () => ({ revision: 7, content: { type: 'doc', content: [] } })),
   },
 }))
@@ -53,12 +76,13 @@ function BridgeRerenderHarness() {
 }
 
 function Harness({ locked = false }: { locked?: boolean }) {
-  return <MemoryRouter><WorkspaceProvider value={{
+  return <MemoryRouter initialEntries={['/courses/c1/notebooks/book-1']}><WorkspaceProvider value={{
     courseId: 'c1', conversationCourseId: 'c1', courses: [{ id: 'c1', name: '逻辑电路' }],
+    assistantNotebookId: 'book-1',
     materials: [], teacherPersona: 'elf', openMaterialSource: () => {},
     conversation: {
       messages: [], conversations: [{ id: 'a', scope: 'notebook', notebook_id: 'book-1' }], conversationId: 'a',
-      hasMessages: locked, busy: false, askAgent,
+      hasMessages: locked, busy: false, ready: true, askAgent,
     },
   } as never}><NotebookBridgeProvider>
     <NotebookEditorContext />
@@ -66,7 +90,7 @@ function Harness({ locked = false }: { locked?: boolean }) {
   </NotebookBridgeProvider></WorkspaceProvider></MemoryRouter>
 }
 
-beforeEach(() => { askAgent.mockClear(); bridgeProbeRender.mockClear() })
+beforeEach(() => { localStorage.clear(); askAgent.mockClear(); bridgeProbeRender.mockClear(); vi.mocked(streamAgentMessage).mockClear() })
 afterEach(cleanup)
 
 test('Notebook Bridge context stays stable on unrelated parent renders', async () => {
@@ -82,8 +106,7 @@ test('Notebook Bridge context stays stable on unrelated parent renders', async (
 
 test('真实 Notebook 上下文固定使用 Notebook 范围，答疑不修改正文', async () => {
   render(<Harness />)
-  expect(await screen.findByText(/正在查看整篇 Notebook/)).toBeTruthy()
-  expect(screen.queryByLabelText('本次提问的作用范围')).toBeNull()
+  expect(await screen.findByLabelText('本次提问的作用范围')).toHaveProperty('value', 'notebook:book-1')
   fireEvent.change(screen.getByLabelText('快速提问'), { target: { value: '这份笔记的核心内容是什么？' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(askAgent).toHaveBeenCalled())
@@ -93,10 +116,43 @@ test('真实 Notebook 上下文固定使用 Notebook 范围，答疑不修改正
   expect(screen.queryByRole('button', { name: '插入到选区后' })).toBeNull()
 })
 
-test('Notebook 会话不暴露课程或全局范围切换', () => {
+test('当前笔记有历史消息时，范围选择仍显示当前笔记并可选同课的其他笔记', async () => {
   render(<Harness locked />)
-  expect(screen.queryByLabelText('本次提问的作用范围')).toBeNull()
-  expect(screen.getByText('作用范围：当前 Notebook')).toBeTruthy()
+  expect(await screen.findByRole('option', { name: '组合逻辑笔记' })).toBeTruthy()
+  expect(screen.getByLabelText('本次提问的作用范围')).toHaveProperty('value', 'notebook:book-1')
+})
+
+test('森林悬浮答疑选择具体笔记后，历史与提问均使用该笔记，切课清除旧范围', async () => {
+  function WorkspaceHarness() {
+    const workspace = useWorkspaceState()
+    return <WorkspaceProvider value={workspace}><NotebookBridgeProvider>
+      <AssistantDock width={360} onWidthChange={() => {}} onClose={() => {}} onResizeStateChange={() => {}} />
+    </NotebookBridgeProvider></WorkspaceProvider>
+  }
+  render(<MemoryRouter initialEntries={['/forest']}><WorkspaceHarness /></MemoryRouter>)
+  const courseSelect = await screen.findByLabelText('切换答疑课程')
+  fireEvent.change(courseSelect, { target: { value: 'c1' } })
+  await screen.findByRole('option', { name: '组合逻辑笔记' })
+  const scope = screen.getByLabelText('本次提问的作用范围')
+  fireEvent.change(scope, { target: { value: 'notebook:nb1' } })
+  await screen.findByRole('option', { name: '较早的对话' })
+  expect(screen.queryByRole('option', { name: '整门课的对话' })).toBeNull()
+  const history = screen.getByLabelText('选择历史对话')
+  await waitFor(() => expect(history).toHaveProperty('disabled', false))
+  fireEvent.change(history, { target: { value: 'conv-older' } })
+  expect(await screen.findByText('较早的笔记答疑回复')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('快速提问'), { target: { value: '整理组合逻辑的重点' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(streamAgentMessage).toHaveBeenCalledWith('conv-older', expect.objectContaining({
+    scope: 'notebook',
+    notebook_context: { course_id: 'c1', notebook_id: 'nb1', revision: 7, title: '组合逻辑笔记' },
+  }), expect.any(Object), expect.any(AbortSignal)))
+  await waitFor(() => expect(courseSelect).toHaveProperty('disabled', false))
+  fireEvent.change(courseSelect, { target: { value: 'c2' } })
+  expect(await screen.findByRole('option', { name: '极限笔记' })).toBeTruthy()
+  expect(scope).toHaveProperty('value', '')
+  expect(screen.queryByRole('option', { name: '组合逻辑笔记' })).toBeNull()
+  expect(screen.queryByText('较早的笔记答疑回复')).toBeNull()
 })
 
 test('Notebook 页悬浮坞提供「在完整答疑页打开」，课程场景入口文案不变', () => {
@@ -128,7 +184,7 @@ test('答疑页消费悬浮坞跳转 state，直接进入该 Notebook 范围面�
     return (
       <MemoryRouter initialEntries={[{
         pathname: '/courses/c1/assistant',
-        state: { notebookScope: { id: 'nb1', title: '极限笔记' } },
+        state: { notebookScope: { id: 'nb1', title: '极限笔记', conversationId: 'conv-older' } },
       }]}>
         <WorkspaceProvider value={{
           courseId: 'c1', conversationCourseId: 'c1', courses: [{ id: 'c1', name: '逻辑电路' }],
@@ -149,6 +205,7 @@ test('答疑页消费悬浮坞跳转 state，直接进入该 Notebook 范围面�
   render(<JumpHarness />)
   /* NotebookScopePanel 读取已保存正文 revision 后渲染，说明跳转 state 已被消费 */
   await waitFor(() => expect(screen.getByText(/revision 7/)).toBeTruthy())
+  expect(await screen.findByText('较早的笔记答疑回复')).toBeTruthy()
   /* 会话列表异步到达、conversationId 变化后，Notebook 面板仍然在（不被对齐 effect 冲掉） */
   await new Promise((resolve) => setTimeout(resolve, 120))
   expect(screen.getByText(/revision 7/)).toBeTruthy()

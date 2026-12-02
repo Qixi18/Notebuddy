@@ -79,6 +79,7 @@ class NotebookRelationRead(BaseModel):
     target_course_name: str
     relation_type: RelationType
     reason: str
+    importance: int | None = Field(default=None, ge=1, le=5)
     created_at: datetime
     source_block_id: str | None = None
     target_block_id: str | None = None

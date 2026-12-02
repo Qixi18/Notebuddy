@@ -18,6 +18,7 @@ from app.document_processing.adapters.deepseek_files import (
     FILE_TTL_SECONDS,
     FILE_UPLOAD_TIMEOUT,
     find_uploaded_source,
+    read_uploaded_source,
     upload_source,
 )
 from app.document_processing.checkpoints import fingerprint, get_step, put_step
@@ -44,7 +45,6 @@ _UPLOAD_STAGE = 'deepseek-file-upload'
 _UPLOAD_INTENT_STAGE = 'deepseek-file-intent'
 _READ_STAGE = 'deepseek-file-read'
 _STEP = 'original'
-_MAX_OUTPUT_TOKENS = 64_000
 
 
 def _pdf_passages(parsed: ReadPage) -> ReadPage:
@@ -154,16 +154,9 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
 
         with request_checkpoint(check), processing_budget_scope(asset_ids=[asset.id], notebook_id=owner,
                 stage='read', job_id=run.id, step_key=_STEP, kind='vision'):
-            text = provider.complete([
-                {'role': 'system', 'content': READ_TEXT_PROMPT + '\n读取整个附件，按原顺序保留各部分。若无法读取全部内容，单独回答“无法读取”。'},
-                {'role': 'user', 'content': [
-                    {'type': 'file', 'file_id': uploaded['id']},
-                    {'type': 'text', 'text': '请逐段读取整个原文件。保留可见文字、表格、公式和图示信息。'},
-                ]},
-            ], max_tokens=_MAX_OUTPUT_TOKENS, thinking=False, preserve_whitespace=True)
-        check()
-        if provider.last_finish_reason != 'stop':
-            raise DeepSeekError('原文件读取未完整结束。若文件过长，可拆分后重试。', code='deepseek_file_read_incomplete')
+            text = read_uploaded_source(provider, uploaded['id'],
+                system_prompt=READ_TEXT_PROMPT + '\n读取整个附件，按原顺序保留各部分。若无法读取全部内容，单独回答“无法读取”。',
+                instruction='请逐段读取整个原文件。保留可见文字、表格、公式和图示信息。', after_read=check)
         parsed = file_text_result(text)
         put_step(db, asset.id, _READ_STAGE, _STEP, identity, parsed.model_dump(), provider.last_usage)
     else:

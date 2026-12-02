@@ -15,6 +15,12 @@ test('opening existing notebooks shows a loading state instead of a false empty 
   expect(screen.queryByText('尚无笔记本，请选择新建笔记本。')).toBeNull()
 })
 
+test('mounts the backdrop outside the animated course page', () => {
+  vi.mocked(api.listNotebooks).mockReturnValue(new Promise(() => {}))
+  render(<MemoryRouter><div className="page-enter"><NotebookRootMenu courseId="c" courseName="数学" onClose={vi.fn()} /></div></MemoryRouter>)
+  expect(screen.getByRole('dialog', { name: '数学笔记本操作' }).closest('.modal-backdrop')?.parentElement).toBe(document.body)
+})
+
 test('a failed notebook-directory request can be retried without reopening the dialog', async () => {
   vi.mocked(api.listNotebooks).mockRejectedValueOnce(new Error('目录暂不可用')).mockResolvedValueOnce([])
   render(<MemoryRouter><NotebookRootMenu courseId="c" courseName="数学" onClose={vi.fn()} /></MemoryRouter>)

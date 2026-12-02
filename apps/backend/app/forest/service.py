@@ -224,6 +224,7 @@ def notebook_relation_display(
         "target_course_name": target_course.name,
         "relation_type": relation.relation_type,
         "reason": clean_model_relation_reason(reason) if relation.origin == "ai" else reason,
+        "importance": relation.importance,
         "created_at": relation.created_at,
         "origin": relation.origin,
         "source_fingerprint": relation.source_fingerprint,

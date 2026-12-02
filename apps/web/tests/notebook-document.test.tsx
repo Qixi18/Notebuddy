@@ -75,6 +75,7 @@ test('shows course ownership, rich document and generated outline', async () => 
   mount()
   expect(await screen.findByRole('textbox', { name: '笔记名称' })).toHaveProperty('value', '一元微积分')
   expect(screen.getAllByText('数学分析（上）').length).toBeGreaterThan(0)
+  expect(screen.getByRole('link', { name: '数学分析（上）' })).toHaveProperty('pathname', '/courses/course')
   await waitFor(() => expect(screen.getByRole('navigation', { name: '笔记目录' }).textContent).toContain('极限与连续'))
   const editor = await waitFor(() => {
     const element = document.querySelector('.nb-prosemirror') as HTMLElement | null
@@ -83,14 +84,18 @@ test('shows course ownership, rich document and generated outline', async () => 
   })
   expect(editor.textContent).toContain('原来的正文')
   expect(editor.querySelector('strong')?.textContent).toBe('加粗内容')
-  expect(screen.getByRole('button', { name: /课程资料/ }).getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('button', { name: '本篇资料' }).getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByRole('button', { name: /笔记目录/ }).getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('navigation', { name: '笔记目录' }).compareDocumentPosition(screen.getByRole('button', { name: '本篇资料' }))
+    & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '打开 AI 助手' })).toBeNull()
 })
 
 test('a notebook opened through a forest link offers a return to its originating scene', async () => {
   mount({ sceneReturn: '/forest?course=course', sceneEntry: 'forest-entry' })
   const back = await screen.findByRole('link', { name: '返回森林' })
   expect(back.getAttribute('href')).toBe('/forest?course=course')
+  expect(screen.getByRole('link', { name: '数学分析（上）' }).getAttribute('href')).toBe('/courses/course')
 })
 
 test.each([
@@ -127,7 +132,8 @@ test('opens the recorded source for the selected notebook block', async () => {
   }])
   mount()
   await screen.findByRole('textbox', { name: '笔记正文编辑器' })
-  fireEvent.click(screen.getByRole('button', { name: '查看此段来源' }))
+  fireEvent.click(screen.getByRole('button', { name: '更多笔记操作' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '查看此段来源' }))
   expect((await screen.findByRole('link', { name: '第 2 页' })).getAttribute('href'))
     .toBe('/api/v1/notebooks/book/assets/asset/content#page=2')
   expect(api.getNotebookBlockSources).toHaveBeenCalledWith('book', 'heading')
@@ -136,27 +142,45 @@ test('opens the recorded source for the selected notebook block', async () => {
 test('previews an AI revision and writes it only after explicit confirmation', async () => {
   vi.mocked(api.createNotebookSelectionRevision).mockResolvedValue({
     id: 'suggestion', notebook_id: 'book', base_revision: 2, rationale: '说明更清楚了。',
-    operations: [{ op: 'replace_selection', before: '极限与连续', content: '从极限理解连续', sources: [] }],
+    operations: [{ op: 'replace_selection', before: '极限与连续', content: '==极限==与连续', sources: [] }],
     proposed_content: null, status: 'pending', created_at: '2026-11-30', reviewed_at: null,
   })
   const edited = { ...content, content: [
-    { ...content.content[0], content: [{ type: 'text', text: '从极限理解连续' }] }, content.content[1],
+    { ...content.content[0], content: [
+      { type: 'text', text: '极限', marks: [{ type: 'highlight' }] }, { type: 'text', text: '与连续' },
+    ] }, content.content[1],
   ] }
   vi.mocked(api.reviewNotebookEditSuggestion).mockResolvedValue({
     content: edited, revision: 3, schema_version: 2, blocks: [], updated_at: '2026-11-30',
   })
   mount()
   const editor = await screen.findByRole('textbox', { name: '笔记正文编辑器' })
-  fireEvent.click(screen.getByRole('button', { name: 'AI 修订' }))
+  fireEvent.click(screen.getByRole('button', { name: '更多笔记操作' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'AI 修订' }))
+  fireEvent.click(await screen.findByRole('radio', { name: '高亮重点' }))
   fireEvent.click(await screen.findByRole('button', { name: '生成修改建议' }))
   const confirm = await screen.findByRole('button', { name: '确认应用' })
   expect(editor.textContent).toContain('极限与连续')
   expect(api.reviewNotebookEditSuggestion).not.toHaveBeenCalled()
+  expect(screen.getByRole('dialog', { name: 'AI 修订' }).querySelector('mark')?.textContent).toBe('极限')
   expect(api.createNotebookSelectionRevision).toHaveBeenCalledWith('book', expect.objectContaining({
-    expected_revision: 2, block_id: 'heading', intent: 'clarify',
+    expected_revision: 2, block_id: 'heading', intent: 'custom', instruction: expect.stringContaining('==重点=='),
   }))
   fireEvent.click(confirm)
-  await waitFor(() => expect(editor.textContent).toContain('从极限理解连续'))
+  await waitFor(() => expect(editor.querySelector('mark')?.textContent).toBe('极限'))
+})
+
+test('view notebook resources re-opens the sidebar and explains the empty state near the menu', async () => {
+  mount()
+  await screen.findByRole('textbox', { name: '笔记名称' })
+  fireEvent.click(screen.getByRole('button', { name: '本篇资料' }))
+  fireEvent.click(screen.getByRole('button', { name: '收起资料与目录' }))
+  fireEvent.click(screen.getByRole('button', { name: '更多笔记操作' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '查看本篇资料' }))
+  const materials = screen.getByRole('button', { name: '本篇资料' })
+  expect(materials.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('这篇笔记还没有上传原始资料。')).toBeTruthy()
+  await waitFor(() => expect(document.activeElement).toBe(materials))
 })
 
 test('Notebook upload preserves the explicit duplicate-as-new-item choice', async () => {

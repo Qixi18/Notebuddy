@@ -12,7 +12,7 @@ from app.forest.curriculum_processing import job_snapshot
 from app.forest.curriculum_revert import revert_import, revert_preview
 from app.forest.errors import CurriculumOperationError
 from app.forest.jobs import retry_job
-from app.forest.notebook_relations import enqueue_notebook_relations
+from app.forest.notebook_relations import enqueue_notebook_relations, enqueue_relation_rating
 from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_course
 from app.services.uploads import UploadRejected
@@ -137,6 +137,22 @@ def suggest_forest_relations(db: Session, course_id: str) -> ForestJob:
     job = enqueue_notebook_relations(db, course_id)
     if job is None:
         raise ApplicationError(409, "至少需要两门课程有可用笔记正文，才能生成跨课关联")
+    return _commit_relation_job(db, job)
+
+
+def rate_forest_relations(db: Session, course_id: str, target_course_id: str) -> ForestJob:
+    if course_id == target_course_id:
+        raise ApplicationError(422, "请选择两门不同课程")
+    require_course(db, course_id)
+    require_course(db, target_course_id)
+    first, second = sorted((course_id, target_course_id))
+    job = enqueue_relation_rating(db, (first, second))
+    if job is None:
+        raise ApplicationError(409, "这两门课程没有待评估的有效关联")
+    return _commit_relation_job(db, job)
+
+
+def _commit_relation_job(db: Session, job: ForestJob) -> ForestJob:
     try:
         if job.status == "failed":
             retry_job(db, job)

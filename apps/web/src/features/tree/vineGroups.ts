@@ -1,4 +1,5 @@
 import type { TreeRelation } from '../forest/types'
+import { compareRelationImportance } from '../forest/relationPresentation'
 
 export type VineGroup = {
   id: string
@@ -11,7 +12,7 @@ export type VineGroup = {
 export function groupForestVines(relations: TreeRelation[]): VineGroup[] {
   const groups = new Map<string, VineGroup>()
   const seen = new Set<string>()
-  for (const relation of [...relations].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const relation of [...relations].sort(compareRelationImportance)) {
     const { source_course_id, target_course_id, source_notebook_id, target_notebook_id } = relation
     if (seen.has(relation.id) || relation.status !== 'confirmed' || relation.stale || source_course_id === target_course_id
       || !source_notebook_id || !target_notebook_id) continue
@@ -28,10 +29,12 @@ export function groupForestVines(relations: TreeRelation[]): VineGroup[] {
 }
 
 export type VineLink = { branchId: string; records: TreeRelation[] }
-type VineRoute = { id: string; group: VineGroup; order: number; links: VineLink[] }
+type VineRoute = { id: string; group: VineGroup; order: number; links: VineLink[]; allLinks: VineLink[] }
 
-// The approved single vine has room for four links before adding a second vine.
-const SINGLE_VINE_LINK_LIMIT = 4
+const LEAVES_PER_VINE = 4
+const VINES_PER_PAIR = 2
+
+const compareLinks = (a: VineLink, b: VineLink) => compareRelationImportance(a.records[0], b.records[0])
 
 function branchLinks(group: VineGroup): VineLink[] {
   const links = new Map<string, VineLink>()
@@ -58,28 +61,31 @@ export function selectVineGroups(groups: VineGroup[], availableAnchors: Readonly
   return [...pairs.values()].flatMap(pair => {
     const ranked = pair.map(group => ({ group, links: branchLinks(group) }))
       .sort((a, b) => b.links.length - a.links.length || a.group.id.localeCompare(b.group.id))
-    const links = ranked.flatMap(item => item.links)
+    const allLinks = ranked.flatMap(item => item.links).sort(compareLinks)
     const anchors = ranked.filter(item => availableAnchors.has(item.group.id)).map(item => item.group)
     const [primary, secondary = primary] = anchors
     if (!primary) return []
-    const located = locatedRelationId ? links.find(link => link.records.some(row => row.id === locatedRelationId)) : undefined
+    const located = locatedRelationId ? allLinks.find(link => link.records.some(row => row.id === locatedRelationId)) : undefined
     const locatedAnchor = anchors.find(group => group.id === located?.branchId)
-    if (links.length <= SINGLE_VINE_LINK_LIMIT) {
+    const ordered = locatedAnchor && located ? [located, ...allLinks.filter(link => link !== located)] : allLinks
+    const links = ordered.slice(0, LEAVES_PER_VINE * VINES_PER_PAIR)
+    if (links.length <= LEAVES_PER_VINE) {
       const group = locatedAnchor ?? primary
-      return [{ id: group.id, group, order: 0, links }]
+      return [{ id: group.id, group, order: 0, links: links.sort(compareLinks), allLinks }]
     }
     const secondAnchor = locatedAnchor && locatedAnchor !== primary ? locatedAnchor : secondary
-    const first: VineRoute = { id: primary.id, group: primary, order: 0, links: [] }
-    const second: VineRoute = { id: secondAnchor === primary ? `${primary.id}:2` : secondAnchor.id, group: secondAnchor, order: 1, links: [] }
+    const first: VineRoute = { id: primary.id, group: primary, order: 0, links: [], allLinks }
+    const second: VineRoute = { id: secondAnchor === primary ? `${primary.id}:2` : secondAnchor.id, group: secondAnchor, order: 1, links: [], allLinks }
     const firstCapacity = Math.ceil(links.length / 2)
     const secondCapacity = links.length - firstCapacity
     // Reserve the exact branch for explicit location even if its normal leaf is on the other route.
-    const ordered = locatedAnchor && located ? [located, ...links.filter(link => link !== located)] : links
-    for (const link of ordered) {
+    for (const link of links) {
       const belongsToSecond = secondAnchor !== primary && link.branchId === secondAnchor.id
       const useSecond = first.links.length === firstCapacity || (belongsToSecond && second.links.length < secondCapacity)
       ;(useSecond ? second : first).links.push(link)
     }
+    first.links.sort(compareLinks)
+    second.links.sort(compareLinks)
     return [first, second]
   })
 }

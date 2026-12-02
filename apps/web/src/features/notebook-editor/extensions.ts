@@ -1,4 +1,4 @@
-import { Extension, Node, mergeAttributes, type AnyExtension } from '@tiptap/core'
+import { Extension, Mark, Node, mergeAttributes, type AnyExtension } from '@tiptap/core'
 import Image from '@tiptap/extension-image'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
@@ -6,8 +6,8 @@ import { BlockMath, InlineMath } from '@tiptap/extension-mathematics'
 import StarterKit from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
 import { ReactNodeViewRenderer } from '@tiptap/react'
-import { Plugin, TextSelection } from '@tiptap/pm/state'
-import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
+import { Fragment } from '@tiptap/pm/model'
 import { CalloutView } from './CalloutView'
 import { newBlockId } from './document'
 import { LegacyMathDisplay, notebookKatexOptions, renderWrappedMath } from './legacyMath'
@@ -24,6 +24,12 @@ const NotebookInlineMath = InlineMath.extend({
     const render = this.parent?.()
     return render ? renderWrappedMath(render) : null
   },
+})
+
+const NotebookHighlight = Mark.create({
+  name: 'highlight',
+  parseHTML: () => [{ tag: 'mark' }],
+  renderHTML: () => ['mark', 0],
 })
 
 declare module '@tiptap/core' {
@@ -92,21 +98,27 @@ export const NotebookBlockIds = Extension.create({
 
 function moveBlock(direction: -1 | 1) {
   return ({ state, dispatch }: { state: import('@tiptap/pm/state').EditorState; dispatch?: (tr: import('@tiptap/pm/state').Transaction) => void }) => {
-    const { $from } = state.selection
-    if ($from.depth < 1) return false
+    const selection = state.selection
+    const { $from } = selection
+    const wholeBlockSelected = selection instanceof NodeSelection && $from.depth === 0
+    if (!wholeBlockSelected && $from.depth < 1) return false
     const index = $from.index(0)
     const target = index + direction
     if (target < 0 || target >= state.doc.childCount) return false
     if (!dispatch) return true
-    const nodes: ProseMirrorNode[] = []
-    state.doc.forEach((node) => nodes.push(node))
-    const [moved] = nodes.splice(index, 1)
-    nodes.splice(target, 0, moved)
-    const nextDoc = state.schema.nodeFromJSON({ type: 'doc', content: nodes.map((node) => node.toJSON()) })
-    const transaction = state.tr.replaceWith(0, state.doc.content.size, nextDoc.content)
-    let position = 0
-    for (let cursor = 0; cursor < target; cursor += 1) position += nodes[cursor].nodeSize
-    transaction.setSelection(TextSelection.near(transaction.doc.resolve(Math.min(position + 1, transaction.doc.content.size))))
+    const moved = state.doc.child(index)
+    const neighbor = state.doc.child(target)
+    const originalPos = wholeBlockSelected ? $from.pos : $from.before(1)
+    const start = direction === 1 ? originalPos : originalPos - neighbor.nodeSize
+    const end = start + moved.nodeSize + neighbor.nodeSize
+    const position = direction === 1 ? originalPos + neighbor.nodeSize : start
+    const nodes = direction === 1 ? [neighbor, moved] : [moved, neighbor]
+    const transaction = state.tr.replaceWith(start, end, Fragment.fromArray(nodes))
+    const selectionStaysInBlock = selection instanceof TextSelection && selection.to < originalPos + moved.nodeSize
+    if (wholeBlockSelected) transaction.setSelection(NodeSelection.create(transaction.doc, position))
+    else if (selectionStaysInBlock) transaction.setSelection(TextSelection.create(transaction.doc,
+      position + selection.anchor - originalPos, position + selection.head - originalPos))
+    else transaction.setSelection(TextSelection.near(transaction.doc.resolve(position + 1)))
     dispatch(transaction.scrollIntoView())
     return true
   }
@@ -257,6 +269,7 @@ export function buildExtensions(): AnyExtension[] {
     }),
     NotebookBlockIds,
     NotebookBlocks,
+    NotebookHighlight,
     Callout,
     Example,
     TaskList,

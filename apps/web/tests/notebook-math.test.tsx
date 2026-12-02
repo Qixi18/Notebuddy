@@ -1,16 +1,88 @@
 import { Editor } from '@tiptap/core'
+import { createRef } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import katex from 'katex'
 
 import { buildExtensions } from '../src/features/notebook-editor/extensions'
 import { normalizeDocument } from '../src/features/notebook-editor/document'
-import { NotebookEditor } from '../src/features/notebook-editor/NotebookEditor'
+import { NotebookEditor, type NotebookEditorHandle } from '../src/features/notebook-editor/NotebookEditor'
+import { moveNotebookBlock } from '../src/features/notebook-editor/useNotebookBlockDrag'
 
 const latex = String.raw`A \cup B = \{x \mid x \in A \text{或} x \in B\}. \tag{1.1}`
 
 afterEach(() => {
   document.body.innerHTML = ''
+})
+
+test('editing a formula blocks invalid LaTeX and preserves the surrounding blocks and formula identity', async () => {
+  const ref = createRef<NotebookEditorHandle>()
+  const onChange = vi.fn()
+  render(<NotebookEditor
+    ref={ref}
+    initialContent={{ type: 'doc', content: [
+      { type: 'blockMath', attrs: { latex: 'x^2', blockId: 'math-original' } },
+      { type: 'paragraph', attrs: { blockId: 'text-after' }, content: [{ type: 'text', text: '公式后的解释' }] },
+    ] }}
+    onChange={onChange}
+    onUploadImage={async () => null}
+  />)
+  await waitFor(() => expect(ref.current?.editor).toBeTruthy())
+  const view = ref.current!.editor!.view
+  act(() => {
+    view.someProp('handleDoubleClickOn', (handler) =>
+      handler(view, 0, view.state.doc.child(0), 0, new MouseEvent('dblclick'), true))
+  })
+  const dialog = await screen.findByRole('dialog', { name: '编辑公式' })
+  const source = within(dialog).getByLabelText('LaTeX 源码')
+  const save = within(dialog).getByRole('button', { name: '保存公式' })
+  expect(source).toHaveProperty('value', 'x^2')
+  fireEvent.change(source, { target: { value: String.raw`\invalidCommand{x}` } })
+  expect(save).toHaveProperty('disabled', true)
+  expect(within(dialog).getByRole('status').textContent).toContain('公式无法预览')
+  expect(onChange).not.toHaveBeenCalled()
+  fireEvent.change(source, { target: { value: '$$x^3$$' } })
+  expect(dialog.querySelector('.katex-display')).toBeTruthy()
+  fireEvent.click(save)
+  expect(ref.current?.getContent().content?.slice(0, 2)).toMatchObject([
+    { type: 'blockMath', attrs: { latex: 'x^3', blockId: 'math-original' } },
+    { type: 'paragraph', attrs: { blockId: 'text-after' }, content: [{ type: 'text', text: '公式后的解释' }] },
+  ])
+})
+
+test('a selected formula can move as a complete block and undo returns it to the original position', () => {
+  const editor = new Editor({
+    extensions: buildExtensions(),
+    content: { type: 'doc', content: [
+      { type: 'blockMath', attrs: { latex: 'x^2', blockId: 'first' } },
+      { type: 'paragraph', attrs: { blockId: 'second' }, content: [{ type: 'text', text: '说明' }] },
+    ] },
+  })
+  editor.commands.setNodeSelection(0)
+  expect(editor.commands.moveBlockUp()).toBe(false)
+  expect(editor.commands.moveBlockDown()).toBe(true)
+  expect(editor.state.doc.child(0).attrs.blockId).toBe('second')
+  expect(editor.state.doc.child(1).attrs.blockId).toBe('first')
+  expect(editor.commands.undo()).toBe(true)
+  expect(editor.state.doc.child(0).attrs.blockId).toBe('first')
+  editor.destroy()
+})
+
+test('dropping a block moves it once, preserves the other blocks and is undoable', () => {
+  const editor = new Editor({
+    extensions: buildExtensions(),
+    content: { type: 'doc', content: ['A', 'B', 'C'].map((id) => ({
+      type: 'paragraph', attrs: { blockId: id }, content: [{ type: 'text', text: id }],
+    })) },
+  })
+  const ids = () => editor.getJSON().content?.map((node) => node.attrs?.blockId)
+  expect(moveNotebookBlock(editor, 0, 3)).toBe(false)
+  expect(moveNotebookBlock(editor, 0, 4)).toBe(false)
+  expect(moveNotebookBlock(editor, 0, 9)).toBe(true)
+  expect(ids()).toEqual(['B', 'C', 'A'])
+  editor.commands.undo()
+  expect(ids()).toEqual(['A', 'B', 'C'])
+  editor.destroy()
 })
 
 test('converts a standalone raw-LaTeX paragraph to a block math node and keeps its source ID', () => {

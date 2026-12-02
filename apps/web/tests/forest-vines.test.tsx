@@ -36,18 +36,23 @@ const courseGeometry = new Map(['a', 'b'].map((id, side) => [id, {
   x: side * 700, y: 100, branches: new Map(Array.from({ length: 7 }, (_, i) => [`book-${id}-${i}`, { x: 0, y: i * 180 }])),
 }]))
 
-it('distributes every linked pair between two stems and keeps each record accessible', () => {
+it('shows the eight highest-rated links and opens every record from either stem', () => {
+  const scored = relations.map((row, i) => ({ ...row, importance: i >= 20 ? 5 : 3 }))
   const onRelation = vi.fn()
-  const { container } = render(<svg><TreeVines relations={relations} courseGeometry={courseGeometry} zoom={.8} onRelation={onRelation} /></svg>)
+  const { container } = render(<svg><TreeVines relations={scored} courseGeometry={courseGeometry} zoom={.8} onRelation={onRelation} /></svg>)
   expect(container.querySelectorAll('.kt-vine')).toHaveLength(2)
-  expect(container.querySelectorAll('.vine-leaf-art')).toHaveLength(28)
+  expect(container.querySelectorAll('.vine-leaf-art')).toHaveLength(8)
   const stems = [...container.querySelectorAll('[data-vine-members]')]
-  expect(stems.map(stem => stem.getAttribute('data-vine-leaf-count'))).toEqual(['14', '14'])
+  expect(stems.map(stem => stem.getAttribute('data-vine-leaf-count'))).toEqual(['4', '4'])
   const members = stems.map(stem => stem.getAttribute('data-vine-members')!.split('|'))
-  expect(members.flat().sort()).toEqual(relations.map(row => row.id).sort())
+  expect(members.flat().sort()).toEqual(scored.slice(20).map(row => row.id))
   fireEvent.click(stems[1])
   const picker = within(screen.getByRole('dialog', { name: '藤蔓上的知识联系' }))
-  const row = relations.find(row => row.id === members[1][0])!
+  expect(picker.getByText(/28 对相关知识点/)).toBeTruthy()
+  const rows = picker.getAllByRole('button', { name: /模型推断/ })
+  expect(rows).toHaveLength(28)
+  expect(rows[0].textContent).toContain('源20')
+  const row = scored[0]
   fireEvent.click(picker.getByRole('button', { name: `${row.source_title} ${row.target_title} 模型推断` }))
   expect(onRelation).toHaveBeenCalledExactlyOnceWith(row)
 })
@@ -62,6 +67,7 @@ it('locates a hidden route at its real owning branches while retaining the prima
   expect(stems).toHaveLength(2)
   expect(stems[0].querySelector('.vine-focus')).toBe(primary)
   expect(stems[1].getAttribute('data-vine-members')!.split('|')).toContain('r-6')
+  expect(view.container.querySelectorAll('.vine-leaf-art')).toHaveLength(8)
   expect(route).toHaveBeenCalledWith('r-6', expect.arrayContaining([{ x: 0, y: 1180 }, { x: 700, y: 1180 }]))
 })
 

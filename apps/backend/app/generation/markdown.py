@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from dataclasses import dataclass
 from typing import Any
 
 from app.ai.deepseek import DeepSeekError
@@ -14,6 +16,7 @@ from app.generation.composer import (
     Composition,
     CompositionError,
     _lookup_blocks,
+    callout,
     combine_compositions,
     paragraph,
 )
@@ -29,6 +32,7 @@ from app.notes.document import (
     BULLET_RE,
     DISPLAY_MATH_OPEN_RE,
     FENCE_RE,
+    HEADING_RE,
     ORDERED_RE,
     DocumentValidationError,
     display_math_at,
@@ -47,6 +51,24 @@ MARKDOWN_PROMPT = (
 BATCH_PROVENANCE = (
     'source_provenance=batch: 来源由本地按实际输入批次关联，仅表示该批资料范围，未经逐句证据核验。'
 )
+_SLIDE_BOUNDARY = re.compile(r'^\s*=+\s*(?:Page\s+\d+|第\s*\d+\s*页)\s*=+\s*$', re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class _ReviewFeedback:
+    issues: list[str]
+    disputed_text: str | None = None
+
+
+def _evidence_text(value):
+    if isinstance(value, str):
+        yield ' '.join(value.split())
+    elif isinstance(value, list):
+        for item in value:
+            yield from _evidence_text(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _evidence_text(item)
 
 
 def _has_indented_code(text: str) -> bool:
@@ -123,11 +145,10 @@ def _complete(client, system_prompt: str, payload: dict, *, max_tokens: int) -> 
     return text
 
 
-def _review_feedback(client, payload: dict, text: str) -> list[str]:
+def _review_feedback(client, payload: dict, text: str) -> _ReviewFeedback | None:
     review_input = {**payload, 'draft_markdown': text}
     compact = REVIEW_PROMPT + (
-        '\n请给出简短审读结论。仍需检查所有实质问题，使用最多三条合并后的意见。'
-        '每条限 120 个字，省略大段原文和完整公式抄录。'
+        '\n请给出简短审读结论，确保格式完整。引文和建议只保留可定位问题所需的短句。'
     )
     for attempt, prompt in enumerate((REVIEW_PROMPT, compact)):
         try:
@@ -136,47 +157,82 @@ def _review_feedback(client, payload: dict, text: str) -> list[str]:
         except DeepSeekError as exc:
             if attempt == 0 and exc.code == 'output_truncated':
                 continue
-            code = 'generation_review_invalid' if exc.code in {'output_truncated', 'provider_empty'} else exc.code
-            raise CompositionError('模型未能完成笔记审读，请重试生成。', code=code) from exc
+            return None
     lines = response.strip().splitlines() if isinstance(response, str) else []
     if lines == ['PASS']:
-        return []
+        return _ReviewFeedback([])
     if lines[:1] == ['REVISE']:
         issues = [line.strip()[2:].strip() for line in lines[1:] if line.strip().startswith('- ')]
         if issues:
-            return [issue[:280] for issue in issues[:6]]
-    raise CompositionError('模型未返回有效的审读结论，请重试生成。', code='generation_review_invalid')
+            return _ReviewFeedback([issue[:280] for issue in issues[:3]])
+    if lines[:1] == ['BLOCK']:
+        try:
+            block = json.loads('\n'.join(lines[1:]))
+        except ValueError:
+            return None
+        if not isinstance(block, dict) or not all(isinstance(block.get(key), str) for key in ('source', 'draft', 'issue')):
+            return None
+        source, draft, issue = (' '.join(block[key].split()) for key in ('source', 'draft', 'issue'))
+        if not issue:
+            return None
+        evidence = (value for unit in payload['materials'] for item in unit['blocks']
+                    for key in ('text', 'latex', 'table', 'figure') for value in _evidence_text(item.get(key)))
+        anchored = (4 <= len(source) <= 280 and 4 <= len(draft) <= 280
+                    and draft in ' '.join(text.split()) and any(source in value for value in evidence))
+        return _ReviewFeedback([issue[:280]], disputed_text=draft if anchored else None)
+    return None
+
+
+def _mark_review_pending(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [*nodes, callout('本段待核对', 'AI 内容审读未完全确认。涉及定义、条件或结论时，请结合原资料核对。', tone='warning')]
 
 
 def _reviewed_nodes(client, payload: dict, draft: str) -> list[dict[str, Any]]:
     review_payload = payload
+    fallback = None
+    blocker = None
     for attempt in range(2):
         try:
             nodes = _markdown_nodes(draft)
         except DocumentValidationError:
+            stage = '正文结构复检未通过'
             feedback = ['正文无法转换为编辑器支持的区块。请检查围栏、段落和公式格式。']
         else:
-            feedback = format_feedback(nodes, payload['materials'])
+            stage = '公式或排版复检未通过'
+            feedback = format_feedback(nodes)
             if not feedback:
-                feedback = _review_feedback(client, review_payload, draft)
-                if feedback:
-                    review_payload = {**payload, 'prior_review_feedback': feedback}
-            if not feedback:
-                return nodes
+                stage = '内容审读未通过'
+                review = _review_feedback(client, review_payload, draft)
+                if review is not None and not review.issues:
+                    return nodes
+                if review is not None and review.disputed_text:
+                    blocker = review
+                elif blocker is None or blocker.disputed_text not in ' '.join(draft.split()):
+                    blocker = None
+                if review is None and blocker is None:
+                    return _mark_review_pending(nodes)
+                fallback = None if blocker else nodes
+                feedback = (blocker or review).issues
+                review_payload = {**payload, 'prior_review_feedback': feedback}
         if attempt == 0:
             try:
                 draft = _complete(client, TEACHING_PROMPT, {
                     **payload, 'draft_markdown': draft, 'review_feedback': feedback,
                 }, max_tokens=NOTEBOOK_GENERATION_MAX_OUTPUT_TOKENS)
             except DeepSeekError as exc:
+                if fallback is not None:
+                    return _mark_review_pending(fallback)
                 code = 'generation_quality_failed' if exc.code == 'output_truncated' else exc.code
-                raise CompositionError('模型未能完成本批笔记修正，请重试生成。', code=code) from exc
+                message = '模型修订稿被截断，未能完成复检。' if exc.code == 'output_truncated' else f'模型未能完成笔记修订：{exc}'
+                raise CompositionError(message, code=code) from exc
             if not isinstance(draft, str) or not draft.strip():
-                break
-    raise CompositionError(
-        '本批笔记复检仍有遗漏、来源不符或公式格式问题。请重试生成或减少本次选择的资料。',
-        code='generation_quality_failed',
-    )
+                if fallback is not None:
+                    return _mark_review_pending(fallback)
+                raise CompositionError('模型修订后未返回正文。', code='generation_quality_failed')
+    if fallback is not None:
+        return _mark_review_pending(fallback)
+    details = '；'.join(' '.join(issue.split())[:280] for issue in feedback[:2])
+    raise CompositionError(f'{stage}。{details}', code='generation_quality_failed')
 
 
 def _split_reviewed_batch(batch: list[dict]) -> list[list[dict]]:
@@ -210,14 +266,19 @@ def _split_reviewed_batch(batch: list[dict]) -> list[list[dict]]:
                 continue
             if DISPLAY_MATH_OPEN_RE.match(lines[cursor]):
                 break  # Unclosed source formula. Avoid splitting its remainder.
-            if not lines[cursor].strip() and 0 < cursor < len(lines) - 1:
+            if 0 < cursor < len(lines) - 1 and (
+                not lines[cursor].strip() or _SLIDE_BOUNDARY.match(lines[cursor])
+                or (HEADING_RE.match(lines[cursor]) and not _SLIDE_BOUNDARY.match(lines[cursor - 1]))
+            ):
                 boundaries.append(cursor)
         cursor += 1
     if not boundaries:
         return []
-    middle = min(boundaries, key=lambda line: abs(line - len(lines) / 2))
-    left, right = ('\n'.join(part).strip() for part in (lines[:middle], lines[middle:]))
-    if min(len(left), len(right)) < 240:
+    for middle in sorted(boundaries, key=lambda line: abs(line - len(lines) / 2)):
+        left, right = ('\n'.join(part).strip() for part in (lines[:middle], lines[middle:]))
+        if min(len(left), len(right)) >= 240:
+            break
+    else:
         return []
     return [
         [{**unit, 'blocks': [*blocks[:index], {**block, 'text': left}]}],

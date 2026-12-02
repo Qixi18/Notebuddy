@@ -146,6 +146,7 @@ class NotebookRelation(Base):
     relation_type: Mapped[str] = mapped_column(String(40), nullable=False, default="related")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_block_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    importance: Mapped[int | None] = mapped_column(nullable=True)
     target_block_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     source_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     target_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)

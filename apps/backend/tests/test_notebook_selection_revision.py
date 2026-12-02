@@ -41,17 +41,36 @@ def _request(revision, **changes):
             "intent": "clarify", "instruction": "", "request_id": str(uuid4()), **changes}
 
 
-def _mock_model(monkeypatch, *, evidence_ids=None):
+def _mock_model(monkeypatch, *, evidence_ids=None, replacement="新句 $x=1$"):
     calls = []
 
     def complete(self, messages, **_kwargs):
         calls.append(json.loads(messages[1]["content"]))
         self.last_finish_reason = "stop"
-        return {"replacement": "新句 $x=1$", "rationale": "简化了表述。",
+        return {"replacement": replacement, "rationale": "已生成修订。",
                 "evidence_ids": evidence_ids or []}
 
     monkeypatch.setattr(DeepSeekClient, "complete_json", complete)
     return calls
+
+
+def test_review_saves_highlighting_with_existing_formatting(session, revision_client, monkeypatch):
+    book = make_notebook(session, None)
+    revision = _write(session, book)
+    _mock_model(monkeypatch, replacement="==**原句**==")
+    base = f"/api/v1/notebooks/{book.id}/edit-suggestions"
+    preview = revision_client.post(f"{base}/selection", json=_request(
+        revision, intent="custom", instruction="使用 ==重点== 标注，仅增加高亮。",
+    ))
+    assert preview.status_code == 201, preview.text
+    assert book.document_revision == revision
+    result = revision_client.post(f"{base}/{preview.json()['id']}/review", json={
+        "decision": "accept", "expected_revision": revision,
+    })
+    assert result.status_code == 200, result.text
+    edited = result.json()["content"]["content"][0]["content"]
+    assert [node["text"] for node in edited] == ["前缀😀 ", "原句", "，后缀。"]
+    assert edited[1]["marks"] == [{"type": "bold"}, {"type": "highlight"}]
 
 
 def test_preview_is_persistent_and_confirmation_replaces_only_the_selected_text(

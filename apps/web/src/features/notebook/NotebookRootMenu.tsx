@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../../api'
 import { ApiError } from '../../api/http'
@@ -52,7 +53,7 @@ export function NotebookRootMenu({ courseId, courseName, onClose, returnState }:
     }
     finally { setBusy(false) }
   }
-  return <Dialog title={courseName} label={`${courseName}笔记本操作`} description={full
+  return createPortal(<Dialog title={courseName} label={`${courseName}笔记本操作`} className="notebook-root-dialog" description={full
     ? `已达到 ${COURSE_NOTEBOOK_LIMIT} 本上限。可以把新资料上传到现有笔记本。`
     : `每门课最多 ${COURSE_NOTEBOOK_LIMIT} 本。也可以把下一讲放入已有笔记本。`} onClose={onClose} busy={busy} closeLabel="关闭笔记本菜单">
     <div className="notebook-modes" role="group" aria-label="选择笔记本操作">
@@ -74,5 +75,5 @@ export function NotebookRootMenu({ courseId, courseName, onClose, returnState }:
         <div className="botanical-dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>取消</button><button type="button" className="primary-button" disabled={!selected} onClick={() => upload(selected)}>上传到此本</button></div>
       </> : <p className="dialog-inline-state">尚无笔记本，请选择新建笔记本。</p>}
     </div>}
-  </Dialog>
+  </Dialog>, document.body)
 }

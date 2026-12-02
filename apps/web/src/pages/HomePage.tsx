@@ -99,7 +99,9 @@ function HomeScene() {
       {(error || Object.keys(directories.errors).length > 0) && <p role="alert">{error ?? '部分课程目录读取失败。'}<button onClick={() => directories.load(Object.keys(directories.errors))}>重试目录</button></p>}
     </div>
 
-    {relationsOpen && <ForestRelationsPanel relations={vines.records} courses={forestCourses} selectedRelationId={selectedRelation} returnState={returnState} onLocate={relation => navigate(`/forest?relation=${encodeURIComponent(relation.id)}`)} onChanged={() => { void vines.refresh(); void directories.refresh() }} onClose={() => setRelationsOpen(false)} />}
+    {relationsOpen && <ForestRelationsPanel relations={vines.records} courses={forestCourses} selectedRelationId={selectedRelation} returnState={returnState}
+      onRank={vines.rankPair} relationJobs={vines.jobs} onLocate={relation => navigate(`/forest?relation=${encodeURIComponent(relation.id)}`)}
+      onChanged={() => { void vines.refresh(); void directories.refresh() }} onClose={() => setRelationsOpen(false)} />}
     {root && <NotebookRootMenu courseId={root} courseName={courses.find(course => course.id === root)?.name ?? '课程'} onClose={() => setRoot(undefined)} returnState={returnState} />}
     {requestedFeature && <CourseGate feature={requestedFeature} onClose={() => setRequestedFeature(undefined)} />}
     {createOpen && <Dialog title="创建课程" description="为一门课程留下一片生长的空间。首页有空位时，新课程会自动加入。" onClose={closeCreate} busy={creating}>

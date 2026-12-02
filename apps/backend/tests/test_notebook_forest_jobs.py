@@ -59,6 +59,7 @@ class Client:
             "source_key": payload["sources"][0]["key"],
             "target_key": payload["targets"][0]["key"],
             "relation_type": "application", "reason": "梯度下降应用了导数描述局部变化的概念。",
+            "importance": 4,
         }]}
 
 
@@ -79,11 +80,12 @@ def test_automatic_links_are_versioned_idempotent_and_notebook_scoped(session, e
     assert relation.source_block_id == relation.target_block_id == "h-1"
     assert relation.source_fingerprint and relation.target_fingerprint
     assert relation.origin == "ai"
+    assert relation.importance == 4
     jobs.process_forest_job(first.id)
     assert len(list(session.scalars(select(NotebookRelation)))) == 1
 
 
-@pytest.mark.parametrize("mode", ["missing_model", "invented_key", "body_changed"])
+@pytest.mark.parametrize("mode", ["missing_model", "invented_key", "body_changed", "invalid_importance"])
 def test_invalid_automatic_links_never_commit(session, engine, monkeypatch, mode):
     source, _target = _setup(session)
     task = enqueue_notebook_relations(session, source.course_id)
@@ -96,6 +98,8 @@ def test_invalid_automatic_links_never_commit(session, engine, monkeypatch, mode
             result = super().complete_json(*args, **kwargs)
             if mode == "invented_key":
                 result["relations"].append({**result["relations"][0], "target_key": "not-in-input"})
+            elif mode == "invalid_importance":
+                result["relations"][0]["importance"] = 6
             else:
                 write_document(session, source, _document("用户已经修改了此处正文"), expected_revision=1)
                 session.commit()
@@ -113,6 +117,50 @@ def test_relation_job_requires_live_body_in_two_courses(session):
     book = make_notebook(session, make_course(session))
     write_document(session, book, _document("只有一门课程的正文"), expected_revision=0)
     assert enqueue_notebook_relations(session, book.course_id) is None
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_existing_links_are_rated_without_rewriting_evidence(session, engine, monkeypatch, changed):
+    from app.forest.service import relation_anchor_fingerprint
+    from app.services.forest_imports import rate_forest_relations
+    from app.services.forest_reads import get_relations
+
+    source, target = _setup(session)
+    third = make_notebook(session, make_course(session, "另一门课"))
+    link = NotebookRelation(source_notebook_id=target.id, target_notebook_id=source.id,
+                            target_block_id="h-1", target_fingerprint=relation_anchor_fingerprint(source, "h-1"),
+                            relation_type="related", description="两端都用导数描述局部变化。")
+    outside = NotebookRelation(source_notebook_id=third.id, target_notebook_id=source.id,
+                               relation_type="related", description="另一门课的关联")
+    session.add_all([link, outside])
+    session.commit()
+    task = rate_forest_relations(session, source.course_id, target.course_id)
+    assert task.id == rate_forest_relations(session, target.course_id, source.course_id).id
+
+    class Rater:
+        configured = True
+        last_finish_reason = "stop"
+        last_usage = None
+
+        def complete_json(self, messages, **kwargs):
+            payload = json.loads(messages[1]["content"])
+            assert list(payload) == ["r0"]
+            assert payload["r0"]["reason"] == "两端都用导数描述局部变化。"
+            if changed:
+                write_document(session, source, _document("用户已经修改了关联小节"), expected_revision=1)
+                session.commit()
+            return {"ratings": {"r0": 5}}
+
+    _configure(monkeypatch, engine, Rater())
+    assert jobs.claim_next_forest_job() == task.id
+    jobs.process_forest_job(task.id)
+    session.expire_all()
+    assert task.status == "completed"
+    assert link.description == "两端都用导数描述局部变化。"
+    assert link.origin == "manual"
+    assert outside.importance is None
+    rows = {row["id"]: row for row in get_relations(session)}
+    assert rows[link.id]["importance"] == (None if changed else 5)
 
 
 @pytest.mark.parametrize("external_notebook", [True, False])
@@ -203,7 +251,7 @@ def test_automatic_forest_failure_and_retry_are_independent_and_attributed(sessi
     def finished(url, *, json, **kwargs):
         assert json["thinking"] == {"type": "disabled"}
         message = '{"relations":[{"source_key":"s0","target_key":"t0","relation_type":"application",'
-        message += '"reason":"s0 中的导数可用于 t0 的梯度下降。"}]}'
+        message += '"reason":"s0 中的导数可用于 t0 的梯度下降。","importance":4}]}'
         return httpx.Response(200, request=httpx.Request("POST", url), json={
             "choices": [{"finish_reason": "stop", "message": {"content": message}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 40},

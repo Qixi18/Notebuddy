@@ -4,7 +4,7 @@
 
 ## 正文与来源
 
-学习笔记从 DocumentIR 本地分批。新 DeepSeek 任务结合章节提纲写 Markdown 讲解，转换为编辑器区块后实际检查 KaTeX，再发起独立请求对照原资料审读。每批最多修正一次，只有通过的区块才进入成功检查点，全部通过后沿用正文 revision/CAS 合并保存。来源由本地按输入批次关联，重试可复用成功批次，使用量仍由既有模型调用计量。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+学习笔记从 DocumentIR 本地分批。DeepSeek 任务结合章节提纲写 Markdown 讲解，转换为编辑器区块后实际检查 KaTeX，再发起独立请求对照原资料审读。每批最多修正一次。结构、公式渲染和有可定位证据的严重内容错误仍须通过验收。审读不可用或仅剩一般优化建议时，将通过本地验收的正文标记待核对并继续保存。来源由本地按输入批次关联，最终沿用正文 revision/CAS 合并保存。重试可复用成功批次，模型使用量由既有链路计量。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
 
 编辑器局部修订由选区建议服务读取 Notebook 正文及该本笔记的资料。服务生成待审操作，确认后的正文与历史写入沿用现有建议审核和 CAS。[ADR-0012](architecture-decisions/ADR-0012-notebook-selection-revision.md)
 
@@ -23,7 +23,7 @@ Notebook 正文由 `apps/backend/app/notes/store.py` 的统一写入逻辑保存
 
 ## 请求与后台任务
 
-Notebook 资料和源图片经 DeepSeek Files API 与 Flash 读取，回执和解析文本分别保存检查点。已完成的旧来源仍由 DocumentIR 读取，旧任务可用原件重试。培养方案继续使用独立的课程表解析与预览确认流程。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
+Notebook 资料和源图片经 DeepSeek Files API 与 Flash 读取，回执和解析文本分别保存检查点。已完成的旧来源仍由 DocumentIR 读取，旧任务可用原件重试。培养方案的新 PDF 和 DOCX 任务共用原文件读取入口，并沿用独立的课程表提取、预览和确认流程。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
 
 ```text
 React 页面 / Feature → Web API Client → FastAPI Router

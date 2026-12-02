@@ -1,6 +1,6 @@
 # API 路由现状（2026-11-03 源码核对）
 
-2026-11-30 起，新 DeepSeek 生成任务的 `prompt_version` 为 `reviewed-markdown-v2`。任务仍通过现有接口查询 `error_code` 和 `error_message`。`generation_quality_failed` 表示修正后仍无法验收，`generation_review_invalid` 表示没有有效的审读结论，`math_renderer_unavailable` 表示公式验收的本地依赖未就绪。上述失败都可以按现有流程重试，其他批次已成功的检查点可以复用。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+DeepSeek 审读任务的 `prompt_version` 为 `reviewed-markdown-v2`。`error_code` 和 `error_message` 沿用原字段。`generation_quality_failed` 表示修订后仍存在影响写入的结构、公式或有来源证据的内容错误，消息会列出失败类型和简短原因。`math_renderer_unavailable` 表示本地公式验收依赖未就绪。审读服务不可用或仅剩优化建议时，对通过本地验收的正文标记待核对。失败任务可按现有流程重试并复用已成功的批次。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
 
 2026-11-10 简化 AI 流程：页面读取和正文生成采用文本/Markdown，接口仍返回既有 DocumentIR 和编辑器文档结构。模型正文来源关联由本地按实际输入批次建立，`generator_version=markdown-batch-v1`，来源置信度为 null，不声称逐句精确核验。价格/FX 缺失或过期、usage 不完整只影响计价记录，不使有效回答失败；实际 Token、可用的部分 usage 和未知费用状态保留。重试复用有效检查点，同时重新核对已完成来源，避免重复追加。见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
 
@@ -39,7 +39,7 @@
 以下端点均使用 `/api/v1` 前缀。原文件读取与历史版本兼容见 [ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)。
 
 - `POST /courses/{course_id}/materials`、`/notebooks/{notebook_id}/files`、`/notebooks/{notebook_id}/assets` 统一登记 DeepSeek 直读。旧客户端提交的 `processing_route` 表单项被忽略。
-- `GET /config/capabilities` 的 `direct_file_max_upload_bytes` 返回实际文档上传上限。`default_processing_route` 与 `processing_routes` 用于独立的培养方案导入。设置 API 中的 `NOTEBOOK_DOCUMENT_PROCESSING_ROUTE` 只决定培养方案默认方式。
+- `GET /config/capabilities` 的 `direct_file_max_upload_bytes` 返回实际文档上传上限。仍返回历史 `default_processing_route` 与 `processing_routes` 以兼容旧客户端。新界面上传培养方案原文件也采用同一上传上限。
 - `POST /materials/{material_id}/retry`、`/reparse` 和 `POST /assets/{asset_id}/parse-retries` 读取原件。移除切换路线和手动 OCR 的端点。旧未完成任务返回 `processing_route_retired`，由重试入口发起直读。
 - 上传批次保留处理阶段与任务状态。输入带 `material_id` 时可使用资料重新读取 API，图片使用资源重试 API。正文生成与藤蔓分析状态分别返回。
 - `POST /assets/{asset_id}/cancel-processing` 取消活动读取。既有原件和成功版本继续可用。生成阶段使用 generation-jobs 取消接口。
@@ -50,6 +50,7 @@
 - `POST /api/v1/notebooks/{notebook_id}/edit-suggestions/selection` 请求包含 `expected_revision`、`block_id`、`intent`、`instruction` 和 UUID `request_id`。局部文字包含 UTF-16 相对偏移 `start`、`end`，整块省略两者。列表项与表格单元格中的文本段用可选 `path` 指定从稳定块出发的节点位置。意图可选 `clarify`、`correct`、`example` 和 `custom`。同请求 ID 与参数重试返回已有建议。
 - 返回 201 和现有待审建议模型。`operations` 中 `replace_selection` 提供原文、替换 Markdown 和实际引用的资料摘录。正文或资料发生变化返回 409，选区或要求无效返回 422，模型错误返回 502，未配置返回 503。生成建议未写入正文。
 - 沿用 `GET /api/v1/notebooks/{notebook_id}/edit-suggestions` 重开待审项。确认与丢弃仍通过 `POST /api/v1/notebooks/{notebook_id}/edit-suggestions/{suggestion_id}/review`。
+- 选区修订的 Markdown 可用 `==文字==` 表示高亮。前端「高亮重点」复用 `custom` 修订意图，确认后将高亮写入正文文本标记。
 
 ## 多笔记本与续读（2026-10-15）
 
@@ -163,7 +164,7 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 | 修改课程树信息 | `PATCH /forest/courses/{course_id}` | 提交 `expected_revision`，旧版本返回 409；不复用笔记本排序版本 |
 | 藤蔓与候选 | `GET/POST /forest/relations` | 读取或手动连接两门课程。可选 `source_section_title`、`target_section_title` 返回当前小节名称，`source_title`、`target_title` 仍为笔记本名 |
 | 核对/移除关系 | `POST /forest/relations/{id}/refresh`、`DELETE /forest/relations/{id}` | 核对当前小节端点。移除后保留用户隐藏决定，模型分析时继续遵守 |
-| 培养方案导入 | `POST /forest/curriculum-imports` | multipart `file`（PDF/DOCX）或 `text`，可传 `processing_route=standard/llm`；省略时使用设置默认值，路线和非敏感模型身份随任务冻结 |
+| 培养方案导入 | `POST /forest/curriculum-imports` | multipart `file`（PDF/DOCX）或 `text`。新界面提交文件时使用 DeepSeek 原文件直读，粘贴文本另行提取。历史客户端可显式传入 `processing_route`；历史任务沿用登记时的路线和非敏感模型身份 |
 | 导入列表/预览 | `GET /forest/curriculum-imports`、`GET /forest/curriculum-imports/{id}` | 最近20条；返回路线、phase、progress、解析模式、告警、课程元数据、不可改来源及 can_revert |
 | 导入确认/重试 | `POST /forest/curriculum-imports/{id}/confirm`、`POST /forest/curriculum-imports/{id}/retry` | 确认 `{rows:[...]}` 才关联或建课；失败可重试，已有课程和笔记不删除 |
 | 撤销影响/执行 | `GET /forest/curriculum-imports/{id}/revert-preview`、`POST /forest/curriculum-imports/{id}/revert` | 展示恢复属性与回收空课程清单；创建检查点后重新检查版本/使用痕迹；冲突整批409，备份失败503；成功为 reverted |
@@ -174,3 +175,5 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 详细课程树现使用 `/forest/courses/{course_id}/tree` 多本目录；叶子携带真实 notebook_id、chapter 与 section 定位原笔记。关系两端需真实笔记 ID，不能拿概念 ID 代替同一概念在各讲的具体笔记。
 
 当前藤蔓以 Notebook 和稳定块 ID 为端点。正文和来源成功生成后，有外课正文时会登记独立的 `notebook_relations` 任务，通过现有上传批次的 `relation_jobs` 查看状态和重试。每侧最多 24 个候选小节，按笔记本分配名额，以有限长度的一次模型请求评估。提交结果前校验两端仍有效且正文指纹匹配。关系的 `origin` 区分 `ai` 与 `manual`。过期关系可在列表核对，画布只呈现有效端点。无模型时关系任务单独失败，正文仍可阅读。[ADR-0016](architecture-decisions/ADR-0016-notebook-vines.md)
+
+`GET /api/v1/forest/relations` 返回模型给出的教学重要度 `importance`（1–5，未评估为 `null`）。`POST /api/v1/forest/courses/{course_id}/rank-relations` 接收 `{"target_course_id":"…"}`，为两门课之间未评估的有效关系登记补评任务，返回 `ForestJobRead`。找不到课程时返回 404，无待评估关系时返回 409。用现有森林任务接口轮询与重试。[ADR-0017](architecture-decisions/ADR-0017-vine-importance.md)

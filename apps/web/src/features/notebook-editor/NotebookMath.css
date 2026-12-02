@@ -35,3 +35,15 @@
 .nb-prosemirror [data-type="block-math"] .katex-error {
   text-align: left;
 }
+
+.nb-editor:not(.is-readonly) .nb-prosemirror :is([data-type="inline-math"], [data-type="block-math"]) {
+  cursor: pointer;
+}
+
+.nb-modal.nb-math-dialog { margin: auto; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: 1px solid #dbe6db; color: #243b2e; }
+.nb-math-dialog::backdrop { background: #2635295c; backdrop-filter: blur(2px); }
+.nb-math-label { display: grid; gap: 6px; margin-top: 14px; font-size: 13px; font-weight: 600; }
+.nb-math-label textarea { box-sizing: border-box; font-family: Consolas, monospace; }
+.nb-formula-preview { min-height: 54px; margin-top: 12px; padding: 8px 10px; overflow-x: auto; border: 1px solid #e1e9df; border-radius: 8px; background: #f7faf5; color: #243b2e; text-align: center; }
+.nb-formula-preview .katex-display { margin: .4em 0; }
+.nb-math-dialog .nb-formula-error { margin: 10px 0 0; color: #913f35; }

@@ -36,6 +36,8 @@
 
 - [ADR-0016　小节藤蔓生成与定位](ADR-0016-notebook-vines.md) — Proposed，恢复正文提交后关联分析，并完善小节端点与预览。
 
+- [ADR-0017　藤蔓叶片的显示上限与模型重要度](ADR-0017-vine-importance.md) — Proposed，限制画布叶片并保留完整关联，模型评估教学重要度。
+
 ## 状态含义
 
 

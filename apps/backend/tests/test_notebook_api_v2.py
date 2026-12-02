@@ -54,6 +54,25 @@ def _ready_book(session, *, title="笔记", course_name="数学"):
     return course, book
 
 
+def test_rank_relations_endpoint_returns_the_pair_job(client, session):
+    first, source = _ready_book(session, course_name="微积分")
+    second, target = _ready_book(session, course_name="最优化")
+    create = client.post("/api/v1/forest/relations", json={
+        "source_notebook_id": source.id, "target_notebook_id": target.id,
+        "reason": "导数描述了目标函数的局部变化。",
+    })
+    assert create.status_code == 201
+    assert create.json()["importance"] is None
+    path = f"/api/v1/forest/courses/{first.id}/rank-relations"
+    assert client.post(path, json={"target_course_id": first.id}).status_code == 422
+    response = client.post(path, json={"target_course_id": second.id})
+    assert response.status_code == 200
+    task = response.json()
+    assert task["kind"] == "notebook_relations" and task["status"] == "pending"
+    owner = min(first.id, second.id)
+    assert client.get(f"/api/v1/forest/courses/{owner}/latest-job").json()["id"] == task["id"]
+
+
 def test_outline_is_built_from_document_headings(client, session):
     course, book = _ready_book(session)
     outline = client.get(f"/api/v1/courses/{course.id}/notebooks/{book.id}")

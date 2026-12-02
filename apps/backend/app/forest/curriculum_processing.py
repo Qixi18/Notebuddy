@@ -5,10 +5,10 @@ import hashlib
 import json
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.config import settings
-from app.db.models import ForestJob
+from app.db.models import ForestJob, ProcessingStep
 from app.document_processing.checkpoints import WorkPending, fingerprint, get_step, put_step
 from app.document_processing.config import provider_client, provider_snapshot
 from app.services.provider_audit import (
@@ -55,8 +55,8 @@ def source_hash(record) -> str:
     return hashlib.sha256(record.input_text.encode('utf-8')).hexdigest()
 
 
-def new_snapshot(record, route: str) -> dict:
-    return {'version': 1, 'processing_route': route, 'provider': provider_snapshot(),
+def new_snapshot(record, route: str, *, direct_file=False) -> dict:
+    return {'version': 1, 'processing_route': route, 'provider': provider_snapshot(for_source=direct_file),
             'source_sha256': source_hash(record)}
 
 
@@ -73,6 +73,7 @@ class CurriculumRun:
         if source_hash(record) != self.snapshot.get('source_sha256'):
             raise CurriculumProcessingError("培养方案原文件或文本已变化，请重新导入以保留可核对来源")
         self.route = self.snapshot['processing_route']
+        self.scope = f'curriculum:{record.id}'
         self.client = client if client is not None else provider_client(self.snapshot.get('provider', {}))
         self.limit, self.used = max_new_steps, 0
         if self.route == 'llm' and not self.client.configured:
@@ -86,10 +87,23 @@ class CurriculumRun:
             self.job.source_snapshot_json = json.dumps(self.snapshot, ensure_ascii=False)
             self.db.commit()
 
+    def digest(self, stage, key, identity):
+        return fingerprint([self.route, self.snapshot.get('provider'), stage, key, identity])
+
+    def cached(self, stage, key, identity):
+        return get_step(self.db, self.scope, stage, key, self.digest(stage, key, identity))
+
+    def store(self, stage, key, identity, result, usage=None):
+        return put_step(self.db, self.scope, stage, key, self.digest(stage, key, identity), result, usage)
+
+    def forget(self, stage, key, identity):
+        self.db.execute(delete(ProcessingStep).where(ProcessingStep.scope == self.scope,
+            ProcessingStep.stage == stage, ProcessingStep.step_key == key,
+            ProcessingStep.fingerprint == self.digest(stage, key, identity)))
+        self.db.commit()
+
     def step(self, stage, key, identity, call, validate):
-        digest = fingerprint([self.route, self.snapshot.get('provider'), stage, key, identity])
-        scope = f'curriculum:{self.record.id}'
-        cached = get_step(self.db, scope, stage, key, digest)
+        cached = self.cached(stage, key, identity)
         if cached is not None:
             return validate(cached)
         if self.limit is not None and self.used >= self.limit:
@@ -112,6 +126,6 @@ class CurriculumRun:
             estimated_cost_usd=estimate_token_cost(usage,
                 input_rate_per_million=settings.deepseek_input_cost_per_million,
                 output_rate_per_million=settings.deepseek_output_cost_per_million))
-        put_step(self.db, scope, stage, key, digest, result, usage)
+        self.store(stage, key, identity, result, usage)
         self.used += 1
         return result

@@ -215,8 +215,9 @@ def _unique_id(candidate: Any, used: set[str], *, fallback: str) -> str:
 
 _INLINE_MATH = r"(?<![\\$])\$(?:\\.|[^\\$\n])+\$(?!\$)|(?<!\\)\\\([^\n]+?(?<!\\)\\\)"
 INLINE_MATH_RE = re.compile(_INLINE_MATH)
+_TABLE_ROW_TOKEN = re.compile(r"`[^`\n]+`|" + _INLINE_MATH + r"|\\.|(?P<separator>\|)")
 INLINE_PATTERN = re.compile(
-    r"\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|`[^`\n]+`|"
+    r"\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?<![=\\])==(?!=)(?:[^=\n]|=(?!=))+==(?!=)|`[^`\n]+`|"
     + _INLINE_MATH
     + r"|!?\[[^\]\n]+\]\([^)\s]+\)|\*[^*\n]+\*|_[^_\n]+_"
 )
@@ -447,10 +448,23 @@ def _table_from_rows(rows: list[str]) -> dict[str, Any] | None:
 
 
 def _split_table_row(row: str) -> list[str]:
-    value = row.strip()
-    value = value.removeprefix("|")
-    value = value.removesuffix("|")
-    return [cell.strip() for cell in value.split("|")]
+    value = row.strip().removeprefix("|")
+    cells = []
+    parts = []
+    cursor = 0
+    for token in _TABLE_ROW_TOKEN.finditer(value):
+        if token.lastgroup == "separator":
+            parts.append(value[cursor:token.start()])
+            cells.append("".join(parts).strip())
+            parts.clear()
+            cursor = token.end()
+        elif token.group() == r"\|":
+            parts.extend((value[cursor:token.start()], "|"))
+            cursor = token.end()
+    if cursor < len(value) or parts or not cells:
+        parts.append(value[cursor:])
+        cells.append("".join(parts).strip())
+    return cells
 
 
 def _inline_nodes(text: str, pattern: re.Pattern[str] = INLINE_PATTERN) -> list[dict[str, Any]]:
@@ -476,6 +490,12 @@ def _inline_token(token: str) -> list[dict[str, Any]]:
         return _marked(token[2:-2], {"type": "bold"})
     if token.startswith("~~") and token.endswith("~~") and len(token) > 4:
         return _marked(token[2:-2], {"type": "strike"})
+    if token.startswith("==") and token.endswith("==") and len(token) > 4:
+        nodes = _inline_nodes(token[2:-2])
+        for node in nodes:
+            if node["type"] == "text" and not any(mark["type"] == "code" for mark in node.get("marks", [])):
+                node.setdefault("marks", []).append({"type": "highlight"})
+        return nodes
     if token.startswith("`") and token.endswith("`") and len(token) > 2:
         return _marked(token[1:-1], {"type": "code"})
     if token.startswith(("$", r"\(")):

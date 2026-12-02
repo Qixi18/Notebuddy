@@ -113,20 +113,20 @@ test('来自森林的叶子链接等待编辑器就绪才定位', async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 160)))
   expect(editorControl.focusedBlock).not.toHaveBeenCalled()
   act(() => editorControl.ready?.())
-  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('part-b'))
+  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('part-b', 'top'))
 })
 
 test('没有标题的笔记也能通过正文块链接定位', async () => {
   mount('?section=p1')
   await screen.findByRole('button', { name: '模拟编辑正文' })
-  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('p1'))
+  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('p1', 'top'))
 })
 
 test('同名章节按块 ID 定位到对应章节', async () => {
   setHeadingDocument()
   mount('?chapter=part-b')
   await screen.findByRole('button', { name: '模拟编辑正文' })
-  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('part-b'))
+  await waitFor(() => expect(editorControl.focusedBlock).toHaveBeenCalledExactlyOnceWith('part-b', 'top'))
 })
 
 test('保存遇到 409 时进入冲突态，弹出冲突面板且不静默覆盖', async () => {
@@ -138,7 +138,8 @@ test('保存遇到 409 时进入冲突态，弹出冲突面板且不静默覆盖
   fireEvent.click(await screen.findByRole('button', { name: '模拟编辑正文' }))
   /* 等保存状态真的变成「待保存」再点保存：避免编辑事件与按钮点击挤在同一帧里 */
   await waitFor(() => expect(screen.getByText(/待保存/)).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+  fireEvent.click(screen.getByRole('button', { name: '更多笔记操作' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '立即保存' }))
 
   await waitFor(() => expect(screen.getByRole('dialog', { name: '保存冲突' })).toBeTruthy())
   expect(screen.getByText(/这篇笔记已在别处更新/)).toBeTruthy()
@@ -155,14 +156,16 @@ test('冲突里选择「保留本地草稿，暂停自动保存」不会继续�
   fireEvent.click(await screen.findByRole('button', { name: '模拟编辑正文' }))
   /* 等保存状态真的变成「待保存」再点保存：避免编辑事件与按钮点击挤在同一帧里 */
   await waitFor(() => expect(screen.getByText(/待保存/)).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+  fireEvent.click(screen.getByRole('button', { name: '更多笔记操作' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '立即保存' }))
   await waitFor(() => expect(screen.getByRole('dialog', { name: '保存冲突' })).toBeTruthy())
 
   const callsBefore = vi.mocked(api.saveNotebookDocument).mock.calls.length
   fireEvent.click(screen.getByRole('button', { name: '保留本地草稿，暂停自动保存' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '保存冲突' })).toBeNull())
   // 暂停后不再自动重试写服务器
-  fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+  fireEvent.click(screen.getByRole('button', { name: '更多笔记操作' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '立即保存' }))
   expect(vi.mocked(api.saveNotebookDocument).mock.calls.length).toBe(callsBefore)
 })
 
@@ -175,7 +178,8 @@ test('冲突后可查看服务器版本预览，预览内容来自服务端正�
   fireEvent.click(await screen.findByRole('button', { name: '模拟编辑正文' }))
   /* 等保存状态真的变成「待保存」再点保存：避免编辑事件与按钮点击挤在同一帧里 */
   await waitFor(() => expect(screen.getByText(/待保存/)).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
+  fireEvent.click(screen.getByRole('button', { name: '更多笔记操作' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '立即保存' }))
   await waitFor(() => expect(screen.getByRole('dialog', { name: '保存冲突' })).toBeTruthy())
 
   const dialog = screen.getByRole('dialog', { name: '保存冲突' })

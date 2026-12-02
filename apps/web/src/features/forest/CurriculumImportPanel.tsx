@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../../api'
+import { SourceUploadNotice, useSourceUploadReadiness } from '../notebook-workspace/SourceUploadReadiness'
 import { ForestDialog } from './ForestDialog'
-import { CurriculumRouteControl, useCurriculumRoute } from './useCurriculumRoute'
 import { compareCurriculum, reviewCurriculum } from './curriculumReview'
 import {
   levelLabels,
@@ -16,10 +16,12 @@ export function CurriculumImportPanel({
   courses,
   onConfirmed,
   onClose,
+  onOpenSettings,
 }: {
   courses: ForestCourse[]
   onConfirmed: () => void
   onClose: () => void
+  onOpenSettings?: () => void
 }) {
   const [text, setText] = useState('')
   const [file, setFile] = useState<File>()
@@ -31,7 +33,7 @@ export function CurriculumImportPanel({
   const [revertImpact, setRevertImpact] = useState<CurriculumRevertImpact>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const { route, setRoute } = useCurriculumRoute()
+  const readiness = useSourceUploadReadiness()
   useEffect(() => {
     void api
       .listCurriculumImports()
@@ -91,8 +93,9 @@ export function CurriculumImportPanel({
     const data = new FormData()
     if (file) data.append('file', file)
     else data.append('text', text.trim())
-    if (route) data.append('processing_route', route)
-    void run(() => api.createCurriculumImport(data))
+    const submit = () => void run(() => api.createCurriculumImport(data))
+    if (file) void readiness.check(submit)
+    else submit()
   }
   async function confirm() {
     if (!current) return
@@ -144,7 +147,6 @@ export function CurriculumImportPanel({
       {!current ? (
         <>
           <form className="forest-import-form" onSubmit={parse}>
-            <CurriculumRouteControl value={route} onChange={setRoute} disabled={busy} />
             <label>
               培养方案文件
               <input
@@ -156,6 +158,8 @@ export function CurriculumImportPanel({
                 }}
               />
             </label>
+            <SourceUploadNotice status={file ? readiness.status : undefined} onOpenSettings={onOpenSettings}
+              description="PDF 和 DOCX 原文件会发送给 DeepSeek 读取，课程先进入预览核对。" retryLabel="解析并预览" />
             {file && (
               <p>
                 {file.name}{' '}
@@ -177,9 +181,9 @@ export function CurriculumImportPanel({
             <button
               className="forest-action"
               type="submit"
-              disabled={busy || (!file && !text.trim())}
+              disabled={busy || Boolean(file && readiness.status === 'checking') || (!file && !text.trim())}
             >
-              {busy ? '正在登记…' : '解析并预览'}
+              {file && readiness.status === 'checking' ? '检查配置中…' : busy ? '正在登记…' : '解析并预览'}
             </button>
           </form>
           {history.length > 0 && (
@@ -227,9 +231,9 @@ export function CurriculumImportPanel({
           {current.mode && (
             <p className="forest-import-mode">
               提取方式：
-              {current.mode.includes('local') || current.mode.includes('rule')
+              {current.mode === 'deepseek_files' ? 'DeepSeek 原文件直读' : current.mode.includes('local') || current.mode.includes('rule')
                 ? '本地规则提取，请逐项核对'
-                : current.mode === 'llm' ? '全程 AI 读页与提取' : '标准解析与 AI 提取'}
+                : current.mode === 'llm' && current.filename ? '历史逐页读取' : 'AI 课程表提取'}
             </p>
           )}
           {(status === 'pending' || status === 'processing') && (
@@ -239,7 +243,9 @@ export function CurriculumImportPanel({
               </span>
               <h3>正在整理课程方案</h3>
               <progress value={current.progress ?? 0} max={100} aria-label="培养方案处理进度" />
-              <p>{current.phase === 'reading' ? '正在逐页读取原文件。' : '正在分批整理课程。'}已完成步骤会保留，失败重试可继续处理。解析完成后进入预览，此时还没有创建课程。</p>
+              <p>{current.phase === 'uploading_file' ? '正在上传培养方案原文件。'
+                : current.phase === 'reading_file' ? 'DeepSeek 正在读取原文件。'
+                : current.phase === 'reading' ? '正在读取历史任务的文件页面。' : '正在分批整理课程。'}已完成步骤会保留，失败重试可继续处理。预览核对后可确认创建课程。</p>
             </div>
           )}
           {status === 'failed' && (

@@ -64,6 +64,12 @@ class CurriculumImportRead(BaseModel):
     can_revert: bool = False
 
 
+class ForestRelationRatingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_course_id: str = Field(min_length=1, max_length=36)
+
+
 class ForestJobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

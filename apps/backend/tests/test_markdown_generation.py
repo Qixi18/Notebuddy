@@ -114,8 +114,8 @@ def test_reviewed_batch_cannot_write_when_important_source_content_is_still_miss
 
     monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
     book, job, _ = _prepare(db, sections=[('适用条件', ['只对恒定电阻成立。'])])
-    turns = iter(['## 电路\n\n公式可直接使用。', 'REVISE\n- 遗漏恒定电阻条件。',
-                  '## 电路\n\n公式可直接使用。', 'REVISE\n- 仍未说明适用条件。'])
+    turns = iter(['## 电路\n\n公式可直接使用。', _blocking_review('只对恒定电阻成立。', '公式可直接使用。', '遗漏恒定电阻条件。'),
+                  '## 电路\n\n公式可直接使用。', _blocking_review('只对恒定电阻成立。', '公式可直接使用。', '仍未说明适用条件。')])
     client = TextClient()
     client.complete = lambda *args, **kwargs: next(turns)
     _client(monkeypatch, client)
@@ -128,6 +128,8 @@ def test_reviewed_batch_cannot_write_when_important_source_content_is_still_miss
     result = db.get(NotebookGenerationJob, job.id)
     assert result.status == 'failed'
     assert result.error_code == 'generation_quality_failed'
+    assert '内容审读未通过' in result.error_message
+    assert '仍未说明适用条件' in result.error_message
     assert db.get(Notebook, book.id).document_revision == 0
     assert db.scalar(select(ProcessingStep).where(
         ProcessingStep.scope == job.id, ProcessingStep.stage == 'compose')) is None
@@ -142,8 +144,10 @@ def test_reviewed_batch_can_narrow_a_failed_review_without_skipping_source_block
     ])])
     plan = build_plan(snapshot)
     answers = iter([
-        '## 几何条件\n\n初稿。', 'REVISE\n- 缺少条件。',
-        '## 几何条件\n\n修订稿。', 'REVISE\n- 条件仍未补齐。',
+        '## 几何条件\n\n任意集合都是凸集。',
+        _blocking_review('最后指出边界条件。', '任意集合都是凸集。', '缺少条件。'),
+        '## 几何条件\n\n任意集合都是凸集。',
+        _blocking_review('最后指出边界条件。', '任意集合都是凸集。', '条件仍未补齐。'),
         '## 几何条件\n\n先说明凸集的定义。', 'PASS',
         '接着说明线段性质。最后指出边界条件。', 'PASS',
     ])
@@ -165,6 +169,48 @@ def test_reviewed_batch_can_narrow_a_failed_review_without_skipping_source_block
     assert used == set(plan['units'][0]['block_ids'])
 
 
+def _blocking_review(source, draft, issue):
+    return 'BLOCK\n' + json.dumps({'source': source, 'draft': draft, 'issue': issue}, ensure_ascii=False)
+
+
+@pytest.mark.parametrize('review_response', ['不完整的审读输出', 'REVISE\n- 缺少一个可选示例。',
+    _blocking_review('资料里没有的引文', '速度为位移对时间的导数。', '缺少一个可选示例。')])
+def test_optional_review_never_discards_a_valid_draft(db, monkeypatch, review_response):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    _, _, snapshot = _prepare(db, sections=[('导数', ['速度为位移对时间的导数。'])])
+    plan = build_plan(snapshot)
+    client = TextClient()
+    responses = iter(['速度为位移对时间的导数。', review_response, '## 误修\n\n$\\badCommand{v}$'])
+    client.complete = lambda *args, **kwargs: next(responses)
+    _client(monkeypatch, client)
+
+    result = compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+
+    assert result.nodes[0]['content'][0]['text'] == '速度为位移对时间的导数。'
+    assert result.nodes[-1]['attrs']['title'] == '本段待核对'
+    assert set(result.source_map) == {node['attrs']['blockId'] for node in result.nodes}
+
+
+def test_unavailable_review_cannot_clear_a_previously_anchored_error(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    _, _, snapshot = _prepare(db, sections=[('条件', ['只对恒定电阻成立。'])])
+    plan = build_plan(snapshot)
+    draft = '## 条件\n\n任何电阻均可直接使用。'
+    client = TextClient()
+    responses = iter([draft, _blocking_review('只对恒定电阻成立。', '任何电阻均可直接使用。', '忽略了适用条件。'),
+                      draft, '不完整的审读输出'])
+    client.complete = lambda *args, **kwargs: next(responses)
+    _client(monkeypatch, client)
+
+    with pytest.raises(CompositionError, match='忽略了适用条件') as error:
+        compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+    assert error.value.code == 'generation_quality_failed'
+
+
 def test_narrowing_a_long_source_passage_keeps_its_formula_and_provenance():
     from app.generation.markdown import _split_reviewed_batch
 
@@ -181,6 +227,20 @@ def test_narrowing_a_long_source_passage_keeps_its_formula_and_provenance():
     assert left['text'] + '\n\n' + right['text'] == block['text']
     assert any(formula in part['text'] for part in (left, right))
     assert second[0]['continuation'] is True
+
+
+def test_narrowing_can_split_slide_transcript_without_blank_lines():
+    from app.generation.markdown import _split_reviewed_batch
+
+    first_slide = '# 一阶导数\n' + '第一张幻灯片的解说。' * 35
+    second_slide = '===== Page 22 =====\n# 高阶导数\n' + '第二张幻灯片的解说。' * 35
+    block = {'block_id': 'slide-source', 'type': 'paragraph', 'text': f'{first_slide}\n{second_slide}'}
+
+    first, second = _split_reviewed_batch([{'intent': 'new', 'blocks': [block]}])
+
+    left, right = first[0]['blocks'][0], second[0]['blocks'][0]
+    assert left['text'] == first_slide and right['text'] == second_slide
+    assert left['block_id'] == right['block_id'] == block['block_id']
 
 
 def test_truncated_review_requests_a_short_complete_verdict(db, monkeypatch):
@@ -235,6 +295,34 @@ def test_reviewed_markdown_preserves_supported_math_and_keeps_code_literal(db, m
     assert paragraph_node['content'][-2]['marks'] == [{'type': 'code'}]
     assert math['attrs']['latex'] == formula
     assert table['content'][1]['content'][1]['content'][0]['content'][0]['attrs']['latex'] == 'x^2'
+
+
+def test_reviewed_markdown_accepts_aligned_spacing_and_absolute_values_in_tables(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    latex = r'\begin{aligned} f(x)&=x^2\\[4pt]f^\prime(x)&=2x\end{aligned}'
+    draft = ('## 导数\n\n二阶展开如下。\n\n' + f'$$\n{latex}\n$$\n\n'
+             r'| 符号\|解释 | 公式 |' '\n| --- | --- |\n| 绝对值 | $|x|$ |')
+    _, _, snapshot = _prepare(db, sections=[('导数', [draft])])
+    plan = build_plan(snapshot)
+    client = TextClient()
+    responses = iter([draft, 'PASS'])
+
+    def complete(messages, **kwargs):
+        client.calls.append(json.loads(messages[1]['content']))
+        return next(responses)
+
+    client.complete = complete
+    _client(monkeypatch, client)
+    result = compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+
+    assert not any('review_feedback' in call for call in client.calls)
+    assert result.nodes[2]['attrs']['latex'] == latex
+    header, row = result.nodes[3]['content']
+    assert len(header['content']) == len(row['content']) == 2
+    assert header['content'][0]['content'][0]['content'][0]['text'] == '符号|解释'
+    assert row['content'][1]['content'][0]['content'][0]['attrs']['latex'] == '|x|'
 
 
 def test_reviewed_markdown_continues_the_same_section_across_worker_batches(db, monkeypatch):

@@ -37,6 +37,7 @@ export type NotebookRelation = {
   target_course_name: string
   relation_type: RelationType
   reason: string
+  importance?: number | null
   created_at: string
   source_block_id?: string | null
   target_block_id?: string | null

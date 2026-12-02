@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useWorkspace } from '../components/AppLayout'
 import { CurriculumImportPanel } from '../features/forest/CurriculumImportPanel'
@@ -21,6 +21,7 @@ import '../features/forest/forest.css'
 
 export function ForestPage() {
   const navigate = useNavigate()
+  const openSettings = useOutletContext<(() => void) | null>()
   const location = useLocation()
   const [query, setQuery] = useSearchParams()
   const { refreshCourses } = useWorkspace()
@@ -129,7 +130,7 @@ export function ForestPage() {
     <button className="forest-home-manage" onClick={() => { setHomeError(undefined); setHomeOpen(true); void reload() }} aria-label={`首页正在学 ${homeCount}/${HOME_COURSE_LIMIT}，管理首页课程`}>⌂ 首页正在学 <b>{homeCount}/{HOME_COURSE_LIMIT}</b></button>
   </div>
   const bottomControls = <>
-    {job && <div className={`forest-job-toast forest-job-${job.status}`} role="status"><span>{job.status === 'failed' ? job.error_message ?? '关联任务失败' : job.status === 'completed' ? '关联任务已完成' : `正在寻找跨课程关联 · ${job.progress}%`}</span>{job.status === 'failed' && <button onClick={() => void api.retryForestJob(job.id).then(next => { const courseId = Object.keys(vines.jobs).find(id => vines.jobs[id].id === job.id); if (courseId) vines.track(courseId, next) }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '重试失败'))}>重试</button>}<button onClick={() => setDialog('relations')}>查看藤蔓</button><button aria-label="关闭任务提示" onClick={() => setDismissedJob(job.id)}>×</button></div>}
+    {job && <div className={`forest-job-toast forest-job-${job.status}`} role="status"><span>{job.status === 'failed' ? job.error_message ?? '关联任务失败' : job.status === 'completed' ? '关联任务已完成' : `正在整理跨课程关联 · ${job.progress}%`}</span>{job.status === 'failed' && <button onClick={() => void api.retryForestJob(job.id).then(next => { const courseId = Object.keys(vines.jobs).find(id => vines.jobs[id].id === job.id); if (courseId) vines.track(courseId, next) }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '重试失败'))}>重试</button>}<button onClick={() => setDialog('relations')}>查看藤蔓</button><button aria-label="关闭任务提示" onClick={() => setDismissedJob(job.id)}>×</button></div>}
     <details className="forest-minimap">
       <summary>森林地图 · {courses.length} 门课程</summary>
       <div className="forest-course-map">{courses.map(course => <button key={course.course_id} aria-label={`地图定位${course.name}`} onClick={() => focus(course.course_id)}>{course.semester ? `第${course.semester}学期 · ` : ''}{course.name}</button>)}</div>
@@ -153,12 +154,14 @@ export function ForestPage() {
     </div>
     {root && <NotebookRootMenu courseId={root} courseName={courses.find(course => course.course_id === root)?.name ?? '课程'} onClose={() => setRoot(undefined)} returnState={returnState} />}
     {homeOpen && <HomeCoursesDialog courses={courses} busyCourseId={homeBusy} error={homeError} onToggle={course => void toggleHome(course)} onClose={() => setHomeOpen(false)} />}
-    {dialog === 'relations' && <ForestRelationsPanel relations={vines.records} courses={courses} selectedRelationId={selectedRelation} returnState={returnState} onLocate={relation => {
+    {dialog === 'relations' && <ForestRelationsPanel relations={vines.records} courses={courses} selectedRelationId={selectedRelation} returnState={returnState}
+      onRank={vines.rankPair} relationJobs={vines.jobs} onLocate={relation => {
       setSelectedRelation(relation.id)
       setRelationLocation(previous => ({ id: relation.id, request: (previous?.request ?? 0) + 1 }))
       setSettingsOpen(false)
       setDialog(undefined)
     }} onChanged={() => void reload()} onClose={() => setDialog(undefined)} />}
-    {dialog === 'import' && <CurriculumImportPanel courses={courses} onConfirmed={() => { void reload(); void refreshCourses() }} onClose={() => setDialog(undefined)} />}
+    {dialog === 'import' && <CurriculumImportPanel courses={courses} onConfirmed={() => { void reload(); void refreshCourses() }} onClose={() => setDialog(undefined)}
+      onOpenSettings={openSettings ? () => { setDialog(undefined); openSettings() } : undefined} />}
   </div>
 }

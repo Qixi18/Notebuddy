@@ -4,7 +4,7 @@ export type { DocMark, DocNode, NotebookDocumentResponse, OutlineItem }
 
 export type CalloutTone = 'tip' | 'warning' | 'note'
 
-const INLINE_PATTERN = /(\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|`[^`\n]+`|\$[^$\n]+\$|\[[^\]\n]+\]\([^)\s]+\)|\*[^*\n]+\*|_[^_\n]+_)/g
+const INLINE_PATTERN = /(\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?<![=\\])==(?!=)(?:[^=\n]|=(?!=))+==(?!=)|`[^`\n]+`|\$[^$\n]+\$|\[[^\]\n]+\]\([^)\s]+\)|\*[^*\n]+\*|_[^_\n]+_)/g
 
 export function newBlockId(prefix = 'block'): string {
   const random = typeof crypto !== 'undefined' && crypto.randomUUID
@@ -253,6 +253,9 @@ function inlineToken(token: string): DocNode[] {
   if (/^\*\*[^*]+\*\*$/.test(token)) return marked(token.slice(2, -2), { type: 'bold' })
   if (/^__[^_]+__$/.test(token)) return marked(token.slice(2, -2), { type: 'bold' })
   if (/^~~[^~]+~~$/.test(token)) return marked(token.slice(2, -2), { type: 'strike' })
+  if (token.startsWith('==') && token.endsWith('==')) return inlineNodes(token.slice(2, -2)).map((node) =>
+    node.type === 'text' && !node.marks?.some((mark) => mark.type === 'code')
+      ? { ...node, marks: [...(node.marks ?? []), { type: 'highlight' }] } : node)
   if (/^`[^`]+`$/.test(token)) return marked(token.slice(1, -1), { type: 'code' })
   if (/^\$[^$]+\$$/.test(token)) return [{ type: 'inlineMath', attrs: { latex: token.slice(1, -1).trim() } }]
   const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token)
@@ -341,6 +344,7 @@ function inlineMarkdown(node: DocNode): string {
         if (mark.type === 'bold') text = `**${text}**`
         else if (mark.type === 'italic') text = `*${text}*`
         else if (mark.type === 'strike') text = `~~${text}~~`
+        else if (mark.type === 'highlight') text = `==${text}==`
         else if (mark.type === 'code') text = `\`${text}\``
         else if (mark.type === 'underline') text = `<u>${text}</u>`
         else if (mark.type === 'link') text = `[${text}](${String(mark.attrs?.href ?? '')})`

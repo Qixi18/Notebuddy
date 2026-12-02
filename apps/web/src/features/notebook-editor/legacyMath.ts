@@ -12,25 +12,26 @@ const DISPLAY_MATH = /^[ \t]*(?:\$\$((?:\\[\s\S]|[^\\$])+?)\$\$|\\\[((?:\\[\s\S]
 const INLINE_MATH = /(?<!\\)\\\(((?:\\.|[^\\\n])+?)\\\)|(?<![\\$])\$((?!\s)(?:\\.|[^\\$\n])+?)\$(?![$\d])/g
 const SOURCE_CLASS = 'nb-legacy-math-source'
 
+export function unwrapMathLatex(source: string): string {
+  const latex = source.trim()
+  const wrapper = WRAPPERS.find(([open, close]) => latex.length >= open.length + close.length
+    && latex.startsWith(open) && latex.endsWith(close))
+  return wrapper ? latex.slice(wrapper[0].length, -wrapper[1].length).trim() : latex
+}
+
 export function renderWrappedMath(render: NodeViewRenderer): NodeViewRenderer {
   return (props) => {
     const original = props.node.attrs.latex
     if (typeof original !== 'string') return render(props)
-    const latex = original.trim()
-    for (const [open, close] of WRAPPERS) {
-      if (latex.startsWith(open) && latex.endsWith(close) && latex.length > open.length + close.length) {
-        const inner = latex.slice(open.length, -close.length).trim()
-        if (inner) {
-          try {
-            const displayMode = props.node.type.name === 'blockMath'
-            katex.renderToString(inner, { ...notebookKatexOptions, displayMode })
-            const node = props.node.type.create({ ...props.node.attrs, latex: inner })
-            return render({ ...props, node })
-          } catch {
-            // The original NodeView shows the full source when KaTeX rejects it.
-          }
-        }
-        break
+    const inner = unwrapMathLatex(original)
+    if (inner && inner !== original.trim()) {
+      try {
+        const displayMode = props.node.type.name === 'blockMath'
+        katex.renderToString(inner, { ...notebookKatexOptions, displayMode })
+        const node = props.node.type.create({ ...props.node.attrs, latex: inner })
+        return render({ ...props, node })
+      } catch {
+        // Keep the full source available when KaTeX rejects the unwrapped expression.
       }
     }
     return render(props)
@@ -128,10 +129,10 @@ function isEditingFormula(state: EditorState, formula: Formula): boolean {
     : from >= formula.from && to <= formula.to
 }
 
-function decorateFormulas(state: EditorState, formulas: Formula[]): DecorationSet {
+function decorateFormulas(state: EditorState, formulas: Formula[], showSourceWhileEditing = true): DecorationSet {
   const decorations = formulas.flatMap((formula) => {
     const { from, to, html, latex, display, sourceNodes } = formula
-    if (isEditingFormula(state, formula)) return []
+    if (showSourceWhileEditing && isEditingFormula(state, formula)) return []
     const widget = Decoration.widget(from, (view, getPos) => {
       const element = view.dom.ownerDocument.createElement('span')
       element.dataset.type = display ? 'block-math' : 'inline-math'
@@ -155,6 +156,10 @@ function decorateFormulas(state: EditorState, formulas: Formula[]): DecorationSe
     ]
   })
   return DecorationSet.create(state.doc, decorations)
+}
+
+export function printLegacyMathDecorations(state: EditorState): DecorationSet {
+  return decorateFormulas(state, collectFormulas(state.doc), false)
 }
 
 export const LegacyMathDisplay = Extension.create({

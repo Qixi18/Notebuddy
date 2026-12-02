@@ -4,6 +4,10 @@
   background: #233f344d;
   backdrop-filter: blur(5px);
 }
+html:has(body > .modal-backdrop > .notebook-root-dialog) { scrollbar-gutter: auto; }
+.source-upload-notice { margin: 4px 0 10px; color: #4b6254; font-size: 12px; line-height: 1.5; }
+.source-upload-notice p { margin: 4px 0; }
+.source-upload-notice [role="alert"] { color: #963e2c; }
 .course-gate-modal {
   --dialog-green: #294636;
   --dialog-paper: #fffdf6;

@@ -158,10 +158,14 @@ export function AssistantPage() {
     const state = location.state as { notebookScope?: unknown } | null
     const target = state?.notebookScope
     if (!target || typeof target !== 'object') return
-    const { id, title } = target as { id?: unknown; title?: unknown }
+    const { id, title, conversationId } = target as { id?: unknown; title?: unknown; conversationId?: unknown }
     if (typeof id !== 'string' || !id) return
     setScopeKind('notebook')
-    setNotebookTarget({ id, title: typeof title === 'string' && title ? title : 'Notebook' })
+    setNotebookTarget({
+      id,
+      title: typeof title === 'string' && title ? title : 'Notebook',
+      conversationId: typeof conversationId === 'string' ? conversationId : undefined,
+    })
     notebookScopeActiveRef.current = true
     navigate(location.pathname, { replace: true, state: null })
   }, [location.key, location.pathname, location.state, navigate])

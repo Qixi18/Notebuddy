@@ -307,7 +307,7 @@
 .app-shell-forest .forest-course-panel h2 { font-family: var(--botanical-serif); color: #294636; }
 .app-shell-forest .forest-course-panel h3 { color: #4d6043; font-size: 13px; line-height: 1.7; }
 .app-shell-forest .forest-course-reading-links :is(a, button) { min-height: 32px; display: inline-flex; align-items: center; color: #45603d; }
-.app-shell-forest .forest-course-panel .forest-suggest-button { min-height: 44px; background: #edf0e3; border-color: #d0d8bf; color: #3b5538; }
+.app-shell-forest .forest-course-panel .forest-suggest-button { background: #edf0e3; border-color: #d0d8bf; color: #3b5538; }
 .app-shell-forest .forest-minimap { padding: 10px 14px; color: #48603f; font-size: 12px; }
 .app-shell-forest .forest-minimap summary { cursor: pointer; }
 .app-shell-forest .forest-course-map { padding-top: 10px; }

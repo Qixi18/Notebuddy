@@ -14,6 +14,22 @@ FILE_LIMIT_BYTES = 100 * 1024 * 1024
 FILE_UPLOAD_TIMEOUT = httpx.Timeout(connect=10, pool=10, write=122, read=125)
 
 
+def read_uploaded_source(provider, file_id: str, *, system_prompt: str, instruction: str, after_read=None) -> str:
+    text = provider.complete([
+        {'role': 'system', 'content': system_prompt},
+        {'role': 'user', 'content': [
+            {'type': 'file', 'file_id': file_id},
+            {'type': 'text', 'text': instruction},
+        ]},
+    ], max_tokens=64_000, thinking=False, preserve_whitespace=True)
+    if after_read is not None:
+        after_read()
+    if provider.last_finish_reason != 'stop':
+        raise DeepSeekError('原文件读取未完整结束。若文件过长，可拆分后重试。',
+                            code='deepseek_file_read_incomplete')
+    return text
+
+
 def upload_source(client: httpx.Client, api_key: str, path: Path, *, image: bool,
                   remote_name: str | None = None) -> dict:
     purpose = 'user_data' if image else 'rich_layout_recognition'

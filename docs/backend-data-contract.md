@@ -4,6 +4,8 @@
 
 **2026-11-30 审读版笔记生成**　新 DeepSeek 任务的 `input_snapshot_json.generation_workflow` 和 `prompt_version` 记录 `reviewed-markdown-v2`，成功生成后 `generator_version` 记录相同版本。消费既有 DocumentIR 与章节提纲，审读和 KaTeX 通过后才提交批次检查点，最终通过统一正文写入路径合并。审读意见仅用于当批修正，无 API 结构或数据库迁移，历史快照和检查点保持兼容。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
 
+**2026-12-02 复检拦截调整**　新版审读仅阻止有对应来源和草稿引文的实质错误。审读不可用或一般建议尚未确认时，批次仍可写入通过本地检查的正文并添加待核对标记。失败类型继续通过 `error_message` 返回。快照、检查点、正文 revision 和数据库结构保持兼容。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+
 **2026-11-24 原文件直读**　新上传的 Notebook 来源在 provider 快照记录 `direct_file`。Worker 经 DeepSeek Files API 和 Flash 读取原件，解析正文和临时上传凭据各用 `ProcessingStep` 管理。临时文件使用有效期，上传回复丢失时尝试按本地请求记录找回结果。`DocumentIR` 和正文仍使用现有存储结构，内部块编号不对外当作页码。未核实页码的引用只返回原文件。旧路线的未完成任务通过现有重试入口切换至直读，已完成版本保留历史路线值。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
 
 **2026-11-24 PDF 试点补充**　`DocumentParseRun.config_json` 的 provider 快照可记录 `pdf_batch` 策略。OCR 与多图读取的已验证页使用现有 `ProcessingStep`，仍以原始 Asset 和原页号构建本地来源。用量保存在既有 `ProviderUsageReservation` 中，OCR 每次请求保留计费页数、单价版本和精确估算，累计到文件后再折算为分。响应丢失时费用为未知。公开 API、IR 格式和数据库表结构无调整。[ADR-0010](architecture-decisions/ADR-0010-deepseek-pdf-batch-reading.md)
@@ -137,11 +139,15 @@ Notebook 页面从 document API 读 JSON 与 revision，编辑器提交预期版
 
 知识森林读课程/Notebook 及目录和关系，不另存正文。Agent 服务端工具按会话课程及可选 Notebook 范围加载现有正文、目录、已处理资料和证据；上传解析流程由后台任务处理，Agent 不应重复解析，也不应把浏览器临时内容当作权威。来源和范围须由服务端校验。
 
+`NotebookRelation.importance` 保存模型按统一教学尺度给出的 1–5 级分值。迁移保留旧关系，评分初始为空。旧关系补评只写有效且未修改的记录，继续使用 `ForestJob`，不修改 Notebook、端点或依据。正文变化后若用户重新确认原关联，清空与旧正文对应的评分。[ADR-0017](architecture-decisions/ADR-0017-vine-importance.md)
+
 Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用会话绑定的 `notebook_id`、当前 `document_revision` 和 `Notebook.document_json` 建立正文证据，再仅从该 Notebook 当前、已完成且未解绑的 owner `NotebookAsset`/ParseRun 检索 DocumentIR。正文初稿、逐主张核验、来源补充审核、最终答案和 AnswerGate 都在服务端缓冲；核验前 SSE 仅发送阶段状态，不发送正文增量。最终主张只可关联通过白名单校验的正文/DocumentIR 块和 WebSource；未分类 Notebook 的 WebSource 以 `notebook_id` 归属且 `course_id=NULL`。普通 JSON 与 Agent SSE 入口共用同一核验服务和证据映射 helper。内部核验记录写入消息过程 JSON，但历史 API 与 SSE final 会剔除 `verification` 字段。审核输出无效、覆盖检查失败、答案 Gate 遇到冲突或上下文快照变化时不会将草稿作为成功答复发布。
 
 ## 备份、迁移与安全
 
 培养方案保持独立的 `CurriculumImport` → `ForestJob` → 预览确认流程，不生成 Notebook/DocumentIR。课程代码、学分（0–100）、学时（0–10000）与必选修保存在导入 `rows_json`；仅学期、层级、先修写入森林 profile。已关联课程必须提交 `expected_profile_revision`，旧预览 GET 会补充当前版本；缺失或过期确认返回409，任何错误回滚整批。
+
+新培养方案文件任务在现有 provider 快照保存原文件读取策略，上传回执和成功转写复用 `ProcessingStep`。证据位置标注为原文件转写，行号对应转写课程表。旧任务的页级证据继续可用。无数据库迁移。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
 
 任务 `source_snapshot_json` 冻结处理路线、非敏感模型身份和原文件/文本哈希；成功读页与最多40行/约12000字符的提取批次复用 `ProcessingStep`。每次 Worker 最多新增3步后让出，失败重试保留进度，旧任务默认标准路线。模型必须引用该批来源，学分/学时/必选修须有对应表头证据；不推测培养要求。
 

@@ -766,7 +766,6 @@
 /* ---- P5 锁定预告 + 悬浮坞锁定态 ---- */
 .workspace-scope-lock-tip { color: var(--nb-muted); font-size: 11px; }
 /* 悬浮坞是全站共用的（AppLayout 挂载），这里保持原值，不动别处 */
-.assistant-dock-scope-lock { margin: 0; color: var(--nb-muted); font-size: 10.5px; line-height: 1.6; }
 .assistant-dock-stop {
   border: 1px solid var(--nb-clay);
   background: var(--nb-white);

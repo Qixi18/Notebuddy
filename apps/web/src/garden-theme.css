@@ -2,6 +2,16 @@
 :root {
   --garden-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.04' filter='url(%23p)'/%3E%3C/svg%3E");
 }
+@font-face {
+  font-family: 'Sidebar Quote';
+  src: local('Palatino Linotype Italic'), local('Palatino Italic'), local('Georgia Italic'), local('Liberation Serif Italic');
+  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Sidebar Quote';
+  src: local('Kaiti SC'), local('KaiTi'), local('STKaiti'), local('Noto Serif SC');
+  unicode-range: U+2E80-2FDF, U+3000-303F, U+31C0-31EF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF, U+20000-323AF;
+}
 html, body, #root { background: var(--nb-paper); }
 html { scrollbar-gutter: stable; }
 body, #root { min-width: min(360px, 100%); }
@@ -49,7 +59,15 @@ body, #root { min-width: min(360px, 100%); }
 .app-shell-garden .sidebar-link:hover { color: #fffdf0; background: #e5edc810; }
 .app-shell-garden .sidebar-link-active { color: #fcf9e9; background: #c3d1ab24; border-color: #d4dfbd15; box-shadow: inset 3px 0 #c5ce9d; }
 .app-shell-garden .sidebar-link-active .sidebar-link-icon { color: #d6dfa9; }
-.app-shell-garden .home-sidebar-quote { margin: auto 12px 28px; padding-top: 40px; color: #c4ceb5; font: 15px/1.9 var(--nb-serif); letter-spacing: 1px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-shell-garden .home-sidebar-quote {
+  margin: auto 12px 26px;
+  padding-top: 30px;
+  color: #e2ddc3;
+  font: 400 18px/1.55 'Sidebar Quote', 'Kaiti SC', KaiTi, 'Noto Serif SC', Georgia, serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
 .app-shell-garden .sidebar-footer { margin-top: 0; padding: 17px 12px 0; border-color: #f7f5ea25; color: #e0e5d4; }
 .app-shell-garden.app-shell-sidebar-collapsed .sidebar-footer { margin-top: auto; }
 .app-shell-garden .sidebar-settings-button { min-height: 44px; color: #d5deca; }
@@ -72,7 +90,6 @@ body, #root { min-width: min(360px, 100%); }
 .app-shell-garden .text-button { font-size: 13px; }
 .app-shell-garden .course-tabs button { font-size: 14px; }
 .app-shell-garden .settings-section .actions-row .secondary-button { min-height: 40px; font-size: 13px; }
-.app-shell-garden .assistant-dock-quick button { min-height: 36px; font-size: 13px; }
 .app-shell-garden .material-upload-fields .material-file-field { font-size: 13px; }
 .app-shell-garden .material-upload-fields .material-file-field:hover { border-color: #8fa98c; background: #f6f8f0; }
 .app-shell-garden .material-upload-fields .material-file-field:focus-within { outline: 2px solid #5d7958; outline-offset: 3px; }

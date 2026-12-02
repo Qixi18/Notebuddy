@@ -5,17 +5,22 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 
 import { api, ApiError } from '../../api'
+import { remarkKeyPoint } from '../assistant/AssistantMessageContent'
 import type { NotebookDocumentResponse, NotebookEditSuggestion, NotebookRevisionIntent, NotebookSelectionRevisionRequest } from '../../types'
 import { useHistoryDialog } from './historyDialog'
 import type { RevisionSelection } from './revisionSelection'
 import './NotebookRevisionDialog.css'
 
-const intents: Array<[NotebookRevisionIntent, string]> = [
-  ['clarify', '讲清楚'], ['correct', '纠正错误'], ['example', '补个例子'], ['custom', '自定义'],
+type RevisionChoice = NotebookRevisionIntent | 'highlight'
+const intents: Array<[RevisionChoice, string]> = [
+  ['clarify', '讲清楚'], ['correct', '纠正错误'], ['example', '补个例子'], ['highlight', '高亮重点'], ['custom', '自定义'],
 ]
+const highlightInstruction = '找出选区的重点，用 ==重点== 加上高亮。仅增加高亮标记，保留原有文字、顺序、格式和公式。'
+const highlightSupplement = ' 补充要求：'
+const highlightInstructionLimit = 800 - highlightInstruction.length - highlightSupplement.length
 
 function Preview({ text }: { text: string }) {
-  return <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm]} rehypePlugins={[rehypeKatex]}
+  return <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm, [remarkKeyPoint, { highlight: true }]]} rehypePlugins={[rehypeKatex]}
     skipHtml components={{ a: ({ children }) => <>{children}</>, img: ({ alt }) => <>{alt}</> }}>{text}</ReactMarkdown>
 }
 
@@ -30,7 +35,7 @@ export function NotebookRevisionDialog({
   onApplied: (document: NotebookDocumentResponse) => void
   onClose: () => void
 }) {
-  const [intent, setIntent] = useState<NotebookRevisionIntent>('clarify')
+  const [intent, setIntent] = useState<RevisionChoice>('clarify')
   const [instruction, setInstruction] = useState('')
   const [suggestion, setSuggestion] = useState<NotebookEditSuggestion>()
   const [pending, setPending] = useState<NotebookEditSuggestion[]>()
@@ -63,9 +68,11 @@ export function NotebookRevisionDialog({
         setError('正文版本或本地草稿有变化。请保存正文或处理草稿，再重新选择。')
         return
       }
-      const fields = {
+      const fields: Omit<NotebookSelectionRevisionRequest, 'request_id'> = {
         expected_revision: base, block_id: target.block_id, start: target.start, end: target.end, path: target.path,
-        intent, instruction: instruction.trim(),
+        intent: intent === 'highlight' ? 'custom' : intent,
+        instruction: intent === 'highlight' ? `${highlightInstruction}${instruction.trim()
+          ? highlightSupplement + instruction.trim().slice(0, highlightInstructionLimit) : ''}` : instruction.trim(),
       }
       const signature = JSON.stringify(fields)
       if (requestRef.current?.signature !== signature) requestRef.current = { signature, id: crypto.randomUUID() }
@@ -147,13 +154,13 @@ export function NotebookRevisionDialog({
         <div className="nb-revision-before"><h3>{target.start === null ? '当前内容块' : '所选文字'}</h3><Preview text={target.preview} /></div>
         <fieldset className="nb-revision-intents" disabled={Boolean(busy)}>
           <legend>怎么修改</legend>
-          {intents.map(([value, label]) => <label key={value}>
+          {intents.filter(([value]) => value !== 'highlight' || !/^\$\$[\s\S]+\$\$$/.test(target.preview.trim())).map(([value, label]) => <label key={value}>
             <input type="radio" name="revision-intent" checked={intent === value} onChange={() => setIntent(value)} />
             {label}
           </label>)}
         </fieldset>
         <label className="nb-revision-instruction">具体要求{intent !== 'custom' && '（可选）'}
-          <textarea rows={3} maxLength={800} value={instruction} disabled={Boolean(busy)}
+          <textarea rows={3} maxLength={intent === 'highlight' ? highlightInstructionLimit : 800} value={instruction} disabled={Boolean(busy)}
             onChange={(event) => setInstruction(event.target.value)}
             placeholder="例如：补上公式的使用条件，保留原有符号。" />
         </label>

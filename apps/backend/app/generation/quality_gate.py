@@ -27,7 +27,8 @@ _MATH_TEXT = re.compile(
 )
 _FILENAME = re.compile(r"\b[\w.-]+_[\w.-]+\.(?:py|ts|tsx|js|jsx|json|csv|pdf|docx)\b", re.IGNORECASE)
 _ENVIRONMENT = re.compile(r"\\(begin|end)\s*\{([^{}]+)\}")
-_MATH_DELIMITER = re.compile(r"(?<!\\)\$|\\[()]|\\[\[\]]")
+# Paired backslashes are LaTeX line breaks, including \\[4pt] in aligned formulas.
+_MATH_DELIMITER = re.compile(r"(?<!\\)(?:\\\\)*(?:\$|\\[()\[\]])")
 _LEFT_RIGHT = re.compile(r"\\(?:left|right)(?![A-Za-z])")
 
 

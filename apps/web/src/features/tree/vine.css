@@ -8,6 +8,7 @@
 .vine-control:is(:hover, .is-selected) .vine-texture { opacity: 1; }
 .vine-focus { stroke: transparent; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
 .vine-control:focus-visible .vine-focus { stroke: #64481d; stroke-dasharray: 3 5; }
+.kt-vine-preview[data-preview-kind="group"] { pointer-events: none; }
 .vine-located-route { stroke: #ab874c; stroke-width: 1.4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .relation-leaf-focus { fill: none; stroke: transparent; stroke-width: 1.7; vector-effect: non-scaling-stroke; }
 .vine-leaf:focus-visible .relation-leaf-focus { stroke: #715325; stroke-dasharray: 2 2; }

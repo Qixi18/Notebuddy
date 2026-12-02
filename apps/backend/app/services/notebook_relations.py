@@ -153,6 +153,8 @@ def refresh_forest_relation(db: Session, relation_id: str) -> dict:
     source = db.get(Notebook, relation.source_notebook_id)
     target = db.get(Notebook, relation.target_notebook_id)
     fingerprints = _anchor_pair(source, target, relation.source_block_id, relation.target_block_id)
+    if fingerprints != (relation.source_fingerprint, relation.target_fingerprint):
+        relation.importance = None
     relation.source_fingerprint, relation.target_fingerprint = fingerprints
     db.commit()
     return notebook_relation_display(db, relation)

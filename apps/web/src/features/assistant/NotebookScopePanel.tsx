@@ -6,7 +6,7 @@ import { AssistantThread } from '../assistant/AssistantThread'
 import { useConversation } from '../conversation/useConversation'
 import { teacherPersonaMeta } from '../persona/personas'
 
-export type NotebookScopeTarget = { id: string; title: string }
+export type NotebookScopeTarget = { id: string; title: string; conversationId?: string }
 
 /**
  * 独立答疑页的 Notebook 范围面板。
@@ -23,12 +23,22 @@ export function NotebookScopePanel({ courseId, notebook, onExit }: {
   onExit: () => void
 }) {
   const conversation = useConversation(undefined, notebook.id)
-  const { askAgent, stopAgent, ready, busy, messages, agentRun } = conversation
+  const { askAgent, stopAgent, ready, busy, messages, agentRun, conversations, conversationId, selectConversation } = conversation
   const persona = teacherPersonaMeta()
   const [draft, setDraft] = useState('')
   const [revision, setRevision] = useState<number | null>(null)
   const [error, setError] = useState<string>()
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const resumedConversation = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    const target = notebook.conversationId
+    if (!ready || !target || resumedConversation.current === target) return
+    resumedConversation.current = target
+    if (target !== conversationId && conversations.some((item) => item.id === target && item.notebook_id === notebook.id)) {
+      void selectConversation(target)
+    }
+  }, [ready, notebook.id, notebook.conversationId, conversationId, conversations, selectConversation])
 
   /* 提问必须绑定「已保存正文」的 revision：本地未保存草稿不算事实来源（澄清见路线图 §2.4） */
   useEffect(() => {

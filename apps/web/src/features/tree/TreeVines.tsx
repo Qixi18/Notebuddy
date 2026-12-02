@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import type { TreeRelation } from '../forest/types'
 import { Dialog } from '../../components/Dialog'
-import { relationArrow } from '../forest/relationPresentation'
+import { compareRelationImportance, relationArrow } from '../forest/relationPresentation'
 import { NotePreviewMarkdown } from '../notebook/NotePreviewMarkdown'
 import type { Point } from './treeGeometry'
 import type { CourseCanopy } from './courseCanopyGeometry'
@@ -66,7 +66,8 @@ function GroupPreview({ preview, id, title, text, onEnter, onLeave }: { preview:
     return () => { window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); observer?.disconnect() }
   }, [preview, title, text])
   return createPortal(
-    <div ref={ref} role="tooltip" id={id} className="home-leaf-preview kt-vine-preview" style={{ left: position.left, top: position.top, maxHeight: position.ready ? position.maxHeight : undefined, visibility: position.ready ? 'visible' : 'hidden' }} onMouseEnter={onEnter} onMouseLeave={onLeave}>
+    <div ref={ref} role="tooltip" id={id} className="home-leaf-preview kt-vine-preview" data-preview-kind={preview.kind}
+      style={{ left: position.left, top: position.top, maxHeight: position.ready ? position.maxHeight : undefined, visibility: position.ready ? 'visible' : 'hidden' }} onMouseEnter={onEnter} onMouseLeave={onLeave}>
       <strong><NotePreviewMarkdown text={title} inline /></strong>
       {text && <div className="home-leaf-preview-content"><NotePreviewMarkdown text={text} /></div>}
       <span className="home-leaf-preview-hint">{preview.kind === 'group' ? '点击藤茎，查看这组的全部联系' : '点击小叶子，查看依据与两端笔记'}</span>
@@ -163,7 +164,9 @@ export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeome
   }, [locatedRelationId, onLocatedRoute])
   const groupTitle = (group: VineGroup) => {
     const first = group.relations[0]
-    return `${first.source_course_name ?? group.courses[0]}与${first.target_course_name ?? group.courses[1]}`
+    const names = first.source_course_id === group.courses[0]
+      ? [first.source_course_name, first.target_course_name] : [first.target_course_name, first.source_course_name]
+    return `${names[0] ?? group.courses[0]}与${names[1] ?? group.courses[1]}`
   }
   const sourceTitle = (relation: TreeRelation) => relation.source_section_title ?? relation.source_title
   const targetTitle = (relation: TreeRelation) => relation.target_section_title ?? relation.target_title
@@ -185,18 +188,18 @@ export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeome
       groupLabel={id => {
         const plan = routeMap.get(id)!
         const first = plan.links[0].records[0]
-        return `查看${groupTitle(plan.group)}的${plan.links.length}条知识联系，${first.source_title}与${first.target_title}`
+        return `查看${groupTitle(plan.group)}的${plan.allLinks.length}条知识联系，${first.source_title}与${first.target_title}`
       }}
       relationLabel={id => relationTitle(relationMap.get(id)!)} previewId={previewId} previewItemId={preview?.id}
       onPreview={item => { if (item) { keep(); setPreview(item) } else leave() }}
       onGroup={id => { dismiss(); setOpenGroup(id) }} onRelation={activate} />
     {preview && (previewRelation || previewGroup) && <GroupPreview id={previewId} preview={preview} onEnter={keep} onLeave={leave}
       title={previewRelation ? `${sourceTitle(previewRelation)} ${relationArrow(previewRelation.relation_type)} ${targetTitle(previewRelation)}` : `${groupTitle(previewGroup!.group)}的知识联系`}
-      text={previewRelation ? previewRelation.reason : `这根藤蔓承载 ${previewGroup!.links.length} 对相关知识点。叶片靠得较近时，可从藤茎列表打开联系。`} />}
+      text={previewRelation ? previewRelation.reason : `两门课程共有 ${previewGroup!.allLinks.length} 对相关知识点。点开可查看完整列表。`} />}
     {currentGroup && createPortal(<Dialog title="藤蔓上的知识联系" className="forest-relation-panel" closeLabel="关闭藤蔓分组" onClose={() => setOpenGroup(undefined)}>
       <div className="forest-relation-body">
-        <p className="kt-vine-group-heading">{groupTitle(currentGroup.group)} · {currentGroup.links.length} 对相关知识点</p>
-        {relationshipRows(currentGroup.links.flatMap(link => link.records))}
+        <p className="kt-vine-group-heading">{groupTitle(currentGroup.group)} · {currentGroup.allLinks.length} 对相关知识点</p>
+        {relationshipRows(currentGroup.allLinks.flatMap(link => link.records).sort(compareRelationImportance))}
       </div>
     </Dialog>, document.body)}
   </g>

@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import type {
@@ -25,8 +25,12 @@ export type Feature = 'notes' | 'materials' | 'assistant'
 export type WorkspaceContextValue = {
   courses: Course[]
   courseId?: string
-  /** 会话挂靠的课程：URL 课程，或没有 URL 课程时退回的最近访问课程（悬浮坞据此提问） */
+  /** 悬浮答疑的课程及笔记范围。完整答疑页仍以路由课程为准。 */
   conversationCourseId?: string
+  assistantNotebookId: string | null
+  selectedAssistantNotebook?: { id: string; title: string }
+  selectAssistantCourse: (id: string) => void
+  selectAssistantNotebook: (notebook: { id: string; title: string } | undefined, courseId?: string) => void
   course?: Course
   coursesLoading: boolean
   courseContentLoading: boolean
@@ -100,10 +104,16 @@ export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readStorage('notebuddy.sidebar-collapsed') === 'true')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const dock = useAssistantDockController()
+  const wakeButton = useRef<HTMLButtonElement>(null)
   /* 答疑页本身就是完整助手，此处再挂一个紧凑抽屉纯属重复，故该页整页不提供悬浮球与抽屉；
      其余页面（含首页、知识森林）全局常驻 */
   const dockSupported = !isAssistantPage
   const showAssistantDock = dockSupported && dock.open
+
+  function closeAssistantDock() {
+    dock.setOpen(false)
+    requestAnimationFrame(() => wakeButton.current?.focus({ preventScroll: true }))
+  }
 
   function navigateToPage(path: string) {
     if (location.pathname !== path || location.search || location.hash) navigate(path)
@@ -152,12 +162,14 @@ export function AppLayout() {
       {showAssistantDock && <Suspense fallback={null}><AssistantDock
         width={dock.width}
         onWidthChange={dock.setWidth}
-        onClose={() => dock.setOpen(false)}
+        onClose={closeAssistantDock}
         onResizeStateChange={dock.setResizing}
+        draftCache={dock.drafts}
         notebookAction={dock.notebookAction}
         onNotebookActionConsumed={dock.clearNotebookAction}
       /></Suspense>}
       {dockSupported && !dock.open && <button
+        ref={wakeButton}
         className="assistant-fab"
         type="button"
         onClick={() => dock.setOpen(true)}

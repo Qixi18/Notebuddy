@@ -189,9 +189,11 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     setAgentSuggestionsByMessage({})
     setPendingMessageId(undefined)
     setReady(false)
+    setBusy(false)
     creatingRef.current = null
     if (notebookId) {
       void api.listNotebookConversations(notebookId).then(async (items) => {
+        if (!active || historyRequestRef.current !== request) return
         const next = items.length > 0 ? items : [await api.createNotebookConversation(notebookId)]
         if (!active || historyRequestRef.current !== request) return
         setConversations(next)
@@ -213,6 +215,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
       return () => { active = false }
     }
     void api.listConversations(courseId).then(async (items) => {
+      if (!active || historyRequestRef.current !== request) return
       /* 课程没有历史时先建一段空会话；全局范围必须由用户显式选择 */
       const next = items.length > 0 ? items : [await api.createConversation(courseId, '新对话', { scope: 'course' })]
       if (!active || historyRequestRef.current !== request) return
@@ -221,7 +224,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
       const loaded = await api.listConversationMessages(next[0].id)
       if (!active || historyRequestRef.current !== request) return
       setHistory(loaded)
-    seedSuggestionsFromMessages(loaded)
+      seedSuggestionsFromMessages(loaded)
       setReady(true)
     }).catch((cause: unknown) => {
       if (!active || historyRequestRef.current !== request) return
@@ -248,8 +251,10 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     setError(undefined)
     try {
       const loaded = await api.listConversationMessages(id)
-      if (historyRequestRef.current === request && courseRef.current === requestCourseId) setHistory(loaded)
-      seedSuggestionsFromMessages(loaded)
+      if (historyRequestRef.current === request && courseRef.current === requestCourseId) {
+        setHistory(loaded)
+        seedSuggestionsFromMessages(loaded)
+      }
     } catch (cause) {
       if (historyRequestRef.current === request && courseRef.current === requestCourseId) {
         setError(cause instanceof Error ? cause.message : '会话读取失败')
@@ -305,6 +310,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
   const startNewConversation = useCallback(async (ownership?: ConversationOwnership): Promise<void> => {
     const requestCourseId = courseId
     if ((!requestCourseId && !notebookId) || busyRef.current) return
+    let request = historyRequestRef.current
     busyRef.current = true
     setBusy(true)
     setError(undefined)
@@ -318,18 +324,20 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
       const created = notebookId
         ? await api.createNotebookConversation(notebookId)
         : await api.createConversation(requestCourseId!, '新对话', ownership)
-      if (courseRef.current !== requestCourseId) return
-      historyRequestRef.current += 1
+      if (historyRequestRef.current !== request || courseRef.current !== requestCourseId) return
+      request = ++historyRequestRef.current
       setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)])
       setConversationId(created.id)
       setHistory([])
     } catch (cause) {
-      if (courseRef.current === requestCourseId) {
+      if (historyRequestRef.current === request && courseRef.current === requestCourseId) {
         setError(cause instanceof Error ? cause.message : '新建对话失败')
       }
     } finally {
       busyRef.current = false
-      if (courseRef.current === requestCourseId) setBusy(false)
+      if (historyRequestRef.current === request && courseRef.current === requestCourseId) {
+        setBusy(false)
+      }
     }
   }, [courseId, notebookId])
 

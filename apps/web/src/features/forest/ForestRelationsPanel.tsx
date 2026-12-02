@@ -6,8 +6,8 @@ import { api } from '../../api'
 import { Dialog } from '../../components/Dialog'
 import { NotePreviewMarkdown } from '../notebook/NotePreviewMarkdown'
 import { sectionFormulaPreview } from '../notebook/previewMath'
-import { relationArrow, relationEndpoint } from './relationPresentation'
-import type { ForestCourse, NotebookRelation, RelationType } from './types'
+import { compareRelationImportance, relationArrow, relationCoursePair, relationEndpoint } from './relationPresentation'
+import type { ForestCourse, ForestJob, NotebookRelation, RelationType } from './types'
 import { relationLabels } from './types'
 import './forest-relations.css'
 
@@ -19,6 +19,8 @@ export function ForestRelationsPanel({
   selectedRelationId,
   returnState,
   onLocate,
+  onRank,
+  relationJobs,
 }: {
   courses: ForestCourse[]
   relations: NotebookRelation[]
@@ -27,6 +29,8 @@ export function ForestRelationsPanel({
   selectedRelationId?: string
   returnState?: { sceneReturn: string; sceneEntry: string }
   onLocate?: (relation: NotebookRelation) => void
+  onRank?: (relation: NotebookRelation) => Promise<string>
+  relationJobs?: Record<string, ForestJob>
 }) {
   const [notebooks, setNotebooks] = useState<Array<{
     id: string; title: string; courseId: string; sections: Array<{ id: string; title: string }>
@@ -43,6 +47,7 @@ export function ForestRelationsPanel({
   const [busy, setBusy] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [activeId, setActiveId] = useState(selectedRelationId)
+  const [requestedRatings, setRequestedRatings] = useState<Record<string, string>>({})
   const scrollBody = useRef<HTMLDivElement>(null)
   const detail = useRef<HTMLElement>(null)
 
@@ -64,10 +69,21 @@ export function ForestRelationsPanel({
     return () => { active = false }
   }, [formOpen, sourceCourse, targetCourse])
 
-  const active = relations.find(relation => relation.id === activeId) ?? relations[0]
+  const ranked = useMemo(() => [...relations].sort(compareRelationImportance), [relations])
+  const active = ranked.find(relation => relation.id === activeId)
+    ?? ranked.find(relation => !relation.stale && relation.importance != null) ?? relations[0]
   const source = active && relationEndpoint(active, 'source')
   const target = active && relationEndpoint(active, 'target')
-  const related = relations.filter(relation => relation.id !== active?.id)
+  const pair = active && relationCoursePair(active)
+  const pairKey = pair?.join(':') ?? ''
+  const isCurrentPair = (relation: NotebookRelation) => relationCoursePair(relation).join(':') === pairKey
+  const related = ranked.filter(relation => relation.id !== active?.id)
+    .sort((a, b) => Number(isCurrentPair(b)) - Number(isCurrentPair(a)))
+  const ownerJob = pair && relationJobs?.[pair[0]]
+  const ownerBusy = ownerJob?.status === 'pending' || ownerJob?.status === 'processing'
+  const rating = ownerJob && ownerJob.id === requestedRatings[pairKey] ? ownerJob : undefined
+  const canRank = onRank && ranked.some(relation => isCurrentPair(relation)
+    && !relation.stale && relation.importance == null && relation.reason?.trim())
 
   const sourceOptions = useMemo(
     () => notebooks.filter((book) => book.courseId === sourceCourse),
@@ -125,6 +141,18 @@ export function ForestRelationsPanel({
     detail.current?.focus({ preventScroll: true })
   }
 
+  async function rankPair(relation: NotebookRelation) {
+    if (!onRank || ownerBusy || busy) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const id = await onRank(relation)
+      setRequestedRatings(current => ({ ...current, [pairKey]: id }))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '关联评估未能启动')
+    } finally { setBusy(false) }
+  }
+
   return createPortal(
     <Dialog title="跨课关联" className="forest-relation-panel" closeLabel="关闭关联面板" busy={busy} onClose={onClose}>
       <div className="forest-relation-body" ref={scrollBody}>
@@ -150,6 +178,12 @@ export function ForestRelationsPanel({
               <button type="button" className="forest-relation-quiet" disabled={busy} onClick={() => void remove(active.id)}>{active.origin === 'ai' ? '隐藏关联' : '删除'}</button>
             </div>
           </article> : <p className="forest-relation-empty">还没有跨课关联。</p>}
+        {active && canRank && !formOpen && <div className="forest-relation-manual">
+          <button type="button" className="forest-relation-quiet" disabled={busy || ownerBusy} onClick={() => void rankPair(active)}>
+            {rating && ownerBusy ? 'AI 正在评估…' : rating?.status === 'failed' ? '重试 AI 评估' : 'AI 评估本对课程的关联'}
+          </button>
+          {rating?.status === 'failed' && <p role="alert" className="form-error">{rating.error_message ?? 'AI 评估失败，请重试。'}</p>}
+        </div>}
         <div className="forest-relation-manual">
           <button type="button" className="forest-relation-quiet" aria-expanded={formOpen} onClick={() => { setFormOpen(value => !value); setError(undefined) }}>
             {formOpen ? '收起建立关联' : '手动建立关联'}

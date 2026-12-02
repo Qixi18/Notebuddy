@@ -1,5 +1,14 @@
 import type { NotebookRelation, RelationType } from './types'
 
+export function compareRelationImportance(a: NotebookRelation, b: NotebookRelation) {
+  return (b.stale ? 0 : b.importance ?? 0) - (a.stale ? 0 : a.importance ?? 0) || a.id.localeCompare(b.id)
+}
+
+export function relationCoursePair(relation: NotebookRelation): [string, string] {
+  const { source_course_id: source, target_course_id: target } = relation
+  return source < target ? [source, target] : [target, source]
+}
+
 export function relationArrow(type: RelationType) {
   return type === 'related' ? '↔' : '→'
 }
