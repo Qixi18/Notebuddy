@@ -1,0 +1,76 @@
+"""检索候选的归属裁剪（ADR-0021 决定 2、规划 §5.1）。
+
+关键回归点：`retrieve(course_id=None)`（global 范围）在主体存在时**不得**扫全库。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from app.core.identity import _CURRENT_PRINCIPAL, Principal
+from app.db.database import SessionLocal
+from app.db.migrate import migrate_database
+from app.db.model_utils import new_id
+from app.db.models import Course, Notebook, NotebookSection
+from app.retrieval.service import retrieve
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _schema() -> None:
+    migrate_database()
+
+
+def _seed_notebook_with_section(owner_id: str, token: str) -> str:
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with SessionLocal() as db:
+        course = Course(id=new_id(), name=f"{owner_id} 课程", owner_id=owner_id)
+        db.add(course)
+        db.commit()
+        book = Notebook(
+            id=new_id(), course_id=course.id, title=f"{owner_id} 笔记", tree_slot=0,
+            is_default=True, owner_id=owner_id,
+            document_json='{"schema_version":2,"doc":{"type":"doc","content":[]}}',
+            document_revision=0,
+        )
+        db.add(book)
+        db.commit()
+        db.add(NotebookSection(
+            id=new_id(), notebook_id=book.id, course_id=course.id, block_id=new_id(),
+            heading=f"{token} 小节", text=f"{token} 正文内容", order=0, revision=0,
+            created_at=now,
+        ))
+        db.commit()
+        return book.id
+
+
+def test_global_scope_does_not_cross_principals() -> None:
+    _seed_notebook_with_section("scope-a", "alphaunique")
+    _seed_notebook_with_section("scope-b", "betaunique")
+
+    token = _CURRENT_PRINCIPAL.set(Principal("scope-a", "user"))
+    try:
+        with SessionLocal() as db:
+            own = retrieve(db, course_id=None, question="alphaunique", limit=10)
+            foreign = retrieve(db, course_id=None, question="betaunique", limit=10)
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
+
+    assert any("alphaunique" in chunk.text for chunk in own)
+    assert not any("betaunique" in chunk.text for chunk in foreign)
+    assert all(chunk.notebook_id for chunk in own)
+
+
+def test_no_principal_keeps_single_user_behavior() -> None:
+    _seed_notebook_with_section("scope-c", "gammaunique")
+
+    token = _CURRENT_PRINCIPAL.set(None)
+    try:
+        with SessionLocal() as db:
+            results = retrieve(db, course_id=None, question="gammaunique", limit=10)
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
+
+    # 单机模式（无主体）不做归属裁剪，行为与改造前一致。
+    assert any("gammaunique" in chunk.text for chunk in results)

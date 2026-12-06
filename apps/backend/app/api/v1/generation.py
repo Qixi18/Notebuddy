@@ -12,6 +12,7 @@ from app.services.generation_jobs import _job_read
 from app.services.generation_jobs import cancel_generation_job as _cancel_generation_job
 from app.services.generation_jobs import create_generation_job as _create_generation_job
 from app.services.generation_jobs import retry_generation_job as _retry_generation_job
+from app.services.resource_ownership import require_visible_assets
 
 router = APIRouter()
 
@@ -25,6 +26,8 @@ def create_generation_job(
     db: Session = Depends(get_db),
 ):
     owned_notebook(db, notebook_id, current_owner_id())
+    # 请求体里的 asset_ids 由客户端提供，必须逐个校验归属。
+    require_visible_assets(db, list(payload.asset_ids), current_owner_id())
     return _create_generation_job(db, notebook_id, payload.asset_ids, idempotency_key)
 
 

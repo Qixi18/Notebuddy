@@ -1,4 +1,4 @@
-﻿"""Two-path retrieval over Document IR and Notebook body.
+"""Two-path retrieval over Document IR and Notebook body.
 
 - Source-material path: current ParseRun -> DocumentChunk.
 - Notebook path: derived NotebookSection (rebuilt on every body save).
@@ -18,8 +18,10 @@ from dataclasses import dataclass
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.identity import current_principal
 from app.db.models import (
     Asset,
+    Course,
     DocumentChunk,
     DocumentParseRun,
     Material,
@@ -181,6 +183,12 @@ def _retrieve_documents(
     )
     if course_id:
         query = query.where(Notebook.course_id == course_id)
+    # 主体存在时先按归属裁剪候选：course_id 为空（global 范围）时**不得**扫全库。
+    owner_id = _owner_id()
+    if owner_id is not None:
+        query = query.outerjoin(Course, Course.id == Notebook.course_id).where(
+            or_(Course.owner_id == owner_id, Notebook.owner_id == owner_id)
+        )
     if material_id:
         material = db.get(Material, material_id)
         asset_id = material.asset_id if material is not None else material_id
@@ -262,6 +270,11 @@ def _retrieve_notebooks(
         )
         .limit(NOTEBOOK_SECTION_LIMIT)
     )
+    owner_id = _owner_id()
+    if owner_id is not None:
+        query = query.outerjoin(Course, Course.id == Notebook.course_id).where(
+            or_(Course.owner_id == owner_id, Notebook.owner_id == owner_id)
+        )
     rows = db.execute(query).all()
     results: list[RetrievedChunk] = []
     for section, notebook in rows:
@@ -285,6 +298,12 @@ def _retrieve_notebooks(
             notebook_revision=section.revision,
         ))
     return results
+
+
+def _owner_id() -> str | None:
+    """当前请求主体 id；Worker/单机模式下为 None（不做额外裁剪）。"""
+    principal = current_principal()
+    return principal.id if principal else None
 
 
 def _lexical_score(text: str, terms: list[str]) -> float:

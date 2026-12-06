@@ -204,11 +204,11 @@
 | 142 | POST | `/api/v1/notebooks/{notebook_id}/edit-suggestions/{suggestion_id}/review` | notebook_routes/suggestions | `apps/backend/app/api/v1/notebook_routes/suggestions.py:71` | notebook_id | — | json | 私人（须 owner 判定） |
 | 143 | GET | `/api/v1/notebooks/{notebook_id}/files` | material_routes/materials | `apps/backend/app/api/v1/material_routes/materials.py:127` | notebook_id | — | json | 私人（须 owner 判定） |
 | 144 | POST | `/api/v1/notebooks/{notebook_id}/files` | material_routes/uploads | `apps/backend/app/api/v1/material_routes/uploads.py:118` | notebook_id | — | multipart | 私人（须 owner 判定） |
-| 145 | GET | `/api/v1/notebooks/{notebook_id}/generation-jobs` | generation | `apps/backend/app/api/v1/generation.py:31` | notebook_id | — | json | 私人（须 owner 判定） |
-| 146 | POST | `/api/v1/notebooks/{notebook_id}/generation-jobs` | generation | `apps/backend/app/api/v1/generation.py:19` | notebook_id | — | json | 私人（须 owner 判定） |
-| 147 | GET | `/api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}` | generation | `apps/backend/app/api/v1/generation.py:40` | job_id,notebook_id | — | json | 私人（须 owner 判定） |
-| 148 | POST | `/api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}/cancel` | generation | `apps/backend/app/api/v1/generation.py:59` | job_id,notebook_id | — | json | 私人（须 owner 判定） |
-| 149 | POST | `/api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}/retry` | generation | `apps/backend/app/api/v1/generation.py:52` | job_id,notebook_id | — | json | 私人（须 owner 判定） |
+| 145 | GET | `/api/v1/notebooks/{notebook_id}/generation-jobs` | generation | `apps/backend/app/api/v1/generation.py:34` | notebook_id | — | json | 私人（须 owner 判定） |
+| 146 | POST | `/api/v1/notebooks/{notebook_id}/generation-jobs` | generation | `apps/backend/app/api/v1/generation.py:20` | notebook_id | — | json | 私人（须 owner 判定） |
+| 147 | GET | `/api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}` | generation | `apps/backend/app/api/v1/generation.py:43` | job_id,notebook_id | — | json | 私人（须 owner 判定） |
+| 148 | POST | `/api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}/cancel` | generation | `apps/backend/app/api/v1/generation.py:62` | job_id,notebook_id | — | json | 私人（须 owner 判定） |
+| 149 | POST | `/api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}/retry` | generation | `apps/backend/app/api/v1/generation.py:55` | job_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 150 | POST | `/api/v1/notebooks/{notebook_id}/move` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:149` | notebook_id | — | json | 私人（须 owner 判定） |
 | 151 | DELETE | `/api/v1/notebooks/{notebook_id}/permanent` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:174` | notebook_id | — | json | 私人（须 owner 判定） |
 | 152 | GET | `/api/v1/notebooks/{notebook_id}/relations` | notebook_routes/relations | `apps/backend/app/api/v1/notebook_routes/relations.py:24` | notebook_id | — | json | 私人（须 owner 判定） |

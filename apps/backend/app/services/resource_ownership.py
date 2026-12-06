@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.ownership import notebook_owner_id
 from app.db.models import Course, Material, Notebook, NotebookAsset, NotebookAttachment
+from app.services.errors import ResourceNotFoundError
 
 
 def attachment_notebook_id(db: Session, attachment_id: str) -> str | None:
@@ -47,3 +48,18 @@ def asset_visible_to(db: Session, asset_id: str, owner_id: str | None) -> bool:
     if owner_id is None:
         return True
     return owner_id in asset_owner_ids(db, asset_id)
+
+
+def require_visible_assets(
+    db: Session, asset_ids: list[str], owner_id: str | None
+) -> None:
+    """校验请求体里客户端自带的资产 id 列表（如生成任务的 asset_ids）。
+
+    请求体里的 id 不受路由守卫约束，必须逐个核对归属，否则会把别人的资料
+    纳入生成流程（ADR-0021 决定 2）。
+    """
+    if owner_id is None:
+        return
+    for asset_id in asset_ids:
+        if not asset_visible_to(db, asset_id, owner_id):
+            raise ResourceNotFoundError(404, "resource not found")
