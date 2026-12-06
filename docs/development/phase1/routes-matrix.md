@@ -132,33 +132,33 @@
 | 70 | GET | `/api/v1/courses/{course_id}/notebooks/{notebook_id}/sections` | notebook_routes/documents | `apps/backend/app/api/v1/notebook_routes/documents.py:65` | course_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 71 | GET | `/api/v1/courses/{course_id}/overview` | courses | `apps/backend/app/api/v1/courses.py:85` | course_id | — | json | 私人（须 owner 判定） |
 | 72 | DELETE | `/api/v1/courses/{course_id}/permanent` | courses | `apps/backend/app/api/v1/courses.py:110` | course_id | — | json | 私人（须 owner 判定） |
-| 73 | GET | `/api/v1/courses/{course_id}/quiz-mistakes` | quiz | `apps/backend/app/api/v1/quiz.py:59` | course_id | — | json | 私人（须 owner 判定） |
-| 74 | GET | `/api/v1/courses/{course_id}/quizzes` | quiz | `apps/backend/app/api/v1/quiz.py:49` | course_id | — | json | 私人（须 owner 判定） |
+| 73 | GET | `/api/v1/courses/{course_id}/quiz-mistakes` | quiz | `apps/backend/app/api/v1/quiz.py:67` | course_id | — | json | 私人（须 owner 判定） |
+| 74 | GET | `/api/v1/courses/{course_id}/quizzes` | quiz | `apps/backend/app/api/v1/quiz.py:56` | course_id | — | json | 私人（须 owner 判定） |
 | 75 | POST | `/api/v1/courses/{course_id}/restore` | courses | `apps/backend/app/api/v1/courses.py:104` | course_id | — | json | 私人（须 owner 判定） |
-| 76 | GET | `/api/v1/courses/{course_id}/review-artifacts` | quiz | `apps/backend/app/api/v1/quiz.py:81` | course_id | — | json | 私人（须 owner 判定） |
+| 76 | GET | `/api/v1/courses/{course_id}/review-artifacts` | quiz | `apps/backend/app/api/v1/quiz.py:91` | course_id | — | json | 私人（须 owner 判定） |
 | 77 | POST | `/api/v1/courses/{course_id}/terms/explain` | terms | `apps/backend/app/api/v1/terms.py:14` | course_id | — | json | 私人（须 owner 判定） |
 | 78 | POST | `/api/v1/courses/{course_id}/visit` | courses | `apps/backend/app/api/v1/courses.py:45` | course_id | — | json | 私人（须 owner 判定） |
 | 79 | GET | `/api/v1/courses/{course_id}/web-sources` | material_routes/materials | `apps/backend/app/api/v1/material_routes/materials.py:159` | course_id | — | json | 私人（须 owner 判定） |
-| 80 | GET | `/api/v1/forest` | forest | `apps/backend/app/api/v1/forest.py:45` | — | — | json | 私人（须 owner 判定） |
-| 81 | PATCH | `/api/v1/forest/courses/{course_id}` | forest | `apps/backend/app/api/v1/forest.py:57` | course_id | — | json | 私人（须 owner 判定） |
-| 82 | GET | `/api/v1/forest/courses/{course_id}/latest-job` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:93` | course_id | — | json | 私人（须 owner 判定） |
-| 83 | POST | `/api/v1/forest/courses/{course_id}/rank-relations` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:83` | course_id | — | json | 私人（须 owner 判定） |
-| 84 | POST | `/api/v1/forest/courses/{course_id}/suggest-relations` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:78` | course_id | — | json | 私人（须 owner 判定） |
-| 85 | GET | `/api/v1/forest/courses/{course_id}/tree` | forest | `apps/backend/app/api/v1/forest.py:40` | course_id | — | json | 私人（须 owner 判定） |
-| 86 | GET | `/api/v1/forest/curriculum-imports` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:35` | — | — | json | 私人（须 owner 判定） |
-| 87 | POST | `/api/v1/forest/curriculum-imports` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:40` | — | — | multipart | 私人（须 owner 判定） |
-| 88 | GET | `/api/v1/forest/curriculum-imports/{import_id}` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:53` | import_id | — | json | 私人（须 owner 判定） |
-| 89 | POST | `/api/v1/forest/curriculum-imports/{import_id}/confirm` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:63` | import_id | — | json | 私人（须 owner 判定） |
-| 90 | POST | `/api/v1/forest/curriculum-imports/{import_id}/retry` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:58` | import_id | — | json | 私人（须 owner 判定） |
-| 91 | POST | `/api/v1/forest/curriculum-imports/{import_id}/revert` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:73` | import_id | — | json | 私人（须 owner 判定） |
-| 92 | GET | `/api/v1/forest/curriculum-imports/{import_id}/revert-preview` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:68` | import_id | — | json | 私人（须 owner 判定） |
-| 93 | GET | `/api/v1/forest/jobs/{job_id}` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:88` | job_id | — | json | 私人（须 owner 判定） |
-| 94 | POST | `/api/v1/forest/jobs/{job_id}/retry` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:98` | job_id | — | json | 私人（须 owner 判定） |
-| 95 | GET | `/api/v1/forest/relations` | forest | `apps/backend/app/api/v1/forest.py:67` | — | — | json | 私人（须 owner 判定） |
-| 96 | POST | `/api/v1/forest/relations` | forest | `apps/backend/app/api/v1/forest.py:72` | — | — | json | 私人（须 owner 判定） |
-| 97 | DELETE | `/api/v1/forest/relations/{relation_id}` | forest | `apps/backend/app/api/v1/forest.py:86` | relation_id | — | json | 私人（须 owner 判定） |
-| 98 | POST | `/api/v1/forest/relations/{relation_id}/refresh` | forest | `apps/backend/app/api/v1/forest.py:81` | relation_id | — | json | 私人（须 owner 判定） |
-| 99 | GET | `/api/v1/forest/search` | forest | `apps/backend/app/api/v1/forest.py:50` | — | — | json | 私人（须 owner 判定） |
+| 80 | GET | `/api/v1/forest` | forest | `apps/backend/app/api/v1/forest.py:63` | — | — | json | 私人（须 owner 判定） |
+| 81 | PATCH | `/api/v1/forest/courses/{course_id}` | forest | `apps/backend/app/api/v1/forest.py:77` | course_id | — | json | 私人（须 owner 判定） |
+| 82 | GET | `/api/v1/forest/courses/{course_id}/latest-job` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:125` | course_id | — | json | 私人（须 owner 判定） |
+| 83 | POST | `/api/v1/forest/courses/{course_id}/rank-relations` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:109` | course_id | — | json | 私人（须 owner 判定） |
+| 84 | POST | `/api/v1/forest/courses/{course_id}/suggest-relations` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:103` | course_id | — | json | 私人（须 owner 判定） |
+| 85 | GET | `/api/v1/forest/courses/{course_id}/tree` | forest | `apps/backend/app/api/v1/forest.py:57` | course_id | — | json | 私人（须 owner 判定） |
+| 86 | GET | `/api/v1/forest/curriculum-imports` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:53` | — | — | json | 私人（须 owner 判定） |
+| 87 | POST | `/api/v1/forest/curriculum-imports` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:59` | — | — | multipart | 私人（须 owner 判定） |
+| 88 | GET | `/api/v1/forest/curriculum-imports/{import_id}` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:73` | import_id | — | json | 私人（须 owner 判定） |
+| 89 | POST | `/api/v1/forest/curriculum-imports/{import_id}/confirm` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:85` | import_id | — | json | 私人（须 owner 判定） |
+| 90 | POST | `/api/v1/forest/curriculum-imports/{import_id}/retry` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:79` | import_id | — | json | 私人（须 owner 判定） |
+| 91 | POST | `/api/v1/forest/curriculum-imports/{import_id}/revert` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:97` | import_id | — | json | 私人（须 owner 判定） |
+| 92 | GET | `/api/v1/forest/curriculum-imports/{import_id}/revert-preview` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:91` | import_id | — | json | 私人（须 owner 判定） |
+| 93 | GET | `/api/v1/forest/jobs/{job_id}` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:119` | job_id | — | json | 私人（须 owner 判定） |
+| 94 | POST | `/api/v1/forest/jobs/{job_id}/retry` | forest_imports | `apps/backend/app/api/v1/forest_imports.py:131` | job_id | — | json | 私人（须 owner 判定） |
+| 95 | GET | `/api/v1/forest/relations` | forest | `apps/backend/app/api/v1/forest.py:88` | — | — | json | 私人（须 owner 判定） |
+| 96 | POST | `/api/v1/forest/relations` | forest | `apps/backend/app/api/v1/forest.py:94` | — | — | json | 私人（须 owner 判定） |
+| 97 | DELETE | `/api/v1/forest/relations/{relation_id}` | forest | `apps/backend/app/api/v1/forest.py:113` | relation_id | — | json | 私人（须 owner 判定） |
+| 98 | POST | `/api/v1/forest/relations/{relation_id}/refresh` | forest | `apps/backend/app/api/v1/forest.py:107` | relation_id | — | json | 私人（须 owner 判定） |
+| 99 | GET | `/api/v1/forest/search` | forest | `apps/backend/app/api/v1/forest.py:69` | — | — | json | 私人（须 owner 判定） |
 | 100 | GET | `/api/v1/health` | config | `apps/backend/app/api/v1/config.py:31` | — | — | json | 公开（健康/根） |
 | 101 | GET | `/api/v1/identity` | identity | `apps/backend/app/api/v1/identity.py:26` | — | — | json | 私人（须 owner 判定） |
 | 102 | GET | `/api/v1/jobs/{job_id}` | jobs | `apps/backend/app/api/v1/jobs.py:18` | job_id | — | json | 私人（须 owner 判定） |
@@ -223,11 +223,11 @@
 | 161 | GET | `/api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}` | material_routes/uploads | `apps/backend/app/api/v1/material_routes/uploads.py:75` | notebook_id | — | json | 私人（须 owner 判定） |
 | 162 | POST | `/api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}/complete` | material_routes/uploads | `apps/backend/app/api/v1/material_routes/uploads.py:67` | notebook_id | — | json | 私人（须 owner 判定） |
 | 163 | GET | `/api/v1/ocr/status` | config | `apps/backend/app/api/v1/config.py:95` | — | — | json | 运维/管理（须封闭） |
-| 164 | PATCH | `/api/v1/quiz-items/{item_id}/flags` | quiz | `apps/backend/app/api/v1/quiz.py:70` | item_id | — | json | 私人（须 owner 判定） |
-| 165 | GET | `/api/v1/quizzes/{quiz_id}` | quiz | `apps/backend/app/api/v1/quiz.py:115` | quiz_id | — | json | 私人（须 owner 判定） |
-| 166 | POST | `/api/v1/quizzes/{quiz_id}/attempts` | quiz | `apps/backend/app/api/v1/quiz.py:124` | quiz_id | — | json | 私人（须 owner 判定） |
-| 167 | GET | `/api/v1/review-artifacts` | quiz | `apps/backend/app/api/v1/quiz.py:94` | — | — | json | 私人（须 owner 判定） |
-| 168 | PATCH | `/api/v1/review-artifacts/{artifact_id}` | quiz | `apps/backend/app/api/v1/quiz.py:106` | — | — | json | 私人（须 owner 判定） |
+| 164 | PATCH | `/api/v1/quiz-items/{item_id}/flags` | quiz | `apps/backend/app/api/v1/quiz.py:79` | item_id | — | json | 私人（须 owner 判定） |
+| 165 | GET | `/api/v1/quizzes/{quiz_id}` | quiz | `apps/backend/app/api/v1/quiz.py:138` | quiz_id | — | json | 私人（须 owner 判定） |
+| 166 | POST | `/api/v1/quizzes/{quiz_id}/attempts` | quiz | `apps/backend/app/api/v1/quiz.py:148` | quiz_id | — | json | 私人（须 owner 判定） |
+| 167 | GET | `/api/v1/review-artifacts` | quiz | `apps/backend/app/api/v1/quiz.py:105` | — | — | json | 私人（须 owner 判定） |
+| 168 | PATCH | `/api/v1/review-artifacts/{artifact_id}` | quiz | `apps/backend/app/api/v1/quiz.py:128` | — | — | json | 私人（须 owner 判定） |
 | 169 | GET | `/api/v1/settings` | config | `apps/backend/app/api/v1/config.py:36` | — | — | json | 运维/管理（须封闭） |
 | 170 | PATCH | `/api/v1/settings` | config | `apps/backend/app/api/v1/config.py:41` | — | — | json | 运维/管理（须封闭） |
 | 171 | GET | `/api/v1/web-search/status` | config | `apps/backend/app/api/v1/config.py:63` | — | — | json | 运维/管理（须封闭） |

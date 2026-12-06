@@ -13,7 +13,17 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal
-from app.db.models import Conversation, Course, Material, Notebook
+from app.db.forest_models import ForestJob
+from app.db.models import (
+    Conversation,
+    Course,
+    Material,
+    Notebook,
+    NotebookRelation,
+    Quiz,
+    QuizItem,
+    ReviewArtifact,
+)
 
 NOT_FOUND_DETAIL = "resource not found"
 
@@ -117,3 +127,66 @@ def require_owned_resource_ids(
         owned_notebook(db, notebook_id, owner_id)
     if material_id:
         owned_material(db, material_id, owner_id)
+
+
+def owned_quiz(db: Session, quiz_id: str, owner_id: str | None) -> Quiz:
+    quiz = db.get(Quiz, quiz_id)
+    if quiz is None:
+        raise _reject()
+    if owner_id is not None:
+        if quiz.course_id is None:
+            raise _reject()
+        owned_course(db, quiz.course_id, owner_id)
+    return quiz
+
+
+def owned_quiz_item(db: Session, item_id: str, owner_id: str | None) -> QuizItem:
+    item = db.get(QuizItem, item_id)
+    if item is None:
+        raise _reject()
+    owned_quiz(db, item.quiz_id, owner_id)
+    return item
+
+
+def owned_review_artifact(db: Session, artifact_id: str, owner_id: str | None) -> ReviewArtifact:
+    artifact = db.get(ReviewArtifact, artifact_id)
+    if artifact is None:
+        raise _reject()
+    if artifact.course_id is not None:
+        owned_course(db, artifact.course_id, owner_id)
+    elif owner_id is not None:
+        raise _reject()
+    return artifact
+
+
+def owned_notebook_relation(
+    db: Session, relation_id: str, owner_id: str | None
+) -> NotebookRelation:
+    """关系两端都必须属于同一主体（ADR-0021 决定 2：关联两端同 owner）。"""
+    relation = db.get(NotebookRelation, relation_id)
+    if relation is None:
+        raise _reject()
+    if owner_id is None:
+        return relation
+    owned_notebook(db, relation.source_notebook_id, owner_id)
+    owned_notebook(db, relation.target_notebook_id, owner_id)
+    return relation
+
+
+def deny_unattributable(owner_id: str | None, reason: str) -> None:
+    """无法归属的全局实体：多用户模式下默认拒绝（ADR-0021 决定 4）。"""
+    if owner_id is not None:
+        raise HTTPException(status_code=403, detail=reason)
+
+
+def owned_forest_job(db: Session, job_id: str, owner_id: str | None) -> ForestJob:
+    """森林任务归属：按挂载课程判定；无课程的导入类任务无法归属 → 403。"""
+    job = db.get(ForestJob, job_id)
+    if job is None:
+        raise _reject()
+    if owner_id is None:
+        return job
+    if job.course_id is None:
+        raise HTTPException(status_code=403, detail="该森林任务无法归属到当前主体")
+    owned_course(db, job.course_id, owner_id)
+    return job
