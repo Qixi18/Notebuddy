@@ -483,10 +483,15 @@ def build_tables(base: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
             }
         )
     risks_total = sum(len(r["risks"]) for r in rows)
+    ondelete_hist: dict[str, int] = defaultdict(int)
+    for table in metadata.tables.values():
+        for fk in table.foreign_keys:
+            ondelete_hist[fk.ondelete or "NO ACTION"] += 1
     stats = {
         "tables": len(rows),
         "orm_classes": len(class_by_table),
         "fk_column_refs": sum(len(v) for v in graph.values()) // 2,
+        "fk_ondelete": dict(sorted(ondelete_hist.items())),
         "dialect_risk_items": risks_total,
         "unreachable_tables": sum(1 for r in rows if r["hops"] < 0),
         "multi_path_tables": sum(1 for r in rows if r["candidate_paths"] > 1),
@@ -891,7 +896,8 @@ def render_tables(rows: list[dict[str, Any]], stats: dict[str, int]) -> str:
         "## 统计",
         "",
         f"- 表数：**{stats['tables']}**（ORM 映射类 {stats['orm_classes']}）",
-        f"- FK 列引用：**{stats['fk_column_refs']}**",
+        f"- FK 列引用：**{stats['fk_column_refs']}**"
+        f"（ondelete 分布：" + "、".join(f"{k}={v}" for k, v in stats["fk_ondelete"].items()) + "）",
         f"- 方言风险项（`sqlite_where` / 布尔 `server_default`）：**{stats['dialect_risk_items']}**",
         f"- 无法通过 FK 到达 `courses` 的表：**{stats['unreachable_tables']}**",
         f"- 存在多条等长归属路径、需逐条裁决的表：**{stats['multi_path_tables']}**",

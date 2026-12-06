@@ -5,7 +5,7 @@
 ## 统计
 
 - 表数：**60**（ORM 映射类 58）
-- FK 列引用：**113**
+- FK 列引用：**113**（ondelete 分布：CASCADE=83、NO ACTION=1、RESTRICT=4、SET NULL=25）
 - 方言风险项（`sqlite_where` / 布尔 `server_default`）：**14**
 - 无法通过 FK 到达 `courses` 的表：**4**
 - 存在多条等长归属路径、需逐条裁决的表：**14**

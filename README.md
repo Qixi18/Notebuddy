@@ -4,6 +4,8 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 当前架构基线 / 重大变更
 
+**用户系统四阶段改造（2026-12-06，全部 Proposed，尚未实施）**：目标形态由“本地单用户”转为“服务端多用户”。三条待审决策：① [ADR-0018](docs/architecture-decisions/ADR-0018-desktop-origin-packaging.md) 桌面改为自定义特权协议 `app://` + electron-builder 打包，现行 `file://` 生产路径被判定为基础链路不成立；② [ADR-0019](docs/architecture-decisions/ADR-0019-postgresql-migration-baseline.md) 修订 [ADR-0012](docs/architecture-decisions/ADR-0012-postgresql-cloud-database.md) 的 `create_all()+stamp` 与双跑条款，冻结已发布 36 个 SQLite revision，新建可复审 PG baseline；③ [ADR-0020](docs/architecture-decisions/ADR-0020-gateway-auth-boundary.md) 以 Better Auth 为唯一认证权威、Gateway 为唯一公网入口、Backend 默认拒绝未分类私人路由。**当前代码仍未认证、仍为 SQLite**；盘点证据见 [第一阶段实证基线](docs/development/phase1/README.md)。技术审查通过前不得按此实施。
+
 **学习笔记生成（2026-11-30）**　新 DeepSeek 任务按课程线索分批写讲解，逐批对照资料审读并用编辑器的 KaTeX 验收行内和独立公式。每批最多修正一次，验收合格后再合并保存。生成仍使用 Markdown 和本地批次来源。独立部署后端时，包含公式的新版任务也需要安装 Node.js 和 Web 依赖。见 [ADR-0013](docs/architecture-decisions/ADR-0013-reviewed-notebook-generation.md)（Proposed）。
 
 **移除文件消费上限（2026-11-10）**：文件处理不再受固定 10 元额度或预估金额限制，保留历史用量和费用记录；旧耗尽/超额任务可继续重试。无数据库迁移，见 [ADR-0008](docs/architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)（Proposed）。
