@@ -13,9 +13,6 @@ button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid #a9d2f5; outline-offset: 2px; }
 button:disabled { cursor: not-allowed; opacity: .58; }
-.processing-route-control { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 10px 0; color: var(--ink); font-size: 13px; }
-.processing-route-control select { width: 100%; min-height: 40px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
-.processing-route-control small { color: var(--muted); line-height: 1.5; font-size: 12px; }
 h1, h2, h3, h4, p { margin: 0; }
 a { color: inherit; text-decoration: none; }
 
@@ -644,33 +641,12 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 
 /* Home screen follows the course-first layout from the approved reference. */
 .app-shell-home { background: #fbfaf7; }
-.app-sidebar-home { background: #f8f7f1; }
-.app-sidebar-home .brand-mark { color: #305b3c; background: #e8f0e3; box-shadow: none; }
-.app-sidebar-home .brand-mark svg { width: 26px; fill: #6f9b60; stroke: #315c3d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.app-sidebar-home .sidebar-section-label { color: #9b9b89; }
-.app-sidebar-home .sidebar-link { color: #4e584e; }
-.app-sidebar-home .sidebar-link:hover, .app-sidebar-home .sidebar-link-active { color: #315c3d; background: #e9f1e4; }
-.app-sidebar-home .sidebar-link-icon { color: #5b665b; }
-.app-sidebar-home .sidebar-link-active .sidebar-link-icon { color: #315c3d; }
-.app-sidebar-home .sidebar-footer { border-color: #e8e6dc; color: #8b8d80; }
 .app-main-home { display: flex; align-items: stretch; padding: 26px clamp(22px, 3.2vw, 48px) 34px; background: #fbfaf7; }
-.home-sidebar-doodle { width: 100%; max-height: 138px; flex: none; margin-top: auto; padding: 5px 4px 8px; }
 @media (max-width: 900px) {
   .app-main-home { padding-inline: 24px; }
 }
 @media (max-width: 760px) {
   .app-main-home { padding: 24px 16px 32px; }
-  .app-sidebar-home .home-sidebar-doodle { display: none; }
-  .app-sidebar-home .sidebar-footer { display: none; }
-  .app-sidebar-home { scrollbar-width: none; }
-  .app-sidebar-home::-webkit-scrollbar { display: none; }
-  .app-sidebar-home .brand-lockup { gap: 7px; padding-inline: 3px; }
-  .app-sidebar-home .brand-lockup small { display: none; }
-  .app-sidebar-home .brand-lockup strong { font-size: 14px; }
-  .app-sidebar-home .brand-mark { width: 32px; height: 32px; border-radius: 10px; }
-  .app-sidebar-home .brand-mark svg { width: 22px; }
-  .app-sidebar-home .sidebar-link { gap: 4px; padding-inline: 6px; font-size: 11px; }
-  .app-sidebar-home .sidebar-link-icon { width: 16px; font-size: 14px; }
 }
 
 @media (max-width: 1100px) {
@@ -705,7 +681,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .app-shell-with-assistant { grid-template-columns: 236px minmax(0,1fr) var(--dock-w, 340px); }
 .app-shell-sidebar-collapsed { grid-template-columns: 76px minmax(0,1fr); }
 .app-shell-sidebar-collapsed.app-shell-with-assistant { grid-template-columns: 76px minmax(0,1fr) var(--dock-w, 340px); }
-.app-sidebar { transition: padding .2s ease; }
 .brand-mark svg { width: 25px; fill: #8aaf78; stroke: #e6f0df; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* 侧边栏顶部：品牌块靠左、收起按钮贴右上角。按钮是 30×30 方形纯图标，不带文字 */
 .sidebar-header { display: flex; align-items: center; gap: 8px; }
@@ -725,7 +700,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .app-shell-sidebar-collapsed .sidebar-footer { justify-content: center; padding-inline: 0; }
 .app-shell-sidebar-collapsed .sidebar-settings-button { margin-right: 0; }
 .app-shell-sidebar-collapsed .sidebar-settings-label { display: none; }
-.app-shell-sidebar-collapsed .home-sidebar-doodle { display: none; }
 .assistant-dock { position: sticky; top: 0; display: flex; height: 100vh; min-height: 560px; flex-direction: column; overflow: hidden; border-left: 1px solid #e5e5d9; padding: 22px 16px 15px; background: #fbfaf5; }
 .assistant-dock-heading { display: flex; align-items: center; gap: 10px; }
 .assistant-dock-heading strong, .assistant-dock-heading small { display: block; }
@@ -734,7 +708,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 /* 侧边答疑坞立绘：舞台高度由 --dock-art-h 统一派生，角色宽高与光晕随之等比缩放。
    容器高度 = 舞台 + 名牌空间，立绘因此能真正长到舞台高度（过去被 48px 头像的
    .teacher-character-compact 舞台高度覆盖，只画了 67px，缩在框里显得很小）。 */
-/* 立绘高度收了一档：坞里新增了上下文行 / 作用范围 / 快捷提示，纵向空间要让给它们 */
 .assistant-dock-messages { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 9px; overflow-y: auto; padding: 2px 1px 10px; overscroll-behavior: contain; }
 .assistant-dock-message { min-width: 0; border-radius: 11px; padding: 10px 12px; color: #4f5b4d; background: #f0f2eb; }
 .assistant-dock-message-user { align-self: flex-end; max-width: 94%; color: #526850; background: #e6eee1; }
@@ -766,7 +739,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .assistant-dock-message > span { display: block; margin-top: 6px; color: #798872; font-size: 10.5px; }
 .assistant-dock-form { flex: none; border-top: 1px solid #e6e6dc; padding-top: 10px; }
 .assistant-dock-form textarea { width: 100%; min-height: 58px; resize: vertical; border: 1px solid #e2e5dc; border-radius: 10px; padding: 9px 10px; color: #405143; background: #fffefa; font-size: 12.5px; line-height: 1.55; }
-/* 底部三键：新建对话 / 写入当前笔记（次要，描边） + 发送（主要，实底，靠右） */
 .assistant-dock-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .assistant-dock-actions > button { min-height: 34px; border-radius: 9px; padding: 0 11px; font-size: 12px; transition: background .14s ease, color .14s ease, border-color .14s ease; }
 .assistant-dock-ghost { border: 1px solid #e2e5dc; color: #5d6b5c; background: #fffefa; }
@@ -774,7 +746,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .assistant-dock-send { margin-left: auto; border: 0; color: #fff; background: #507958; }
 .assistant-dock-send:hover:not(:disabled) { background: #436a4c; }
 .assistant-dock-actions > button:disabled { cursor: not-allowed; opacity: .5; }
-.assistant-dock-links { margin-top: 6px; text-align: right; }
 .assistant-dock-form a { color: #6c8067; font-size: 11.5px; }
 .assistant-dock-status { margin-top: 7px; border-radius: 8px; padding: 7px 9px; color: #4f6a52; background: #eef3ea; font-size: 11.5px; line-height: 1.55; }
 .assistant-dock-status-error { color: #8b4e42; background: #fdf2ef; }
@@ -910,8 +881,8 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 @media (max-width: 920px) {
   .app-shell-with-assistant, .app-shell-sidebar-collapsed.app-shell-with-assistant { grid-template-columns: 210px minmax(0,1fr); }
   /* 窄屏没有第三列的位置：抽屉改为右侧浮层，这样全局悬浮球在任何宽度下都不是死按钮 */
-  .assistant-dock { position: fixed; top: 0; right: 0; bottom: 0; z-index: 80; width: min(var(--dock-w, 340px), 88vw); box-shadow: -14px 0 34px rgba(47,66,48,.16); }
-  .assistant-dock-grip { display: none; }
+  .assistant-dock { position: fixed; top: 0; right: 0; bottom: 0; z-index: 110; width: min(var(--dock-w, 340px), 88vw); box-shadow: -14px 0 34px rgba(47,66,48,.16); }
+  .assistant-dock .assistant-dock-grip { display: none; }
   .app-shell-sidebar-collapsed, .app-shell-sidebar-collapsed.app-shell-with-assistant { grid-template-columns: 76px minmax(0,1fr); }
   .course-workspace-heading { align-items: flex-start; flex-direction: column; }
   .note-reader-workspace { grid-template-columns: minmax(0,1fr); }
@@ -1061,12 +1032,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 
 /* 悬浮坞新增区（对照 notebuddy_myself 的伴读智能体：上下文 / 作用范围 / 快捷提示 / 来源） */
 /* 上下文行：一句说清这轮问答挂在哪门课、哪个范围上 */
-.assistant-dock-context { border-radius: 8px; margin-bottom: 9px; padding: 7px 10px; color: #6a7769; background: #f1f3ec; font-size: 11.5px; line-height: 1.6; }
-.assistant-dock-context strong { color: #35553d; }
-.assistant-dock-context em { display: block; margin-top: 2px; color: #98a094; font-size: 10.5px; font-style: normal; }
 /* 作用范围：默认整门课程，可收窄到某份课件 */
-.assistant-dock-scope { display: grid; flex: none; gap: 4px; margin-bottom: 9px; color: #8b9385; font-size: 10.5px; }
-.assistant-dock-scope select { width: 100%; min-width: 0; border: 1px solid #e2e5dc; border-radius: 8px; padding: 6px 8px; color: #405143; background: #fffefa; font-size: 12px; }
 /* 回答模式：窄栏里用短标签，说清这轮有没有命中课件 */
 .assistant-dock-mode { color: #8a9a86 !important; }
 .assistant-dock-message-assistant .assistant-dock-mode::before { content: '· '; }
@@ -1077,10 +1043,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .assistant-dock-sources .source-card strong { font-size: 11.5px; }
 .assistant-dock-sources .source-card small { font-size: 10.5px; }
 /* 快捷提示：点击只填进输入框，不直接发送 */
-.assistant-dock-quick { display: flex; flex-wrap: wrap; gap: 6px; flex: none; margin-bottom: 9px; }
-.assistant-dock-quick button { border: 1px solid #e2e5dc; border-radius: 999px; padding: 5px 11px; color: #5c6f5b; background: #fffefa; font-size: 11.5px; cursor: pointer; transition: background .14s ease, color .14s ease, border-color .14s ease; }
-.assistant-dock-quick button:hover:not(:disabled) { border-color: #c9d6c4; color: #315e43; background: #f1f4ed; }
-.assistant-dock-quick button:disabled { cursor: not-allowed; opacity: .5; }
 
 /* ===== agent 智能模式（悬浮坞）：执行时间线 / 思维链 / 流式光标 / 建议-确认卡片 ===== */
 /* 执行时间线：每个工具一行，执行中转圈、完成打勾并显示耗时 */
@@ -1203,7 +1165,6 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 .markdown-preview th, .markdown-preview td { border: 1px solid #e2e5dc; padding: 6px 9px; text-align: left; }
 .markdown-preview th { background: #f1f3ec; }
 /* 「如何打开笔记」提示：未选中任何小节时出现在作用范围下方 */
-.assistant-dock-open-hint { margin: -3px 0 9px; color: #98a094; font-size: 10.5px; line-height: 1.6; }
 /* 重点句/结论句（==标记==）渲染为强调——用主题现成的陶土砖红（与加粗强调同色系） */
 .assistant-key-point { color: var(--nb-clay-ink, #9a553c); font-weight: 600; }
 /* 复习面板是 .modal-card：里面的通用 input 规则（宽 100% 高 44px）会罩到提纲复选框，

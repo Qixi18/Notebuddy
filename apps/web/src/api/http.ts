@@ -37,11 +37,13 @@ export async function readApiError(response: Response): Promise<ApiError> {
   } else if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
     message = detail.message
   }
-  return new ApiError(message || `请求失败：${response.status}`, response.status)
+  const code = detail && typeof detail === 'object' && 'code' in detail && typeof detail.code === 'string'
+    ? detail.code : undefined
+  return new ApiError(message || `请求失败：${response.status}`, response.status, code)
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message)
     this.name = 'ApiError'
   }

@@ -46,8 +46,7 @@ export function HomeCourseTree({ courseId, books, selectedBookId, previewId, pre
   }, [growth, courseId, books])
   useEffect(() => {
     const element = root.current
-    if (entered.current || !element || blocked || !items.some(item => item.leaves.length) || !treeGrowthEnabled(import.meta.env.VITE_TREE_GROWTH_ENABLED)) return
-    if (growing) { entered.current = true; return }
+    if (entered.current || !element || blocked || growing || !items.some(item => item.leaves.length) || !treeGrowthEnabled(import.meta.env.VITE_TREE_GROWTH_ENABLED)) return
     let breeze: ReturnType<typeof playTreeBreeze> | undefined
     // Deferring the receipt until the frame makes StrictMode's setup/cleanup safe.
     const frame = requestAnimationFrame(() => {
@@ -58,6 +57,6 @@ export function HomeCourseTree({ courseId, books, selectedBookId, previewId, pre
     return () => { cancelAnimationFrame(frame); breeze?.finish() }
   }, [blocked, growing, items, courseId])
   return <svg className="home-course-tree kt-growth-managed" viewBox={`${bounds.x - 18} ${bounds.y - 8} ${bounds.width + 36} ${bounds.height + 16}`} preserveAspectRatio="xMidYMax meet" aria-label="课程知识树，枝干打开笔记本，叶子打开知识点">
-    <g ref={root}><CourseCanopy canopy={{ items, variant, bounds }} empty={!books.length} previewId={previewId} previewNoteId={previewNoteId} onPreview={onPreview} onLeave={onLeave} onNotebook={onNotebook} onNote={onNote} growingBooks={growth?.books} growingNotes={growth?.sections} /></g>
+    <g ref={root} data-course-growing={growing || undefined}><CourseCanopy canopy={{ items, variant, bounds }} empty={!books.length} previewId={previewId} previewNoteId={previewNoteId} onPreview={onPreview} onLeave={onLeave} onNotebook={onNotebook} onNote={onNote} growingBooks={growth?.books} growingNotes={growth?.sections} /></g>
   </svg>
 }

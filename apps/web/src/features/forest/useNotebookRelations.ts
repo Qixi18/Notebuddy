@@ -4,6 +4,7 @@ import type { CourseTree } from '../../types'
 import type { NotebookRelation } from './types'
 import { projectRelations } from './notebookRelations'
 import { useNotebookRelationJobs } from './useNotebookRelationJobs'
+import { relationCoursePair } from './relationPresentation'
 import { growthLedger } from '../tree/growth/ledger'
 
 export function useNotebookRelations(trees: CourseTree[], settledVersion: number,
@@ -44,8 +45,14 @@ export function useNotebookRelations(trees: CourseTree[], settledVersion: number
   }, [refresh, settledVersion])
   const relations = useMemo(() => projectRelations(records, trees), [records, trees])
   const jobs = useNotebookRelationJobs(watchKey, settledVersion, refresh, refreshDirectories)
+  async function rankPair(relation: NotebookRelation) {
+    const [first, second] = relationCoursePair(relation)
+    const job = await api.rankForestRelations(first, second)
+    jobs.track(first, job)
+    return job.id
+  }
   return {
     records, relations, error: error ?? jobs.error, refresh,
-    jobs: jobs.jobs, track: jobs.track, discoverJobs: jobs.discoverJobs,
+    jobs: jobs.jobs, track: jobs.track, discoverJobs: jobs.discoverJobs, rankPair,
   }
 }

@@ -14,6 +14,11 @@ from app.schemas.notebook import (
     NotebookEditSuggestionBatchReview,
     NotebookEditSuggestionRead,
     NotebookEditSuggestionReview,
+    NotebookSelectionRevisionRequest,
+)
+from app.services.notebook_selection_revision import (
+    SelectionRevisionCommand,
+    create_selection_revision,
 )
 from app.services.notebook_suggestions import SuggestionReview
 from app.services.notebook_suggestions import (
@@ -30,6 +35,23 @@ from app.services.notebook_suggestions import (
 )
 
 router = APIRouter()
+
+
+@router.post("/notebooks/{notebook_id}/edit-suggestions/selection",
+             response_model=NotebookEditSuggestionRead, status_code=201, responses={
+                 404: {"description": "笔记不存在"},
+                 409: {"description": "正文或引用资料已有变化"},
+                 502: {"description": "模型请求失败或建议内容无效"},
+                 503: {"description": "修订模型未配置"},
+             })
+def create_selection_suggestion(notebook_id: str, payload: NotebookSelectionRevisionRequest,
+                                db: Session = Depends(get_db)):
+    return create_selection_revision(db, notebook_id, SelectionRevisionCommand(
+        expected_revision=payload.expected_revision, block_id=payload.block_id,
+        start=payload.start, end=payload.end, intent=payload.intent,
+        instruction=payload.instruction.strip(), request_id=str(payload.request_id),
+        path=tuple(payload.path),
+    ))
 
 
 @router.get("/notebooks/{notebook_id}/edit-suggestions",

@@ -98,7 +98,6 @@ test('定位目标出现在历史后滚动到该条并消费掉信号', async ()
       personaName="沃雅妮莎"
       starters={[]}
       onStarter={() => {}}
-      onFeedback={async () => true}
       highlightMessageId="m1"
       onHighlightConsumed={onHighlightConsumed}
     />,
@@ -122,7 +121,6 @@ test('目标消息不在当前历史里时不动也不消费', async () => {
       personaName="沃雅妮莎"
       starters={[]}
       onStarter={() => {}}
-      onFeedback={async () => true}
       highlightMessageId="m-not-here"
       onHighlightConsumed={onHighlightConsumed}
     />,

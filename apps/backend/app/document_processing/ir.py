@@ -90,6 +90,7 @@ class SourceSpan:
     bbox: list[float] | None = None
     render_key: str | None = None
     location_label: str | None = None
+    original_pdf_page: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -98,6 +99,7 @@ class SourceSpan:
             "bbox": list(self.bbox) if self.bbox else None,
             "render_key": self.render_key,
             "location_label": self.location_label,
+            **({"original_pdf_page": self.original_pdf_page} if self.original_pdf_page else {}),
         }
 
     @classmethod
@@ -109,12 +111,14 @@ class SourceSpan:
         if not isinstance(asset_id, str) or not isinstance(page_number, int):
             return None
         bbox = data.get("bbox")
+        original_pdf_page = data.get("original_pdf_page")
         return cls(
             asset_id=asset_id,
             page_number=page_number,
             bbox=[float(item) for item in bbox] if isinstance(bbox, list) and len(bbox) == 4 else None,
             render_key=data.get("render_key") if isinstance(data.get("render_key"), str) else None,
             location_label=data.get("location_label") if isinstance(data.get("location_label"), str) else None,
+            original_pdf_page=(original_pdf_page if type(original_pdf_page) is int and original_pdf_page > 0 else None),
         )
 
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import deque
+from collections.abc import Collection
 
 from sqlalchemy import select
 
@@ -12,6 +14,9 @@ from app.db.models import Course, Notebook
 from app.forest.service import section_relation_fingerprint
 from app.notes.document import load_document
 from app.notes.index import build_sections
+
+_MAX_SECTIONS_PER_SIDE = 24
+RELATION_EXCERPT_CHARS = 640
 
 
 def _tokens(value: str) -> set[str]:
@@ -31,20 +36,52 @@ def body_sections(db, *, full: bool = False) -> list[dict]:
         if stored.warning:
             continue
         for section in build_sections(stored.content):
-            if not section.heading.strip() and not section.text.strip():
+            if not section.text.strip() and (not full or not section.heading.strip()):
                 continue
             result.append({
                 "notebook_id": book.id, "course_id": book.course_id,
                 "course_name": course_name, "notebook_title": book.title,
                 "block_id": section.block_id, "title": section.heading or book.title,
-                "excerpt": section.text if full else section.text[:1200], "revision": book.document_revision,
+                "excerpt": section.text if full else section.text[:RELATION_EXCERPT_CHARS],
+                "revision": book.document_revision,
                 "fingerprint": section_relation_fingerprint(section.heading, section.text),
             })
     return result
 
 
+def _terms(rows: list[dict]) -> set[str]:
+    words: set[str] = set()
+    for row in rows:
+        words.update(_tokens(row["title"]))
+        words.update(_tokens(row["excerpt"]))
+    return words
+
+
+def _select_sections(rows: list[dict], reference: set[str], preferred_blocks: Collection[str] = ()) -> list[dict]:
+    def rank(row: dict) -> tuple:
+        heading = _tokens(row["title"])
+        body = _tokens(row["excerpt"])
+        return (row["block_id"] not in preferred_blocks,
+                -len(heading & reference), -len(body & reference) / max(1, len(body)),
+                row["notebook_id"], row["block_id"])
+
+    by_notebook: dict[str, deque[dict]] = {}
+    for row in sorted(rows, key=rank):
+        by_notebook.setdefault(row["notebook_id"], deque()).append(row)
+
+    # Consider the best section of each notebook before taking further sections.
+    pending = deque(by_notebook.values())
+    selected = []
+    while pending and len(selected) < _MAX_SECTIONS_PER_SIDE:
+        sections = pending.popleft()
+        selected.append(sections.popleft())
+        if sections:
+            pending.append(sections)
+    return selected
+
+
 def candidate_snapshots(db, course_id: str, *, notebook_id: str | None = None,
-                        processing_route: str = 'standard') -> dict:
+                        processing_route: str = 'standard', preferred_source_blocks: Collection[str] = ()) -> dict:
     rows = body_sections(db, full=processing_route == 'llm')
     source = [row for row in rows if row["course_id"] == course_id
               and (notebook_id is None or row["notebook_id"] == notebook_id)]
@@ -56,16 +93,12 @@ def candidate_snapshots(db, course_id: str, *, notebook_id: str | None = None,
         return {'sources': source, 'targets': target, 'processing_route': 'llm'}
     # Candidate ranking is a bounded model input, never a substitute body.
     # Its complete chosen identities/fingerprints are persisted with the job.
-    terms = set().union(*(_tokens(row["title"]) for row in target)) if target else set()
-    source.sort(key=lambda row: (-len(_tokens(row["title"]) & terms), row["notebook_id"], row["block_id"]))
-    source = source[:24]
-    own_terms = set().union(*(_tokens(row["title"]) for row in source)) if source else set()
-    target.sort(key=lambda row: (-len(_tokens(row["title"]) & own_terms), row["notebook_id"], row["block_id"]))
-    target = target[:24]
+    source = _select_sections(source, _terms(target), preferred_source_blocks)
+    target = _select_sections(target, _terms(source))
     for prefix, group in (("s", source), ("t", target)):
         for index, row in enumerate(group):
             row["key"] = f"{prefix}{index}"
-    return {"sources": source, "targets": target}
+    return {"sources": source, "targets": target, "candidate_policy": "notebook-round-robin-v1"}
 
 
 def snapshot_fingerprint(snapshot: dict) -> str:

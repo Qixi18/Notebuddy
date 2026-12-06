@@ -55,6 +55,10 @@ export const forestApi = {
   revertCurriculumImport: (id: string) => request<CurriculumImport>(`${base}/curriculum-imports/${id}/revert`, { method: 'POST' }),
   suggestForestRelations: (id: string) =>
     request<ForestJob>(`${base}/courses/${id}/suggest-relations`, { method: 'POST' }),
+  rankForestRelations: (id: string, targetCourseId: string) =>
+    request<ForestJob>(`${base}/courses/${encodeURIComponent(id)}/rank-relations`, {
+      method: 'POST', ...json({ target_course_id: targetCourseId }),
+    }),
   getForestJob: (id: string) => request<ForestJob>(`${base}/jobs/${id}`),
   getLatestForestJob: (id: string) => request<ForestJob | null>(`${base}/courses/${id}/latest-job`),
   retryForestJob: (id: string) =>

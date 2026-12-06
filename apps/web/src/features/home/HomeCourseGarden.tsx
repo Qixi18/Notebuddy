@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { CourseTree, NotebookRead, SectionRead } from '../../types'
-import type { TreeRelation, ForestCourse } from '../forest/types'
+import type { TreeRelation, ForestCourse, NotebookRelation } from '../forest/types'
 import { stateLabels } from '../forest/types'
 import { notebookGeometry } from '../tree/treeGeometry'
 import { HomeCourseTree, type HomeLeafPreview } from './HomeCourseTree'
 import { StoneCourseTitle } from './StoneCourseTitle'
 import { HomeNotePreview } from './HomeNotePreview'
+import { LeafPreviewProvider } from './LeafPreviewProvider'
 import { HomeCourseVines } from './HomeCourseVines'
 import { growthLedger } from '../tree/growth/ledger'
 import { useGrowthPlayback, type GrowthAnimations } from '../tree/growth/useGrowthPlayback'
@@ -18,6 +19,7 @@ type Actions = {
   onNote: (courseId: string, notebookId: string, section: SectionRead) => void
 }
 const PICKER_KEY = 'notebuddy.home.notebooks.v1'
+const NO_RELATIONS: NotebookRelation[] = []
 function readSelectedBooks(): Record<string, string> {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(PICKER_KEY) ?? '{}')
@@ -25,9 +27,9 @@ function readSelectedBooks(): Record<string, string> {
     return Object.fromEntries(Object.entries(value).filter(([key, item]) => key && typeof item === 'string'))
   } catch { return {} }
 }
-export function HomeCourseGarden({ courses, trees, relations = [], selectedRelationId, onRelation = () => {}, onVisibleCourseIdsChange, ...actions }: Actions & {
+export function HomeCourseGarden({ courses, trees, relations = [], relationRecords = NO_RELATIONS, selectedRelationId, onRelation = () => {}, onVisibleCourseIdsChange, ...actions }: Actions & {
   courses: ForestCourse[]; trees: CourseTree[]; onVisibleCourseIdsChange?: (ids: string[]) => void
-  relations?: TreeRelation[]; selectedRelationId?: string; onRelation?: (relation: TreeRelation) => void
+  relations?: TreeRelation[]; relationRecords?: NotebookRelation[]; selectedRelationId?: string; onRelation?: (relation: TreeRelation) => void
 }) {
   const grove = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { for (const tree of trees) growthLedger.observeDirectory(tree) }, [trees])
@@ -43,25 +45,28 @@ export function HomeCourseGarden({ courses, trees, relations = [], selectedRelat
   }
   const visibleKey = courses.map(course => course.course_id).join('|')
   useEffect(() => { onVisibleCourseIdsChange?.(visibleKey ? visibleKey.split('|') : []) }, [visibleKey, onVisibleCourseIdsChange])
-  return <div className="home-course-garden">
-    <div className="home-course-grove" ref={grove}>
+  return <LeafPreviewProvider relations={relationRecords}><div className="home-course-garden">
+    <div className="home-course-grove" ref={grove} data-vine-breeze-surface>
     <div className={`home-course-grid${courses.length === 3 ? ' home-course-grid-triangle' : ''}`} style={{ '--home-columns': Math.max(1, courses.length) } as CSSProperties}>
       {courses.map(course => <HomeCourseCard key={course.course_id} course={course} directory={trees.find(tree => tree.course_id === course.course_id)} selected={selectedBooks[course.course_id]} onSelect={id => selectBook(course.course_id, id)} growth={growth} {...actions} />)}
     </div>
     <HomeCourseVines host={grove} courses={courses} trees={trees} selectedBooks={selectedBooks} relations={relations} selectedRelationId={selectedRelationId} onRelation={onRelation} />
     </div>
-  </div>
+  </div></LeafPreviewProvider>
 }
 
 function HomeCourseCard({ course, directory, selected, onSelect, growth, onRoot, onNotebook, onNote }: Actions & { course: ForestCourse; directory?: CourseTree; selected?: string; onSelect: (id: string) => void; growth: GrowthAnimations }) {
   const books = useMemo(() => [...(directory?.notebooks ?? [])].filter(book => book.course_id === course.course_id).sort((a, b) => a.tree_slot - b.tree_slot), [directory, course.course_id])
   const [preview, setPreview] = useState<HomeLeafPreview>()
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const dismissedLeaf = useRef<string | undefined>(undefined)
   const keepPreview = () => { clearTimeout(hideTimer.current) }
-  const dismissPreview = () => { keepPreview(); setPreview(undefined) }
-  const leavePreview = () => { keepPreview(); hideTimer.current = setTimeout(() => setPreview(undefined), 180) }
+  const dismissPreview = () => { keepPreview(); dismissedLeaf.current = preview?.leaf.section.id; setPreview(undefined) }
+  const leavePreview = () => { keepPreview(); dismissedLeaf.current = undefined; hideTimer.current = setTimeout(() => setPreview(undefined), 180) }
   useEffect(() => () => clearTimeout(hideTimer.current), [])
   const showPreview = (next: HomeLeafPreview) => {
+    if (dismissedLeaf.current === next.leaf.section.id) return
+    dismissedLeaf.current = undefined
     keepPreview()
     setPreview(next)
   }

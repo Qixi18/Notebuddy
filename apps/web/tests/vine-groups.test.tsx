@@ -1,39 +1,52 @@
 import { expect, it } from 'vitest'
-import { groupForestVines, visibleVineRelations } from '../src/features/tree/vineGroups'
+import { groupForestVines, selectVineGroups } from '../src/features/tree/vineGroups'
 import type { TreeRelation } from '../src/features/forest/types'
 import { buildVine, resolveVineLod } from '../src/features/tree/vineGeometry'
 
-const relations = Array.from({ length: 35 }, (_, i) => ({ id: `r-${i}`, source_course_id: 'a', target_course_id: 'b', source_block_id: `a-${i}`, target_block_id: `b-${i}`, origin: 'ai', status: 'confirmed', stale: false } as TreeRelation))
-const endpoints = new Map(relations.flatMap((r, i) => [[r.source_block_id, { x: 100, y: i * 10 }], [r.target_block_id, { x: 800, y: i * 10 }]] as const))
-const books = new Map(relations.flatMap((r, i) => [[r.source_block_id, `a-book-${i % 7}`], [r.target_block_id, `b-book-${i % 7}`]]))
+const relations = Array.from({ length: 35 }, (_, i) => ({ id: `r-${i}`, source_course_id: 'a', target_course_id: 'b',
+  source_notebook_id: `a-book-${i % 7}`, target_notebook_id: `b-book-${i % 7}`,
+  source_block_id: `a-${i}`, target_block_id: `b-${i}`, origin: 'ai', status: 'confirmed', stale: false } as TreeRelation))
 
-it('retains every unique relation across no more than four stems, regardless of input order', () => {
-  const groups = groupForestVines(relations, endpoints, books)
-  expect(groups).toHaveLength(4)
+it('retains a separate stem for each notebook pair, regardless of input order', () => {
+  const groups = groupForestVines(relations)
+  expect(groups).toHaveLength(7)
   expect(groups.flatMap(group => group.relations.map(r => r.id)).sort()).toEqual(relations.map(r => r.id).sort())
-  expect(groupForestVines([...relations].reverse(), endpoints, books)).toEqual(groups)
-  expect(groupForestVines([...relations, relations[0]], endpoints, books)).toEqual(groups)
+  for (const group of groups) {
+    expect(group.relations.every(row => row.source_notebook_id === group.notebooks[0] && row.target_notebook_id === group.notebooks[1])).toBe(true)
+  }
+  expect(groupForestVines([...relations].reverse())).toEqual(groups)
+  expect(groupForestVines([...relations, relations[0]])).toEqual(groups)
 })
 
-it('brings a selected relation into its limited leaf preview without losing it from the full group', () => {
-  const group = groupForestVines(relations, endpoints)[0]
-  expect(visibleVineRelations(group, 'r-9').map(r => r.id)).toContain('r-9')
-  expect(visibleVineRelations(group, 'r-9')).toHaveLength(6)
-  expect(group.relations).toHaveLength(35)
+it('shares a stem for opposite directions within the same two notebooks', () => {
+  const first = relations[0]
+  const opposite = { ...first, id: 'opposite', source_course_id: first.target_course_id, target_course_id: first.source_course_id,
+    source_notebook_id: first.target_notebook_id, target_notebook_id: first.source_notebook_id }
+  expect(groupForestVines([first, opposite])).toEqual([expect.objectContaining({ notebooks: ['a-book-0', 'b-book-0'], relations: [opposite, first] })])
 })
 
-it('retains known off-preview notes in the bundle when only one pair of physical leaves is drawn', () => {
-  const sparse = new Map([...endpoints].slice(0, 2))
-  const groups = groupForestVines(relations, sparse, books)
-  expect(groups.flatMap(group => group.relations)).toHaveLength(35)
+it('counts opposite records as one leaf and grows a second stem with five pairs on the same branches', () => {
+  const branch = relations.filter(row => row.source_notebook_id === 'a-book-0')
+  const original = branch[0]
+  const opposite = { ...original, id: 'opposite', source_course_id: 'b', target_course_id: 'a',
+    source_notebook_id: original.target_notebook_id, target_notebook_id: original.source_notebook_id,
+    source_block_id: original.target_block_id, target_block_id: original.source_block_id }
+  const routes = (count: number) => {
+    const groups = groupForestVines([...branch.slice(0, count), opposite])
+    return selectVineGroups(groups, new Set([groups[0].id]))
+  }
+  expect(routes(4).map(route => route.links.length)).toEqual([4])
+  expect(routes(5).map(route => route.links.length)).toEqual([3, 2])
+  expect(new Set(routes(5).map(route => route.id)).size).toBe(2)
+  expect(routes(5).flatMap(route => route.links).find(link => link.records.length === 2)?.records).toEqual([opposite, original])
 })
 
 it('thins a home relationship leaf hidden by a real knowledge sprig without dropping its group identity', () => {
   const vine = buildVine({ id: 'pair', order: 0, start: { x: 0, y: 200 }, end: { x: 700, y: 200 }, relationIds: ['r-0', 'r-1'] })
   const blocked = vine.leaves[0]
-  const lod = resolveVineLod([vine], .8, blocked.relationId, [{ center: blocked.center, radius: 33 }])
+  const lod = resolveVineLod([vine], .8, [{ center: blocked.center, radius: 33 }])
   expect(lod.visible).not.toContain(blocked.relationId)
   expect(lod.hidden).toContain(blocked.relationId)
   expect(vine.leaves.map(leaf => leaf.relationId)).toEqual(['r-0', 'r-1'])
-  expect(resolveVineLod([vine], .8, blocked.relationId).visible).toContain(blocked.relationId)
+  expect(resolveVineLod([vine], .8).visible).toContain(blocked.relationId)
 })

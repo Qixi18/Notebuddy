@@ -1,5 +1,6 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -191,6 +192,18 @@ class NotebookEditSuggestionReview(BaseModel):
     decision: Literal["accept", "reject"]
     expected_revision: int = Field(ge=0)
     selected_operation_indices: list[int] | None = Field(default=None, max_length=8)
+
+
+class NotebookSelectionRevisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=0)
+    block_id: str = Field(min_length=1, max_length=64)
+    start: int | None = Field(default=None, ge=0, le=200000)
+    end: int | None = Field(default=None, ge=0, le=200000)
+    path: list[Annotated[int, Field(ge=0, le=20000)]] = Field(default_factory=list, max_length=12)
+    intent: Literal["clarify", "correct", "example", "custom"]
+    instruction: str = Field(default="", max_length=800)
+    request_id: UUID
 
 
 class NotebookEditSuggestionBatchReview(BaseModel):

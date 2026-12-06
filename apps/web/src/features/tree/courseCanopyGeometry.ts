@@ -19,8 +19,13 @@ export function courseCanopyGeometry(courseId: string, books: NotebookRead[], se
   return buildCanopy(courseId, preview.map((book, index) => ({ book, index, leaves: notebookGeometry(book).leaves.slice(0, 6) })))
 }
 
-export function forestCanopyGeometry(courseId: string, branches: NotebookGeometry[], pins: Set<string>, search: string, expandedBookId?: string): CourseCanopy {
+export function forestCanopyGeometry(courseId: string, branches: NotebookGeometry[], pins: ReadonlySet<string>, search: string, expandedBookId?: string): CourseCanopy {
   return buildCanopy(courseId, overviewBranches(branches, pins, search).map(source => ({ book: source.book, index: branches.indexOf(source), leaves: overviewLeaves(source, pins, search, source.book.id === expandedBookId) })))
+}
+
+export function canopyLeafCenter(leaf: KnowledgeLeaf) {
+  const center = rotate({ x: 0, y: -30 }, leaf.angle)
+  return { x: leaf.x + center.x, y: leaf.y + center.y }
 }
 
 /** The notebook count selects a complete one-, two- or three-leader silhouette. */

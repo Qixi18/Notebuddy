@@ -1,8 +1,39 @@
 import { describe, expect, test } from 'vitest'
+import { Editor } from '@tiptap/react'
 import {
   docToMarkdown, excerptAroundSelection, extractOutline, legacyBlocksToDocument, markdownToNodes, normalizeDocument,
   stableStringify, type DocNode,
 } from '../src/features/notebook-editor/document'
+import { buildExtensions } from '../src/features/notebook-editor/extensions'
+import { readRevisionSelection } from '../src/features/notebook-editor/revisionSelection'
+
+test('editor resolution keeps a table selection in its own cell', () => {
+  const editor = new Editor({
+    extensions: buildExtensions(),
+    content: { type: 'doc', content: [{
+      type: 'table', attrs: { blockId: 'table' }, content: [{
+        type: 'tableRow', content: ['左格', '右格原句'].map((text) => ({
+          type: 'tableCell', content: [{
+            type: 'paragraph', content: [{ type: 'text', text }],
+          }],
+        })),
+      }],
+    }] },
+  })
+  try {
+    let textStart = -1
+    editor.state.doc.descendants((node, position) => {
+      if (node.isText && node.text === '右格原句') textStart = position
+    })
+    expect(textStart).toBeGreaterThan(0)
+    editor.commands.setTextSelection({ from: textStart + 2, to: textStart + 4 })
+    expect(readRevisionSelection(editor)).toEqual({
+      block_id: 'table', path: [0, 1, 0], start: 2, end: 4, preview: '原句',
+    })
+  } finally {
+    editor.destroy()
+  }
+})
 
 describe('document conversion', () => {
   test('AI context includes nearby notebook text and stays bounded', () => {

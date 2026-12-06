@@ -16,7 +16,7 @@ export type VineInput = {
 };
 export type RelationLeaf = {
   relationId: string; t: number; base: Point; center: Point; angle: number;
-  transform: string; outline: string; vein: string; sideVeins: string[];
+  transform: string;
   petiole: string; variant: number; hit: { center: Point; minScreenSize: 44; radius: number };
 };
 export type VineGeometry = {
@@ -52,9 +52,6 @@ function direction(curves: Cubic[], t: number): Point {
   const q=Math.max(0,Math.min(1,t))*curves.length,i=Math.min(curves.length-1,Math.floor(q)); return tangent(curves[i],q-i);
 }
 const path = (cs: Cubic[]) => 'M'+xy(cs[0][0])+cs.map(c=>' C'+xy(c[1])+' '+xy(c[2])+' '+xy(c[3])).join('');
-const LEAF = 'M0,0 C-8,-5 -18,-21 -12,-33 C-9,-41 -3,-45 2,-49 C5,-39 18,-32 14,-20 C11,-9 4,-3 0,0 Z';
-const VEIN = 'M0,0 C1,-15 0,-30 2,-46';
-const SIDE_VEINS = ['M1,-12 Q-5,-14 -11,-23','M1,-20 Q7,-22 12,-29','M1,-28 Q-5,-30 -9,-35','M1,-36 Q5,-37 7,-40'];
 
 function hangingArc(a: Point, b: Point, mid: Point): Cubic[] {
   const control = sub(mul(mid, 2), mul(add(a, b), .5));
@@ -91,10 +88,9 @@ function clearCoursePanels(input: VineInput, curves: Cubic[], mid: Point): Cubic
   return hangingArc(input.start, input.end, p(mid.x, upperY));
 }
 
-/** The three routes reserve separate height bands, with unequal low points. No random state. */
-export function buildVine(input: VineInput): VineGeometry {
-  if(!input.id || !Number.isInteger(input.order) || input.order<0 || input.order>3) throw new RangeError('A tree pair allows at most four authored lanes (0–3).');
-  if(new Set(input.relationIds).size!==input.relationIds.length) throw new Error('Relation IDs must be unique within a vine.');
+/** The authored profiles reserve separate height bands, with unequal low points. */
+function vineCurves(input: VineInput): Cubic[] {
+  if(!input.id || !Number.isInteger(input.order) || input.order<0 || input.order>3) throw new RangeError('A vine requires an authored route profile (0–3).');
   if(![input.start.x,input.start.y,input.end.x,input.end.y,...(input.midpoint ? [input.midpoint.x,input.midpoint.y] : [])].every(Number.isFinite)) throw new Error('Finite endpoints required.');
   const {start:a,end:b,order}=input, dx=b.x-a.x,dy=b.y-a.y,span=Math.hypot(dx,dy);
   if(span<30) throw new RangeError('Vine endpoints need a visible separation.');
@@ -109,22 +105,32 @@ export function buildVine(input: VineInput): VineGeometry {
   const preferred: Cubic[]=input.midpoint
     ? hangingArc(a,b,mid)
     : [[a,add(a,mul(departure,reach)),sub(mid,bridge),mid],[mid,add(mid,bridge),sub(b,mul(arrival,reach)),b]];
-  const curves = clearCoursePanels(input, preferred, mid);
-  const radius=(t:number)=>1.8+2.9*Math.pow(Math.abs(t-.5)*2,.8)+.3*Math.sin(t*11+order);
+  return clearCoursePanels(input, preferred, mid);
+}
+
+export function buildVine(input: VineInput): VineGeometry {
+  if(new Set(input.relationIds).size!==input.relationIds.length) throw new Error('Relation IDs must be unique within a vine.');
+  const curves = vineCurves(input);
+  const { order } = input;
+  const radius=(t:number)=>1.35+2.55*Math.pow(Math.sin(Math.PI*t),.58)+.22*Math.sin(t*17+order);
   const samples=Array.from({length:121},(_,i)=>{const t=i/120;return {q:vinePoint(curves,t),n:norm(direction(curves,t)),r:radius(t)}});
   const edge=(s:number)=>samples.map(v=>add(v.q,mul(v.n,s*v.r)));
   const grain=[-.4,.33].map((offset,j)=>poly(samples.filter((_,i)=>i>3&&i<116).map((v,i)=>add(v.q,mul(v.n,(offset+.07*Math.sin(i*.11+j))*v.r)))));
+  const count = input.relationIds.length;
+  const dense = count > 4;
+  const [leafFrom, leafTo] = input.leafRange ?? [.2, .8];
+  const leafScale = dense ? Math.max(.55, Math.min(1, Math.abs(input.end.x - input.start.x) * (leafTo - leafFrom) / (count * 41))) : 1;
   const leaves=input.relationIds.map((relationId,i):RelationLeaf=>{
-    // Golden-ratio slots give stable, nonuniform sites when records are appended.
-    const [leafFrom,leafTo]=input.leafRange??[.2,.8];
-    const t=leafFrom+(((i*.61803398875 + [.08,.31,.16,.43][order])%1))*(leafTo-leafFrom);
-    const q=vinePoint(curves,t),d=direction(curves,t),normal=norm(d),side=((i+order)%3===1)?1:-1;
-    const base=add(q,add(mul(normal,side*(22+(stableHash(relationId+':reach')%15))),mul(d,7)));
+    const fraction = dense ? (i + .5 + (stableHash(relationId + ':spacing') % 7 - 3) * .04) / count
+      : (i * .61803398875 + [.08, .31, .16, .43][order]) % 1;
+    const t = leafFrom + fraction * (leafTo - leafFrom);
+    const q=vinePoint(curves,t),d=direction(curves,t),normal=norm(d),side=((i+order)%(dense ? 2 : 3)===1)?1:-1;
+    const base=add(q,add(mul(normal,side*(22+(stableHash(relationId+':reach')%15))*leafScale),mul(d,7)));
     const angle=Math.atan2(d.y,d.x)*180/Math.PI + (side<0?-34:151) + (stableHash(relationId+':angle')%19-9);
-    const r=angle*Math.PI/180,center=add(base,p(24*Math.sin(r),-24*Math.cos(r)));
-    return {relationId,t,base,center,angle,transform:`translate(${xy(base)}) rotate(${fmt(angle)})`,outline:LEAF,vein:VEIN,sideVeins:SIDE_VEINS,
-      petiole:`M${xy(q)} Q${xy(add(q,mul(normal,side*14)))} ${xy(base)}`,variant:stableHash(relationId)%3,
-      hit:{center,minScreenSize:44,radius:27}};
+    const r=angle*Math.PI/180,center=add(base,p(24*leafScale*Math.sin(r),-24*leafScale*Math.cos(r)));
+    return {relationId,t,base,center,angle,transform:`translate(${xy(base)}) rotate(${fmt(angle)}) scale(${fmt(leafScale)})`,
+      petiole:`M${xy(q)} Q${xy(add(q,mul(normal,side*14*leafScale)))} ${xy(base)}`,variant:stableHash(relationId)%4,
+      hit:{center,minScreenSize:44,radius:Math.max(13, 18*leafScale)}};
   });
   const tendrils=[.32+(order*.07),.77-(order*.04)].map((t,j)=>{
     const q=vinePoint(curves,t),d=direction(curves,t),nn=norm(d),side=j===0?-1:1;
@@ -138,23 +144,31 @@ export function buildVine(input: VineInput): VineGeometry {
     hit:{centerline:hitLine,minScreenWidth:44,fromT,toT}};
 }
 
-/** Single owner per screen area. Collision thinning changes presentation only, never business records. */
-export function resolveVineLod(vines: VineGeometry[], scale: number, selectedId?: string, exclusions: VineExclusionZone[] = []): {
-  visible: string[]; hidden: string[]; hitRadius: number; decorations: boolean;
+/** Prefer a generous hit target where it fits. All leaves are still painted and keyboard accessible. */
+export function resolveVineLod(vines: VineGeometry[], scale: number, exclusions: VineExclusionZone[] = []): {
+  visible: string[]; hidden: string[]; covered: string[]; hitRadius: number; decorations: boolean;
 } {
   if(!Number.isFinite(scale)||scale<=0) throw new RangeError('Positive screen/world scale required.');
-  const candidates=vines.flatMap(v=>v.leaves).sort((a,b)=>Number(b.relationId===selectedId)-Number(a.relationId===selectedId)||a.t-b.t);
-  const accepted:RelationLeaf[]=[],hidden:string[]=[],hitRadius=Math.max(27,22/scale);
+  const candidates=vines.flatMap(v=>v.leaves).sort((a,b)=>a.t-b.t||a.relationId.localeCompare(b.relationId));
+  const accepted:RelationLeaf[]=[],hidden:string[]=[],covered:string[]=[],hitRadius=Math.max(27,22/scale);
+  const clearsTree = (leaf: RelationLeaf, radius: number) => exclusions.every(zone => {
+    if ('rect' in zone) {
+      const r = zone.rect;
+      return Math.hypot(Math.max(r.x-leaf.center.x,0,leaf.center.x-r.x-r.width),Math.max(r.y-leaf.center.y,0,leaf.center.y-r.y-r.height))>=radius+4/scale;
+    }
+    return Math.hypot(zone.center.x-leaf.center.x,zone.center.y-leaf.center.y)>=zone.radius+radius+4/scale;
+  });
   for(const leaf of candidates){
     const minSeparation=2*Math.max(22,27*scale)+10;
     const clear=accepted.every(other=>Math.hypot(other.center.x-leaf.center.x,other.center.y-leaf.center.y)*scale>=minSeparation)
-      &&exclusions.every(zone=>{
-        if('rect' in zone){const r=zone.rect;return Math.hypot(Math.max(r.x-leaf.center.x,0,leaf.center.x-r.x-r.width),Math.max(r.y-leaf.center.y,0,leaf.center.y-r.y-r.height))>=hitRadius+4/scale;}
-        return Math.hypot(zone.center.x-leaf.center.x,zone.center.y-leaf.center.y)>=zone.radius+hitRadius+4/scale;
-      });
-    if(clear) accepted.push(leaf);else hidden.push(leaf.relationId);
+      && clearsTree(leaf, hitRadius);
+    if(clear) accepted.push(leaf);
+    else {
+      hidden.push(leaf.relationId);
+      if (!clearsTree(leaf, leaf.hit.radius)) covered.push(leaf.relationId);
+    }
   }
-  return {visible:accepted.map(l=>l.relationId),hidden,hitRadius,decorations:scale>=.48};
+  return {visible:accepted.map(l=>l.relationId),hidden,covered,hitRadius,decorations:scale>=.35};
 }
 
 export type RelationGroupInput = { id: string; sourceNotebookId: string; targetNotebookId: string };

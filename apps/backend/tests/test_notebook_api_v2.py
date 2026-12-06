@@ -54,6 +54,25 @@ def _ready_book(session, *, title="笔记", course_name="数学"):
     return course, book
 
 
+def test_rank_relations_endpoint_returns_the_pair_job(client, session):
+    first, source = _ready_book(session, course_name="微积分")
+    second, target = _ready_book(session, course_name="最优化")
+    create = client.post("/api/v1/forest/relations", json={
+        "source_notebook_id": source.id, "target_notebook_id": target.id,
+        "reason": "导数描述了目标函数的局部变化。",
+    })
+    assert create.status_code == 201
+    assert create.json()["importance"] is None
+    path = f"/api/v1/forest/courses/{first.id}/rank-relations"
+    assert client.post(path, json={"target_course_id": first.id}).status_code == 422
+    response = client.post(path, json={"target_course_id": second.id})
+    assert response.status_code == 200
+    task = response.json()
+    assert task["kind"] == "notebook_relations" and task["status"] == "pending"
+    owner = min(first.id, second.id)
+    assert client.get(f"/api/v1/forest/courses/{owner}/latest-job").json()["id"] == task["id"]
+
+
 def test_outline_is_built_from_document_headings(client, session):
     course, book = _ready_book(session)
     outline = client.get(f"/api/v1/courses/{course.id}/notebooks/{book.id}")
@@ -65,6 +84,91 @@ def test_outline_is_built_from_document_headings(client, session):
     sections = client.get(f"/api/v1/courses/{course.id}/notebooks/{book.id}/sections")
     assert sections.status_code == 200
     assert {row["heading"] for row in sections.json()} == {"第一章 极限", "第二章 连续"}
+
+
+def test_leaf_preview_falls_back_to_content_within_its_heading_branch(client, session):
+    course = make_course(session)
+    book = make_notebook(session, course)
+
+    def text_node(text: str, level: int | None = None) -> dict:
+        return {
+            "type": "paragraph" if level is None else "heading",
+            "attrs": {} if level is None else {"level": level},
+            "content": [{"type": "text", "text": text}],
+        }
+
+    content = normalize_document({"type": "doc", "content": [
+        text_node("第一章", 1),
+        text_node("第一节", 2),
+        text_node("推导", 3),
+        text_node("推导正文。"),
+        text_node("空小节", 2),
+        text_node("第二节", 2),
+        text_node("第二节正文。"),
+        text_node("空章", 1),
+        text_node("下一章", 1),
+        text_node("下一章正文。"),
+        text_node("例子", 2),
+        text_node("例子正文。"),
+    ]})
+    write_document(session, book, content, expected_revision=0, origin="autosave")
+    session.commit()
+
+    response = client.get(f"/api/v1/courses/{course.id}/notebooks/{book.id}/sections")
+    assert response.status_code == 200, response.text
+    assert {row["heading"]: row["excerpt"] for row in response.json()} == {
+        "第一章": "推导正文。",
+        "第一节": "推导正文。",
+        "推导": "推导正文。",
+        "空小节": "",
+        "第二节": "第二节正文。",
+        "空章": "",
+        "下一章": "下一章正文。",
+        "例子": "例子正文。",
+    }
+
+
+@pytest.mark.parametrize("kind", ["inlineMath", "blockMath"])
+def test_leaf_preview_excerpt_preserves_a_formula_at_the_cutoff(client, session, kind):
+    course = make_course(session)
+    book = make_notebook(session, course)
+    latex = r"\frac{a_1+a_2+\cdots+a_n}{n}"
+    intro = "说明" * 145
+    formula = {"type": kind, "attrs": {"latex": latex}}
+    paragraph = {"type": "paragraph", "content": [{"type": "text", "text": intro}]}
+    blocks = [paragraph]
+    if kind == "inlineMath":
+        paragraph["content"].append(formula)
+        expected = intro + "$" + latex + "$"
+    else:
+        blocks.append(formula)
+        expected = f"{intro}\n\n$$\n{latex}\n$$"
+    heading = {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "平均数"}]}
+    extra = {"type": "paragraph", "content": [{"type": "text", "text": "此处已超出预览范围。"}]}
+    write_document(session, book, normalize_document({"type": "doc", "content": [heading, *blocks, extra]}),
+                   expected_revision=0, origin="autosave")
+    session.commit()
+
+    response = client.get(f"/api/v1/courses/{course.id}/notebooks/{book.id}/sections")
+
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["excerpt"].strip() == expected
+
+
+def test_editor_placeholder_does_not_become_an_empty_forest_leaf(client, session):
+    course = make_course(session)
+    book = make_notebook(session, course)
+    content = _document("凸集")
+    content["content"].insert(0, {"type": "paragraph", "attrs": {"blockId": "placeholder"}})
+    write_document(session, book, content, expected_revision=0, origin="autosave")
+    session.commit()
+
+    base = f"/api/v1/courses/{course.id}/notebooks/{book.id}"
+    outline = client.get(base).json()
+    excerpts = client.get(f"{base}/sections").json()
+
+    assert [section["block_id"] for chapter in outline["chapters"] for section in chapter["sections"]] == ["h-1"]
+    assert [section["block_id"] for section in excerpts] == ["h-1"]
 
 
 def test_reading_position_uses_block_id(client, session):
@@ -178,6 +282,8 @@ def test_forest_relations_between_notebooks(client, session):
     assert created.status_code == 201, created.text
     relation = created.json()
     assert relation["source_title"] == "A 笔记"
+    assert relation["source_section_title"] is None
+    assert relation["target_section_title"] is None
     assert relation["target_course_name"] == "课程 B"
     duplicate = client.post("/api/v1/forest/relations", json={
         "source_notebook_id": book_a.id, "target_notebook_id": book_b.id,
@@ -199,6 +305,37 @@ def test_forest_relations_between_notebooks(client, session):
     suppression_key = pair_key(book_a.id, None, book_b.id, None, "prerequisite")
     assert session.get(NotebookRelation, relation["id"]) is None
     assert session.get(NotebookRelationSuppression, suppression_key) is not None
+
+
+def test_forest_labels_use_current_section_titles_and_hide_temporary_model_keys(client, session):
+    from app.db.models import NotebookRelation
+
+    _, source = _ready_book(session, title="算法笔记", course_name="算法课")
+    _, target = _ready_book(session, title="理论笔记", course_name="理论课")
+    response = client.post("/api/v1/forest/relations", json={
+        "source_notebook_id": source.id, "target_notebook_id": target.id,
+        "source_block_id": "h-2", "target_block_id": "h-1", "relation_type": "related",
+        "reason": "`s0` 中的例子复用了 t22 的定义，如 $s0$。",
+    })
+    assert response.status_code == 201, response.text
+    created = response.json()
+    assert created["reason"].startswith("`s0`")  # user-authored description
+    row = session.get(NotebookRelation, created["id"])
+    row.origin = "ai"
+    session.commit()
+
+    listed = client.get("/api/v1/forest/relations").json()[0]
+    assert listed["source_title"] == "算法笔记"
+    assert listed["source_section_title"] == "第二章 连续"
+    assert listed["target_section_title"] == "第一章 极限"
+    assert listed["reason"] == "来源小节 中的例子复用了 目标小节 的定义，如 $s0$。"
+    assert listed["stale"] is False
+
+    write_document(session, source, _document("仍然存在的第一节"), expected_revision=1)
+    session.commit()
+    stale = client.get("/api/v1/forest/relations").json()[0]
+    assert stale["source_section_title"] is None
+    assert stale["stale"] is True
 
 
 def test_explicit_notebook_relations_share_validation_and_suppression(client, session):

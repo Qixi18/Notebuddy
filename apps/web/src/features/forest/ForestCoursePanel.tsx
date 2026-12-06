@@ -149,28 +149,26 @@ export function ForestCoursePanel({
       <details className="forest-course-settings">
         <summary>调整学期、位置与学习状态</summary>
         <form onSubmit={(event) => void save(event)}>
-          <div className="forest-form-pair">
-            <label>
-              学期
-              <input
-                type="number"
-                min="1"
-                max="30"
-                value={semester}
-                placeholder="未安排"
-                onChange={(event) => setSemester(event.target.value)}
-              />
-            </label>
-            <label>
-              排列顺序
-              <input
-                type="number"
-                min="0"
-                value={position}
-                onChange={(event) => setPosition(Number(event.target.value))}
-              />
-            </label>
-          </div>
+          <label>
+            学期
+            <input
+              type="number"
+              min="1"
+              max="30"
+              value={semester}
+              placeholder="未安排"
+              onChange={(event) => setSemester(event.target.value)}
+            />
+          </label>
+          <label>
+            排列顺序
+            <input
+              type="number"
+              min="0"
+              value={position}
+              onChange={(event) => setPosition(Number(event.target.value))}
+            />
+          </label>
           <label>
             课程层级
             <select value={level} onChange={(event) => setLevel(event.target.value as ForestLevel)}>
@@ -195,7 +193,7 @@ export function ForestCoursePanel({
             </select>
           </label>
           <p className="forest-settings-hint">“已完成”表示课程进度，不代表已掌握所有知识。</p>
-          <label>
+          <label className="forest-settings-prerequisites">
             先修课程
             <input
               value={prerequisites}

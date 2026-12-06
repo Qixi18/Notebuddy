@@ -47,26 +47,35 @@ export async function readDraft(courseId: string | null, notebookId: string): Pr
   })
 }
 
-export async function writeDraft(courseId: string | null, notebookId: string, content: DocNode, revision: number): Promise<void> {
+export async function writeDraft(courseId: string | null, notebookId: string, content: DocNode, revision: number): Promise<NotebookDraft> {
   const draft: NotebookDraft = { key: draftKey(courseId, notebookId), content, revision, updatedAt: new Date().toISOString() }
   const database = await openDatabase()
-  if (!database) { writeFallback(draft); return }
-  await new Promise<void>((resolve) => {
-    const transaction = database.transaction(STORE, 'readwrite')
-    transaction.objectStore(STORE).put(draft)
-    transaction.oncomplete = () => { database.close(); resolve() }
-    transaction.onerror = () => { writeFallback(draft); database.close(); resolve() }
-  })
+  if (database) {
+    await new Promise<void>((resolve) => {
+      const transaction = database.transaction(STORE, 'readwrite')
+      transaction.objectStore(STORE).put(draft)
+      transaction.oncomplete = () => { database.close(); resolve() }
+      transaction.onerror = () => { writeFallback(draft); database.close(); resolve() }
+    })
+  } else writeFallback(draft)
+  return draft
 }
 
-export async function clearDraft(courseId: string | null, notebookId: string): Promise<void> {
+export async function clearDraft(courseId: string | null, notebookId: string, expected?: NotebookDraft): Promise<void> {
   const key = draftKey(courseId, notebookId)
-  writeFallback(null, key)
+  const matches = (draft: NotebookDraft | null | undefined) => expected && draft
+    && draft.key === expected.key && draft.revision === expected.revision && draft.updatedAt === expected.updatedAt
+    && JSON.stringify(draft.content) === JSON.stringify(expected.content)
+  if (!expected || matches(readFallback(key))) writeFallback(null, key)
   const database = await openDatabase()
   if (!database) return
   await new Promise<void>((resolve) => {
     const transaction = database.transaction(STORE, 'readwrite')
-    transaction.objectStore(STORE).delete(key)
+    const store = transaction.objectStore(STORE)
+    if (expected) {
+      const read = store.get(key)
+      read.onsuccess = () => { if (matches(read.result)) store.delete(key) }
+    } else store.delete(key)
     transaction.oncomplete = () => { database.close(); resolve() }
     transaction.onerror = () => { database.close(); resolve() }
   })

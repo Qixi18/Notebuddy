@@ -396,6 +396,8 @@ def _propose_notebook_edits(
             "操作列表无效",
             f"edits 必须是 1-{_MAX_EDITS} 个操作对象的数组。不要提交整篇重写。",
         )
+    if any(isinstance(edit, dict) and edit.get("op") == "replace_selection" for edit in edits):
+        return ToolOutcome("操作无法执行", "局部选区修订须从 Notebook 编辑器发起。")
     rationale = str(arguments.get("rationale") or "").strip()[:200] or "AI 学习助手提出的修改建议"
     stored = load_document(notebook.document_json)
     try:

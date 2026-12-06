@@ -20,7 +20,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 BASE_REVISION = "d9e4a7b21c60"
 AGENT_REVISION = "e29a10c7f501"
-HEAD_REVISION = "b6e1a9d420fc"
+HEAD_REVISION = "a0f9e62cc183"
 PROCESSING_REVISION = "a5e3c8d1f209"
 
 NOTEBOOK_DOCUMENT = json.dumps(
@@ -118,6 +118,7 @@ def test_upgrade_from_scratch_and_stepwise_downgrade(tmp_path):
                       "file_processing_budgets", "provider_usage_reservations"):
             assert table in tables
         assert "request_key" in _columns(connection, "quiz_attempts")
+        assert "importance" in _columns(connection, "notebook_relations")
         assert "uq_quiz_attempts_item_request" in _indexes(connection, "quiz_attempts")
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 

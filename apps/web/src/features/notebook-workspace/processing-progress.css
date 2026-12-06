@@ -1,0 +1,25 @@
+.notebook-processing-progress { display: grid; gap: 5px; min-width: 0; }
+.notebook-processing-progress progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #dce7da;
+  accent-color: #3f7156;
+  overflow: hidden;
+}
+.notebook-processing-progress progress::-webkit-progress-bar { background: #dce7da; }
+.notebook-processing-progress progress::-webkit-progress-value { background: #3f7156; border-radius: 999px; }
+.notebook-processing-progress progress::-moz-progress-bar { background: #3f7156; border-radius: 999px; }
+.notebook-processing-progress progress:indeterminate {
+  background: repeating-linear-gradient(115deg, #669273 0 12px, #a2bca7 12px 24px) 0 0 / 80px 100%;
+  animation: notebook-processing-slide 1.25s linear infinite;
+}
+.notebook-processing-progress progress:indeterminate::-webkit-progress-bar { background: transparent; }
+.notebook-processing-progress small { color: #455e4c; font-size: 12px; }
+@keyframes notebook-processing-slide { to { background-position-x: 80px; } }
+@media (prefers-reduced-motion: reduce) {
+  .notebook-processing-progress progress:indeterminate { animation: none; }
+}

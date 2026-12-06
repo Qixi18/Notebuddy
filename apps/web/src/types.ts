@@ -226,6 +226,7 @@ export type DocumentPage = {
   warnings: string[]; text_chars: number; render_url: string | null
 }
 export type DocumentBlock = {
+  original_pdf_page?: number | null
   block_id: string; page_number: number; type: string; level: number; text: string
   latex: string | null; confidence: number | null; extraction: string; warnings: string[]
   figure?: { kind: string; description: string | null; nodes: string[]; edges: string[];
@@ -399,9 +400,29 @@ export type NotebookDocumentResponse = {
   warning?: string | null
 }
 export type NotebookEditOperation = {
-  op: 'append' | 'insert_after_heading' | 'replace_section' | 'remove_section'
+  op: 'append' | 'insert_after_heading' | 'replace_section' | 'remove_section' | 'replace_selection'
   anchor?: string
   content?: string
+  before?: string
+  sources?: NotebookRevisionSource[]
+}
+export type NotebookRevisionSource = {
+  id: string
+  title: string
+  quote: string
+  page_number: number | null
+  url: string
+}
+export type NotebookRevisionIntent = 'clarify' | 'correct' | 'example' | 'custom'
+export type NotebookSelectionRevisionRequest = {
+  expected_revision: number
+  block_id: string
+  start: number | null
+  end: number | null
+  path: number[]
+  intent: NotebookRevisionIntent
+  instruction: string
+  request_id: string
 }
 export type NotebookEditSuggestion = {
   id: string

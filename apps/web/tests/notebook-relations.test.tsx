@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { CourseTree } from '../src/types'
 import type { NotebookRelation } from '../src/features/forest/types'
-import { projectDirectory, projectRelations, sceneBlockId } from '../src/features/forest/notebookRelations'
+import { notebookVineAnchorId, projectDirectory, projectRelations, sceneBlockId } from '../src/features/forest/notebookRelations'
 import { notebookPath } from '../src/features/notebook/navigation'
 
 const tree = (course: string): CourseTree => ({ course_id: course, notebooks: [{
@@ -32,12 +32,14 @@ test('missing or moved section anchors never connect to a different available le
   const directories = [projectDirectory(tree('a')), projectDirectory(tree('b'))]
   expect(projectRelations([{ ...relation, target_block_id: 'missing' }], directories)).toEqual([])
   expect(projectRelations([{ ...relation, source_course_id: 'other-course' }], directories)).toEqual([])
+  expect(projectRelations([{ id: 'incomplete' } as NotebookRelation], directories)).toEqual([])
 })
 
-test('whole-notebook links use current display anchors while preserving inference and staleness', () => {
+test('whole-notebook links identify branches while preserving inference and staleness', () => {
   const projected = projectRelations([{ ...relation, source_block_id: null, target_block_id: null,
     origin: 'ai', stale: true }], [projectDirectory(tree('a')), projectDirectory(tree('b'))])[0]
   expect(projected.origin).toBe('ai')
   expect(projected.stale).toBe(true)
-  expect(projected.target_block_id).toBe(sceneBlockId('book-b', 'h-1'))
+  expect(projected.target_block_id).toBe(notebookVineAnchorId('book-b'))
+  expect(projected.target_section_anchor).toBe(false)
 })

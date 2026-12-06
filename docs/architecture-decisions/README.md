@@ -20,11 +20,29 @@
 
 - [ADR-0009：简化资料读取与学习笔记生成](ADR-0009-simplify-document-ai-flow.md) — Proposed，按用户要求移除模型 JSON、公式评分和计价元数据门槛，保留资料/正文基本边界。
 
+<<<<<<< HEAD
 - [ADR-0010：恢复答疑过程可见性与 Notebook 编辑建议工具](ADR-0010-restore-agent-streaming-and-notebook-edit-suggestions.md) — Proposed，原编号 ADR-0005；因编号冲突调整为 ADR-0010，决策内容与状态不变。修订 ADR-0002 S2（P0-QA-02）"过程不可见"部分并保留其核验留档契约；等待技术把关者与原作者复核。
+=======
+- [ADR-0010　DeepSeek 批量读取 PDF](ADR-0010-deepseek-pdf-batch-reading.md) — 历史试点，已由 ADR-0011 的原文件直读方案替代。
+>>>>>>> MWZ/comprehensive-optimization
 
 - [ADR-0011　DeepSeek 原文件直读](ADR-0011-deepseek-original-file-reading.md) — Proposed，Notebook 资料统一使用 Files API 直读。历史页级引用与原件继续可用。
 
+<<<<<<< HEAD
 - [ADR-0012　从本地 SQLite 迁移到 PostgreSQL，支撑云端多用户部署](ADR-0012-postgresql-cloud-database.md) — Proposed，按云端部署目标引入 `DATABASE_URL`、PG baseline 与备份后端抽象；不重放 35 个历史迁移，租户与文件存储另立 ADR。
+=======
+- [ADR-0012　Notebook 选区修订](ADR-0012-notebook-selection-revision.md) — Proposed，编辑器将单个内容块内的修改交给待审建议，复用现有来源范围、正文 revision/CAS 及历史。
+
+- [ADR-0013　学习笔记的教学审读与公式渲染验收](ADR-0013-reviewed-notebook-generation.md) — Proposed，新 DeepSeek 任务对照资料审读正文，并用编辑器的 KaTeX 验收公式。
+
+- [ADR-0014　笔记叶子预览保留完整公式](ADR-0014-leaf-preview-math.md) — Proposed，调整小节摘要的公式截取和显示。
+
+- [ADR-0015　课程笔记本容量](ADR-0015-course-notebook-capacity.md) — Proposed，每门课最多接收 3 本有效笔记。
+
+- [ADR-0016　小节藤蔓生成与定位](ADR-0016-notebook-vines.md) — Proposed，恢复正文提交后关联分析，并完善小节端点与预览。
+
+- [ADR-0017　藤蔓叶片的显示上限与模型重要度](ADR-0017-vine-importance.md) — Proposed，限制画布叶片并保留完整关联，模型评估教学重要度。
+>>>>>>> fix/overall-debug-integration
 
 ## 状态含义
 

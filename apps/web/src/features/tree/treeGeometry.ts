@@ -39,10 +39,11 @@ export function notebookGeometry(book: NotebookRead): NotebookGeometry {
   })
   return { book, anchor, origin, side, leaves, spine: `M${origin.x},${origin.y} C${side * 47},${origin.y - 20} ${anchor.x - side * 23},${anchor.y + 61} ${anchor.x},${anchor.y} C${anchor.x + side * 16},${anchor.y - 46} ${anchor.x + side * 29},${anchor.y - 103} ${anchor.x + side * 29},${anchor.y - 151}` }
 }
-export function overviewBranches(books: NotebookGeometry[], pins: Set<string>, search: string) {
-  return books.filter((book, index) => index < 6 || book.leaves.some(leaf => pins.has(leaf.section.id) || (search && leaf.section.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))))
+export function overviewBranches(books: NotebookGeometry[], pins: ReadonlySet<string>, search: string) {
+  return books.filter((book, index) => index < 6 || book.leaves.some(leaf => pins.has(leaf.section.id)
+    || (search && leaf.section.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))))
 }
-export function overviewLeaves(branch: NotebookGeometry, pins: Set<string>, search: string, expanded = false) {
+export function overviewLeaves(branch: NotebookGeometry, pins: ReadonlySet<string>, search: string, expanded = false) {
   const limit = expanded ? 24 : 6
   const normal = branch.leaves.slice(0, limit)
   const matches = branch.leaves.filter(leaf => search && leaf.section.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())).slice(0, 6)

@@ -30,7 +30,7 @@ export function playTreeBreeze(root: SVGGElement, delay = 180) {
     for (let i = 0; i < count; i++) {
       const leaf = leaves[Math.round(i * (leaves.length - 1) / Math.max(1, count - 1))]
       const start = delay + i * 55 + i % 2 * 35
-      sway(leaf, '0px 3px', 15 + i % 3 * 2, start)
+      sway(leaf, leaf.dataset.growthOrigin ?? '0px 3px', 15 + i % 3 * 2, start)
       const twig = twigs.find(t => t.dataset.growthBook === leaf.dataset.growthBook
         && JSON.stringify([t.dataset.growthBook, t.dataset.growthNote]) === leaf.dataset.growthLeaf)
       if (twig) sway(twig, twig.dataset.breezeOrigin!, 2.6 + i % 2 * .4, start + 110)

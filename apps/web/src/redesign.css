@@ -122,8 +122,7 @@ select:focus-visible {
   padding: 0;
 }
 
-.app-sidebar,
-.app-sidebar-home {
+.app-sidebar {
   border-right: 1px solid var(--nb-line);
   padding: 24px 14px 16px;
   background: var(--nb-white);
@@ -133,21 +132,13 @@ select:focus-visible {
   padding-inline: 8px;
 }
 
-.brand-mark,
-.app-sidebar-home .brand-mark {
+.brand-mark {
   width: 38px;
   height: 38px;
   border-radius: 10px;
   color: var(--nb-white);
   background: var(--nb-forest);
   box-shadow: none;
-}
-
-.app-sidebar-home .brand-mark svg {
-  width: 25px;
-  fill: #dce8d9;
-  stroke: var(--nb-white);
-  stroke-width: 1.7;
 }
 
 .brand-lockup strong {
@@ -180,20 +171,16 @@ select:focus-visible {
 }
 
 .sidebar-link:hover,
-.sidebar-link-active,
-.app-sidebar-home .sidebar-link:hover,
-.app-sidebar-home .sidebar-link-active {
+.sidebar-link-active {
   color: var(--nb-forest);
   background: var(--nb-mist);
 }
 
-.sidebar-link-icon,
-.app-sidebar-home .sidebar-link-icon {
+.sidebar-link-icon {
   color: var(--nb-sage);
 }
 
-.sidebar-link-active .sidebar-link-icon,
-.app-sidebar-home .sidebar-link-active .sidebar-link-icon {
+.sidebar-link-active .sidebar-link-icon {
   color: var(--nb-forest);
 }
 
@@ -211,10 +198,6 @@ select:focus-visible {
 
 .sidebar-settings-button:hover {
   color: var(--nb-forest);
-}
-
-.home-sidebar-doodle {
-  display: none;
 }
 
 /* --------------------------------------------------------------- typing */

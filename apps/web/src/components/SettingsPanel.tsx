@@ -86,9 +86,16 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 <input
                   value={draft.DEEPSEEK_MODEL}
                   onChange={(event) => update('DEEPSEEK_MODEL', event.target.value)}
-                  placeholder="deepseek-chat"
+                  placeholder="deepseek-flash"
                 />
               </label>
+              <p className="field-hint">上传的原文件由 DeepSeek 读取，需要官方地址、deepseek-flash 和 API Key。</p>
+              {(draft.DEEPSEEK_MODEL !== 'deepseek-flash'
+                || !['https://api.deepseek.com', 'https://api.deepseek.com/v1'].includes(draft.DEEPSEEK_BASE_URL.replace(/\/+$/, ''))) &&
+                <button className="secondary-button" type="button" onClick={() => {
+                  update('DEEPSEEK_BASE_URL', 'https://api.deepseek.com')
+                  update('DEEPSEEK_MODEL', 'deepseek-flash')
+                }}>填入课件读取配置</button>}
               <label className="field">
                 <span>请求超时（秒）</span>
                 <input

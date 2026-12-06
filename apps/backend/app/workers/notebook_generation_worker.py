@@ -30,6 +30,7 @@ from app.db.models import (
     NotebookGenerationJob,
 )
 from app.document_processing.checkpoints import WorkPending
+from app.forest.notebook_relations import enqueue_notebook_relations
 from app.generation.composer import (
     CompositionError,
     combine_compositions,
@@ -275,6 +276,14 @@ def process_generation_job(job_id: str) -> None:
             job.error_code = job.error_message = None
             job.finished_at = job.updated_at = datetime.now(UTC)
             _complete_inputs(db, job, next_revision)
+            if notebook.course_id:
+                relation_job = enqueue_notebook_relations(
+                    db, notebook.course_id, notebook_id=notebook.id,
+                    generated_asset_ids={unit["source_asset_id"] for unit in append_plan["units"]},
+                    preferred_source_blocks=source_map.keys(),
+                )
+                if relation_job is not None:
+                    job.relation_job_id = relation_job.id
             db.commit()
         except Exception:
             db.rollback()
