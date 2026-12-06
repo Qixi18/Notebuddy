@@ -36,16 +36,16 @@ from app.notes.attachments import (
     prune_stray_attachment_files,
     prune_unreferenced_attachments,
 )
-from app.services.image_assets import reconcile_staged_images
-from app.services.principal_registry import eligible_task_owner
-from app.services.task_scheduler import reserve_task_slot
 from app.services.account_claim import claim_next_account_claim, reconcile_account_claim
 from app.services.account_deletion import (
     claim_next_account_deletion,
     expire_old_anonymous_accounts,
     process_account_deletion,
 )
+from app.services.image_assets import reconcile_staged_images
 from app.services.notebook_generation_inputs import coordinate_generation_inputs
+from app.services.principal_registry import eligible_task_owner, principal_snapshot_is_current
+from app.services.task_scheduler import reserve_task_slot
 from app.services.uploads import reconcile_staged_document_assets
 from app.workers.asset_worker import claim_next_asset_job, process_asset_job
 from app.workers.material_worker import process_material

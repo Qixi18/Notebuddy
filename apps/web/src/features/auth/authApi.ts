@@ -69,5 +69,6 @@ export const authApi = {
   confirmAccountClaim: (authorizationId: string) => request<{ eventId: string; status: string }>('/api/v1/account/claims/confirm', {
     method: 'POST', body: JSON.stringify({ authorizationId }), headers: { 'Content-Type': 'application/json' },
   }),
+  requestAccountDeletion: () => request<{ deletion_id: string; status: string }>('/api/v1/identity/deletion', { method: 'POST' }),
   signOut: () => request<void>('/api/auth/sign-out', { method: 'POST' }),
 }

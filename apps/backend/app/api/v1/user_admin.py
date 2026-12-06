@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import hashlib
 import hmac
 import time
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.core.identity import current_principal
-from app.core.identity import internal_secret
+from app.core.identity import current_principal, internal_secret
+from app.db.account_models import AccountClaim, AccountDeletion
 from app.db.database import get_db
 from app.db.identity_models import UserPrincipal, UserSystemPolicy
-from app.db.account_models import AccountClaim, AccountDeletion
 from app.services.principal_registry import require_admin
 
 router = APIRouter(prefix="/admin/user-system", tags=["user-system-admin"])

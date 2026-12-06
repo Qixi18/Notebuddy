@@ -13,8 +13,8 @@ from app.forest.service import ensure_profile, prepare_course_restore
 from app.services.course_scope import materials_for_course, notebooks_for_course
 from app.services.deletion import impact_preview, permanently_delete_course, soft_delete_course
 from app.services.errors import ApplicationError
-from app.services.resource_scopes import require_course
 from app.services.principal_registry import principal_execution_snapshot
+from app.services.resource_scopes import require_course
 
 
 def visit_course(db: Session, course_id: str) -> dict:

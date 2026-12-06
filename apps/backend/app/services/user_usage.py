@@ -51,8 +51,14 @@ def storage_usage_bytes(db: Session, principal_id: str) -> int:
     from sqlalchemy import func, or_, select
 
     from app.db.models import (
-        Asset, Course, Material, Notebook, NotebookAsset, NotebookAttachment,
-        NotebookCoverAsset, NotebookRevisionAsset,
+        Asset,
+        Course,
+        Material,
+        Notebook,
+        NotebookAsset,
+        NotebookAttachment,
+        NotebookCoverAsset,
+        NotebookRevisionAsset,
     )
 
     owned_assets = select(NotebookAsset.asset_id).join(

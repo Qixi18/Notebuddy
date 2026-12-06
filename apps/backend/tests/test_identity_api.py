@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core.identity import Principal, sign_principal
 from app.db.database import SessionLocal
-from app.db.identity_models import UserPrincipal
+from app.db.identity_models import UserPrincipal, UserSystemPolicy
 from app.db.migrate import migrate_database
 from app.main import app
 from app.services.errors import ApplicationError
@@ -82,6 +82,9 @@ def test_frozen_principal_cannot_access_business_requests(client: TestClient) ->
 
 
 def test_identity_preserves_anonymous_kind(client: TestClient) -> None:
+    with SessionLocal() as db:
+        db.merge(UserSystemPolicy(id=1, allow_anonymous=True))
+        db.commit()
     response = client.get("/api/v1/identity", headers=_headers("anon-api", "anonymous"))
     assert response.status_code == 200
     assert response.json()["kind"] == "anonymous"

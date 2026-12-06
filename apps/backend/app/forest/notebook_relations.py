@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from app.ai.deepseek import DeepSeekClient, DeepSeekError
 from app.db.database import SessionLocal
+from app.db.identity_models import UserPrincipal
 from app.db.models import Course, ForestJob, Notebook, NotebookRelation
 from app.document_processing.checkpoints import (
     WorkPending,
@@ -36,9 +37,8 @@ from app.forest.relation_importance import (
 from app.forest.relation_reason import clean_model_relation_reason
 from app.forest.service import relation_anchor_fingerprint
 from app.forest.suppressions import is_suppressed
-from app.services.processing_budget import processing_budget_scope
 from app.services.principal_registry import principal_snapshot_is_current
-from app.db.identity_models import UserPrincipal
+from app.services.processing_budget import processing_budget_scope
 
 _RELATION_LIMIT = 12
 _REASON_LIMIT = 220

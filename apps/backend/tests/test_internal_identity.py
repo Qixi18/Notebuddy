@@ -118,6 +118,7 @@ def test_public_health_path_is_exempt(monkeypatch) -> None:
 
 
 def test_shared_mode_requires_identity_and_internal_secret(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://user:pass@localhost/notebuddy")
     monkeypatch.setenv("NOTEBOOK_DEPLOYMENT_MODE", "shared")
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
     monkeypatch.delenv("GATEWAY_INTERNAL_SECRET", raising=False)

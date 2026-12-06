@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 
@@ -18,8 +18,7 @@ from app.document_processing.service import (
     load_ir,
 )
 from app.notes.assets import AssetUnavailable, storage_path
-from app.services.principal_registry import eligible_task_owner
-from app.services.principal_registry import principal_snapshot_is_current
+from app.services.principal_registry import eligible_task_owner, principal_snapshot_is_current
 from app.services.task_scheduler import reserve_task_slot
 from app.services.worker_leases import maintain_task_lease
 

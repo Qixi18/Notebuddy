@@ -18,8 +18,8 @@ from app.db.models import (
 from app.notes.notebook import default_notebook, list_course_notebooks, notebook_outline
 from app.services.deletion import DeletionConflict, _checkpoint, permanently_delete_notebook
 from app.services.errors import ApplicationError
-from app.services.principal_registry import principal_execution_snapshot
 from app.services.notebook_order import reorder_notebook as reorder_notebook_service
+from app.services.principal_registry import principal_execution_snapshot
 from app.services.resource_scopes import require_notebook
 
 COURSE_NOTEBOOK_LIMIT = 3

@@ -8,10 +8,9 @@ from __future__ import annotations
 
 from datetime import UTC, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, exists, or_, select
 
 from app.db.identity_models import UserPrincipal
 from app.db.model_utils import utc_now

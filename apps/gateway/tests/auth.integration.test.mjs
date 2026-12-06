@@ -10,6 +10,18 @@ import { createApp } from '../dist/main.js'
 import { createAuth } from '../dist/auth/server.js'
 import { loadConfig } from '../dist/config.js'
 
+const nativeFetch = globalThis.fetch.bind(globalThis)
+globalThis.fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  if (url.endsWith('/api/v1/internal/user-system/anonymous-policy')) {
+    return new Response(JSON.stringify({ allow_anonymous: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+  return nativeFetch(input, init)
+}
+
 test('anonymous session is issued and config capabilities remain available through the Gateway', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-auth-'))
   let markSlowStreamAborted

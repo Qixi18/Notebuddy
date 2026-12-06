@@ -51,10 +51,10 @@ from app.notes.document import (
 )
 from app.notes.store import DocumentConflict, body_fingerprint, write_document
 from app.services.notebook_generation_inputs import cancel_generation_inputs
+from app.services.principal_registry import eligible_task_owner, principal_snapshot_is_current
 from app.services.processing_budget import (
     processing_budget_scope,
 )
-from app.services.principal_registry import eligible_task_owner, principal_snapshot_is_current
 from app.services.task_scheduler import reserve_task_slot
 from app.services.worker_leases import maintain_task_lease
 

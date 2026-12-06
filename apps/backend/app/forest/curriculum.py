@@ -34,8 +34,8 @@ from app.forest.curriculum_processing import (
 )
 from app.parsers.document import parse_document
 from app.schemas.forest_imports import CurriculumCourseFields, CurriculumRow
-from app.services.uploads import UploadRejected, validate_upload_container
 from app.services.principal_registry import principal_execution_snapshot
+from app.services.uploads import UploadRejected, validate_upload_container
 
 __all__ = ['CurriculumError', 'confirm_import', 'create_import', 'extract_curriculum']
 

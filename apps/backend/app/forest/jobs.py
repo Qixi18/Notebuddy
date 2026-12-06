@@ -5,8 +5,8 @@ Legacy Note-based relation jobs remain historical records and are never claimed.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
 from sqlalchemy import select, update

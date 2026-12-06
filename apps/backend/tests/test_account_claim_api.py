@@ -106,7 +106,7 @@ def test_signed_claim_event_creates_and_replays_the_same_claim(client: TestClien
     assert first.status_code == 202
     assert replay.status_code == 202
     assert first.json() == replay.json()
-    assert first.json()["status"] == "pending"
+    assert first.json()["status"] == "frozen"
 
 
 def test_claim_event_rejects_a_forged_payload_signature(client: TestClient) -> None:

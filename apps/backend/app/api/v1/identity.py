@@ -5,15 +5,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
 from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal
-from app.db.database import get_db
 from app.db.account_models import AccountClaim, AccountDeletion
+from app.db.database import get_db
 from app.db.identity_models import UserDailyUsage, UserSystemPolicy
 from app.services.account_deletion import request_account_deletion
 from app.services.principal_registry import ensure_principal

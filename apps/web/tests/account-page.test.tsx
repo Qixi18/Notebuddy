@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 
 const authMocks = vi.hoisted(() => ({
   session: vi.fn(),
+  identity: vi.fn(),
   sessions: vi.fn(),
   updateName: vi.fn(),
 }))
@@ -11,6 +12,7 @@ const authMocks = vi.hoisted(() => ({
 vi.mock('../src/features/auth/authApi', () => ({
   authApi: {
     session: authMocks.session,
+    identity: authMocks.identity,
     sessions: authMocks.sessions,
     updateName: authMocks.updateName,
   },
@@ -28,6 +30,7 @@ test('a registered user can change and immediately see their display name', asyn
     user: { id: 'user-1', name: 'Old Name', email: 'learner@example.test', emailVerified: true },
     session: { id: 'session-1', expiresAt: '2027-01-01T00:00:00.000Z' },
   })
+  authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
   authMocks.updateName.mockResolvedValue({
     user: { id: 'user-1', name: 'New Name', email: 'learner@example.test', emailVerified: true },
@@ -54,6 +57,7 @@ test('an anonymous account does not present its placeholder address as a real em
     },
     session: { id: 'guest-session', expiresAt: '2027-01-01T00:00:00.000Z' },
   })
+  authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
   const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
     initialEntries: ['/account'],

@@ -26,7 +26,6 @@ from app.notes.assets import (
     remove_notebook_asset,
     storage_path,
 )
-from app.services.user_usage import assert_notebook_storage_quota
 from app.notes.attachments import (
     MAX_ATTACHMENT_BYTES,
     AttachmentRejected,
@@ -37,6 +36,7 @@ from app.notes.attachments import (
 from app.services.errors import ApplicationError
 from app.services.image_assets import finalize_staged_image, write_staged_image
 from app.services.resource_scopes import require_notebook
+from app.services.user_usage import assert_notebook_storage_quota
 
 
 def restore_notebook_asset(db: Session, notebook_id: str, asset_id: str) -> tuple[Asset, str]:

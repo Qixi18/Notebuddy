@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from functools import wraps
 import logging
-from threading import Event, Thread
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Callable, TypeVar
+from functools import wraps
+from threading import Event, Thread
+from typing import Any, TypeVar
 
 from sqlalchemy import update
 

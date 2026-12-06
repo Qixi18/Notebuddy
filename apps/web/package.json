@@ -8,8 +8,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "test": "npm run test:navigation && vitest run",
-    "test:navigation": "node --experimental-strip-types --test tests/*.test.ts",
+    "test": "vitest run",
+    "test:navigation": "vitest run tests/current-course.test.ts tests/tree-growth-ledger.test.ts",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

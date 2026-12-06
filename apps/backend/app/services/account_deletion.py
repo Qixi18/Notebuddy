@@ -14,7 +14,7 @@ from app.db.account_models import AccountClaim, AccountDeletion
 from app.db.database import Base, SessionLocal
 from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy
 from app.db.model_utils import new_id, utc_now
-from app.db.models import Asset, Notebook, NotebookAttachment
+from app.db.models import Asset, NotebookAttachment
 from app.notes.assets import AssetUnavailable, storage_path
 from app.notes.attachments import AttachmentRejected, attachment_path
 from app.services.account_claim_manifest import build_account_claim_manifest
@@ -178,7 +178,6 @@ def _referenced_files(db: Session, resource_ids: dict[str, tuple[str, ...]]) -> 
             continue
         files.add(_relative_path(path))
     for notebook_id in resource_ids.get("notebooks", ()):
-        notebook = db.get(Notebook, notebook_id)
         row = db.execute(select(Base.metadata.tables["notebook_cover_assets"]).where(
             Base.metadata.tables["notebook_cover_assets"].c.notebook_id == notebook_id,
         )).mappings().first()

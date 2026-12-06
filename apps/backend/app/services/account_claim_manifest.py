@@ -174,9 +174,10 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
             select(key).join(forest_table, forest_table.c.curriculum_import_id == key)
             .where(forest_table.c.owner_id == source_owner_id),
         ).scalars())
-        ids.update(str(value) for value in db.execute(
-            select(key).where(table.c.course_id.in_(course_ids)),
-        ).scalars())
+        if "course_id" in table.c and course_ids:
+            ids.update(str(value) for value in db.execute(
+                select(key).where(table.c.course_id.in_(course_ids)),
+            ).scalars())
         if ids:
             seed(table_name, ids, source_owner_id)
 
@@ -379,7 +380,8 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
         linked_job = db.scalar(select(forest_table.c.owner_id).where(
             forest_table.c.curriculum_import_id == record.id,
         ).limit(1))
-        course = db.get(Course, record.course_id) if record.course_id else None
+        course_id = record.course_id if hasattr(record, "course_id") else None
+        course = db.get(Course, course_id) if course_id else None
         if linked_job not in {None, source_owner_id}:
             conflicts.add("cross_owner_relation")
         elif (linked_job == source_owner_id) or (course is not None and course.owner_id == source_owner_id):
@@ -416,9 +418,10 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
                 select(key_column).join(forest, forest.c.curriculum_import_id == key_column)
                 .where(forest.c.owner_id == source_owner_id),
             ).scalars())
-            owned_ids.update(str(value) for value in db.execute(
-                select(key_column).where(table.c.course_id.in_(course_ids)),
-            ).scalars())
+            if "course_id" in table.c and course_ids:
+                owned_ids.update(str(value) for value in db.execute(
+                    select(key_column).where(table.c.course_id.in_(course_ids)),
+                ).scalars())
         inventoried = selected_ids.setdefault(table_name, set())
         if owned_ids - inventoried:
             inventoried.update(owned_ids)
@@ -436,9 +439,12 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
                         parent = db.execute(select(parent_table).where(
                             fk.column == value,
                         )).mappings().first()
-                        if parent is not None and "owner_id" in parent_table.c:
-                            if parent["owner_id"] not in {None, source_owner_id}:
-                                conflicts.add("cross_owner_relation")
+                        if (
+                            parent is not None
+                            and "owner_id" in parent_table.c
+                            and parent["owner_id"] not in {None, source_owner_id}
+                        ):
+                            conflicts.add("cross_owner_relation")
     for table_name, ids in selected_ids.items():
         if table_name not in metadata.tables or not ids:
             continue

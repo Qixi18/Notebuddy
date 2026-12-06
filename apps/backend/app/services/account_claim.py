@@ -2,28 +2,27 @@
 
 from __future__ import annotations
 
-import re
 import hashlib
+import re
 import shutil
 import uuid
-from threading import Event, Thread
 from datetime import timedelta
 from pathlib import Path
+from threading import Event, Thread
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.account_models import AccountClaim, AuthInbox
+from app.core.config import settings
+from app.db.account_models import AccountClaim, AccountClaimItem, AuthInbox
+from app.db.database import Base
 from app.db.identity_models import UserPrincipal
 from app.db.model_utils import new_id, utc_now
-from app.db.database import Base
-from app.db.account_models import AccountClaimItem
-from app.core.config import settings
 from app.db.models import Asset
 from app.notes.assets import AssetUnavailable, storage_path
-from app.services.errors import ApplicationError
 from app.services.account_claim_manifest import build_account_claim_manifest
+from app.services.errors import ApplicationError
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
