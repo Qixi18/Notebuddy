@@ -57,7 +57,7 @@ function webDistDir(): string {
 }
 
 function apiBase(): string {
-  return (process.env.NOTEBOOK_API_BASE ?? 'http://127.0.0.1:8000').replace(/\/+$/, '')
+  return (process.env.NOTEBOOK_API_BASE ?? 'http://127.0.0.1:8080').replace(/\/+$/, '')
 }
 
 function contentType(file: string): string {
@@ -180,7 +180,7 @@ function createWindow(): void {
           let health = null
           let healthError = null
           try {
-            const res = await fetch(base + '/api/v1/health')
+            const res = await fetch(base + '/healthz')
             health = res.status
           } catch (error) {
             healthError = String(error)

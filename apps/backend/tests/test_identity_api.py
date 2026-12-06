@@ -62,6 +62,23 @@ def test_identity_registration_is_idempotent(client: TestClient) -> None:
     assert len(rows) == 1
 
 
+def test_first_signed_business_request_registers_principal(client: TestClient) -> None:
+    response = client.get("/api/v1/courses", headers=_headers("first-request-user"))
+    assert response.status_code == 200
+    with SessionLocal() as db:
+        row = db.get(UserPrincipal, "first-request-user")
+    assert row is not None and row.status == "active"
+
+
+def test_frozen_principal_cannot_access_business_requests(client: TestClient) -> None:
+    with SessionLocal() as db:
+        db.add(UserPrincipal(id="frozen-user", kind="user", status="frozen"))
+        db.commit()
+    response = client.get("/api/v1/courses", headers=_headers("frozen-user"))
+    assert response.status_code == 403
+    assert response.json()["detail"] == "account is frozen"
+
+
 def test_identity_preserves_anonymous_kind(client: TestClient) -> None:
     response = client.get("/api/v1/identity", headers=_headers("anon-api", "anonymous"))
     assert response.status_code == 200

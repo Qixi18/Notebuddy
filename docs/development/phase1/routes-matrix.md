@@ -60,7 +60,7 @@
 
 | # | Method | Path | 组 | Handler | 资源键 | 可选范围参数 | 形态 | 建议分类 |
 | ---: | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | GET | `/` | app/main | `apps/backend/app/main.py:61` | — | — | json | 公开（健康/根） |
+| 1 | GET | `/` | app/main | `apps/backend/app/main.py:62` | — | — | json | 公开（健康/根） |
 | 2 | POST | `/api/v1/assets/{asset_id}/cancel-processing` | material_routes/processing | `apps/backend/app/api/v1/material_routes/processing.py:35` | asset_id | — | json | 私人（须 owner 判定） |
 | 3 | GET | `/api/v1/assets/{asset_id}/content` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:118` | asset_id | notebook_id | FileResponse | 私人（须 owner 判定） |
 | 4 | GET | `/api/v1/assets/{asset_id}/document` | material_routes/documents | `apps/backend/app/api/v1/material_routes/documents.py:64` | asset_id | notebook_id | json | 私人（须 owner 判定） |
@@ -77,13 +77,13 @@
 | 15 | POST | `/api/v1/backups/preview` | backup | `apps/backend/app/api/v1/backup.py:65` | — | — | multipart | 运维/管理（须封闭） |
 | 16 | POST | `/api/v1/backups/restore` | backup | `apps/backend/app/api/v1/backup.py:77` | — | — | multipart | 运维/管理（须封闭） |
 | 17 | GET | `/api/v1/backups/{record_id}` | backup | `apps/backend/app/api/v1/backup.py:108` | record_id | — | json | 运维/管理（须封闭） |
-| 18 | GET | `/api/v1/config/capabilities` | config | `apps/backend/app/api/v1/config.py:77` | — | — | json | 运维/管理（须封闭） |
-| 19 | POST | `/api/v1/config/check/{provider}` | config | `apps/backend/app/api/v1/config.py:101` | — | — | json | 运维/管理（须封闭） |
-| 20 | GET | `/api/v1/config/diagnostics` | config | `apps/backend/app/api/v1/config.py:178` | — | — | json | 运维/管理（须封闭） |
-| 21 | GET | `/api/v1/config/provider-calls` | config | `apps/backend/app/api/v1/config.py:209` | — | — | json | 运维/管理（须封闭） |
-| 22 | GET | `/api/v1/config/status` | config | `apps/backend/app/api/v1/config.py:70` | — | — | json | 运维/管理（须封闭） |
-| 23 | POST | `/api/v1/config/test-connectivity` | config | `apps/backend/app/api/v1/config.py:110` | — | — | json | 运维/管理（须封闭） |
-| 24 | POST | `/api/v1/config/test-vision-capability` | config | `apps/backend/app/api/v1/config.py:134` | — | — | json | 运维/管理（须封闭） |
+| 18 | GET | `/api/v1/config/capabilities` | config | `apps/backend/app/api/v1/config.py:87` | — | — | json | 运维/管理（须封闭） |
+| 19 | POST | `/api/v1/config/check/{provider}` | config | `apps/backend/app/api/v1/config.py:111` | — | — | json | 运维/管理（须封闭） |
+| 20 | GET | `/api/v1/config/diagnostics` | config | `apps/backend/app/api/v1/config.py:188` | — | — | json | 运维/管理（须封闭） |
+| 21 | GET | `/api/v1/config/provider-calls` | config | `apps/backend/app/api/v1/config.py:220` | — | — | json | 运维/管理（须封闭） |
+| 22 | GET | `/api/v1/config/status` | config | `apps/backend/app/api/v1/config.py:79` | — | — | json | 运维/管理（须封闭） |
+| 23 | POST | `/api/v1/config/test-connectivity` | config | `apps/backend/app/api/v1/config.py:120` | — | — | json | 运维/管理（须封闭） |
+| 24 | POST | `/api/v1/config/test-vision-capability` | config | `apps/backend/app/api/v1/config.py:144` | — | — | json | 运维/管理（须封闭） |
 | 25 | DELETE | `/api/v1/conversations/{conversation_id}` | conversations | `apps/backend/app/api/v1/conversations.py:171` | conversation_id | — | json | 私人（须 owner 判定） |
 | 26 | PATCH | `/api/v1/conversations/{conversation_id}` | conversations | `apps/backend/app/api/v1/conversations.py:162` | conversation_id | — | json | 私人（须 owner 判定） |
 | 27 | POST | `/api/v1/conversations/{conversation_id}/agent-messages` | agent | `apps/backend/app/api/v1/agent.py:53` | conversation_id | — | SSE | 私人（须 owner 判定） |
@@ -159,9 +159,9 @@
 | 97 | DELETE | `/api/v1/forest/relations/{relation_id}` | forest | `apps/backend/app/api/v1/forest.py:113` | relation_id | — | json | 私人（须 owner 判定） |
 | 98 | POST | `/api/v1/forest/relations/{relation_id}/refresh` | forest | `apps/backend/app/api/v1/forest.py:107` | relation_id | — | json | 私人（须 owner 判定） |
 | 99 | GET | `/api/v1/forest/search` | forest | `apps/backend/app/api/v1/forest.py:69` | — | — | json | 私人（须 owner 判定） |
-| 100 | GET | `/api/v1/health` | config | `apps/backend/app/api/v1/config.py:31` | — | — | json | 公开（健康/根） |
+| 100 | GET | `/api/v1/health` | config | `apps/backend/app/api/v1/config.py:37` | — | — | json | 公开（健康/根） |
 | 101 | GET | `/api/v1/identity` | identity | `apps/backend/app/api/v1/identity.py:26` | — | — | json | 私人（须 owner 判定） |
-| 102 | GET | `/api/v1/jobs/{job_id}` | jobs | `apps/backend/app/api/v1/jobs.py:18` | job_id | — | json | 私人（须 owner 判定） |
+| 102 | GET | `/api/v1/jobs/{job_id}` | jobs | `apps/backend/app/api/v1/jobs.py:17` | job_id | — | json | 私人（须 owner 判定） |
 | 103 | POST | `/api/v1/knowledge-proposals/{proposal_id}/review` | knowledge | `apps/backend/app/api/v1/knowledge.py:41` | proposal_id | — | json | 私人（须 owner 判定） |
 | 104 | DELETE | `/api/v1/materials/{material_id}` | material_routes/materials | `apps/backend/app/api/v1/material_routes/materials.py:115` | material_id | — | json | 私人（须 owner 判定） |
 | 105 | GET | `/api/v1/materials/{material_id}/coverage` | material_routes/materials | `apps/backend/app/api/v1/material_routes/materials.py:147` | material_id | — | json | 私人（须 owner 判定） |
@@ -222,12 +222,12 @@
 | 160 | GET | `/api/v1/notebooks/{notebook_id}/upload-batches` | material_routes/uploads | `apps/backend/app/api/v1/material_routes/uploads.py:83` | notebook_id | — | json | 私人（须 owner 判定） |
 | 161 | GET | `/api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}` | material_routes/uploads | `apps/backend/app/api/v1/material_routes/uploads.py:75` | notebook_id | — | json | 私人（须 owner 判定） |
 | 162 | POST | `/api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}/complete` | material_routes/uploads | `apps/backend/app/api/v1/material_routes/uploads.py:67` | notebook_id | — | json | 私人（须 owner 判定） |
-| 163 | GET | `/api/v1/ocr/status` | config | `apps/backend/app/api/v1/config.py:95` | — | — | json | 运维/管理（须封闭） |
+| 163 | GET | `/api/v1/ocr/status` | config | `apps/backend/app/api/v1/config.py:105` | — | — | json | 运维/管理（须封闭） |
 | 164 | PATCH | `/api/v1/quiz-items/{item_id}/flags` | quiz | `apps/backend/app/api/v1/quiz.py:79` | item_id | — | json | 私人（须 owner 判定） |
 | 165 | GET | `/api/v1/quizzes/{quiz_id}` | quiz | `apps/backend/app/api/v1/quiz.py:138` | quiz_id | — | json | 私人（须 owner 判定） |
 | 166 | POST | `/api/v1/quizzes/{quiz_id}/attempts` | quiz | `apps/backend/app/api/v1/quiz.py:148` | quiz_id | — | json | 私人（须 owner 判定） |
 | 167 | GET | `/api/v1/review-artifacts` | quiz | `apps/backend/app/api/v1/quiz.py:105` | — | — | json | 私人（须 owner 判定） |
 | 168 | PATCH | `/api/v1/review-artifacts/{artifact_id}` | quiz | `apps/backend/app/api/v1/quiz.py:128` | — | — | json | 私人（须 owner 判定） |
-| 169 | GET | `/api/v1/settings` | config | `apps/backend/app/api/v1/config.py:36` | — | — | json | 运维/管理（须封闭） |
-| 170 | PATCH | `/api/v1/settings` | config | `apps/backend/app/api/v1/config.py:41` | — | — | json | 运维/管理（须封闭） |
-| 171 | GET | `/api/v1/web-search/status` | config | `apps/backend/app/api/v1/config.py:63` | — | — | json | 运维/管理（须封闭） |
+| 169 | GET | `/api/v1/settings` | config | `apps/backend/app/api/v1/config.py:42` | — | — | json | 运维/管理（须封闭） |
+| 170 | PATCH | `/api/v1/settings` | config | `apps/backend/app/api/v1/config.py:48` | — | — | json | 运维/管理（须封闭） |
+| 171 | GET | `/api/v1/web-search/status` | config | `apps/backend/app/api/v1/config.py:71` | — | — | json | 运维/管理（须封闭） |

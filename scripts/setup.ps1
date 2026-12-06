@@ -98,6 +98,7 @@ try {
     Invoke-SetupStep 'Installing locked backend and local parser dependencies' $uv $backendSyncArguments $backend
     if (-not (Test-Path -LiteralPath (Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'))) { throw 'Backend sync did not produce .venv-document/Scripts/python.exe.' }
     if (-not $SkipWeb) { Invoke-SetupStep 'Installing Web dependencies' $localNode @($localNpm, 'ci') (Join-Path $repo 'apps\web') }
+    Invoke-SetupStep 'Installing Gateway authentication dependencies' $localNode @($localNpm, 'ci') (Join-Path $repo 'apps\gateway')
     if (-not $SkipDesktop) { Invoke-SetupStep 'Installing Desktop dependencies and Electron' $localNode @($localNpm, 'ci') (Join-Path $repo 'apps\desktop') }
     Write-SetupLog 'Setup completed. Existing .env was left untouched. Run scripts/dev.ps1 -Check, then scripts/dev.ps1.'
     Write-SetupLog "Log: $log"

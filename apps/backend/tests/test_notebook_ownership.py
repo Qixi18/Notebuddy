@@ -10,11 +10,13 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.identity import Principal, sign_principal
+from app.core.identity import _CURRENT_PRINCIPAL, Principal, sign_principal
 from app.db.database import SessionLocal
 from app.db.migrate import migrate_database
 from app.db.models import Notebook
 from app.main import app
+from app.services.errors import ApplicationError
+from app.services.resource_scopes import require_notebook
 
 SECRET = "test-secret-0123456789"
 
@@ -92,6 +94,24 @@ def test_cross_principal_notebook_access_returns_404(client: TestClient) -> None
     assert client.get(
         f"/api/v1/notebooks/unbound/{notebook_id}", headers=_headers("nb-guess-a")
     ).status_code == 200
+
+
+def test_direct_notebook_scope_always_checks_current_owner(client: TestClient) -> None:
+    notebook_id = _create_unbound(client, "scope-owner", "直接作用域笔记")
+    response = client.get(f"/api/v1/notebooks/unbound/{notebook_id}/document", headers=_headers("scope-other"))
+    assert response.status_code == 404
+
+
+def test_service_notebook_scope_rejects_another_owner(client: TestClient) -> None:
+    notebook_id = _create_unbound(client, "service-scope-owner", "Service scope private")
+    with SessionLocal() as db:
+        principal_token = _CURRENT_PRINCIPAL.set(Principal("service-scope-other", "user"))
+        try:
+            with pytest.raises(ApplicationError) as raised:
+                require_notebook(db, notebook_id)
+            assert raised.value.status_code == 404
+        finally:
+            _CURRENT_PRINCIPAL.reset(principal_token)
 
 
 def test_course_notebook_inherits_course_owner(client: TestClient) -> None:

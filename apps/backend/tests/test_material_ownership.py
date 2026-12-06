@@ -111,6 +111,15 @@ def test_cross_principal_material_endpoints_return_404(client: TestClient) -> No
     assert client.post(
         f"/api/v1/materials/{b['material_id']}/restore", headers=hostile
     ).status_code == 404
+    assert client.post(
+        f"/api/v1/materials/{b['material_id']}/retry", headers=hostile
+    ).status_code == 404
+    assert client.post(
+        f"/api/v1/materials/{b['material_id']}/reparse", headers=hostile
+    ).status_code == 404
+    assert client.get(
+        f"/api/v1/assets/{b['asset_id']}/processing-budget", headers=hostile
+    ).status_code == 404
 
 
 def test_owner_material_endpoints_work(client: TestClient) -> None:

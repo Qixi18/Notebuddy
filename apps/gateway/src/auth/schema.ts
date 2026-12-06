@@ -50,4 +50,9 @@ CREATE TABLE IF NOT EXISTS verification (
   createdAt INTEGER,
   updatedAt INTEGER
 );
+CREATE TABLE IF NOT EXISTS rateLimit (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  lastRequest INTEGER NOT NULL
+);
 `

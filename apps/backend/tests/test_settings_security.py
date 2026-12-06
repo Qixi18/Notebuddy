@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.identity import Principal, sign_principal
 from app.core.settings_store import SettingsWriteError, _sanitize, mask_secret
 from app.main import app
 
@@ -50,6 +51,23 @@ def test_get_settings_shape_is_sanitized() -> None:
 def test_non_whitelisted_key_is_rejected() -> None:
     response = client.patch("/api/v1/settings", json={"NOTEBOOK_DATA_DIR": "/tmp/hack"})
     assert response.status_code in {400, 403, 422}
+
+
+def test_authenticated_user_cannot_access_settings_or_diagnostics(monkeypatch) -> None:
+    secret = "test-secret-0123456789"
+    principal = Principal("regular-user", "user")
+    timestamp = str(int(__import__("time").time()))
+    headers = {
+        "x-nb-internal-principal": principal.id,
+        "x-nb-internal-kind": principal.kind,
+        "x-nb-internal-timestamp": timestamp,
+        "x-nb-internal-signature": sign_principal(secret, principal, timestamp),
+    }
+    monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", secret)
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
+    assert client.get("/api/v1/settings", headers=headers).status_code == 403
+    assert client.get("/api/v1/config/diagnostics", headers=headers).status_code == 403
+    assert client.get("/api/v1/config/provider-calls", headers=headers).status_code == 403
 
 
 def test_secret_write_allowed_without_token_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:

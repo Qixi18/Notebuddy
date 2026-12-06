@@ -1,4 +1,4 @@
-import { Link, Navigate, Outlet, useLocation, useParams, type RouteObject } from 'react-router-dom'
+import { Link, Navigate, Outlet, useLocation, useNavigate, useParams, type RouteObject } from 'react-router-dom'
 import { lazy, Suspense, useEffect, useState } from 'react'
 
 import { AppLayout, WorkspaceProvider } from './components/AppLayout'
@@ -11,6 +11,7 @@ import { HomePage } from './pages/HomePage'
 import { RecycleBinPage } from './pages/RecycleBinPage'
 import { RouteErrorPage } from './components/RouteErrorPage'
 import { LegacyNotebookRedirect as LegacyNotebookRedirectV2 } from './features/notebook-workspace/LegacyNotebookRedirect'
+import { AccountPage, AuthGate, AuthPage, ResetPasswordPage, VerifyEmailPage } from './features/auth/AuthPages'
 
 const ForestPage = lazy(() => import('./pages/ForestPage').then((module) => ({ default: module.ForestPage })))
 const AssistantPage = lazy(() => import('./pages/AssistantPage').then((module) => ({ default: module.AssistantPage })))
@@ -48,21 +49,43 @@ function NotFoundPage() {
 }
 
 export function AppRoot() {
-  const workspace = useWorkspaceState()
+  const navigate = useNavigate()
+  useEffect(() => {
+    window.noteBuddyDesktop?.onDeepLink((rawUrl) => {
+      try {
+        const url = new URL(rawUrl)
+        if (url.protocol !== 'notebuddy:' || url.hostname !== 'auth') return
+        const target = `${url.pathname}${url.search}`
+        if (url.pathname === '/auth/verify' || url.pathname === '/account/reset-password') {
+          navigate(target, { replace: true })
+        }
+      } catch {
+        // Ignore malformed operating-system deep links.
+      }
+    })
+  }, [navigate])
+  return <Outlet />
+}
 
-  return (
-    <WorkspaceProvider value={workspace}>
-      <Outlet />
-    </WorkspaceProvider>
-  )
+function AuthenticatedWorkspace() {
+  const workspace = useWorkspaceState()
+  return <WorkspaceProvider value={workspace}><Outlet /></WorkspaceProvider>
 }
 
 export const appRoutes: RouteObject[] = [{
   element: <AppRoot />,
   errorElement: <RouteErrorPage />,
-  children: [{
-    element: <AppLayout />,
-    children: [
+  children: [
+    { path: '/auth', element: <AuthPage /> },
+    { path: '/auth/verify', element: <VerifyEmailPage /> },
+    { path: '/account/reset-password', element: <ResetPasswordPage /> },
+    {
+      element: <AuthGate><AuthenticatedWorkspace /></AuthGate>,
+      children: [{
+        element: <AppLayout />,
+        children: [
+      { path: '/account', element: <AccountPage /> },
+      { path: '/account/claim', element: <Navigate to="/account" replace /> },
       { index: true, element: <HomePage /> },
       { path: '/courses', element: <CourseLibraryPage /> },
       { path: '/notebooks/unbound/:notebookId', element: <Suspense fallback={<p role="status">正在打开笔记本…</p>}><NotebookPage /></Suspense>, errorElement: <RouteErrorPage /> },
@@ -77,8 +100,10 @@ export const appRoutes: RouteObject[] = [{
       { path: '/courses/:courseId/materials', element: <CourseRouteGuard><LegacyMaterialsRedirect /></CourseRouteGuard> },
       { path: '/courses/:courseId/assistant', element: <CourseRouteGuard><Suspense fallback={<p role="status">正在打开 AI 答疑…</p>}><AssistantPage /></Suspense></CourseRouteGuard>, errorElement: <RouteErrorPage /> },
       { path: '*', element: <NotFoundPage /> },
-    ],
-  }],
+        ],
+      }],
+    },
+  ],
 }]
 
 export default AppRoot

@@ -29,6 +29,7 @@ export function sanitizeRequestHeaders(incoming: IncomingHeaders): Record<string
     const name = rawName.toLowerCase()
     if (HOP_BY_HOP.has(name)) continue
     if (name === 'authorization' || name === 'cookie') continue
+    if (name === 'x-expected-user-id') continue
     if (name.startsWith(CLIENT_IDENTITY_PREFIX)) continue
     if (rawValue === undefined) continue
     forwarded[name] = Array.isArray(rawValue) ? rawValue.join(', ') : rawValue

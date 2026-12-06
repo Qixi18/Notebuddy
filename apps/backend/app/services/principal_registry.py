@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, timedelta
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -43,11 +45,16 @@ def ensure_principal(
                 raise
             row = existing
         return row
+    if row.status == "retired":
+        raise ValueError("retired principal cannot be reactivated")
     changed = False
     if row.kind != kind:
         row.kind = kind
         changed = True
-    if row.last_seen_at != now:
+    last_seen = row.last_seen_at
+    if last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=UTC)
+    if now - last_seen >= timedelta(minutes=5):
         row.last_seen_at = now
         changed = True
     if changed:

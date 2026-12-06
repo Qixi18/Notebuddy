@@ -9,10 +9,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.ownership import current_owner_id
 from app.db.models import (
     Asset,
     AssetProcessingJob,
     Material,
+    Notebook,
     NotebookAsset,
     NotebookGenerationInput,
     ProcessingJob,
@@ -58,6 +60,12 @@ def _material(db: Session, material_id: str) -> Material:
     material = db.get(Material, material_id)
     if material is None or material.deleted_at is not None:
         raise ApplicationError(404, "资料不存在")
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        from app.core.ownership import material_owner_id
+
+        if material_owner_id(db, material) != owner_id:
+            raise ApplicationError(404, "资料不存在")
     return material
 
 
@@ -117,8 +125,15 @@ def reparse_material(db: Session, material_id: str) -> ProcessingJob:
 
 
 def cancel_asset_processing(db: Session, asset_id: str) -> dict[str, bool]:
-    if db.get(Asset, asset_id) is None:
+    asset = db.get(Asset, asset_id)
+    if asset is None:
         raise ApplicationError(404, "资源不存在")
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        from app.services.resource_ownership import asset_visible_to
+
+        if not asset_visible_to(db, asset_id, owner_id):
+            raise ApplicationError(404, "资源不存在")
     material = db.scalar(select(Material).where(Material.asset_id == asset_id))
     model = ProcessingJob if material else AssetProcessingJob
     condition = model.material_id == material.id if material else model.asset_id == asset_id
@@ -150,12 +165,22 @@ def cancel_asset_processing(db: Session, asset_id: str) -> dict[str, bool]:
 
 
 def retry_asset_parse(db: Session, asset_id: str) -> AssetProcessingJob:
-    owner = db.scalar(select(NotebookAsset).where(
+    owner_query = select(NotebookAsset).where(
         NotebookAsset.asset_id == asset_id,
         NotebookAsset.is_owner.is_(True),
         NotebookAsset.detached_at.is_(None),
-    ))
+    )
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        owner_query = owner_query.join(Notebook).where(Notebook.owner_id == owner_id)
+    owner = db.scalar(owner_query)
     asset = db.get(Asset, asset_id)
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        from app.services.resource_ownership import asset_visible_to
+
+        if not asset_visible_to(db, asset_id, owner_id):
+            raise ApplicationError(404, "可重试的原始图片不存在")
     if owner is None or asset is None or asset.state != "ready" or asset.media_type != "image":
         raise ApplicationError(404, "可重试的原始图片不存在")
     attempts = db.scalar(select(func.count(AssetProcessingJob.id)).where(

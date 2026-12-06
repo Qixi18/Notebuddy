@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.ownership import current_owner_id, owned_course
 from app.db.models import (
     Conversation,
     ConversationMessage,
@@ -94,6 +95,9 @@ def delete_conversation(db: Session, conversation_id: str) -> None:
 
 
 def list_course_conversations(db: Session, course_id: str) -> list[Conversation]:
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        owned_course(db, course_id, owner_id)
     course = db.get(Course, course_id)
     if course is None or course.deleted_at is not None:
         raise ApplicationError(404, "课程不存在")

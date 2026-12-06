@@ -6,6 +6,7 @@ export type SidebarNavId =
   | 'recycle'
   | 'assistant'
   | 'settings'
+  | 'account'
 
 export type SidebarNavItem = {
   id: SidebarNavId
@@ -24,6 +25,7 @@ export const primaryNavItems: SidebarNavItem[] = [
 
 /** 底部固定区：与主导航用分隔线隔开。 */
 export const footerNavItems: SidebarNavItem[] = [
+  { id: 'account', label: '账户', icon: '◎' },
   { id: 'settings', label: '设置', icon: '⚙' },
 ]
 
@@ -35,6 +37,7 @@ export function resolveActiveNav(pathname: string): SidebarNavId | undefined {
   if (pathname === '/') return 'home'
   if (pathname === '/forest') return 'forest'
   if (pathname === '/recycle') return 'recycle'
+  if (pathname === '/account') return 'account'
   if (pathname.endsWith('/assistant')) return 'assistant'
   if (pathname === '/courses' || pathname.startsWith('/courses/')) return 'courses'
   return undefined

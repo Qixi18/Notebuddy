@@ -11,11 +11,18 @@ import { Readable } from 'node:stream'
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
 
 import { createAuth, type Auth } from './auth/server.js'
+import { checkAuthDatabase } from './auth/migrate.js'
 import { loadConfig, type GatewayConfig } from './config.js'
 import { buildIdentityHeaders, type Principal } from './identity/resolve.js'
 import { collectResponseHeaders, sanitizeRequestHeaders } from './proxy/backend.js'
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const OPERATOR_ONLY_PATHS = new Set([
+  '/api/v1/settings', '/api/v1/web-search/status', '/api/v1/config/status',
+  '/api/v1/config/check/deepseek', '/api/v1/config/check/embedding', '/api/v1/config/check/tavily',
+  '/api/v1/config/test-connectivity', '/api/v1/config/test-vision-capability',
+  '/api/v1/config/diagnostics', '/api/v1/config/provider-calls',
+])
 
 export function createApp(config: GatewayConfig, auth: Auth): express.Express {
   const app = express()
@@ -33,7 +40,7 @@ export function createApp(config: GatewayConfig, auth: Auth): express.Express {
       res.setHeader('Vary', 'Origin')
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Idempotency-Key, X-Upload-Batch-ID, X-Notebook-Settings-Token',
+        'Content-Type, Idempotency-Key, X-Upload-Batch-ID, Range, X-Expected-User-Id',
       )
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
     } else if (UNSAFE_METHODS.has(req.method) && !config.allowMissingOrigin) {
@@ -56,6 +63,10 @@ export function createApp(config: GatewayConfig, auth: Auth): express.Express {
   app.all('/api/auth/*', toNodeHandler(auth))
 
   app.all('/api/*', async (req: Request, res: Response) => {
+    if (OPERATOR_ONLY_PATHS.has(req.path) || /^\/api\/v1\/config\/check\/(?!ocr$)[^/]+$/.test(req.path)) {
+      res.status(403).json({ detail: 'operator access required' })
+      return
+    }
     let principal: Principal | null
     try {
       principal = await resolvePrincipal(config, auth, req)
@@ -65,6 +76,12 @@ export function createApp(config: GatewayConfig, auth: Auth): express.Express {
     }
     if (!principal) {
       res.status(401).json({ detail: 'authentication required' })
+      return
+    }
+
+    const expectedUserId = req.headers['x-expected-user-id']
+    if (typeof expectedUserId === 'string' && expectedUserId !== principal.id) {
+      res.status(409).json({ detail: 'account changed; reload before retrying' })
       return
     }
 
@@ -116,31 +133,29 @@ async function resolvePrincipal(
   auth: Auth,
   req: Request,
 ): Promise<Principal | null> {
-  if (config.singleUserMode) {
-    return { id: 'local-single-user', kind: 'user' }
-  }
   const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
   if (!session?.user) return null
   const isAnonymous = Boolean((session.user as { isAnonymous?: boolean }).isAnonymous)
   return { id: session.user.id, kind: isAnonymous ? 'anonymous' : 'user' }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   let config: GatewayConfig
   let auth: Auth
   try {
     config = loadConfig()
+    await checkAuthDatabase(config)
     auth = createAuth(config).auth
   } catch (error) {
     console.error(`[gateway] startup error: ${(error as Error).message}`)
     process.exit(1)
   }
   const app = createApp(config, auth)
-  app.listen(config.port, '127.0.0.1', () => {
-    console.log(`[gateway] listening on 127.0.0.1:${config.port} → ${config.backendUrl}`)
+  app.listen(config.port, config.host, () => {
+    console.log(`[gateway] listening on ${config.host}:${config.port} → ${config.backendUrl}`)
   })
 }
 
 if (process.argv[1] && process.argv[1].endsWith('main.js')) {
-  main()
+  void main()
 }

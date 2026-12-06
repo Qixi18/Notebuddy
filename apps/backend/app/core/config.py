@@ -70,6 +70,10 @@ class Settings:
         """
         configured = os.getenv("DATABASE_URL", "").strip()
         if configured:
+            if configured.startswith("postgres://"):
+                return "postgresql+psycopg://" + configured.removeprefix("postgres://")
+            if configured.startswith("postgresql://"):
+                return "postgresql+psycopg://" + configured.removeprefix("postgresql://")
             return configured
         return f"sqlite:///{(self.data_dir / 'notebook.sqlite3').as_posix()}"
 

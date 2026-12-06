@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.identity import current_principal
 from app.core.service_checks import check_provider, provider_status, test_connectivity
 from app.core.settings_store import (
     SettingsVerifyError,
@@ -28,6 +29,11 @@ from app.services.provider_audit import begin_call, finish_call, provider_status
 router = APIRouter()
 
 
+def _require_operator() -> None:
+    if current_principal() is not None:
+        raise HTTPException(status_code=403, detail="operator access required")
+
+
 @router.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "notebook-backend"}
@@ -35,6 +41,7 @@ def health() -> dict[str, str]:
 
 @router.get("/settings", response_model=SettingsStatus)
 def get_settings() -> SettingsStatus:
+    _require_operator()
     return SettingsStatus.model_validate(build_status())
 
 
@@ -43,6 +50,7 @@ def update_settings(
     payload: SettingsUpdate,
     x_notebook_settings_token: str | None = Header(default=None),
 ) -> SettingsUpdateResponse:
+    _require_operator()
     try:
         outcome = apply_updates(payload.model_dump(exclude_none=True), x_notebook_settings_token)
     except SettingsVerifyError as exc:
@@ -62,6 +70,7 @@ def update_settings(
 
 @router.get("/web-search/status")
 def get_web_search_status() -> dict[str, str | bool]:
+    _require_operator()
     state = provider_status("tavily")
     return {"configured": state["configured"], "provider": "Tavily", "status": state["status"]}
 
@@ -69,6 +78,7 @@ def get_web_search_status() -> dict[str, str | bool]:
 
 @router.get("/config/status")
 def get_config_status() -> dict:
+    _require_operator()
     result = {provider: provider_status(provider) for provider in ("deepseek", "embedding", "tavily")}
     result["ocr"] = ocr_status()
     return result
@@ -178,6 +188,7 @@ def test_vision_image_capability(
 @router.get("/config/diagnostics")
 def get_diagnostics(db: Session = Depends(get_db)) -> dict:
     """Return actionable local capability state without exposing environment secrets."""
+    _require_operator()
     return {
         "data_dir": str(settings.data_dir),
         "database": str(settings.data_dir / "notebook.sqlite3"),
@@ -208,6 +219,7 @@ def _provider_call_summary(db: Session, limit: int = 20) -> list[dict]:
 
 @router.get("/config/provider-calls", response_model=list[ProviderCallRead])
 def list_provider_calls(limit: int = 50, db: Session = Depends(get_db)) -> list[ProviderCall]:
+    _require_operator()
     bounded_limit = max(1, min(limit, 200))
     return list(db.scalars(
         select(ProviderCall)

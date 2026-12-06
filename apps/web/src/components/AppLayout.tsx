@@ -135,6 +135,7 @@ export function AppLayout() {
         return
       }
       case 'settings': setSettingsOpen(true); return
+      case 'account': navigateToPage('/account'); return
     }
   }
 

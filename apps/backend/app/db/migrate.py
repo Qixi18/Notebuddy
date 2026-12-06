@@ -151,10 +151,9 @@ def migrate_database() -> Path | None:
     settings.derived_dir.mkdir(parents=True, exist_ok=True)
     settings.backups_dir.mkdir(parents=True, exist_ok=True)
     if not settings.is_sqlite:
-        # PG baseline 落地前，绝不对服务端库执行 SQLite 语义的迁移/检查点逻辑。
         raise RuntimeError(
-            "PostgreSQL migration line is not available yet (ADR-0019): "
-            "unset DATABASE_URL for local SQLite development"
+            "PostgreSQL migration is managed separately; run `python -m app.db.pg_migrate upgrade head` "
+            "before starting Backend"
         )
     config = _config()
     head = ScriptDirectory.from_config(config).get_current_head()

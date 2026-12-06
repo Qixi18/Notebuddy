@@ -1,8 +1,19 @@
 import { resolveRequestInput } from './apiBase'
 
+let expectedUserId: string | undefined
+
+export function setExpectedUserId(userId: string | undefined): void {
+  expectedUserId = userId
+}
+
 export async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
-  const response = await fetch(resolveRequestInput(input), init)
+  const headers = new Headers(init?.headers)
+  if (expectedUserId) headers.set('X-Expected-User-Id', expectedUserId)
+  const response = await fetch(resolveRequestInput(input), { ...init, headers, credentials: 'include' })
   if (!response.ok) {
+    if (response.status === 401 && typeof input === 'string' && input.startsWith('/api/v1/')) {
+      window.dispatchEvent(new Event('notebuddy:auth-required'))
+    }
     throw await readApiError(response)
   }
   // 204 No Content / 空响应体（如 DELETE 会话）不能再调用 response.json()，

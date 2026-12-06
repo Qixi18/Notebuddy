@@ -7,8 +7,14 @@ test('primary navigation keeps the agreed order', () => {
 })
 
 test('settings is pinned to the footer instead of the primary list', () => {
-  assert.deepEqual(footerNavItems.map((item) => item.label), ['设置'])
+  assert.deepEqual(footerNavItems.map((item) => item.label), ['账户', '设置'])
   assert.equal(primaryNavItems.some((item) => item.id === 'settings'), false)
+})
+
+test('account settings is available in the footer and activates only on its route', () => {
+  assert.equal(footerNavItems.some((item) => item.id === 'account'), true)
+  assert.equal(resolveActiveNav('/account'), 'account')
+  assert.equal(resolveActiveNav('/'), 'home')
 })
 
 test('every browsing route highlights exactly one navigation item', () => {

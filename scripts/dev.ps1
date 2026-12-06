@@ -7,7 +7,9 @@ $runtime = Join-Path $repo '.runtime'
 if (-not $env:MINERU_HOME) { $env:MINERU_HOME = Join-Path $runtime 'mineru' }
 $backendDir = Join-Path $repo 'apps\backend'
 $frontendDir = Join-Path $repo 'apps\web'
+$gatewayDir = Join-Path $repo 'apps\gateway'
 $backendUrl = 'http://localhost:8000'
+$gatewayUrl = 'http://127.0.0.1:8080'
 $frontendUrl = 'http://localhost:5173'
 $startupTimeoutSeconds = 45
 $backendReloadArgs = @()
@@ -52,6 +54,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Backend document/OCR dependencies are incomplete. Run scripts/setup.ps1 first.' }
 } finally { Pop-Location }
 if (-not (Test-Path -LiteralPath (Join-Path $frontendDir 'node_modules\vite\bin\vite.js'))) { throw 'Web dependencies are missing. Run scripts/setup.ps1 first.' }
+if (-not (Test-Path -LiteralPath (Join-Path $gatewayDir 'node_modules\better-auth'))) { throw 'Gateway dependencies are missing. Run scripts/setup.ps1 first.' }
 if ($Check) { Write-Host 'Development dependencies are ready; no ports were opened and no database migrations were run.'; exit 0 }
 
 function Assert-PortFree([int] $port) {
@@ -82,7 +85,21 @@ if ($Restart) {
 }
 
 Assert-PortFree 8000
+Assert-PortFree 8080
 Assert-PortFree 5173
+
+function New-LocalSecret {
+    $bytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    return [Convert]::ToHexString($bytes)
+}
+if (-not $env:GATEWAY_INTERNAL_SECRET) { $env:GATEWAY_INTERNAL_SECRET = New-LocalSecret }
+if (-not $env:GATEWAY_AUTH_SECRET) { $env:GATEWAY_AUTH_SECRET = New-LocalSecret }
+$env:NOTEBOOK_DEPLOYMENT_MODE = 'local'
+$env:NOTEBOOK_REQUIRE_IDENTITY = 'true'
+$gatewayRepoMarker = '--notebuddy-repo=' + [Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($repo))
+if (-not $env:GATEWAY_DEPLOYMENT_MODE) { $env:GATEWAY_DEPLOYMENT_MODE = 'local' }
+if (-not $env:NOTEBOOK_BACKEND_URL) { $env:NOTEBOOK_BACKEND_URL = 'http://127.0.0.1:8000' }
 
 if (Test-Path (Join-Path $repo '.env')) {
     Write-Host 'Found local .env configuration.'
@@ -98,6 +115,8 @@ $backendStdout = Join-Path $logDir 'backend.stdout.log'
 $backendStderr = Join-Path $logDir 'backend.stderr.log'
 $frontendStdout = Join-Path $logDir 'frontend.stdout.log'
 $frontendStderr = Join-Path $logDir 'frontend.stderr.log'
+$gatewayStdout = Join-Path $logDir 'gateway.stdout.log'
+$gatewayStderr = Join-Path $logDir 'gateway.stderr.log'
 
 function Get-LogTail([string] $path, [int] $count = 40) {
     if (Test-Path -LiteralPath $path) {
@@ -115,6 +134,7 @@ function Get-BackendDiagnostics {
 $backendProcess = $null
 $workerProcess = $null
 $frontendProcess = $null
+$gatewayProcess = $null
 $scriptExitCode = 0
 try {
     Write-Host "Using backend Python: $backendPython"
@@ -182,6 +202,33 @@ try {
     }
 
     Write-Host "Backend is healthy: $backendUrl/api/v1/health"
+    Write-Host 'Applying Gateway auth migrations and starting the authenticated Gateway on 127.0.0.1:8080 ...'
+    Push-Location $gatewayDir
+    try {
+        & $node $npmCli run db:migrate
+        if ($LASTEXITCODE -ne 0) { throw 'Gateway auth migration/build failed; the Web client must not bypass authentication.' }
+    } finally { Pop-Location }
+    $gatewayProcess = Start-Process `
+        -FilePath $node `
+        -ArgumentList @('dist\main.js', $gatewayRepoMarker) `
+        -WorkingDirectory $gatewayDir `
+        -RedirectStandardOutput $gatewayStdout `
+        -RedirectStandardError $gatewayStderr `
+        -WindowStyle Hidden `
+        -PassThru
+    $gatewayTimeout = (Get-Date).AddSeconds($startupTimeoutSeconds)
+    $gatewayHealthy = $false
+    while ((Get-Date) -lt $gatewayTimeout) {
+        try {
+            $gatewayHealth = Invoke-RestMethod -Uri "$gatewayUrl/healthz" -TimeoutSec 2
+            if ($gatewayHealth.status -eq 'ok') { $gatewayHealthy = $true; break }
+        } catch {
+            if ($gatewayProcess.HasExited) { throw "Gateway exited with code $($gatewayProcess.ExitCode). Gateway stderr:`n$(Get-LogTail $gatewayStderr)" }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $gatewayHealthy) { throw "Gateway did not become healthy. Gateway stderr:`n$(Get-LogTail $gatewayStderr)" }
+    Write-Host "Gateway is healthy: $gatewayUrl/healthz"
     Write-Host "Starting NoteBuddy frontend on $frontendUrl ..."
     $frontendProcess = Start-Process `
         -FilePath $node `
@@ -195,6 +242,7 @@ try {
     Write-Host 'Keep this script running. Press Ctrl+C to stop only the services started by this script.'
     while (-not $frontendProcess.HasExited) {
         if ($backendProcess.HasExited) { throw "Backend stopped unexpectedly.`n$(Get-BackendDiagnostics)" }
+        if ($gatewayProcess.HasExited) { throw "Gateway stopped unexpectedly.`n$(Get-LogTail $gatewayStderr)" }
         if ($workerProcess -and $workerProcess.HasExited) { throw "Material worker stopped unexpectedly.`n$(Get-LogTail $workerStderr)" }
         Start-Sleep -Milliseconds 500
     }
@@ -210,6 +258,10 @@ try {
     if ($backendProcess -and -not $backendProcess.HasExited) {
         Stop-ProcessTree $backendProcess.Id
         Write-Host 'Backend process stopped.'
+    }
+    if ($gatewayProcess -and -not $gatewayProcess.HasExited) {
+        Stop-ProcessTree $gatewayProcess.Id
+        Write-Host 'Gateway process stopped.'
     }
     if ($workerProcess -and -not $workerProcess.HasExited) {
         Stop-ProcessTree $workerProcess.Id

@@ -20,6 +20,7 @@ from typing import Final
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
@@ -57,6 +58,17 @@ def internal_secret() -> str:
 def require_identity_enabled() -> bool:
     value = os.getenv("NOTEBOOK_REQUIRE_IDENTITY", "false").strip().lower()
     return value in {"1", "true", "yes", "on"}
+
+
+def enforce_identity_configuration() -> None:
+    mode = os.getenv("NOTEBOOK_DEPLOYMENT_MODE", "local").strip().lower()
+    if mode not in {"local", "shared"}:
+        raise RuntimeError("NOTEBOOK_DEPLOYMENT_MODE must be 'local' or 'shared'")
+    if mode == "shared":
+        if not require_identity_enabled():
+            raise RuntimeError("NOTEBOOK_REQUIRE_IDENTITY=true is required in shared mode")
+        if len(internal_secret()) < 16:
+            raise RuntimeError("GATEWAY_INTERNAL_SECRET is required in shared mode")
 
 
 def sign_principal(secret: str, principal: Principal, timestamp: str) -> str:
@@ -103,7 +115,18 @@ def principal_from_request(request: Request) -> Principal | None:
 
 
 class IdentityMiddleware(BaseHTTPMiddleware):
-    """默认拒绝：开启强制模式后，非公开路径缺少有效主体即 401。"""
+    """校验可信主体、在首个业务请求登记，并强制应用主体生命周期状态。"""
+
+    @staticmethod
+    def _principal_status(principal: Principal) -> str:
+        # Gateway 是认证权威；本表只保存业务侧主体最小状态。每个可信请求都查状态，
+        # 因此冻结/注销能在下一个请求生效，且 Backend 断库时不会放行。
+        from app.db.database import SessionLocal
+        from app.services.principal_registry import ensure_principal
+
+        with SessionLocal() as db:
+            row = ensure_principal(db, principal_id=principal.id, kind=principal.kind)
+            return row.status
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         principal = principal_from_request(request)
@@ -114,6 +137,17 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                 return await call_next(request)
             if require_identity_enabled() and principal is None:
                 return JSONResponse(status_code=401, content={"detail": "authentication required"})
+            if principal is not None:
+                try:
+                    status = await run_in_threadpool(self._principal_status, principal)
+                except ValueError:
+                    return JSONResponse(status_code=403, content={"detail": "account is unavailable"})
+                except Exception:
+                    # 身份状态存储故障时失败关闭，不以本地单机兼容模式绕过。
+                    return JSONResponse(status_code=503, content={"detail": "identity service unavailable"})
+                if status != "active":
+                    detail = "account is frozen" if status == "frozen" else "account is unavailable"
+                    return JSONResponse(status_code=403, content={"detail": detail})
             return await call_next(request)
         finally:
             _CURRENT_PRINCIPAL.reset(token)

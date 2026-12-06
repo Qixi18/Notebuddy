@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.identity import IdentityMiddleware, Principal, sign_principal, verify_principal
+from app.core.identity import (
+    IdentityMiddleware,
+    Principal,
+    enforce_identity_configuration,
+    sign_principal,
+    verify_principal,
+)
+from app.main import app as backend_app
 
 SECRET = "test-secret-0123456789"
 
@@ -109,6 +117,19 @@ def test_public_health_path_is_exempt(monkeypatch) -> None:
     assert client.get("/api/v1/health").status_code == 200
 
 
+def test_shared_mode_requires_identity_and_internal_secret(monkeypatch) -> None:
+    monkeypatch.setenv("NOTEBOOK_DEPLOYMENT_MODE", "shared")
+    monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
+    monkeypatch.delenv("GATEWAY_INTERNAL_SECRET", raising=False)
+    with pytest.raises(RuntimeError, match="NOTEBOOK_REQUIRE_IDENTITY"):
+        enforce_identity_configuration()
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
+    with pytest.raises(RuntimeError, match="GATEWAY_INTERNAL_SECRET"):
+        enforce_identity_configuration()
+    monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
+    enforce_identity_configuration()
+
+
 def test_preflight_is_not_blocked(monkeypatch) -> None:
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
@@ -122,3 +143,12 @@ def test_disabled_by_default_preserves_local_development(monkeypatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
     client = TestClient(_app())
     assert client.get("/api/v1/private").status_code == 200
+
+
+def test_regular_principal_cannot_read_operator_settings(monkeypatch) -> None:
+    monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
+    response = TestClient(backend_app).get("/api/v1/settings", headers=_headers())
+    assert response.status_code == 403
+
+

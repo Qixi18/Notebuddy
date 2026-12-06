@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.ownership import current_owner_id
 from app.db.models import (
     Asset,
     AssetParseResult,
@@ -352,12 +353,24 @@ def get_document_coverage(
 def ensure_asset_access(db: Session, asset_id: str, notebook_id: str | None = None) -> Asset:
     if notebook_id:
         try:
-            return assert_notebook_asset(db, asset_id, notebook_id)
+            asset = assert_notebook_asset(db, asset_id, notebook_id)
         except AssetUnavailable as exc:
             raise ApplicationError(404, str(exc)) from exc
+        owner_id = current_owner_id()
+        if owner_id is not None:
+            from app.core.ownership import owned_notebook
+
+            owned_notebook(db, notebook_id, owner_id)
+        return asset
     asset = db.get(Asset, asset_id)
     if asset is None:
         raise ApplicationError(404, "资源不存在")
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        from app.services.resource_ownership import asset_visible_to
+
+        if not asset_visible_to(db, asset_id, owner_id):
+            raise ApplicationError(404, "资源不存在")
     return asset
 
 
