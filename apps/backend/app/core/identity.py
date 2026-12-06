@@ -1,0 +1,113 @@
+"""内部可信主体校验（ADR-0020）。
+
+Gateway 是唯一签发主体的组件；Backend 只验证签名，不接受客户端自带的身份。
+签名载荷与 Gateway 实现保持一致：``<principal>.<kind>.<timestamp>``，HMAC-SHA256，
+默认 60 秒时间窗。
+
+启用方式：``NOTEBOOK_REQUIRE_IDENTITY=true`` 时，除公开路径外所有请求必须携带
+有效内部凭据，否则 401。默认关闭以保持本地单机开发行为；服务端部署必须开启。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import time
+from dataclasses import dataclass
+from typing import Final
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.responses import Response
+
+PRINCIPAL_HEADER: Final = "x-nb-internal-principal"
+KIND_HEADER: Final = "x-nb-internal-kind"
+TIMESTAMP_HEADER: Final = "x-nb-internal-timestamp"
+SIGNATURE_HEADER: Final = "x-nb-internal-signature"
+
+_MAX_SKEW_SECONDS: Final = 60
+_VALID_KINDS: Final = frozenset({"user", "anonymous"})
+
+# 公开路径：健康检查与文档。其余一律需要主体（开启强制模式时）。
+PUBLIC_PATHS: Final = frozenset({"/", "/api/v1/health", "/docs", "/redoc", "/openapi.json"})
+
+
+@dataclass(frozen=True)
+class Principal:
+    """已通过签名校验的主体。id 按不透明字符串处理，不假设 UUID。"""
+
+    id: str
+    kind: str
+
+
+def internal_secret() -> str:
+    """与 Gateway 共享的内部签名密钥；未配置时为空串。"""
+    return os.getenv("GATEWAY_INTERNAL_SECRET", "").strip()
+
+
+def require_identity_enabled() -> bool:
+    value = os.getenv("NOTEBOOK_REQUIRE_IDENTITY", "false").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+def sign_principal(secret: str, principal: Principal, timestamp: str) -> str:
+    payload = f"{principal.id}.{principal.kind}.{timestamp}".encode()
+    return hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+
+
+def verify_principal(
+    secret: str,
+    headers: dict[str, str],
+    *,
+    now: float | None = None,
+    max_skew_seconds: int = _MAX_SKEW_SECONDS,
+) -> Principal | None:
+    """校验内部凭据。任何缺失/格式错误/过期/签名不符都返回 None。"""
+    if not secret:
+        return None
+    principal_id = headers.get(PRINCIPAL_HEADER)
+    kind = headers.get(KIND_HEADER)
+    timestamp = headers.get(TIMESTAMP_HEADER)
+    signature = headers.get(SIGNATURE_HEADER)
+    if not principal_id or not kind or not timestamp or not signature:
+        return None
+    if kind not in _VALID_KINDS:
+        return None
+    if not timestamp.isdigit():
+        return None
+    current = int(time.time() if now is None else now)
+    if abs(current - int(timestamp)) > max_skew_seconds:
+        return None
+    expected = sign_principal(secret, Principal(id=principal_id, kind=kind), timestamp)
+    if not hmac.compare_digest(expected, signature):
+        return None
+    return Principal(id=principal_id, kind=kind)
+
+
+def _lower_headers(request: Request) -> dict[str, str]:
+    return {name.lower(): value for name, value in request.headers.items()}
+
+
+def principal_from_request(request: Request) -> Principal | None:
+    """从请求头解析主体；未配置密钥时返回 None。"""
+    return verify_principal(internal_secret(), _lower_headers(request))
+
+
+class IdentityMiddleware(BaseHTTPMiddleware):
+    """默认拒绝：开启强制模式后，非公开路径缺少有效主体即 401。"""
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        principal = principal_from_request(request)
+        request.state.principal = principal
+        if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+            return await call_next(request)
+        if require_identity_enabled() and principal is None:
+            return JSONResponse(status_code=401, content={"detail": "authentication required"})
+        return await call_next(request)
+
+
+def current_principal(request: Request) -> Principal | None:
+    """供路由/服务读取已校验主体。"""
+    return getattr(request.state, "principal", None)

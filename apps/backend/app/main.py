@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.routes import router
+from app.core.identity import IdentityMiddleware
 from app.db.migrate import migrate_database
 from app.services.errors import ApplicationError
 
@@ -44,6 +45,9 @@ async def application_error_response(_: Request, exc: ApplicationError) -> JSONR
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
+# 身份中间件先加入、CORS 后加入：Starlette 中最后加入的最外层，
+# 这样预检请求由 CORS 先处理，不会被身份校验拦下。
+app.add_middleware(IdentityMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins(),
