@@ -10,15 +10,15 @@
 | Method | Path | Handler | 可选参数 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/assets/{asset_id}/content` | `apps/backend/app/api/v1/notebook_routes/resources.py:118` | notebook_id |
-| GET | `/api/v1/assets/{asset_id}/document` | `apps/backend/app/api/v1/material_routes/documents.py:51` | notebook_id |
-| GET | `/api/v1/assets/{asset_id}/document/coverage` | `apps/backend/app/api/v1/material_routes/documents.py:95` | notebook_id,run_id |
-| GET | `/api/v1/assets/{asset_id}/document/figures/{image_token}` | `apps/backend/app/api/v1/material_routes/documents.py:83` | notebook_id,run_id |
-| GET | `/api/v1/assets/{asset_id}/document/pages/{page_number}/evidence` | `apps/backend/app/api/v1/material_routes/documents.py:63` | notebook_id,run_id |
-| GET | `/api/v1/assets/{asset_id}/document/pages/{page_number}/render` | `apps/backend/app/api/v1/material_routes/documents.py:72` | notebook_id,run_id |
-| GET | `/api/v1/assets/{asset_id}/document/runs/{run_id}` | `apps/backend/app/api/v1/material_routes/documents.py:57` | notebook_id |
-| GET | `/api/v1/assets/{asset_id}/parse-runs` | `apps/backend/app/api/v1/material_routes/documents.py:45` | notebook_id |
+| GET | `/api/v1/assets/{asset_id}/document` | `apps/backend/app/api/v1/material_routes/documents.py:64` | notebook_id |
+| GET | `/api/v1/assets/{asset_id}/document/coverage` | `apps/backend/app/api/v1/material_routes/documents.py:113` | notebook_id,run_id |
+| GET | `/api/v1/assets/{asset_id}/document/figures/{image_token}` | `apps/backend/app/api/v1/material_routes/documents.py:100` | notebook_id,run_id |
+| GET | `/api/v1/assets/{asset_id}/document/pages/{page_number}/evidence` | `apps/backend/app/api/v1/material_routes/documents.py:78` | notebook_id,run_id |
+| GET | `/api/v1/assets/{asset_id}/document/pages/{page_number}/render` | `apps/backend/app/api/v1/material_routes/documents.py:88` | notebook_id,run_id |
+| GET | `/api/v1/assets/{asset_id}/document/runs/{run_id}` | `apps/backend/app/api/v1/material_routes/documents.py:71` | notebook_id |
+| GET | `/api/v1/assets/{asset_id}/parse-runs` | `apps/backend/app/api/v1/material_routes/documents.py:57` | notebook_id |
 | GET | `/api/v1/assets/{asset_id}/processing-budget` | `apps/backend/app/api/v1/material_routes/processing.py:49` | notebook_id |
-| POST | `/api/v1/courses/{course_id}/materials` | `apps/backend/app/api/v1/material_routes/uploads.py:76` | notebook_id |
+| POST | `/api/v1/courses/{course_id}/materials` | `apps/backend/app/api/v1/material_routes/uploads.py:89` | notebook_id |
 | GET | `/api/v1/notebooks/{notebook_id}/assets/{asset_id}/content` | `apps/backend/app/api/v1/notebook_routes/resources.py:118` | notebook_id |
 
 ## 二、裸媒体 URL（不经 `src/api/http.ts` 统一请求层）

@@ -8,6 +8,12 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.v1.shared import ensure_material
+from app.core.ownership import (
+    current_owner_id,
+    owned_course,
+    owned_material,
+    owned_notebook,
+)
 from app.db.database import get_db
 from app.db.models import Material, WebSource
 from app.schemas.api import (
@@ -52,6 +58,18 @@ from app.services.material_reads import (
 router = APIRouter()
 
 
+def _guard_course(db: Session, course_id: str) -> None:
+    owned_course(db, course_id, current_owner_id())
+
+
+def _guard_notebook(db: Session, notebook_id: str) -> None:
+    owned_notebook(db, notebook_id, current_owner_id())
+
+
+def _guard_material(db: Session, material_id: str) -> None:
+    owned_material(db, material_id, current_owner_id())
+
+
 class CourseNotebookFileRead(BaseModel):
     id: str
     notebook_id: str | None
@@ -72,41 +90,49 @@ class CourseNotebookFilesRead(BaseModel):
 
 @router.get("/courses/{course_id}/materials", response_model=list[MaterialRead])
 def list_materials(course_id: str, db: Session = Depends(get_db)) -> list[Material]:
+    _guard_course(db, course_id)
     return list_course_materials(db, course_id)
 
 
 @router.get("/courses/{course_id}/notebook-files", response_model=CourseNotebookFilesRead)
 def list_course_notebook_files(course_id: str, db: Session = Depends(get_db)) -> dict:
+    _guard_course(db, course_id)
     return list_course_notebook_files_service(db, course_id)
 
 
 @router.get("/courses/{course_id}/deleted-materials", response_model=list[MaterialRead])
 def list_deleted_materials(course_id: str, db: Session = Depends(get_db)) -> list[Material]:
+    _guard_course(db, course_id)
     return list_deleted_materials_service(db, course_id)
 
 
 @router.get("/materials/{material_id}/deletion-preview", response_model=DeletionPreview)
 def preview_material_deletion(material_id: str, db: Session = Depends(get_db)) -> dict:
+    _guard_material(db, material_id)
     return preview_material_deletion_service(db, material_id)
 
 
 @router.delete("/materials/{material_id}", response_model=DeletionPreview)
 def delete_material(material_id: str, db: Session = Depends(get_db)) -> dict:
+    _guard_material(db, material_id)
     return soft_delete_material(db, ensure_material(db, material_id))
 
 
 @router.post("/materials/{material_id}/restore", response_model=MaterialRead)
 def restore_material(material_id: str, db: Session = Depends(get_db)) -> Material:
+    _guard_material(db, material_id)
     return restore_material_service(db, material_id)
 
 
 @router.get("/notebooks/{notebook_id}/files", response_model=list[MaterialRead])
 def list_notebook_files(notebook_id: str, db: Session = Depends(get_db)) -> list[Material]:
+    _guard_notebook(db, notebook_id)
     return list_notebook_materials(db, notebook_id)
 
 
 @router.get("/materials/{material_id}/pages", response_model=list[PageRead])
 def list_material_pages(material_id: str, db: Session = Depends(get_db)) -> list[dict]:
+    _guard_material(db, material_id)
     return get_legacy_material_pages(db, material_id)
 
 
@@ -114,24 +140,29 @@ def list_material_pages(material_id: str, db: Session = Depends(get_db)) -> list
             response_model=PageEvidenceRead)
 def get_page_evidence(material_id: str, page_number: int,
                       db: Session = Depends(get_db)) -> dict:
+    _guard_material(db, material_id)
     return get_legacy_material_page_evidence(db, material_id, page_number)
 
 
 @router.get("/materials/{material_id}/coverage", response_model=CoverageRead)
 def get_material_coverage(material_id: str, db: Session = Depends(get_db)) -> dict:
+    _guard_material(db, material_id)
     return material_coverage(db, material_id)
 
 
 @router.get("/materials/{material_id}/latest-job", response_model=JobRead)
 def get_latest_material_job(material_id: str, db: Session = Depends(get_db)) -> JobRead:
+    _guard_material(db, material_id)
     return get_latest_material_job_service(db, material_id)
 
 
 @router.get("/courses/{course_id}/web-sources", response_model=list[WebSourceRead])
 def list_course_web_sources(course_id: str, db: Session = Depends(get_db)) -> list[WebSource]:
+    _guard_course(db, course_id)
     return list_course_web_sources_service(db, course_id)
 
 
 @router.get("/materials/{material_id}/web-sources", response_model=list[WebSourceRead])
 def list_material_web_sources(material_id: str, db: Session = Depends(get_db)) -> list[WebSource]:
+    _guard_material(db, material_id)
     return list_material_web_sources_service(db, material_id)
