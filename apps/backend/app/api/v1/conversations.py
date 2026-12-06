@@ -3,6 +3,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.ownership import (
+    current_owner_id,
+    owned_conversation,
+    owned_course,
+    owned_notebook,
+)
 from app.db.database import get_db
 from app.db.models import Conversation, ConversationMessage
 from app.schemas.api import (
@@ -44,6 +50,20 @@ from app.services.conversations import (
 )
 
 router = APIRouter()
+
+
+def _guard_course(db: Session, course_id: str) -> None:
+    owned_course(db, course_id, current_owner_id())
+
+
+def _guard_notebook(db: Session, notebook_id: str) -> None:
+    owned_notebook(db, notebook_id, current_owner_id())
+
+
+def _guard_conversation(db: Session, conversation_id: str) -> None:
+    """会话内容是敏感数据：读、写、改名、删除、搜索都必须先确认归属。"""
+    owned_conversation(db, conversation_id, current_owner_id())
+
 
 
 def _mode_from_evidence(message: ConversationMessage) -> str:
@@ -114,6 +134,7 @@ def _message_read(db: Session, message: ConversationMessage, conversation_title:
 
 @router.post("/courses/{course_id}/conversations", response_model=ConversationRead, status_code=201)
 def create_conversation(course_id: str, payload: ConversationCreate, db: Session = Depends(get_db)) -> Conversation:
+    _guard_course(db, course_id)
     scope = normalize_conversation_scope(payload.scope or payload.default_scope)
     # 只有锁定笔记的会话才带笔记快照；其余范围忽略，避免脏字段混进历史分组。
     note_id = payload.note_id if scope == "note" else None
@@ -127,11 +148,13 @@ def create_notebook_conversation(
     notebook_id: str, payload: ConversationCreate, db: Session = Depends(get_db),
 ) -> Conversation:
     """Create a transcript owned by one Notebook, independent of its course binding."""
+    _guard_notebook(db, notebook_id)
     return create_notebook_conversation_use_case(db, notebook_id, payload.title.strip())
 
 
 @router.get("/notebooks/{notebook_id}/conversations", response_model=list[ConversationRead])
 def list_notebook_conversations(notebook_id: str, db: Session = Depends(get_db)) -> list[Conversation]:
+    _guard_notebook(db, notebook_id)
     return list_notebook_conversations_use_case(db, notebook_id)
 
 
@@ -140,6 +163,7 @@ def rename_conversation(
     conversation_id: str, payload: ConversationTitleUpdate, db: Session = Depends(get_db),
 ) -> Conversation:
     """重命名会话：仅改标题。手动改名后，首条问题的自动命名不会再覆盖它。"""
+    _guard_conversation(db, conversation_id)
     return rename_conversation_use_case(db, conversation_id, payload.title.strip())
 
 
@@ -147,11 +171,13 @@ def rename_conversation(
 def delete_conversation(conversation_id: str, db: Session = Depends(get_db)) -> None:
     """删除整段会话。ORM 级联清空消息与证据（messages / evidence 均 delete-orphan，
     且 FK ondelete=CASCADE）；note_suggestions 不挂 conversation_id，无孤儿行。"""
+    _guard_conversation(db, conversation_id)
     delete_conversation_use_case(db, conversation_id)
 
 
 @router.get("/courses/{course_id}/conversations", response_model=list[ConversationRead])
 def list_conversations(course_id: str, db: Session = Depends(get_db)) -> list[Conversation]:
+    _guard_course(db, course_id)
     return list_course_conversations_use_case(db, course_id)
 
 
@@ -160,11 +186,13 @@ def search_course_conversations(
     course_id: str, q: str = Query(default="", max_length=120), db: Session = Depends(get_db)
 ) -> list[dict]:
     """课程内会话消息全文搜索（P6）：提问与回答都参与匹配，返回消息级命中片段。"""
+    _guard_course(db, course_id)
     return search_course_messages(db, course_id, q)
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[ConversationMessageRead])
 def list_messages(conversation_id: str, db: Session = Depends(get_db)) -> list[ConversationMessageRead]:
+    _guard_conversation(db, conversation_id)
     conversation, messages = list_conversation_messages(db, conversation_id)
     return [_message_read(db, message, conversation.title) for message in messages]
 
@@ -175,6 +203,7 @@ def send_message(
     payload: ConversationMessageCreate,
     db: Session = Depends(get_db),
 ) -> ConversationMessageRead:
+    _guard_conversation(db, conversation_id)
     conversation, assistant = send_conversation_message(
         db, conversation_id, question=payload.question,
         learning_goal=payload.learning_goal,

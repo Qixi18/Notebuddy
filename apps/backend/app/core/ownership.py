@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal
-from app.db.models import Course, Notebook
+from app.db.models import Conversation, Course, Notebook
 
 NOT_FOUND_DETAIL = "resource not found"
 
@@ -50,3 +50,29 @@ def owned_notebook(db: Session, notebook_id: str, owner_id: str | None) -> Noteb
     if book is None or (owner_id is not None and notebook_owner_id(db, book) != owner_id):
         raise _reject()
     return book
+
+
+def conversation_owner_id(db: Session, conversation: Conversation) -> str | None:
+    """会话归属：课程会话继承课程 owner；Notebook 会话继承 Notebook owner。
+
+    `scope=global`/旧 `note` 会话没有课程或 Notebook 挂载，无法归属 ——
+    多用户模式下视为不可见。
+    """
+    if conversation.course_id is not None:
+        course = db.get(Course, conversation.course_id)
+        return course.owner_id if course is not None else None
+    if conversation.notebook_id is not None:
+        book = db.get(Notebook, conversation.notebook_id)
+        return notebook_owner_id(db, book) if book is not None else None
+    return None
+
+
+def owned_conversation(
+    db: Session, conversation_id: str, owner_id: str | None
+) -> Conversation:
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None or (
+        owner_id is not None and conversation_owner_id(db, conversation) != owner_id
+    ):
+        raise _reject()
+    return conversation
