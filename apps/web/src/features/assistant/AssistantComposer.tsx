@@ -2,13 +2,12 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 
 /**
  * 输入区（WorkBuddy 式能力行，v6 用户反馈）：
- * - 输入框上方一行「能力 chips」：任务类（考考我/复习提纲/易混概念，点击只填草稿）
- *   与模式类（直接答/引导我、课件收窄、术语）——功能可发现，不必靠用户记住话术；
+ * - 输入框工具栏提供学习模式、课件范围和术语查询。
  * - Enter 发送（IME 组合中不触发）、Shift+Enter 换行；回答进行中时发送键变「停止」；
  * - 课件收窄（P3）仅「整门课程」档由页面传入 materials 时显示——消息级参数，
  *   收窄不写会话 scope、不触发锁定，切档/切会话由页面负责复位。
  */
-export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange, quickPrompts, onQuickPrompt }: {
+export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange }: {
   draft: string
   onDraftChange: (draft: string) => void
   /** 返回 false 表示未发出（ busy / 空文本），调用方不清空草稿 */
@@ -31,9 +30,6 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
   /** 学习模式（P9）：direct=直接答 / guided=引导式；chip 点击切换 */
   learningMode?: 'direct' | 'guided'
   onLearningModeChange?: (mode: 'direct' | 'guided') => void
-  /** 任务类能力 chips：点击把 prompt 填进输入框，由用户决定发送 */
-  quickPrompts?: Array<{ label: string; prompt: string }>
-  onQuickPrompt?: (prompt: string) => void
 }) {
   const [materialMenuOpen, setMaterialMenuOpen] = useState(false)
   const materialRef = useRef<HTMLDivElement>(null)
@@ -75,25 +71,13 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
 
   const pickedMaterial = materials?.find((item) => item.id === materialId)
   const showMaterialPicker = Boolean(materials?.length && onMaterialChange)
-  const showQuickRow = Boolean((quickPrompts?.length && onQuickPrompt) || onLearningModeChange || showMaterialPicker || onTermClick)
 
   return (
     <form
       className="workspace-composer"
       onSubmit={handleSubmit}
     >
-      {showQuickRow && (
-        <div className="workspace-quick-actions">
-          {onQuickPrompt && quickPrompts?.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              className="workspace-quick-chip"
-              title={`填入：${item.prompt}`}
-              onClick={() => onQuickPrompt(item.prompt)}
-            >{item.label}</button>
-          ))}
-          <span className="workspace-quick-spacer" aria-hidden="true" />
+      <div className="workspace-quick-actions">
           {onLearningModeChange && (
             <button
               type="button"
@@ -144,8 +128,7 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
             </div>
           )}
           <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
-        </div>
-      )}
+      </div>
       <textarea
         ref={textareaRef}
         value={draft}

@@ -198,7 +198,7 @@ export function useNotebookDocument({
     editorRef.current?.replaceContent(restored)
     setContent(restored)
     setEditVersion((value) => value + 1)
-    save.restoreDraft({ ...draftFound, content: restored })
+    save.restoreDraft(draftFound, restored)
     setDraftFound(null)
     onNoticeRef.current('已恢复本地草稿，保存成功后会清除草稿副本。')
   }

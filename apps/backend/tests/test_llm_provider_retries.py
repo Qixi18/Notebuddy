@@ -22,6 +22,34 @@ def response(content, finish_reason='stop', status=200):
               'usage': {'prompt_tokens': 3, 'completion_tokens': 2, 'total_tokens': 5}})
 
 
+def test_completion_reconnects_once_before_the_request_is_sent(monkeypatch):
+    calls = []
+
+    def post(*args, **kwargs):
+        calls.append(kwargs['json'])
+        if len(calls) == 1:
+            raise httpx.ConnectError('network unavailable')
+        return response('正文可以生成。')
+
+    monkeypatch.setattr(httpx, 'post', post)
+    assert client().complete([{'role': 'user', 'content': 'Write notes'}]) == '正文可以生成。'
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+
+
+def test_completion_does_not_resend_after_read_timeout(monkeypatch):
+    calls = []
+
+    def post(*args, **kwargs):
+        calls.append(1)
+        raise httpx.ReadTimeout('response timeout')
+
+    monkeypatch.setattr(httpx, 'post', post)
+    with pytest.raises(DeepSeekError, match='ReadTimeout'):
+        client().complete([{'role': 'user', 'content': 'Write notes'}])
+    assert calls == [1]
+
+
 @pytest.mark.parametrize('blank', [None, '', '   \n '])
 def test_blank_json_response_is_retried_then_returns_real_result(blank, monkeypatch):
     responses = iter([response(blank), response('{"units": []}')])

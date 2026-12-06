@@ -103,15 +103,29 @@ class DeepSeekClient:
             payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
 
         try:
-            response = httpx.post(
-                f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.settings.deepseek_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=self.settings.deepseek_timeout_seconds,
-            )
+            for attempt in range(2):
+                try:
+                    response = httpx.post(
+                        f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {self.settings.deepseek_api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                        timeout=self.settings.deepseek_timeout_seconds,
+                    )
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    if attempt:
+                        raise
+                    # These errors occur before sending to the provider. A
+                    # read error can follow a billable request and is not retried.
+                    try:
+                        check_request_allowed()
+                    except Exception:
+                        if guard is not None and reservation is not None:
+                            guard.request_failed(reservation, exc)
+                        raise
             response.raise_for_status()
             body = response.json()
             choices = body.get("choices") or []

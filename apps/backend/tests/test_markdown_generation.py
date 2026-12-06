@@ -69,6 +69,292 @@ def _prepare(db, *, route='standard', sections=None):
     return book, job, snapshot
 
 
+def test_new_deepseek_jobs_review_coverage_and_check_the_actual_formula_renderer(db, file_db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    book, job, _ = _prepare(db, sections=[
+        ('动能', [r'动能 $E_k=\frac{1}{2}mv^2$ 与质量和速度有关，速度取平方。']),
+        ('功和能的关系', ['接下来分析合力做功与动能变化的关系。']),
+    ])
+    turns = iter([
+        "## 动能\n\n$\\unknownNotebookCommand{v}$。",
+        "## 动能\n\n**重点** 速度取平方。\n\n**难点** 是区分速度与速度平方。\n\n$$\\frac{1}{2}mv^2$$",
+        "PASS",
+    ])
+    client = TextClient()
+
+    def answer(messages, **kwargs):
+        client.calls.append((messages, kwargs))
+        return next(turns)
+
+    client.complete = answer
+    _client(monkeypatch, client)
+    monkeypatch.setattr(worker, 'SessionLocal', sessionmaker(
+        bind=file_db, autoflush=False, expire_on_commit=False))
+    assert worker.claim_next_generation_job() == job.id
+    worker.process_generation_job(job.id)
+    db.expire_all()
+
+    result = db.get(NotebookGenerationJob, job.id)
+    assert result.status == 'completed', result.error_message
+    assert result.prompt_version == 'reviewed-markdown-v2'
+    assert result.generator_version == 'reviewed-markdown-v2'
+    assert len(client.calls) == 3
+    first_payload = json.loads(client.calls[0][0][1]['content'])
+    assert first_payload['course_outline'] == ['动能', '功和能的关系']
+    assert 'KaTeX' in client.calls[1][0][1]['content']
+    assert '速度取平方' in client.calls[-1][0][1]['content']
+    nodes = load_document(db.get(Notebook, book.id).document_json).content['content']
+    assert any(node['type'] == 'blockMath' and node['attrs']['latex'] == r'\frac{1}{2}mv^2' for node in nodes)
+
+
+def test_reviewed_batch_cannot_write_when_important_source_content_is_still_missing(db, file_db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    book, job, _ = _prepare(db, sections=[('适用条件', ['只对恒定电阻成立。'])])
+    turns = iter(['## 电路\n\n公式可直接使用。', _blocking_review('只对恒定电阻成立。', '公式可直接使用。', '遗漏恒定电阻条件。'),
+                  '## 电路\n\n公式可直接使用。', _blocking_review('只对恒定电阻成立。', '公式可直接使用。', '仍未说明适用条件。')])
+    client = TextClient()
+    client.complete = lambda *args, **kwargs: next(turns)
+    _client(monkeypatch, client)
+    monkeypatch.setattr(worker, 'SessionLocal', sessionmaker(
+        bind=file_db, autoflush=False, expire_on_commit=False))
+
+    assert worker.claim_next_generation_job() == job.id
+    worker.process_generation_job(job.id)
+    db.expire_all()
+    result = db.get(NotebookGenerationJob, job.id)
+    assert result.status == 'failed'
+    assert result.error_code == 'generation_quality_failed'
+    assert '内容审读未通过' in result.error_message
+    assert '仍未说明适用条件' in result.error_message
+    assert db.get(Notebook, book.id).document_revision == 0
+    assert db.scalar(select(ProcessingStep).where(
+        ProcessingStep.scope == job.id, ProcessingStep.stage == 'compose')) is None
+
+
+def test_reviewed_batch_can_narrow_a_failed_review_without_skipping_source_blocks(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    _, _, snapshot = _prepare(db, sections=[('几何条件', [
+        '先说明凸集的定义。', '接着说明线段性质。', '最后指出边界条件。',
+    ])])
+    plan = build_plan(snapshot)
+    answers = iter([
+        '## 几何条件\n\n任意集合都是凸集。',
+        _blocking_review('最后指出边界条件。', '任意集合都是凸集。', '缺少条件。'),
+        '## 几何条件\n\n任意集合都是凸集。',
+        _blocking_review('最后指出边界条件。', '任意集合都是凸集。', '条件仍未补齐。'),
+        '## 几何条件\n\n先说明凸集的定义。', 'PASS',
+        '接着说明线段性质。最后指出边界条件。', 'PASS',
+    ])
+    client = TextClient()
+    calls = []
+
+    def answer(messages, **kwargs):
+        calls.append(json.loads(messages[-1]['content']))
+        return next(answers)
+
+    client.complete = answer
+    _client(monkeypatch, client)
+
+    result = compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+
+    assert len(calls) == 8
+    assert calls[6]['materials'][0]['continuation'] is True
+    used = {block_id for block_ids in result.source_map.values() for block_id in block_ids}
+    assert used == set(plan['units'][0]['block_ids'])
+
+
+def _blocking_review(source, draft, issue):
+    return 'BLOCK\n' + json.dumps({'source': source, 'draft': draft, 'issue': issue}, ensure_ascii=False)
+
+
+@pytest.mark.parametrize('review_response', ['不完整的审读输出', 'REVISE\n- 缺少一个可选示例。',
+    _blocking_review('资料里没有的引文', '速度为位移对时间的导数。', '缺少一个可选示例。')])
+def test_optional_review_never_discards_a_valid_draft(db, monkeypatch, review_response):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    _, _, snapshot = _prepare(db, sections=[('导数', ['速度为位移对时间的导数。'])])
+    plan = build_plan(snapshot)
+    client = TextClient()
+    responses = iter(['速度为位移对时间的导数。', review_response, '## 误修\n\n$\\badCommand{v}$'])
+    client.complete = lambda *args, **kwargs: next(responses)
+    _client(monkeypatch, client)
+
+    result = compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+
+    assert result.nodes[0]['content'][0]['text'] == '速度为位移对时间的导数。'
+    assert result.nodes[-1]['attrs']['title'] == '本段待核对'
+    assert set(result.source_map) == {node['attrs']['blockId'] for node in result.nodes}
+
+
+def test_unavailable_review_cannot_clear_a_previously_anchored_error(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    _, _, snapshot = _prepare(db, sections=[('条件', ['只对恒定电阻成立。'])])
+    plan = build_plan(snapshot)
+    draft = '## 条件\n\n任何电阻均可直接使用。'
+    client = TextClient()
+    responses = iter([draft, _blocking_review('只对恒定电阻成立。', '任何电阻均可直接使用。', '忽略了适用条件。'),
+                      draft, '不完整的审读输出'])
+    client.complete = lambda *args, **kwargs: next(responses)
+    _client(monkeypatch, client)
+
+    with pytest.raises(CompositionError, match='忽略了适用条件') as error:
+        compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+    assert error.value.code == 'generation_quality_failed'
+
+
+def test_narrowing_a_long_source_passage_keeps_its_formula_and_provenance():
+    from app.generation.markdown import _split_reviewed_batch
+
+    formula = '$$\n' + r'\begin{aligned}a&=b\\' + '\n\n' + r'c&=d\end{aligned}' + '\n$$'
+    introduction = '资料第一段。' * 50
+    continuation = '资料第二段。' * 50
+    block = {'block_id': 'source-1', 'type': 'paragraph',
+             'text': f'{introduction}\n\n{formula}\n\n{continuation}'}
+
+    first, second = _split_reviewed_batch([{'intent': 'new', 'blocks': [block]}])
+
+    left, right = first[0]['blocks'][0], second[0]['blocks'][0]
+    assert left['block_id'] == right['block_id'] == block['block_id']
+    assert left['text'] + '\n\n' + right['text'] == block['text']
+    assert any(formula in part['text'] for part in (left, right))
+    assert second[0]['continuation'] is True
+
+
+def test_narrowing_can_split_slide_transcript_without_blank_lines():
+    from app.generation.markdown import _split_reviewed_batch
+
+    first_slide = '# 一阶导数\n' + '第一张幻灯片的解说。' * 35
+    second_slide = '===== Page 22 =====\n# 高阶导数\n' + '第二张幻灯片的解说。' * 35
+    block = {'block_id': 'slide-source', 'type': 'paragraph', 'text': f'{first_slide}\n{second_slide}'}
+
+    first, second = _split_reviewed_batch([{'intent': 'new', 'blocks': [block]}])
+
+    left, right = first[0]['blocks'][0], second[0]['blocks'][0]
+    assert left['text'] == first_slide and right['text'] == second_slide
+    assert left['block_id'] == right['block_id'] == block['block_id']
+
+
+def test_truncated_review_requests_a_short_complete_verdict(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    _, _, snapshot = _prepare(db, sections=[('条件', ['只适用于限定区间。'])])
+    plan = build_plan(snapshot)
+    client = TextClient()
+    responses = iter([
+        ('## 条件\n\n适用范围为限定区间。', 'stop'),
+        ('REVISE\n- 未写完的审读意见', 'length'),
+        ('PASS', 'stop'),
+    ])
+    prompts = []
+
+    def complete(messages, **kwargs):
+        prompts.append(messages[0]['content'])
+        response, client.last_finish_reason = next(responses)
+        return response
+
+    client.complete = complete
+    _client(monkeypatch, client)
+
+    assert compose(snapshot, plan, plan['batches'][0], generator='deepseek').nodes
+    assert len(prompts) == 3 and '简短审读结论' in prompts[-1]
+
+
+def test_reviewed_markdown_preserves_supported_math_and_keeps_code_literal(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    formula = r'\begin{aligned}x &= \frac{1}{2}\\ y &= x^2\end{aligned}'
+    draft = (
+        '## 数值范围\n\n'
+        '在区间 $[0,1)$ 内计算，代码示例里的定界符写成字面量 '
+        r'`$$\notARealCommand$$`。' '\n\n'
+        f'$$\n{formula}\n$$\n\n'
+        '| 变量 | 表达式 |\n| --- | --- |\n| $y$ | $x^2$ |'
+    )
+    _, _, snapshot = _prepare(db, sections=[('数值范围', [draft])])
+    client = TextClient()
+    responses = iter([draft, 'PASS'])
+    client.complete = lambda *args, **kwargs: next(responses)
+    _client(monkeypatch, client)
+    plan = build_plan(snapshot)
+
+    result = compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+
+    _, paragraph_node, math, table = result.nodes
+    assert paragraph_node['content'][1]['attrs']['latex'] == '[0,1)'
+    assert paragraph_node['content'][-2]['marks'] == [{'type': 'code'}]
+    assert math['attrs']['latex'] == formula
+    assert table['content'][1]['content'][1]['content'][0]['content'][0]['attrs']['latex'] == 'x^2'
+
+
+def test_reviewed_markdown_accepts_aligned_spacing_and_absolute_values_in_tables(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    latex = r'\begin{aligned} f(x)&=x^2\\[4pt]f^\prime(x)&=2x\end{aligned}'
+    draft = ('## 导数\n\n二阶展开如下。\n\n' + f'$$\n{latex}\n$$\n\n'
+             r'| 符号\|解释 | 公式 |' '\n| --- | --- |\n| 绝对值 | $|x|$ |')
+    _, _, snapshot = _prepare(db, sections=[('导数', [draft])])
+    plan = build_plan(snapshot)
+    client = TextClient()
+    responses = iter([draft, 'PASS'])
+
+    def complete(messages, **kwargs):
+        client.calls.append(json.loads(messages[1]['content']))
+        return next(responses)
+
+    client.complete = complete
+    _client(monkeypatch, client)
+    result = compose(snapshot, plan, plan['batches'][0], generator='deepseek')
+
+    assert not any('review_feedback' in call for call in client.calls)
+    assert result.nodes[2]['attrs']['latex'] == latex
+    header, row = result.nodes[3]['content']
+    assert len(header['content']) == len(row['content']) == 2
+    assert header['content'][0]['content'][0]['content'][0]['text'] == '符号|解释'
+    assert row['content'][1]['content'][0]['content'][0]['attrs']['latex'] == '|x|'
+
+
+def test_reviewed_markdown_continues_the_same_section_across_worker_batches(db, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'notebook_generator', 'deepseek')
+    _, _, snapshot = _prepare(db, sections=[('欧姆定律', [
+        '定义与符号。' * 30, '所用电阻须保持恒定。' * 30,
+    ])])
+    snapshot['batch_chars'] = 200
+    plan = build_plan(snapshot)
+    _, second_batch = plan['batches']
+    client = TextClient()
+    responses = iter(['只在电阻恒定时使用这一关系。', 'PASS'])
+
+    def answer(messages, **kwargs):
+        client.calls.append(json.loads(messages[1]['content']))
+        return next(responses)
+
+    client.complete = answer
+    _client(monkeypatch, client)
+
+    result = compose(snapshot, plan, second_batch, generator='deepseek')
+
+    material = client.calls[0]['materials'][0]
+    assert material['continuation'] is True
+    assert material['title'] == '欧姆定律'
+    assert material['intent'] == 'extend'
+    assert all(node['type'] != 'heading' for node in result.nodes)
+    assert '定义与符号' not in json.dumps(client.calls[1]['materials'], ensure_ascii=False)
+
+
 @pytest.mark.parametrize('route', ['standard', 'llm'])
 def test_runtime_generates_markdown_with_local_plan_and_batch_provenance(
     db, file_db, monkeypatch, route,

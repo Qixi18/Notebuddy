@@ -6,6 +6,10 @@ export function sceneBlockId(notebookId: string, blockId: string): string {
   return JSON.stringify([notebookId, blockId])
 }
 
+export function notebookVineAnchorId(notebookId: string): string {
+  return sceneBlockId(notebookId, '')
+}
+
 export function projectDirectory(tree: CourseTree): CourseTree {
   return {
     ...tree,
@@ -25,10 +29,7 @@ export function projectDirectory(tree: CourseTree): CourseTree {
   }
 }
 
-/** A whole-Notebook link is drawn at its first current body section.
- * These are display anchors, not a claim that the section is source evidence.
- * Empty/missing books remain listed in the relation panel without a fake leaf.
- */
+/** Resolve only current section anchors. Whole-Notebook links use a branch anchor. */
 export function projectRelations(records: NotebookRelation[], trees: CourseTree[]): TreeRelation[] {
   const books = new Map(trees.flatMap(tree => tree.notebooks
     .filter(book => book.course_id === tree.course_id)
@@ -36,15 +37,16 @@ export function projectRelations(records: NotebookRelation[], trees: CourseTree[
   return records.flatMap(record => {
     const source = books.get(record.source_notebook_id)
     const target = books.get(record.target_notebook_id)
-    if (source?.course_id !== record.source_course_id || target?.course_id !== record.target_course_id) return []
-    const anchor = (book: NonNullable<typeof source>, blockId?: string | null) => book.chapters
+    if (!source || !target || source.course_id !== record.source_course_id || target.course_id !== record.target_course_id) return []
+    const anchor = (book: typeof source, blockId?: string | null) => blockId ? book.chapters
       .filter(chapter => !chapter.deleted_at).flatMap(chapter => chapter.sections)
-      .concat(book.historical_sections).find(section => section.block_id && (!blockId || section.block_id === blockId))
-    const sourceBlock = source && anchor(source, record.source_block_id)
-    const targetBlock = target && anchor(target, record.target_block_id)
-    if (!sourceBlock || !targetBlock) return []
+      .concat(book.historical_sections ?? []).find(section => section.block_id === blockId)?.id : notebookVineAnchorId(book.id)
+    const sourceId = anchor(source, record.source_block_id)
+    const targetId = anchor(target, record.target_block_id)
+    if (!sourceId || !targetId) return []
     return [{
-      ...record, source_block_id: sourceBlock.id, target_block_id: targetBlock.id,
+      ...record, source_block_id: sourceId, target_block_id: targetId,
+      source_section_anchor: Boolean(record.source_block_id), target_section_anchor: Boolean(record.target_block_id),
       status: 'confirmed', stale: record.stale ?? false, origin: record.origin ?? 'manual',
     }]
   })

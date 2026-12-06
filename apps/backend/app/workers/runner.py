@@ -13,6 +13,7 @@ from pathlib import Path
 from sqlalchemy import or_, select, update
 
 from app.core.config import settings
+from app.core.settings_store import DeepSeekWorkerSettings, SettingsWriteError
 from app.db.database import SessionLocal
 from app.db.migrate import migrate_database
 from app.db.models import (
@@ -222,6 +223,7 @@ def exclusive_runner_lock(path: Path):
 
 
 def main() -> None:
+    provider_settings = DeepSeekWorkerSettings()
     migrate_database()
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
@@ -242,6 +244,10 @@ def main() -> None:
                 except Exception:
                     logger.exception("Notebook attachment cleanup failed")
                 next_attachment_cleanup = time.monotonic() + ATTACHMENT_CLEANUP_INTERVAL
+            try:
+                provider_settings.refresh()
+            except (OSError, SettingsWriteError):
+                logger.warning("Could not refresh the DeepSeek settings; retrying later")
             if not run_once():
                 time.sleep(0.5)
 

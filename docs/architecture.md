@@ -4,7 +4,9 @@
 
 ## 正文与来源
 
-当前学习笔记正常链路已简化为读取文本/Markdown→本地分批→生成 Markdown→本地转换并保存。模型无需构造教学 JSON、编辑器节点或来源 ID，也不再运行 JSON 规划及公式评分阻断。批次来源由本地记录，取消、去重、来源归属与正文 revision/CAS 继续生效；计价是可选记录，不是模型调用门槛，见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
+学习笔记从 DocumentIR 本地分批。DeepSeek 任务结合章节提纲写 Markdown 讲解，转换为编辑器区块后实际检查 KaTeX，再发起独立请求对照原资料审读。每批最多修正一次。结构、公式渲染和有可定位证据的严重内容错误仍须通过验收。审读不可用或仅剩一般优化建议时，将通过本地验收的正文标记待核对并继续保存。来源由本地按输入批次关联，最终沿用正文 revision/CAS 合并保存。重试可复用成功批次，模型使用量由既有链路计量。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+
+编辑器局部修订由选区建议服务读取 Notebook 正文及该本笔记的资料。服务生成待审操作，确认后的正文与历史写入沿用现有建议审核和 CAS。[ADR-0012](architecture-decisions/ADR-0012-notebook-selection-revision.md)
 
 图片读取和正文生成共用主模型连接身份；上传、纯模型和混合读页不依赖独立视觉配置或预检缓存。图片请求沿用主模型价格并记录每文件用量，不设置消费上限，旧预检接口仅作兼容诊断。该调整不改变正文/DocumentIR 边界、应用分层与数据库结构，见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)（Proposed）。
 
@@ -21,7 +23,7 @@ Notebook 正文由 `apps/backend/app/notes/store.py` 的统一写入逻辑保存
 
 ## 请求与后台任务
 
-Notebook 资料和源图片经 DeepSeek Files API 与 Flash 读取，回执和解析文本分别保存检查点。已完成的旧来源仍由 DocumentIR 读取，旧任务可用原件重试。培养方案继续使用独立的课程表解析与预览确认流程。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
+Notebook 资料和源图片经 DeepSeek Files API 与 Flash 读取，回执和解析文本分别保存检查点。已完成的旧来源仍由 DocumentIR 读取，旧任务可用原件重试。培养方案的新 PDF 和 DOCX 任务共用原文件读取入口，并沿用独立的课程表提取、预览和确认流程。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
 
 ```text
 React 页面 / Feature → Web API Client → FastAPI Router
@@ -39,6 +41,10 @@ Notebook 上传登记 Asset/资源归属和持久任务；批次完成后由后�
 课程资料接口接收 PDF、PPTX、DOCX；Notebook 图片资源使用独立上传接口接收 PNG、JPEG、WebP、GIF。这些资料经原文件直读生成 DocumentIR。笔记生成使用其质量报告和来源映射。
 
 ## Web 与知识森林
+
+生成 Worker 保存正文与来源时登记独立藤蔓任务。首页和知识森林按课程对统计有效知识联系，同一对小节只绘一片藤叶。每对课程树关联 1–4 对知识点时绘一根，5 对起平均分配到两根。关联记录完整列在藤茎面板，详情使用稳定块 ID 导航到两端小节。显式定位连接关系对应的笔记本枝干，普通选择只更新强调样式。风摆在叶片图层执行。小节预览复用 KaTeX。[ADR-0016](architecture-decisions/ADR-0016-notebook-vines.md)
+
+每门课程最多接收 3 本有效 Notebook。所有新增归属操作共用生命周期服务的事务容量检查，首页树冠仍按现有目录渲染。[ADR-0015](architecture-decisions/ADR-0015-course-notebook-capacity.md)
 
 前端页面路由在 `apps/web/src/App.tsx` 声明为 `appRoutes` 嵌套路由对象，由 `apps/web/src/main.tsx` 直接创建 `createBrowserRouter`。`AppRoot` 提供 Workspace 状态，`AppLayout` 负责组合页面 shell，`AppSidebar` 承担侧栏界面，`NotebookNavigationGuard` 处理脏正文离开拦截，`useAssistantDockController` 管理助手坞状态。页面路由和旧路径重定向位于 shell 子路由；全局、Notebook、森林及答疑路由有 `errorElement`。当前未使用 loader/action。Notebook、助手坞和森林页面按需加载。资料页中的旧路径有 `LegacyMaterialsRedirect`，旧 `MaterialsPage.tsx` 仍在仓库，不能仅据文件存在推断它是当前主路由。知识森林从课程、Notebook/Section 和关系数据构建展示及定位，不复制正文。Agent 通过服务端工具读取 Notebook 与证据，并按课程/Notebook 范围校验。
 

@@ -34,6 +34,7 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
   const saveTimer = useRef<number | undefined>(undefined)
   const draftTimer = useRef<number | undefined>(undefined)
   const draftOperations = useRef<Promise<void>>(Promise.resolve())
+  const ownedDraft = useRef<NotebookDraft | undefined>(undefined)
   const mountedRef = useRef(true)
   const onDirtyChangeRef = useRef(onDirtyChange)
   onDirtyChangeRef.current = onDirtyChange
@@ -56,7 +57,9 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     if (courseId === undefined || !notebookId) return
     if (draftTimer.current) window.clearTimeout(draftTimer.current)
     const revision = revisionRef.current
-    const write = () => queueDraftOperation(() => writeDraft(courseId, notebookId, content, revision))
+    const write = () => queueDraftOperation(async () => {
+      ownedDraft.current = await writeDraft(courseId, notebookId, content, revision)
+    })
     if (immediate) write()
     else draftTimer.current = window.setTimeout(write, DRAFT_DELAY)
   }, [courseId, notebookId, queueDraftOperation])
@@ -98,7 +101,10 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
         persistDraft(contentRef.current, true)
       } else if (mountedRef.current) {
         if (draftTimer.current) window.clearTimeout(draftTimer.current)
-        queueDraftOperation(() => clearDraft(courseId, notebookId))
+        queueDraftOperation(async () => {
+          await clearDraft(courseId, notebookId)
+          ownedDraft.current = undefined
+        })
       }
       if (!mountedRef.current) return true
       setRevision(saved.revision)
@@ -145,8 +151,18 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
       return
     }
     failedRef.current = false
-    if (stableStringify(content) === savedSnapshotRef.current) {
+    if (!inFlightRef.current && stableStringify(content) === savedSnapshotRef.current) {
+      if (saveTimer.current) window.clearTimeout(saveTimer.current)
+      if (draftTimer.current) window.clearTimeout(draftTimer.current)
+      if (courseId !== undefined && notebookId) {
+        queueDraftOperation(async () => {
+          const draft = ownedDraft.current
+          if (draft) await clearDraft(courseId, notebookId, draft)
+          ownedDraft.current = undefined
+        })
+      }
       setState('saved')
+      setError(undefined)
       onDirtyChangeRef.current?.(false)
       return
     }
@@ -154,7 +170,7 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     onDirtyChangeRef.current?.(true)
     persistDraft(content)
     scheduleSave()
-  }, [persistDraft, scheduleSave])
+  }, [courseId, notebookId, persistDraft, queueDraftOperation, scheduleSave])
 
   const reset = useCallback((content: DocNode, nextRevision: number, updatedAt?: string) => {
     contentRef.current = content
@@ -170,13 +186,14 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     onDirtyChangeRef.current?.(false)
   }, [])
 
-  const restoreDraft = useCallback((draft: NotebookDraft) => {
+  const restoreDraft = useCallback((draft: NotebookDraft, content = draft.content) => {
     if (courseId === undefined || !notebookId || draft.key !== `notebook:${courseId ?? 'unbound'}:${notebookId}`) return
     // The draft's revision is the version it was edited against. Keeping the
     // freshly loaded server revision here would silently overwrite newer text.
     revisionRef.current = draft.revision
     setRevision(draft.revision)
-    markEdited(draft.content)
+    ownedDraft.current = draft
+    markEdited(content)
   }, [courseId, notebookId, markEdited])
 
   const retry = useCallback(() => {

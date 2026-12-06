@@ -7,7 +7,7 @@
 
 Notebook 上传的 PDF、PPTX、DOCX、PNG 和 JPG 统一送至 DeepSeek Files API。文档使用图文解析，图片直接交给 `deepseek-flash`。本地保存原件和流程状态，云端临时文件有效期为一小时。文档上限取本地配置与 100 MiB 中较小者。图片上限为 20 MiB。
 
-上传回执和读件结果是两步独立检查点。文档有效内容进入 DocumentIR，后续批量生成笔记。直读来源指向原件；旧版本已核实的页级引用继续跳转原页。旧路线尚未完成的任务可用原件重试并生成新版解析，原始文件和历史解析仍可查阅。培养方案使用独立的课程表导入流程。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
+上传回执和读件结果是两步独立检查点。文档有效内容进入 DocumentIR，后续批量生成笔记。新处理的 PDF 在本地文字层能唯一匹配原文时可打开对应原页。扫描页、重复或无法匹配的段落仍按整份资料引用。旧版本已核实的页级引用继续跳转原页。旧路线尚未完成的任务可用原件重试并生成新版解析，原始文件和历史解析仍可查阅。培养方案使用独立的课程表导入流程。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
 
 ## 当前职责
 

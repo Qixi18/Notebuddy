@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { api } from '../api'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useWorkspace } from '../components/AppLayout'
@@ -11,12 +12,18 @@ import {
 import { useDocumentReadingPosition } from '../features/notebook-editor/useDocumentReadingPosition'
 import { useRegisterNotebookBridge, type NotebookBridgeValue } from '../features/notebook-editor/NotebookBridge'
 import { DocumentSourcePreview } from '../features/notebook-editor/DocumentSourcePreview'
+import { NotebookBlockSources } from '../features/notebook-editor/NotebookBlockSources'
+import { NotebookActionsMenu } from '../features/notebook-editor/NotebookActionsMenu'
+import { NotebookRevisionDialog } from '../features/notebook-editor/NotebookRevisionDialog'
+import { readRevisionSelection, type RevisionSelection } from '../features/notebook-editor/revisionSelection'
 import { historyOriginLabel, useHistoryDialog } from '../features/notebook-editor/historyDialog'
 import { useNotebookIdentity } from '../features/notebook-workspace/hooks/useNotebookIdentity'
 import { useNotebookDocument } from '../features/notebook-workspace/hooks/useNotebookDocument'
 import { useNotebookGeneration } from '../features/notebook-workspace/hooks/useNotebookGeneration'
 import { useNotebookResources } from '../features/notebook-workspace/hooks/useNotebookResources'
 import { SourceUploadPanel } from '../features/notebook-workspace/SourceUploadPanel'
+import { NotebookProcessingProgress } from '../features/notebook-workspace/NotebookProcessingProgress'
+import { SourceUploadNotice, useSourceUploadReadiness } from '../features/notebook-workspace/SourceUploadReadiness'
 import './NotebookPage.css'
 
 const NotebookEditor = lazy(() => import('../features/notebook-editor/NotebookEditor').then(
@@ -34,10 +41,6 @@ function clock(value?: string): string {
   return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character] as string))
-}
-
 export function NotebookPage() {
   const { courseId, notebookId } = useParams<{ courseId: string; notebookId: string }>()
   return <NotebookPageBody key={`${courseId ?? ''}:${notebookId ?? ''}`} />
@@ -52,27 +55,38 @@ export function NotebookPage() {
  */
 function NotebookPageBody() {
   const { isUnbound, courseId, notebookId, api: notebookApi } = useNotebookIdentity()
+  const { pathname, state: navigationState } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
+  const sceneReturn = navigationState?.sceneReturn
+  let back = { path: '/courses', title: '课程' }
+  if (sceneReturn === '/') back = { path: '/', title: '首页' }
+  else if (typeof sceneReturn === 'string' && /^\/forest(?:\?|$)/.test(sceneReturn)) back = { path: sceneReturn, title: '森林' }
   const linkedSectionId = searchParams.get('section')
   const linkedChapterId = searchParams.get('chapter')
   const linkedAssetId = searchParams.get('asset')
   const linkedRunId = searchParams.get('run') ?? undefined
   const uploadRequested = searchParams.get('upload') === '1'
   const linkedAssetPage = Number(searchParams.get('page') || 1)
+  const openSettings = useOutletContext<(() => void) | null>()
+  const { status: uploadReadiness, check: checkUploadReadiness } = useSourceUploadReadiness()
   const { course, materials, busy, documentDirty, uploadMaterial, refreshCurrentMaterials, setDocumentDirty } = useWorkspace()
 
   /* 仅属于页面外壳的 UI 状态（面板开合、提示条、弹窗） */
   const [notice, setNotice] = useState<string>()
+  const [actionFeedback, setActionFeedback] = useState<{ message: string; manualLink?: string }>()
   const [resourcesOpen, setResourcesOpen] = useState(true)
+  const resourcesRef = useRef<HTMLElement>(null)
+  const resourcesToggle = useRef<HTMLButtonElement>(null)
   const [directoryOpen, setDirectoryOpen] = useState(true)
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false)
   const [activeBlockId, setActiveBlockId] = useState<string>()
+  const [sourceBlockId, setSourceBlockId] = useState<string>()
+  const [revisionTarget, setRevisionTarget] = useState<{ selection: RevisionSelection; document: ProseMirrorNode } | 'pending'>()
   const [selection, setSelection] = useState<SelectionAnchor | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const sourceImageInput = useRef<HTMLInputElement>(null)
   const editorRef = useRef<NotebookEditorHandle>(null)
-  const lastDeepLinkRef = useRef<string | undefined>(undefined)
 
   const doc = useNotebookDocument({
     notebookId, courseId, notebookApi, editorRef, onNotice: setNotice,
@@ -108,7 +122,7 @@ function NotebookPageBody() {
     generationBusy, generationError, setGenerationError, uploadProgress, setUploadProgress,
     uploadError, allowDuplicateUploads, setAllowDuplicateUploads,
     pendingReadCount, generationStatusCoveredByToast, handleUploadMaterial: runUploadMaterial,
-    retryUploadProgress: runRetryUploadProgress, retryGenerationJob,
+    retryUploadProgress: runRetryUploadProgress, retryGenerationJob, cancelGenerationJob,
   } = generation
 
   const handleUploadMaterial = (event: ChangeEvent<HTMLInputElement>) => {
@@ -117,7 +131,14 @@ function NotebookPageBody() {
 
   const retryUploadProgress = async () => {
     const outcome = await runRetryUploadProgress()
-    if (outcome === 'pick-file') fileInput.current?.click()
+    if (outcome === 'pick-file') void checkUploadReadiness(() => fileInput.current?.click())
+  }
+
+  function openSelectionRevision() {
+    const editor = editorRef.current?.editor
+    const target = editor ? readRevisionSelection(editor) : undefined
+    if (target && editor) setRevisionTarget({ selection: target, document: editor.state.doc })
+    else setNotice('请选择同一段落、列表项或单元格中的文字，也可以点选一个独立公式。')
   }
 
   async function handleUploadSourceImage(event: ChangeEvent<HTMLInputElement>) {
@@ -141,6 +162,14 @@ function NotebookPageBody() {
   }
 
   const headings = useMemo(() => extractOutline(content), [content])
+  const linkedBlockId = useMemo(() => {
+    const requestedId = linkedSectionId || linkedChapterId
+    if (!requestedId) return
+    if (content.content?.some((block) => block.attrs?.blockId === requestedId)) return requestedId
+    if (linkedSectionId) return
+    const legacyChapter = outline?.chapters.find((chapter) => chapter.id === linkedChapterId)
+    return headings.find((heading) => heading.level === 1 && heading.text === legacyChapter?.title)?.id
+  }, [content, headings, linkedChapterId, linkedSectionId, outline?.chapters])
 
   useDocumentReadingPosition({
     courseId, notebookId, editorRef, ready: loaded && editorReady,
@@ -154,37 +183,32 @@ function NotebookPageBody() {
   }, [dirty, loaded, setDocumentDirty])
   useEffect(() => () => setDocumentDirty(false), [setDocumentDirty])
 
-  /* 深链（知识森林/课程页跳转）定位到章节块，同一目标只处理一次 */
+  /* 等待编辑器挂载后再按正式正文的块 ID 定位。 */
   useEffect(() => {
-    if (!loaded) return
-    const targetId = linkedSectionId && headings.some((heading) => heading.id === linkedSectionId)
-      ? linkedSectionId
-      : !linkedSectionId && linkedChapterId
-        ? headings.find((heading) => heading.level === 1 && heading.text === outline?.chapters.find((chapter) => chapter.id === linkedChapterId)?.title)?.id
-        : undefined
-    if (!targetId) return
-    const key = `${courseId}:${notebookId}:${linkedSectionId ?? linkedChapterId}:${targetId}`
-    if (lastDeepLinkRef.current === key) return
-    lastDeepLinkRef.current = key
-    window.setTimeout(() => {
-      editorRef.current?.focusBlock(targetId)
-      setActiveBlockId(targetId)
-    }, 120)
-  }, [courseId, headings, linkedChapterId, linkedSectionId, loaded, notebookId, outline?.chapters])
+    if (!editorReady || !linkedBlockId || !editorRef.current) return
+    editorRef.current.focusBlock(linkedBlockId, 'top')
+    setActiveBlockId(linkedBlockId)
+  }, [editorReady, linkedBlockId, linkedChapterId, linkedSectionId])
 
-  /* ?upload=1 由外部入口触发文件选择器；读完参数后清掉，避免刷新重复弹出 */
+  useEffect(() => {
+    if (!actionFeedback || actionFeedback.manualLink) return
+    const timeout = window.setTimeout(() => setActionFeedback(undefined), 5000)
+    return () => window.clearTimeout(timeout)
+  }, [actionFeedback])
+
+  /* 从课程页首次进入时提前检查，文件选择仍由笔记页的按钮触发。 */
   useEffect(() => {
     if (!uploadRequested || !loaded) return
-    fileInput.current?.click()
+    if (!isUnbound) void checkUploadReadiness()
     const next = new URLSearchParams(searchParams)
     next.delete('upload')
-    setSearchParams(next, { replace: true })
-  }, [loaded, searchParams, setSearchParams, uploadRequested])
+    setSearchParams(next, { replace: true, state: navigationState })
+  }, [checkUploadReadiness, isUnbound, loaded, navigationState, searchParams, setSearchParams, uploadRequested])
 
   const closeAssetPreview = () => {
     const next = new URLSearchParams(searchParams)
     next.delete('asset'); next.delete('page'); next.delete('run')
-    setSearchParams(next, { replace: true })
+    setSearchParams(next, { replace: true, state: navigationState })
   }
 
   const bridgeValue = useMemo<NotebookBridgeValue | null>(() => notebookId && loaded ? {
@@ -214,35 +238,52 @@ function NotebookPageBody() {
     setNotice('已导出 Markdown。')
   }
 
-  function exportPdf() {
-    const html = editorRef.current?.editor?.getHTML()
-    if (!html) return
+  async function exportPdf() {
+    const documentSnapshot = editorRef.current?.editor?.state.doc
+    if (!documentSnapshot) return
     const win = window.open('', '_blank')
-    if (!win) { setNotice('浏览器阻止了打印窗口，请允许弹窗后重试。'); return }
-    const styles = Array.from(document.querySelectorAll('link[rel="stylesheet"], style')).map((node) => node.outerHTML).join('')
-    win.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>${styles}<style>
-      body{margin:0;background:#fff;color:#24322a;font-family:var(--nb-sans,"Noto Sans SC",sans-serif);}
-      article{max-width:760px;margin:0 auto;padding:48px 24px;}
-      .ProseMirror{outline:none;}
-      h1,h2,h3{break-after:avoid;}
-      table{border-collapse:collapse;width:100%;}td,th{border:1px solid #dbe4dc;padding:6px 8px;}
-      img{max-width:100%;}
-      blockquote{border-left:3px solid #b9d0bc;margin:12px 0;padding-left:14px;color:#4c6352;}
-      pre{background:#f4f7f4;padding:12px;border-radius:6px;overflow:auto;}
-      @media print{article{padding:0;} .nb-drag-handle,.nb-selection-menu{display:none!important;}}
-    </style></head><body><article class="ProseMirror">${html}</article></body></html>`)
-    win.document.close()
-    win.setTimeout(() => { win.focus(); win.print() }, 450)
+    if (!win) { setActionFeedback({ message: '浏览器阻止了打印窗口，请允许弹窗后重试。' }); return }
+    try {
+      win.opener = null
+      win.document.body.textContent = '正在准备 PDF…'
+      setActionFeedback({ message: '在打印窗口选择「另存为 PDF」。' })
+      const { printNotebook } = await import('../features/notebook-editor/printNotebook')
+      if (!win.closed) await printNotebook(win, documentSnapshot, title, document)
+    } catch {
+      win.close()
+      setActionFeedback({ message: '无法打开 PDF 打印预览，请重试。' })
+    }
   }
 
-  function openAssistant(action?: AIAction) {
+  async function copyNotebookLink() {
+    const url = new URL(pathname, window.location.origin).href
+    try {
+      await navigator.clipboard.writeText(url)
+      setActionFeedback({ message: '笔记链接已复制，可粘贴后打开这篇笔记。' })
+    } catch {
+      setActionFeedback({ message: '剪贴板不可用，请手动复制这篇笔记的链接。', manualLink: url })
+    }
+  }
+
+  function showNotebookResources() {
+    setLeftPanelCollapsed(false)
+    setResourcesOpen(true)
+    const count = bookMaterials.length + sourceImages.length
+    setActionFeedback({ message: count ? `已展开本篇资料，共 ${count} 项。` : '这篇笔记还没有上传原始资料。' })
+    requestAnimationFrame(() => {
+      resourcesRef.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+      resourcesToggle.current?.focus({ preventScroll: true })
+    })
+  }
+
+  function openAssistant(action: AIAction) {
     window.dispatchEvent(new CustomEvent('notebuddy:open-assistant', {
       detail: { courseId: isUnbound ? null : courseId, notebookId, action, selection, revision: save.revision, title },
     }))
   }
 
   if (!notebookId) return <section className="route-state-card" role="alert">笔记地址无效。</section>
-  if (loadError) return <section className="route-state-card" role="alert"><h1>无法打开笔记</h1><p>{loadError}</p><Link className="primary-button link-button" to="/courses">返回课程</Link></section>
+  if (loadError) return <section className="route-state-card" role="alert"><h1>无法打开笔记</h1><p>{loadError}</p><Link className="primary-button link-button" to={back.path}>返回{back.title}</Link></section>
 
   const titleDirty = title !== (outline?.title ?? '')
   const displaySaveState = save.state === 'conflict' ? 'conflict'
@@ -260,9 +301,12 @@ function NotebookPageBody() {
 
   return <div className="notebook-document-page">
     <header className="notebook-document-topbar">
-      <Link className="notebook-document-back" to="/courses" aria-label="返回课程">← <span>课程</span></Link>
+      <Link className="notebook-document-back" to={back.path} aria-label={`返回${back.title}`}>← <span>{back.title}</span></Link>
       <span className="notebook-document-top-separator" aria-hidden="true" />
-      <span className="notebook-document-top-course" title={isUnbound ? '未分类' : course?.name}>{isUnbound ? '未分类' : course?.name ?? '课程'}</span>
+      {courseId ? (
+        <Link className="notebook-document-top-course" to={`/courses/${encodeURIComponent(courseId)}`}
+          title={course ? `返回「${course.name}」的笔记目录` : '返回本课程的笔记目录'}>{course?.name ?? '课程'}</Link>
+      ) : <span className="notebook-document-top-course">未分类</span>}
       <span className="notebook-document-top-chevron" aria-hidden="true">›</span>
       <strong className="notebook-document-top-title" title={outline?.title}>{outline?.title ?? '正在读取笔记…'}</strong>
 
@@ -274,18 +318,29 @@ function NotebookPageBody() {
           <button type="button" onClick={() => editorRef.current?.undo()} title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
           <button type="button" onClick={() => editorRef.current?.redo()} title="重做（Ctrl+Shift+Z）" aria-label="重做">↷</button>
         </div>
-        <button className="notebook-document-ai-button" type="button" onClick={() => openAssistant()} aria-label="打开 AI 助手">
-          <span aria-hidden="true">✦</span> AI 助手
-        </button>
-        <div className="notebook-document-quick-actions" role="group" aria-label="笔记操作">
-          <button type="button" onClick={() => void save.saveNow()}>立即保存</button>
-          <button type="button" onClick={() => setHistoryOpen(true)}>历史版本</button>
-          <button type="button" onClick={exportMarkdown}>导出 Markdown</button>
-          <button type="button" onClick={exportPdf}>导出 PDF</button>
-          <button type="button" onClick={() => void navigator.clipboard.writeText(window.location.href).then(() => setNotice('链接已复制。'))}>复制链接</button>
-          <button type="button" onClick={() => { setResourcesOpen(true); document.querySelector('.notebook-document-resource-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }}>查看本篇资料</button>
-        </div>
+        <NotebookActionsMenu key={notebookId} actions={[
+          { label: '立即保存', run: () => void save.saveNow() },
+          { label: '历史版本', run: () => setHistoryOpen(true) },
+          { label: 'AI 修订', run: openSelectionRevision, disabled: !editorReady },
+          { label: '待审修订', run: () => setRevisionTarget('pending') },
+          { label: '导出 Markdown', run: exportMarkdown },
+          { label: '导出 PDF', run: exportPdf, disabled: !editorReady },
+          { label: '复制笔记链接', run: copyNotebookLink },
+          { label: '查看此段来源', disabled: !editorReady, run: () => {
+            const blockId = editorRef.current?.getCurrentBlockId()
+            if (blockId) setSourceBlockId(blockId)
+            else setNotice('请先在正文点选要核对的段落。')
+          } },
+          { label: '查看本篇资料', run: showNotebookResources },
+        ]} />
       </div>
+      {actionFeedback && <div className="notebook-document-action-toast" role="status">
+        <div>{actionFeedback.message}
+          {actionFeedback.manualLink && <input readOnly value={actionFeedback.manualLink} aria-label="笔记链接"
+            onFocus={(event) => event.currentTarget.select()} />}
+        </div>
+        <button type="button" aria-label="关闭操作提示" onClick={() => setActionFeedback(undefined)}>×</button>
+      </div>}
     </header>
 
     {notice && <div className="notebook-document-notice" role="status">{notice}<button type="button" onClick={() => setNotice(undefined)} aria-label="关闭提示">×</button></div>}
@@ -308,14 +363,35 @@ function NotebookPageBody() {
     <div className={`notebook-document-workspace${leftPanelCollapsed ? ' is-left-panel-collapsed' : ''}`}>
       <aside className="notebook-document-sidebar" aria-label="资料与目录">
         <div className="notebook-document-sidebar-heading"><span>资料与目录</span><button type="button" aria-label={leftPanelCollapsed ? '展开资料与目录' : '收起资料与目录'} aria-expanded={!leftPanelCollapsed} onClick={() => setLeftPanelCollapsed((value) => !value)}>{leftPanelCollapsed ? '»' : '«'}</button></div>
-        {isUnbound ? <SourceUploadPanel notebookId={notebookId} onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <>
+        <section className="notebook-document-sidebar-section notebook-document-sidebar-directory">
+          <button className="notebook-document-section-toggle" type="button" aria-expanded={directoryOpen} onClick={() => setDirectoryOpen((value) => !value)}>
+            <strong>笔记目录</strong><small>{headings.length ? `${headings.length} 个标题` : '随标题更新'}</small><span className={`notebook-document-section-chevron${directoryOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
+          </button>
+          {directoryOpen && <nav className="notebook-document-section-body" aria-label="笔记目录">
+            {headings.length ? headings.map((heading) => <button
+              className={`notebook-document-outline-item notebook-document-outline-h${heading.level}${activeBlockId === heading.id ? ' is-active' : ''}`}
+              key={heading.id}
+              type="button"
+              disabled={!editorReady}
+              aria-current={activeBlockId === heading.id ? 'location' : undefined}
+              onClick={() => {
+                editorRef.current?.focusBlock(heading.id, 'top')
+                setActiveBlockId(heading.id)
+              }}
+            >{heading.text}</button>) : <p className="notebook-document-sidebar-empty">正文标题会显示在这里</p>}
+          </nav>}
+        </section>
+        {isUnbound ? <SourceUploadPanel notebookId={notebookId} onOpenSettings={openSettings ?? undefined}
+          onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <>
         <input ref={fileInput} className="notebook-document-file-input" type="file" accept=".pptx,.pdf,.docx" multiple onChange={(event) => void handleUploadMaterial(event)} aria-label="选择课程资料" />
 
-        {pendingReadCount > 0 && <p className="notebook-document-sidebar-empty" role="status">{pendingReadCount} 份原件等待读取或读取中</p>}
+        {pendingReadCount > 0 && !uploadProgress && <NotebookProcessingProgress phase="parsing" batch={uploadBatch} />}
         <input ref={sourceImageInput} className="notebook-document-file-input" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={(event) => void handleUploadSourceImage(event)} aria-label="选择原始图片资料" />
-        <button className="notebook-document-upload" type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
+        <button className="notebook-document-upload" type="button" disabled={busy || uploadReadiness === 'checking'}
+          onClick={() => void checkUploadReadiness(() => fileInput.current?.click())}>
           <span aria-hidden="true">＋</span>{uploadProgress?.phase === 'uploading' ? '上传中…' : '上传资料'}
         </button>
+        <SourceUploadNotice status={uploadReadiness} onOpenSettings={openSettings ?? undefined} />
         <label className="notebook-document-duplicate-option">
           <input type="checkbox" checked={allowDuplicateUploads}
             onChange={(event) => setAllowDuplicateUploads(event.target.checked)} />
@@ -326,11 +402,16 @@ function NotebookPageBody() {
         {assetUploadError && <p className="notebook-document-sidebar-error" role="alert">{assetUploadError}</p>}
         {generationError && <p className="notebook-document-sidebar-error" role="alert">{generationError}</p>}
         {!generationStatusCoveredByToast && generationJob && ['pending', 'processing', 'cancel_requested'].includes(generationJob.status) && <p className="notebook-document-sidebar-empty" role="status">{generationJob.status === 'pending' ? '等待 AI 补充正文…' : generationJob.status === 'cancel_requested' ? '正在取消…' : 'AI 正在补充正文…'}</p>}
+        {!isUnbound && generationJob && ['pending', 'processing'].includes(generationJob.status) && <>
+          {!uploadProgress && <NotebookProcessingProgress phase="generating" batch={uploadBatch} />}
+          <button className="notebook-document-import" type="button" disabled={generationBusy}
+            onClick={() => void cancelGenerationJob()}>取消生成</button>
+        </>}
         {!generationStatusCoveredByToast && generationJob?.status === 'failed' && <button className="notebook-document-import" type="button" disabled={generationBusy} onClick={() => void retryGenerationJob()}>重试 AI 整理</button>}
         {!generationStatusCoveredByToast && generationJob?.status === 'completed' && <p className="notebook-document-sidebar-empty" role="status">AI 补充内容已写入正式正文</p>}
-        <section className="notebook-document-sidebar-section notebook-document-materials-section">
-          <button className="notebook-document-section-toggle" type="button" aria-expanded={resourcesOpen} onClick={() => setResourcesOpen((value) => !value)}>
-            <strong>{isUnbound ? '笔记资料' : '课程资料'}</strong><span className={`notebook-document-section-chevron${resourcesOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
+        <section ref={resourcesRef} className="notebook-document-sidebar-section notebook-document-materials-section">
+          <button ref={resourcesToggle} className="notebook-document-section-toggle" type="button" aria-expanded={resourcesOpen} onClick={() => setResourcesOpen((value) => !value)}>
+            <strong>本篇资料</strong><span className={`notebook-document-section-chevron${resourcesOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
           </button>
           {resourcesOpen && <div className="notebook-document-section-body">
             {materialActionError && <p className="notebook-document-sidebar-error" role="alert">{materialActionError}</p>}
@@ -382,22 +463,6 @@ function NotebookPageBody() {
             </details>}
           </div>}
         </section>
-        <section className="notebook-document-sidebar-section notebook-document-sidebar-directory">
-          <button className="notebook-document-section-toggle" type="button" aria-expanded={directoryOpen} onClick={() => setDirectoryOpen((value) => !value)}>
-            <strong>笔记目录</strong><small>{headings.length ? `${headings.length} 个标题` : '随标题更新'}</small><span className={`notebook-document-section-chevron${directoryOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
-          </button>
-          {directoryOpen && <nav className="notebook-document-section-body" aria-label="笔记目录">
-            {headings.length ? headings.map((heading) => <button
-              className={`notebook-document-outline-item notebook-document-outline-h${heading.level}${activeBlockId === heading.id ? ' is-active' : ''}`}
-              key={heading.id}
-              type="button"
-              onClick={() => {
-                editorRef.current?.focusBlock(heading.id)
-                setActiveBlockId(heading.id)
-              }}
-            >{heading.text}</button>) : <p className="notebook-document-sidebar-empty">正文标题会显示在这里</p>}
-          </nav>}
-        </section>
       </aside>
 
       <main className="notebook-document-canvas" aria-label="笔记正文">
@@ -420,6 +485,8 @@ function NotebookPageBody() {
                 : uploadProgress.phase === 'generating' ? '解析已完成，正在整理内容并写入 Notebook。'
                   : uploadProgress.phase === 'refreshing' ? '生成已完成，正在读取最新正文。'
                     : uploadProgress.phase === 'complete' ? '正文已载入，提示即将关闭。' : '请重试失败项。')}</span>
+            {uploadProgress.phase !== 'complete' && uploadProgress.phase !== 'complete-protected' && uploadProgress.phase !== 'failed'
+              && <NotebookProcessingProgress phase={uploadProgress.phase} batch={uploadBatch} />}
             {!['complete', 'complete-protected'].includes(uploadProgress.phase) && <ol className="notebook-document-progress-steps" aria-label="处理步骤">
               <li className={uploadProgress.phase === 'uploading' ? 'is-current' : 'is-complete'}>上传</li>
               <li className={uploadProgress.phase === 'parsing' || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'parse') ? 'is-current' : ['generating', 'refreshing', 'complete'].includes(uploadProgress.phase) || (uploadProgress.phase === 'failed' && uploadProgress.errorKind !== 'parse' && uploadProgress.errorKind !== 'upload') ? 'is-complete' : ''}>解析</li>
@@ -442,9 +509,11 @@ function NotebookPageBody() {
           <NotebookEditor
             ref={editorRef}
             initialContent={content}
+            editable={!revisionTarget}
             onChange={handleChange}
             onSelectionChange={setSelection}
             onRequestAI={(action) => openAssistant(action)}
+            onRequestRevision={openSelectionRevision}
             onUploadImage={uploadImage}
             onSaveShortcut={() => void save.saveNow()}
             onReady={(editor) => {
@@ -459,6 +528,34 @@ function NotebookPageBody() {
           </Suspense>
         </article>}
       </main>
+      {revisionTarget && <NotebookRevisionDialog notebookId={notebookId}
+        target={revisionTarget === 'pending' ? undefined : revisionTarget.selection}
+        revision={save.revision} isDirty={() => Boolean(draftFound) || save.isDirty()}
+        prepare={async () => {
+          if (revisionTarget === 'pending') return null
+          const stillSelectedDocument = () => editorRef.current?.editor?.state.doc.eq(revisionTarget.document)
+          if (!stillSelectedDocument()) return null
+          if (draftFound || (save.isDirty() && !await save.saveNow()) || save.isDirty()) return null
+          return stillSelectedDocument() ? save.getRevision() : null
+        }}
+        onApplied={(latest) => {
+          const adopted = save.getRevision() === latest.revision - 1 &&
+            adoptDocument(latest.content, latest.revision, latest.updated_at, editVersion)
+          setNotice(adopted
+            ? '修订已应用。可在「历史版本」恢复到修改前。'
+            : '修订已保存。当前页面版本有变化，请重新打开笔记核对。')
+          if (adopted) void doc.reloadOutline().catch(() => undefined)
+        }}
+        onClose={() => setRevisionTarget(undefined)} />}
+      {sourceBlockId && <NotebookBlockSources key={sourceBlockId} notebookId={notebookId} blockId={sourceBlockId}
+        onClose={() => setSourceBlockId(undefined)} onOpenPage={(assetId, runId, pageNumber) => {
+          setSourceBlockId(undefined)
+          const next = new URLSearchParams(searchParams)
+          next.set('asset', assetId)
+          next.set('run', runId)
+          next.set('page', String(pageNumber))
+          setSearchParams(next, { replace: true, state: navigationState })
+        }} />}
       {linkedAssetId && assetResourcesLoaded && notebookId && (() => {
         const asset = assetResources.find((item) => item.id === linkedAssetId && item.role === 'source_material')
         const materialId = bookMaterials.find((item) => item.asset_id === asset?.id)?.id

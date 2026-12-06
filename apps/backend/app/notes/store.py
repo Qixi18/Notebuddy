@@ -139,6 +139,7 @@ def mark_orphaned_sources_stale(
 def block_source_payload(db: Session, notebook_id: str, block_id: str) -> list[dict]:
     from app.db.models import Asset, DocumentBlock, DocumentParseRun
     from app.document_processing.config import CLOUD_FILE_PARSER, ORIGINAL_FILE_LABEL
+    from app.document_processing.ir import SourceSpan
 
     rows = db.execute(
         select(NotebookBlockSource, DocumentBlock, DocumentParseRun, Asset)
@@ -154,6 +155,19 @@ def block_source_payload(db: Session, notebook_id: str, block_id: str) -> list[d
     payload: list[dict] = []
     for link, block, run, asset in rows:
         original_file = run.parser_name == CLOUD_FILE_PARSER
+        page_number = link.page_number
+        original_url = None
+        if original_file:
+            page_number = None
+            original_url = f"/api/v1/notebooks/{notebook_id}/assets/{asset.id}/content"
+            if asset.extension.lower() == ".pdf" and block.source_json:
+                try:
+                    source = SourceSpan.from_dict(json.loads(block.source_json))
+                except (ValueError, TypeError):
+                    source = None
+                page_number = source.original_pdf_page if source else None
+                if page_number:
+                    original_url += f"#page={page_number}"
         payload.append({
             "block_id": link.block_id,
             "document_block_id": block.block_id,
@@ -161,9 +175,9 @@ def block_source_payload(db: Session, notebook_id: str, block_id: str) -> list[d
             "parse_version": run.parser_version,
             "asset_id": asset.id,
             "asset_name": asset.original_name,
-            "page_number": None if original_file else link.page_number,
-            "location_label": ORIGINAL_FILE_LABEL if original_file else f"第 {link.page_number} 页",
-            "original_url": (f"/api/v1/notebooks/{notebook_id}/assets/{asset.id}/content" if original_file else None),
+            "page_number": page_number,
+            "location_label": f"第 {page_number} 页" if page_number else ORIGINAL_FILE_LABEL,
+            "original_url": original_url,
             "quote": block.text[:400],
             "block_type": block.block_type,
             "confidence": link.confidence,

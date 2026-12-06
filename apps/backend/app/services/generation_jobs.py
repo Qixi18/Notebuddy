@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.db.model_utils import new_id
 from app.db.models import Notebook, NotebookAsset, NotebookGenerationInput, NotebookGenerationJob
 from app.generation.context import GenerationInputError, build_snapshot
+from app.generation.markdown_review import REVIEWED_MARKDOWN_VERSION
 from app.services.errors import ApplicationError
 from app.workers.notebook_generation_worker import PROMPT_VERSION
 
@@ -135,13 +136,17 @@ def create_generation_job(
 
     now = datetime.now(UTC)
     generator = 'deepseek' if snapshot.get('processing_route') == 'llm' else settings.notebook_generator
+    prompt_version = PROMPT_VERSION
+    if generator == 'deepseek':
+        prompt_version = REVIEWED_MARKDOWN_VERSION
+        snapshot.update(generator=generator, generation_workflow=prompt_version)
     job = NotebookGenerationJob(
         id=new_id(), notebook_id=notebook_id, idempotency_key=key,
         request_fingerprint=request_fingerprint,
         status="pending", base_document_revision=notebook.document_revision,
         input_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
         model=(snapshot.get('provider', {}).get('model') or settings.deepseek_model) if generator == "deepseek" else generator,
-        prompt_version=PROMPT_VERSION, schema_version=2, attempt_count=0,
+        prompt_version=prompt_version, schema_version=2, attempt_count=0,
         generator=generator, generator_version="1",
         parse_run_ids_json=json.dumps(
             [source["parse_run_id"] for source in snapshot["sources"]], ensure_ascii=False),

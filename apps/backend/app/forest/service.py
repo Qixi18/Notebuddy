@@ -21,6 +21,9 @@ from app.db.models import (
     NotebookRelation,
     NotebookSection,
 )
+from app.forest.relation_reason import clean_model_relation_reason
+from app.notes.document import load_document
+from app.notes.index import SectionDraft, build_sections
 
 
 class ForestConflict(ValueError):
@@ -180,7 +183,9 @@ def prepare_course_restore(db: Session, course: Course) -> None:
     )
 
 
-def notebook_relation_display(db: Session, relation: NotebookRelation) -> dict | None:
+def notebook_relation_display(
+    db: Session, relation: NotebookRelation, *, section_cache: dict[str, dict[str, SectionDraft]] | None = None,
+) -> dict | None:
     source = db.get(Notebook, relation.source_notebook_id)
     target = db.get(Notebook, relation.target_notebook_id)
     if source is None or target is None or source.deleted_at or target.deleted_at:
@@ -191,6 +196,20 @@ def notebook_relation_display(db: Session, relation: NotebookRelation) -> dict |
     target_course = db.get(Course, target.course_id)
     if source_course is None or target_course is None or source_course.deleted_at or target_course.deleted_at:
         return None
+
+    cache = section_cache if section_cache is not None else {}
+
+    def section_at(book: Notebook, block_id: str | None) -> SectionDraft | None:
+        if block_id is None:
+            return None
+        if book.id not in cache:
+            stored = load_document(book.document_json)
+            cache[book.id] = {} if stored.warning else {row.block_id: row for row in build_sections(stored.content)}
+        return cache[book.id].get(block_id)
+
+    source_section = section_at(source, relation.source_block_id)
+    target_section = section_at(target, relation.target_block_id)
+    reason = relation.description or ""
     return {
         "id": relation.id,
         "source_course_id": source.course_id,
@@ -199,10 +218,13 @@ def notebook_relation_display(db: Session, relation: NotebookRelation) -> dict |
         "target_notebook_id": target.id,
         "source_title": source.title,
         "target_title": target.title,
+        "source_section_title": (source_section.heading.strip() or None) if source_section else None,
+        "target_section_title": (target_section.heading.strip() or None) if target_section else None,
         "source_course_name": source_course.name,
         "target_course_name": target_course.name,
         "relation_type": relation.relation_type,
-        "reason": relation.description or "",
+        "reason": clean_model_relation_reason(reason) if relation.origin == "ai" else reason,
+        "importance": relation.importance,
         "created_at": relation.created_at,
         "origin": relation.origin,
         "source_fingerprint": relation.source_fingerprint,
@@ -211,12 +233,11 @@ def notebook_relation_display(db: Session, relation: NotebookRelation) -> dict |
         "target_block_id": relation.target_block_id,
         "stale": any(
             block_id is not None and (
-                (current := relation_anchor_fingerprint(book, block_id)) is None
-                or current != saved
+                section is None or section_relation_fingerprint(section.heading, section.text) != saved
             )
-            for book, block_id, saved in (
-                (source, relation.source_block_id, relation.source_fingerprint),
-                (target, relation.target_block_id, relation.target_fingerprint),
+            for section, block_id, saved in (
+                (source_section, relation.source_block_id, relation.source_fingerprint),
+                (target_section, relation.target_block_id, relation.target_fingerprint),
             )
         ),
     }
@@ -225,9 +246,6 @@ def notebook_relation_display(db: Session, relation: NotebookRelation) -> dict |
 def relation_anchor_fingerprint(notebook: Notebook, block_id: str | None) -> str | None:
     if block_id is None:
         return None
-    from app.notes.document import load_document
-    from app.notes.index import build_sections
-
     stored = load_document(notebook.document_json)
     if stored.warning:
         return None

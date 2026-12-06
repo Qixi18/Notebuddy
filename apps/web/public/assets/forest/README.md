@@ -4,6 +4,8 @@
 
 两张原始透明PNG均为1254×1254、RGBA；应用消费同尺寸的无损WebP，保留透明度和原始视觉内容，不缩放、不重绘。`trunks-atlas`包含3个横向根干单元，`leaves-atlas`为3列×2行的6片独立叶片。SVG使用子viewBox裁切显示，文字与真实交互均由代码产生。
 
+`painted-vine.webp` 来自用户确认的 2172×724 独立藤蔓草稿。无损转码保留原画与透明度。前端裁切原画的四片藤叶和藤茎纹理，按实际树枝位置绘制藤茎与卷须，并使用独立的点击区域连接关联详情。
+
 ## 树干生成提示
 
 Use case: stylized-concept. Create a production botanical watercolor game/UI asset atlas inspired ONLY by the tree artwork and delicate watercolor texture in the supplied reference image. It is a style reference, not an interface to reproduce. Transparent background, NO text, NO UI, NO typography. Square atlas with EXACTLY THREE isolated slender tree trunk-and-root cutouts, in three equal vertical columns with wide transparent gaps. Each upright trunk extends from exposed gnarled roots at the bottom to a narrow taper at the top, fully visible. No foliage, no crown, no large lateral branches: runtime SVG will add the actual notebook branches. Beautiful twisted deciduous wood, irregular warm grey-brown bark, fine fissures, nuanced ink/watercolor shadows and translucent washes, moss at roots, a few delicate grassy tufts and tiny stones ONLY near feet. Three distinct naturally curved trunk silhouettes, not repeated, trunk middle predominantly vertical and narrow, roots spread at bottom. Mature old-tree character, refined antique botanical illustration, restrained olive and earthy palette like the reference. All three same baseline and comparable scale, each fills height approximately85%, with10%clear outer margin. Alpha truly transparent between and around assets. No checkerboard baked in, no surrounding scenery, no labels, no cropped roots. Deliver a single clean asset sheet; the application will clip columns as sprites.

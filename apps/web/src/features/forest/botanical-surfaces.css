@@ -7,35 +7,8 @@
   --botanical-surface: var(--nb-white);
   --botanical-wash: var(--nb-mist);
   --botanical-shadow: 0 3px 12px #3549330a, 0 1px 2px #35493308;
-  --botanical-ease: 150ms ease;
   --botanical-serif: 'STSong', 'SimSun', 'Songti SC', Georgia, serif;
 }
-
-/* One shared dark, botanical frame for the global navigation. */
-.app-shell-garden .app-sidebar {
-  background: radial-gradient(ellipse at 5% 0, #49624866, transparent 65%), linear-gradient(165deg, #263e32, #213d30 70%, #294435);
-  border-right: 1px solid #61705455;
-  box-shadow: inset -1px 0 #ffffff0b;
-}
-.app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-link {
-  border: 1px solid transparent;
-  border-radius: 9px;
-  color: #e2e7d8;
-  transition: background-color var(--botanical-ease), border-color var(--botanical-ease);
-}
-.app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-link:hover { background: #e5edc810; }
-.app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-link-active {
-  background: #c3d1ab24;
-  border-color: #d4dfbd15;
-  color: #fcf9e9;
-  box-shadow: inset 3px 0 #c5ce9d;
-}
-.app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-create-button {
-  border-color: #c9d1af77;
-  background: #c3d1ab0e;
-  box-shadow: inset 0 1px #ffffff0b;
-}
-.app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-create-button:hover { background: #c3d1ab22; }
 
 /* Warm paper spans the canvas. Illustration remains behind every hit target. */
 .app-shell-home .app-main-home,
@@ -334,7 +307,7 @@
 .app-shell-forest .forest-course-panel h2 { font-family: var(--botanical-serif); color: #294636; }
 .app-shell-forest .forest-course-panel h3 { color: #4d6043; font-size: 13px; line-height: 1.7; }
 .app-shell-forest .forest-course-reading-links :is(a, button) { min-height: 32px; display: inline-flex; align-items: center; color: #45603d; }
-.app-shell-forest .forest-course-panel .forest-suggest-button { min-height: 44px; background: #edf0e3; border-color: #d0d8bf; color: #3b5538; }
+.app-shell-forest .forest-course-panel .forest-suggest-button { background: #edf0e3; border-color: #d0d8bf; color: #3b5538; }
 .app-shell-forest .forest-minimap { padding: 10px 14px; color: #48603f; font-size: 12px; }
 .app-shell-forest .forest-minimap summary { cursor: pointer; }
 .app-shell-forest .forest-course-map { padding-top: 10px; }
@@ -346,30 +319,8 @@
 .forest-dialog input, .forest-dialog select, .forest-dialog textarea { background: #faf9f1; border-color: #d5dac6; }
 .forest-dialog-backdrop { background: #233f3445; backdrop-filter: blur(3px); }
 
-.app-shell-garden:is(.app-shell-home, .app-shell-forest) :is(button, a, select):focus-visible,
+.app-shell-garden :is(.app-main-home, .app-main-forest) :is(button, a, select):focus-visible,
 .forest-dialog :is(button, a, input, select, textarea):focus-visible { outline: 2px solid #698256; outline-offset: 3px; }
-.app-shell-garden:is(.app-shell-home, .app-shell-forest) .app-sidebar :is(button, a):focus-visible { outline-color: #dbe3b2; }
-
-@media (max-width: 900px) {
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .app-sidebar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 10px;
-    overflow: visible;
-    height: auto;
-    min-height: 0;
-  }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-header { grid-column: 1; min-width: 0; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-create-area { grid-column: 2; grid-row: 1; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-create-button { width: auto; min-height: 44px; padding-inline: 10px; white-space: nowrap; gap: 4px; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-footer { grid-column: 3; grid-row: 1; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-settings-label { display: none; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-nav { grid-column: 1 / -1; grid-row: 2; display: flex; gap: 4px; min-width: 0; width: 100%; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-link { flex: 1 1 0; min-width: 0; min-height: 50px; width: auto; padding: 7px 3px; flex-direction: column; gap: 4px; white-space: nowrap; font-size: 11px; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-link-icon { width: 22px; height: 22px; }
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-link-icon svg { width: 22px; height: 22px; }
-}
 @media (max-width: 760px) {
   .app-shell-home .home-garden-toolbar { padding: 8px 10px; gap: 9px; }
   .app-shell-forest .kt-toolbar { margin: 8px 10px 0; padding: 9px; gap: 9px; }
@@ -390,7 +341,6 @@
   .app-shell-home .home-directory-more { font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-shell-garden:is(.app-shell-home, .app-shell-forest) .sidebar-link,
   .app-shell-home .home-garden-actions button,
   .app-shell-forest .forest-header-actions .forest-action,
   .app-shell-home .home-course-stone-button { transition: none; }

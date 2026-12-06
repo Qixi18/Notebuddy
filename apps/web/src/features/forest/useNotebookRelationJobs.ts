@@ -43,8 +43,8 @@ export function useNotebookRelationJobs(watchKey: string, settledVersion: number
     return () => { document.removeEventListener('visibilitychange', discoverJobs) }
   }, [discoverJobs, settledVersion])
 
-  const pendingKey = watchKey.split('|').filter(id => jobs[id]
-    && ['pending', 'processing'].includes(jobs[id].status)).map(id => `${id}:${jobs[id].id}`).join('|')
+  const pendingKey = Object.entries(jobs).filter(([, job]) => ['pending', 'processing'].includes(job.status))
+    .map(([id, job]) => `${id}:${job.id}`).join('|')
   useEffect(() => {
     if (!pendingKey) return
     let active = true, inFlight = false

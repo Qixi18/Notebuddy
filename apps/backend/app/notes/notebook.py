@@ -116,16 +116,14 @@ def notebook_outline(db: Session, course: Course, book: Notebook | None = None) 
             id="", course_id=course.id, title="", tree_slot=0, order_revision=0,
             chapters=[], historical_sections=[], removed_chapters=[],
         )
-    rows = list(db.scalars(select(NotebookSection).where(
-        NotebookSection.notebook_id == book.id,
-    ).order_by(NotebookSection.order)).all())
+    from app.notes.index import build_sections, sections_for_notebook
+
+    rows = sections_for_notebook(db, book.id)
     if not rows and book.document_json not in ("", "[]", None):
         # A document can exist before its derived index is rebuilt (e.g. an old
         # database upgraded without backfill); render the tree in memory rather
         # than showing an empty outline.
         from app.notes.document import load_document
-        from app.notes.index import build_sections
-
         stored = load_document(book.document_json)
         drafts = build_sections(stored.content)
         rows = [

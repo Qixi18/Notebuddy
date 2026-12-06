@@ -4,7 +4,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 当前架构基线 / 重大变更
 
-**简化 AI 处理（2026-11-10）**：资料图片读取与笔记正文直接使用文本/Markdown，不要求模型返回教学 JSON 或来源 ID；本地分批、转换编辑器格式并记录批次来源。公式质量评分、独立视觉预检、消费额度及计价元数据不再阻断内容生成。保留来源归属、取消、去重和正文 revision/CAS，见 [ADR-0009](docs/architecture-decisions/ADR-0009-simplify-document-ai-flow.md)（Proposed）。
+**学习笔记生成（2026-11-30）**　新 DeepSeek 任务按课程线索分批写讲解，逐批对照资料审读并用编辑器的 KaTeX 验收行内和独立公式。每批最多修正一次，验收合格后再合并保存。生成仍使用 Markdown 和本地批次来源。独立部署后端时，包含公式的新版任务也需要安装 Node.js 和 Web 依赖。见 [ADR-0013](docs/architecture-decisions/ADR-0013-reviewed-notebook-generation.md)（Proposed）。
 
 **移除文件消费上限（2026-11-10）**：文件处理不再受固定 10 元额度或预估金额限制，保留历史用量和费用记录；旧耗尽/超额任务可继续重试。无数据库迁移，见 [ADR-0008](docs/architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)（Proposed）。
 
@@ -18,11 +18,16 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 当前能力与边界
 
-**DeepSeek 原文件直读（2026-11-24）**。Notebook 的 PDF、PPTX、DOCX 和源图片统一交给 DeepSeek 读取。完成后可通过笔记引用打开原件，历史页级引用仍可定位旧解析页。[解析说明](docs/parsing.md)
+**DeepSeek 原文件直读（2026-11-24）**。Notebook 的 PDF、PPTX、DOCX 和源图片统一交给 DeepSeek 读取。上传前可检查配置。点击笔记工具栏的「查看此段来源」可核对原件。新 PDF 中能在本地文字层唯一核实的引用可直达原页，其他引用可打开整份资料。历史页级引用继续定位旧解析页。[解析说明](docs/parsing.md)
 
 - 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。课程、资料、笔记、会话及修改记录保存在本地 SQLite。
 - 资料上传后进入持久任务队列，由独立执行器解析。解析结果保留原件来源与告警，识别失败可用原件重试。
+<<<<<<< HEAD
 - Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文。Agent 在具有可编辑 Notebook 的会话中可创建待审编辑建议；采纳建议仍须经审核 API，并以 revision/CAS 写入正文。Agent 不直接改写正式正文。
+=======
+- Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文；当前 Agent 答疑不修改正文，旧编辑建议数据与审核 API 暂保留兼容但不由 Agent 新建。
+- Notebook 编辑器支持 AI 局部修订。选中一段或点选独立公式，可提出讲清楚、纠错、补例和自定义修改要求。建议提供前后对比和资料原文，确认后生成可恢复的历史版本。[选区修订](docs/architecture-decisions/ADR-0012-notebook-selection-revision.md)
+>>>>>>> MWZ/comprehensive-optimization
 - 课程答疑支持持久会话、资料检索、来源展示与可选的网络搜索。未配置外部模型时存在本地降级路径；降级结果不代表真实模型质量。
 - 首页展示近期课程知识树，森林页浏览全部课程。培养方案先预览再确认导入。
 
@@ -75,7 +80,7 @@ $env:NOTEBOOK_DESKTOP_DEV_URL = 'http://127.0.0.1:5173'
 
 ## 可选配置
 
-尚无 `.env` 时，复制根目录 `.env.example` 为 `.env`，填写要使用的模型服务 API Key；如启用文档付费处理，还要按供应商当前费率补齐模型价格和有效汇率。Embedding 与 Tavily 是可选服务，只有启用对应能力时才需要配置。已有 `.env` 请直接编辑，避免覆盖密钥。未设置的本地地址、端口、OCR 和解析器参数使用程序默认值；没有外部服务配置时仍可运行本地降级功能。示例中的空价格来源或零价格会让付费调用按设计停止，避免未定价调用。
+使用 Notebook 课件读取时，可在设置中填入 DeepSeek 官方地址、`deepseek-flash` 和 API Key。也可从根目录的 `.env.example` 配置。模型价格与汇率用于可选的费用估算。Embedding 与 Tavily 只在使用对应能力时需要配置。本地手写笔记无需模型配置。
 
 本地单用户设置面板可写入部分密钥；共享或远程部署前应关闭此能力或启用口令，并单独完成身份、数据隔离和密钥管理设计。不要提交 `.env`、`data/` 或真实课件。配置和安全边界见 [安全说明](docs/security.md)。
 

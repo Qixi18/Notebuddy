@@ -6,6 +6,32 @@ import { DocumentSourcePreview } from '../src/features/notebook-editor/DocumentS
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
+test('links a verified PDF evidence block to the original physical page', async () => {
+  const run = {
+    id: 'run-pdf', asset_id: 'asset-1', status: 'completed', is_current: true,
+    file_level_source: true, page_count: 1, text_chars: 40, quality_status: 'complete',
+    quality: { status: 'complete', warnings: [] }, created_at: '2026-10-27T00:00:00Z',
+  }
+  vi.spyOn(api, 'listAssetParseRuns').mockResolvedValue([run])
+  vi.spyOn(api, 'getAssetDocument').mockResolvedValue({ run, sections: [], pages: [{
+    page_number: 1, status: 'parsed', extraction: 'vision', confidence: null, warnings: [],
+    text_chars: 40, render_url: null,
+  }] })
+  vi.spyOn(api, 'getAssetCoverage').mockRejectedValue(new Error('Coverage unavailable'))
+  vi.spyOn(api, 'getAssetPageEvidence').mockResolvedValue([
+    { block_id: 'verified', page_number: 1, type: 'paragraph', level: 0, text: 'Verified quote',
+      latex: null, confidence: null, extraction: 'vision', warnings: [], original_pdf_page: 2 },
+    { block_id: 'unverified', page_number: 1, type: 'paragraph', level: 0, text: 'Unverified quote',
+      latex: null, confidence: null, extraction: 'vision', warnings: [] },
+  ])
+  render(<DocumentSourcePreview assetId="asset-1" notebookId="book-1" fileName="lesson.pdf" onClose={() => undefined} />)
+
+  expect((await screen.findByRole('link', { name: '第 2 页' })).getAttribute('href'))
+    .toBe('/api/v1/notebooks/book-1/assets/asset-1/content#page=2')
+  expect(screen.getByText('整份资料', { exact: true })).toBeTruthy()
+  expect(screen.queryByText(/第 1 页/)).toBeNull()
+})
+
 test('file-level Direct File reading links to the original without exposing page one', async () => {
   const run = {
     id: 'run-file', asset_id: 'asset-1', status: 'completed', is_current: true,

@@ -37,7 +37,9 @@ afterEach(cleanup)
 test('home root creates a named book then navigates to upload that book', async () => {
   mount('/', <HomePage />)
   fireEvent.click(await screen.findByRole('button', { name: '课程菜单：课程' }))
-  fireEvent.click(screen.getByRole('button', { name: '新建笔记本' }))
+  const create = screen.getByRole('button', { name: '新建笔记本' }) as HTMLButtonElement
+  await waitFor(() => expect(create.disabled).toBe(false))
+  fireEvent.click(create)
   fireEvent.change(screen.getByLabelText('笔记本名称'), { target: { value: '新本' } })
   fireEvent.click(screen.getByRole('button', { name: '创建并上传' }))
   await waitFor(() => expect(screen.getByLabelText('位置').textContent).toBe('/courses/c/notebooks/new-book?upload=1'))

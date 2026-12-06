@@ -4,7 +4,12 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.schemas.forest_imports import CurriculumConfirm, CurriculumImportRead, ForestJobRead
+from app.schemas.forest_imports import (
+    CurriculumConfirm,
+    CurriculumImportRead,
+    ForestJobRead,
+    ForestRelationRatingRequest,
+)
 from app.services.forest_imports import (
     confirm_curriculum_import,
     create_curriculum_import,
@@ -13,6 +18,7 @@ from app.services.forest_imports import (
     latest_forest_job,
     list_curriculum_imports,
     preview_curriculum_revert,
+    rate_forest_relations,
     retry_curriculum_import,
     suggest_forest_relations,
 )
@@ -72,6 +78,11 @@ def revert_curriculum(import_id: str, db: Session = Depends(get_db)):
 @router.post("/forest/courses/{course_id}/suggest-relations", response_model=ForestJobRead)
 def suggest_relations(course_id: str, db: Session = Depends(get_db)):
     return suggest_forest_relations(db, course_id)
+
+
+@router.post("/forest/courses/{course_id}/rank-relations", response_model=ForestJobRead)
+def rank_relations(course_id: str, payload: ForestRelationRatingRequest, db: Session = Depends(get_db)):
+    return rate_forest_relations(db, course_id, payload.target_course_id)
 
 
 @router.get("/forest/jobs/{job_id}", response_model=ForestJobRead)

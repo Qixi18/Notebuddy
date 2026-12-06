@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { AIAction } from '../notebook-editor/NotebookEditor'
 import { readStorage, writeStorage } from '../../utils/safeStorage'
@@ -9,6 +9,7 @@ export function useAssistantDockController() {
   const [width, setWidth] = useState(() => resolveDockWidth(readStorage(DOCK_STORAGE.width)))
   const [resizing, setResizing] = useState(false)
   const [notebookAction, setNotebookAction] = useState<AIAction | null>(null)
+  const drafts = useRef(new Map<string, string>())
 
   useEffect(() => {
     const openAssistant = (event: Event) => {
@@ -32,6 +33,7 @@ export function useAssistantDockController() {
     resizing,
     setResizing,
     notebookAction,
+    drafts: drafts.current,
     clearNotebookAction,
   }
 }

@@ -4,18 +4,26 @@ import { matchPath, useLocation } from 'react-router-dom'
 import { api } from '../../api'
 import { useConversation } from '../conversation/useConversation'
 import { resolveConversationCourseId } from './currentCourse'
-import type { Course, Job, KnowledgeGraph, Material, Page } from '../../types'
+import { readStorage, writeStorage } from '../../utils/safeStorage'
+import type { Course, Job, KnowledgeGraph, Material, NotebookSummary, Page } from '../../types'
 
 const emptyGraph: KnowledgeGraph = { nodes: [], edges: [] }
+const assistantCourseStorageKey = 'notebuddy.assistant.course'
+type AssistantNotebook = Pick<NotebookSummary, 'id' | 'title'>
+type AssistantSelection = { page: string; courseId: string; notebook?: AssistantNotebook }
 
 export function useWorkspaceState() {
   const location = useLocation()
   const courseId = matchPath('/courses/:courseId/*', location.pathname)?.params.courseId
-  const notebookConversationId = matchPath('/courses/:courseId/notebooks/:notebookId', location.pathname)?.params.notebookId
+  const routeNotebookId = matchPath('/courses/:courseId/notebooks/:notebookId', location.pathname)?.params.notebookId
     ?? matchPath('/notebooks/unbound/:notebookId', location.pathname)?.params.notebookId
+  const isAssistantPage = Boolean(matchPath('/courses/:courseId/assistant', location.pathname))
+  const assistantPage = courseId || routeNotebookId ? location.pathname : ''
   const currentCourseId = useRef(courseId)
   currentCourseId.current = courseId
   const [courses, setCourses] = useState<Course[]>([])
+  const [assistantCourseId, setAssistantCourseId] = useState(() => readStorage(assistantCourseStorageKey) ?? undefined)
+  const [assistantSelection, setAssistantSelection] = useState<AssistantSelection>()
   const [coursesLoading, setCoursesLoading] = useState(true)
   const [courseContentLoading, setCourseContentLoading] = useState(false)
   const [materials, setMaterials] = useState<Material[]>([])
@@ -37,17 +45,30 @@ export function useWorkspaceState() {
   const [documentDirty, setDocumentDirty] = useState(false)
 
   const course = courses.find((item) => item.id === courseId)
-  /* 悬浮球要在任何页面都能提问，所以要有一个课程落点：URL 课程优先，
-     否则落到最近访问过的课程（详见 features/workspace/currentCourse.ts） */
-  const conversationCourseId = useMemo(
-    () => resolveConversationCourseId(courseId, courses, (key) => localStorage.getItem(key)),
-    [courseId, courses],
-  )
+  const selection = !isAssistantPage && assistantSelection?.page === assistantPage
+    && courses.some((item) => item.id === assistantSelection.courseId) ? assistantSelection : undefined
+  const selectedAssistantNotebook = selection?.notebook
+  const assistantNotebookId = selection ? selectedAssistantNotebook?.id ?? null : routeNotebookId ?? null
+  // 首次打开沿用页面上下文；显式选中的范围只用于悬浮答疑，不改变页面本身。
+  const conversationCourseId = selection?.courseId ?? courseId ?? (routeNotebookId ? undefined
+    : courses.find((item) => item.id === assistantCourseId)?.id ?? resolveConversationCourseId(undefined, courses, readStorage))
+  const selectAssistantCourse = useCallback((id: string) => {
+    if (!courses.some((item) => item.id === id)) return
+    setAssistantSelection({ page: assistantPage, courseId: id })
+    if (!assistantPage) {
+      setAssistantCourseId(id)
+      writeStorage(assistantCourseStorageKey, id)
+    }
+  }, [assistantPage, courses])
+  const selectAssistantNotebook = useCallback((notebook: AssistantNotebook | undefined, targetCourseId = conversationCourseId) => {
+    if (!targetCourseId || !courses.some((item) => item.id === targetCourseId)) return
+    setAssistantSelection({ page: assistantPage, courseId: targetCourseId, notebook })
+  }, [assistantPage, conversationCourseId, courses])
   // Notebook routes own their transcript directly. An unbound Notebook must
   // never inherit the most recently visited course as a synthetic owner.
   const conversation = useConversation(
-    notebookConversationId ? undefined : conversationCourseId,
-    notebookConversationId,
+    assistantNotebookId ? undefined : conversationCourseId,
+    assistantNotebookId ?? undefined,
   )
 
   useEffect(() => {
@@ -222,8 +243,11 @@ export function useWorkspaceState() {
     courses,
     courseId,
     course,
-    /** 会话实际挂靠的课程：URL 课程，或没有 URL 课程时的最近访问课程 */
     conversationCourseId,
+    assistantNotebookId,
+    selectedAssistantNotebook,
+    selectAssistantCourse,
+    selectAssistantNotebook,
     coursesLoading,
     courseContentLoading,
     materials,
@@ -247,7 +271,7 @@ export function useWorkspaceState() {
     reparseMaterial,
     refreshCourses,
     refreshCurrentMaterials: () => courseId ? refreshMaterials(courseId) : Promise.resolve(),
-  }), [courses, courseId, conversationCourseId, course, coursesLoading, courseContentLoading, materials, selectedMaterialId, pages, selectedPageNumber, graph, job, conversation, busy, documentDirty, error, createCourse, uploadMaterial, retryMaterial, reparseMaterial, refreshCourses])
+  }), [courses, courseId, conversationCourseId, assistantNotebookId, selectedAssistantNotebook, selectAssistantCourse, selectAssistantNotebook, course, coursesLoading, courseContentLoading, materials, selectedMaterialId, pages, selectedPageNumber, graph, job, conversation, busy, documentDirty, error, createCourse, uploadMaterial, retryMaterial, reparseMaterial, refreshCourses])
 
   return workspace
 }

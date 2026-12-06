@@ -39,8 +39,8 @@ def test_relation_anchor_migration_preserves_links_and_guards_rollback(tmp_path)
     migrate("upgrade", "head")
     with sqlite3.connect(path) as connection:
         assert connection.execute(
-            "SELECT id, description, origin, source_block_id FROM notebook_relations"
-        ).fetchall() == [("old", "original", "manual", None)]
+            "SELECT id, description, origin, source_block_id, importance FROM notebook_relations"
+        ).fetchall() == [("old", "original", "manual", None, None)]
         connection.execute(
             "INSERT INTO notebook_relations (id, source_notebook_id, target_notebook_id, relation_type, "
             "source_block_id, target_block_id, created_at) "

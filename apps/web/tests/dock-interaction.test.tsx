@@ -10,6 +10,7 @@ vi.mock('../src/api', () => ({
   ApiError: class ApiError extends Error { status = 0 },
   api: {
     listMaterials: vi.fn(async () => []),
+    listNotebooks: vi.fn(async () => []),
     updateNote: vi.fn(async () => ({ title: '依赖注入笔记' })),
     listSuggestions: vi.fn(async () => []),
     reviewSuggestion: vi.fn(async () => ({ title: '依赖注入笔记' })),
@@ -30,7 +31,7 @@ const note = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 }
 const idleConversation = {
-  messages: [], busy: false, error: undefined, agentRun: null,
+  messages: [], busy: false, ready: true, error: undefined, agentRun: null,
   ask: async () => true, askAgent: async () => true, startNewConversation: async () => {},
 }
 /** 一轮已完成的问答：一条提问 + 一条带来源的回答，用于验证来源清单与回写 */
@@ -42,7 +43,7 @@ const answeredConversation = {
       id: 'a1', conversation_id: 'v1', role: 'assistant', content: '依赖注入是一种……', evidence: [],
       status: 'completed', created_at: '', mode: 'deepseek-rag',
       sources: [
-        { source_type: 'course_material', material_id: 'm1', lecture_title: '第 3 讲 · 设计模式', page_number: 3, snippet: '依赖注入指……' },
+        { source_type: 'course_material', material_id: 'm1', lecture_title: '第 3 讲 · 设计模式', page_number: 3, snippet: '课件公式 $x^2$' },
         { source_type: 'web', url: 'https://example.com/di', site_name: 'Example', title: '依赖注入概览', snippet: '网络补充说明' },
       ],
     },
@@ -143,26 +144,45 @@ test('答疑页整页不提供悬浮球与抽屉（那一页本身就是完整�
   expect(document.querySelector('.assistant-dock')).toBeNull()
 })
 
-test('非课程页（首页）打开的悬浮坞照样能提问，并说明课程落点', async () => {
-  localStorage.clear()
-  await renderShell('/', { courseId: undefined, course: undefined })
+test.each(['/', '/forest'])('打开悬浮坞后可就地切课，历史入口只列出所选课程 (%s)', async (path) => {
+  const otherCourse = { ...course, id: 'c2', name: '高等数学' }
+  const past = { id: 'v1', course_id: 'c1', title: '设计模式对话' }
+  const older = { id: 'v0', course_id: 'c1', title: '较早对话' }
+  const otherPast = { id: 'v2', course_id: 'c2', title: '数学对话' }
+  const selectAssistantCourse = vi.fn()
+  const selectConversation = vi.fn()
+  const router = await renderShell(path, {
+    courseId: undefined, course: undefined, courses: [course, otherCourse], selectAssistantCourse,
+    conversation: { ...idleConversation, conversations: [past, older, otherPast], conversationId: past.id, selectConversation },
+  })
   fireEvent.click(screen.getByRole('button', { name: '打开课程学习助手' }))
 
   expect(await screen.findByRole('textbox', { name: '快速提问' })).toBeTruthy()
-  const context = document.querySelector('.assistant-dock-context')
-  expect(context?.textContent).toContain('软件工程')
-  // 回落要讲清原因，而不是让用户以为自己在某门课里
-  expect(context?.textContent).toContain('最近访问')
+  const courses = screen.getByRole('combobox', { name: '切换答疑课程' })
+  expect(courses).toHaveProperty('value', 'c1')
+  expect(screen.getByRole('option', { name: '设计模式对话' })).toBeTruthy()
+  expect(screen.queryByRole('option', { name: '数学对话' })).toBeNull()
+  fireEvent.change(screen.getByRole('combobox', { name: '选择历史对话' }), { target: { value: 'v0' } })
+  expect(selectConversation).toHaveBeenCalledWith('v0')
+  fireEvent.change(courses, { target: { value: 'c2' } })
+  expect(selectAssistantCourse).toHaveBeenCalledWith('c2')
+  expect(router.state.location.pathname).toBe(path)
 })
 
-test('快捷提示只把提示词填进输入框，不直接发送', async () => {
+test('输入区无快捷提示或占位文案，关闭重开悬浮框后保留未发送内容', async () => {
   localStorage.setItem(DOCK_STORAGE.open, 'true')
   await renderShell('/courses/c1/notebook')
   const input = screen.getByRole('textbox', { name: '快速提问' }) as HTMLTextAreaElement
   expect(input.value).toBe('')
 
-  fireEvent.click(screen.getByRole('button', { name: '解释概念' }))
-  expect(input.value).toContain('解释')
+  expect(screen.queryByRole('button', { name: '解释概念' })).toBeNull()
+  expect(input.hasAttribute('placeholder')).toBe(false)
+  expect(input.form?.contains(screen.getByRole('combobox', { name: '切换答疑课程' }))).toBe(true)
+  expect(input.form?.contains(screen.getByRole('combobox', { name: '本次提问的作用范围' }))).toBe(true)
+  fireEvent.change(input, { target: { value: '这是一段未发送的草稿' } })
+  fireEvent.click(screen.getByRole('button', { name: '收起答疑坞' }))
+  fireEvent.click(screen.getByRole('button', { name: '打开课程学习助手' }))
+  expect(await screen.findByRole('textbox', { name: '快速提问' })).toHaveProperty('value', '这是一段未发送的草稿')
 })
 
 test('回答后展示来源清单与回答模式，检索结果显性化', async () => {
@@ -173,6 +193,7 @@ test('回答后展示来源清单与回答模式，检索结果显性化', async
   const sources = document.querySelector('.assistant-dock-sources')
   expect(sources?.textContent).toContain('第 3 讲 · 设计模式')
   expect(sources?.textContent).toContain('依赖注入概览')
+  expect(sources?.querySelector('.katex math')).toBeTruthy()
   expect(document.querySelector('.assistant-dock-mode')?.textContent).toContain('依据课程课件')
 })
 
@@ -185,12 +206,12 @@ test('作用范围可收窄到某份课件，并随提问一起带给后端', as
   })
 
   fireEvent.change(screen.getByRole('combobox', { name: '本次提问的作用范围' }), { target: { value: 'm1' } })
-  expect(document.querySelector('.assistant-dock-context')?.textContent).toContain('第 3 讲 · 设计模式')
+  expect(screen.getByRole('combobox', { name: '本次提问的作用范围' })).toHaveProperty('value', 'm1')
 
   fireEvent.change(screen.getByRole('textbox', { name: '快速提问' }), { target: { value: '这个概念怎么理解' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(askAgent).toHaveBeenCalledWith('这个概念怎么理解', {
-    scope: 'course', materialId: 'm1', readingContext: undefined,
+    scope: 'course', materialId: 'm1', notebookContext: undefined,
   }))
 })
 
@@ -212,9 +233,9 @@ test('拖分界条实时改宽：往左拖变宽，宽度写进 CSS 变量并落
 
   fireEvent.pointerDown(grip(), { clientX: 300, pointerId: 1 })
   expect(shell().className).toContain('app-shell-dock-resizing')
-  fireEvent.pointerMove(window, { clientX: 180 })
+  fireEvent.pointerMove(window, { clientX: 180, pointerId: 1 })
   expect(dockWidthVar()).toBe('460px')
-  fireEvent.pointerUp(window)
+  fireEvent.pointerUp(window, { pointerId: 1 })
 
   expect(shell().className).not.toContain('app-shell-dock-resizing')
   expect(localStorage.getItem(DOCK_STORAGE.width)).toBe('460')
@@ -226,9 +247,9 @@ test('宽度上限是外壳总宽的 72%，拖过头只停在边界', async () =
   stubShellWidth(1000)
 
   fireEvent.pointerDown(grip(), { clientX: 300, pointerId: 1 })
-  fireEvent.pointerMove(window, { clientX: -2000 })
+  fireEvent.pointerMove(window, { clientX: -2000, pointerId: 1 })
   expect(dockWidthVar()).toBe('720px')
-  fireEvent.pointerUp(window)
+  fireEvent.pointerUp(window, { pointerId: 1 })
 })
 
 test('拖得太窄松手视为「我要关掉」：抽屉收合，宽度记回默认值', async () => {
@@ -237,8 +258,8 @@ test('拖得太窄松手视为「我要关掉」：抽屉收合，宽度记回�
   stubShellWidth(1400)
 
   fireEvent.pointerDown(grip(), { clientX: 300, pointerId: 1 })
-  fireEvent.pointerMove(window, { clientX: 820 })
-  fireEvent.pointerUp(window)
+  fireEvent.pointerMove(window, { clientX: 820, pointerId: 1 })
+  fireEvent.pointerUp(window, { pointerId: 1 })
 
   expect(document.querySelector('.assistant-dock')).toBeNull()
   expect(screen.getByRole('button', { name: '打开课程学习助手' })).toBeTruthy()
@@ -273,7 +294,7 @@ test('回答进行中：坞里的发送键变「停止」，点它就中断', as
   localStorage.setItem(DOCK_STORAGE.open, 'true')
   const stopAgent = vi.fn()
   await renderShell('/courses/c1/notebook', {
-    conversation: { ...idleConversation, busy: true, stopAgent },
+    conversation: { ...idleConversation, busy: true, agentRun: { steps: [], streamingText: '' }, stopAgent },
   })
 
   expect(screen.queryByRole('button', { name: '发送' })).toBeNull()
@@ -283,10 +304,11 @@ test('回答进行中：坞里的发送键变「停止」，点它就中断', as
 
 /* ---- P5b 悬浮坞锁定对齐 ---- */
 
-test('会话已提问后：范围三档禁用（后端不再改 scope），课件收窄仍可选', async () => {
+test('课程会话已提问后仍可在整门课和课件间切换，跨课程范围从新对话设置', async () => {
   localStorage.setItem(DOCK_STORAGE.open, 'true')
   await renderShell('/courses/c1', {
-    conversation: { ...idleConversation, hasMessages: true, messages: [
+    conversation: { ...idleConversation, hasMessages: true,
+      conversationId: 'v1', conversations: [{ id: 'v1', course_id: 'c1', scope: 'course' }], messages: [
       { id: 'u1', conversation_id: 'v1', role: 'user', content: '什么是依赖注入？', evidence: [], status: 'completed', created_at: '' },
     ] },
     materials: [{ id: 'm1', course_id: 'c1', lecture_title: '第 3 讲 · 设计模式' }],
@@ -294,12 +316,12 @@ test('会话已提问后：范围三档禁用（后端不再改 scope），课�
 
   const select = screen.getByRole('combobox', { name: '本次提问的作用范围' }) as HTMLSelectElement
   const options = Array.from(select.options)
-  /* 范围三档：首条消息后后端不再写 scope，继续可选就是「标签变了、回答范围没变」 */
-  expect(options.find((option) => option.value === '')?.disabled).toBe(true)
-  expect(options.find((option) => option.value === '__global__')?.disabled).toBe(true)
-  /* 课件收窄是消息级参数（material_id 只校验不锁定），必须还能选 */
+  expect(options.find((option) => option.value === '')?.disabled).toBe(false)
+  expect(options.find((option) => option.value === '__global__')).toBeUndefined()
   expect(options.find((option) => option.value === 'm1')?.disabled).toBe(false)
-  expect(screen.getByText(/范围已锁定/)).toBeTruthy()
+  fireEvent.change(select, { target: { value: 'm1' } })
+  fireEvent.change(select, { target: { value: '' } })
+  expect(select.value).toBe('')
 })
 
 test('还没提问时：范围三档都能选', async () => {

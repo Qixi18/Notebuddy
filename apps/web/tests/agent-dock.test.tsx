@@ -7,6 +7,7 @@ vi.mock('../src/api', () => ({
   ApiError: class ApiError extends Error { status = 0 },
   api: {
     listMaterials: vi.fn(async () => []),
+    listNotebooks: vi.fn(async () => []),
     updateNote: vi.fn(async () => ({ title: '行列式笔记' })),
     listSuggestions: vi.fn(async () => []),
     reviewSuggestion: vi.fn(async () => ({ title: '行列式笔记' })),
@@ -24,6 +25,7 @@ import type { AgentRunState } from '../src/features/conversation/useConversation
 afterEach(cleanup)
 beforeEach(() => {
   localStorage.clear()
+  askAgent.mockClear()
   vi.mocked(api.listSuggestions).mockClear()
   vi.mocked(api.reviewSuggestion).mockClear()
   vi.mocked(api.listSuggestions).mockResolvedValue([])
@@ -58,7 +60,7 @@ async function renderShell(overrides: Record<string, unknown> = {}) {
     refreshCurrentNotes: vi.fn(async () => {}),
     teacherPersona: 'elf',
     conversation: {
-      messages: [], busy: false, error: undefined, agentRun: null,
+      messages: [], busy: false, ready: true, error: undefined, agentRun: null,
       ask: async () => true, askAgent, startNewConversation: async () => {},
     },
     error: undefined,
@@ -114,7 +116,7 @@ test('agent 执行中显示步骤时间线与流式文本', async () => {
     streamingText: '行列式是线性代数的基本工具',
   })
   await renderShell({ conversation: {
-    messages: [], busy: true, error: undefined, agentRun,
+    messages: [], busy: true, ready: true, error: undefined, agentRun,
     ask: async () => true, askAgent, startNewConversation: async () => {},
   } })
 
@@ -132,7 +134,7 @@ test('agent 完成后展示知识提议卡', async () => {
     },
   })
   await renderShell({ conversation: {
-    messages: [], busy: false, error: undefined, agentRun,
+    messages: [], busy: false, ready: true, error: undefined, agentRun,
     ask: async () => true, askAgent, startNewConversation: async () => {},
   } })
 
@@ -141,7 +143,7 @@ test('agent 完成后展示知识提议卡', async () => {
 
 test('AI Dock 隐藏旧 Note 修改建议和回写入口', async () => {
   await renderShell({ conversation: {
-    messages: [], busy: false, error: undefined, agentRun: null,
+    messages: [], busy: false, ready: true, error: undefined, agentRun: null,
     ask: async () => true, askAgent, startNewConversation: async () => {},
   } })
 
@@ -158,7 +160,7 @@ test('agent 回答中的 GFM 表格按表格渲染而不是管道文本', async 
         content: '| 法则 | 用法 |\n| --- | --- |\n| 和差法则 | 逐项求导 |\n| 乘积法则 | 展开后求导 |',
         evidence: [], status: 'completed', created_at: '', mode: 'agent', sources: [],
       },
-    ], busy: false, error: undefined, agentRun: null,
+    ], busy: false, ready: true, error: undefined, agentRun: null,
     ask: async () => true, askAgent, startNewConversation: async () => {},
   } })
 

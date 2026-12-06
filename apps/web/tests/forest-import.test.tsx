@@ -9,6 +9,7 @@ vi.mock('../src/api', () => ({
     createCurriculumImport: vi.fn(),
     confirmCurriculumImport: vi.fn(),
     getCurriculumImport: vi.fn(),
+    getSettings: vi.fn(),
     retryCurriculumImport: vi.fn(),
     previewCurriculumRevert: vi.fn(),
     revertCurriculumImport: vi.fn(),
@@ -17,6 +18,25 @@ vi.mock('../src/api', () => ({
 afterEach(() => {
   cleanup()
   vi.resetAllMocks()
+})
+
+test('new file imports use the original-file configuration check without showing legacy routes', async () => {
+  vi.mocked(api.listCurriculumImports).mockResolvedValue([])
+  vi.mocked(api.getSettings).mockResolvedValue({ deepseek: {
+    configured: true, model: 'deepseek-flash', base_url: 'https://api.deepseek.com',
+  } } as Awaited<ReturnType<typeof api.getSettings>>)
+  vi.mocked(api.createCurriculumImport).mockResolvedValue({ id: 'original', status: 'pending', filename: '方案.pdf',
+    mode: null, rows: [], warnings: [], error_message: null, job_id: 'job', phase: 'uploading_file' })
+  render(<CurriculumImportPanel courses={[]} onConfirmed={vi.fn()} onClose={vi.fn()} />)
+  expect(screen.queryByLabelText('培养方案读取方式')).toBeNull()
+  expect(screen.getByText(/原文件会发送给 DeepSeek/)).toBeTruthy()
+  const file = new File(['scenario'], '方案.pdf', { type: 'application/pdf' })
+  fireEvent.change(screen.getByLabelText('培养方案文件'), { target: { files: [file] } })
+  fireEvent.click(screen.getByRole('button', { name: '解析并预览' }))
+  await screen.findByText(/正在上传培养方案原文件/)
+  const [payload] = vi.mocked(api.createCurriculumImport).mock.calls[0]
+  expect(payload.get('file')).toEqual(file)
+  expect(payload.has('processing_route')).toBe(false)
 })
 
 test('retry resumes progress polling and eventually shows the editable preview', async () => {

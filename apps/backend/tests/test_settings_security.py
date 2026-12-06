@@ -109,6 +109,48 @@ def test_valid_non_secret_value_passes() -> None:
     assert _sanitize("DEEPSEEK_BASE_URL", "https://api.deepseek.com") == "https://api.deepseek.com"
 
 
+def test_worker_adopts_saved_deepseek_settings_without_restarting(tmp_path, monkeypatch) -> None:
+    from app.core import settings_store
+    from app.document_processing.config import direct_file_available, provider_snapshot
+
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+    monkeypatch.setenv("NOTEBOOK_SKIP_KEY_VERIFY", "true")
+    monkeypatch.setenv("NOTEBOOK_ALLOW_SECRET_WRITE", "true")
+    monkeypatch.delenv("NOTEBOOK_SETTINGS_TOKEN", raising=False)
+    for name in ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(settings_store, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setattr(settings_store.settings, "deepseek_api_key", None)
+    monkeypatch.setattr(settings_store.settings, "deepseek_model", "deepseek-chat")
+    monkeypatch.setattr(settings_store.settings, "deepseek_base_url", "https://example.invalid")
+
+    watcher = settings_store.DeepSeekWorkerSettings()
+    assert not direct_file_available(provider_snapshot(for_source=True))
+    settings_store.apply_updates({
+        "DEEPSEEK_API_KEY": "synthetic-key", "DEEPSEEK_MODEL": "deepseek-flash",
+        "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
+    }, None)
+    # Only the API's process memory was updated by the settings write.
+    settings_store.settings.deepseek_api_key = None
+    settings_store.settings.deepseek_model = "deepseek-chat"
+    settings_store.settings.deepseek_base_url = "https://example.invalid"
+    watcher.refresh()
+    assert direct_file_available(provider_snapshot(for_source=True))
+
+
+def test_changing_model_keeps_a_key_from_the_process_environment(tmp_path, monkeypatch) -> None:
+    from app.core import settings_store
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-key")
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+    monkeypatch.setattr(settings_store, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setattr(settings_store.settings, "deepseek_api_key", "synthetic-key")
+    monkeypatch.setattr(settings_store.settings, "deepseek_model", "deepseek-chat")
+    settings_store.apply_updates({"DEEPSEEK_MODEL": "deepseek-flash"}, None)
+
+    assert settings_store.settings.deepseek_api_key == "synthetic-key"
+
+
 def test_env_rewrite_preserves_unmanaged_keys_and_comments(tmp_path, monkeypatch) -> None:
     """写入面板管理的键时，不得丢失手写配置、注释与行序。"""
     from app.core import settings_store

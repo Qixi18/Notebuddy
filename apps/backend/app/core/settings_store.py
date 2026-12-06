@@ -145,7 +145,7 @@ def build_status() -> dict[str, object]:
 
     return {
         "deepseek": {
-            "configured": bool(deepseek_key),
+            "configured": bool((deepseek_key or "").strip()),
             "masked_key": mask_secret(deepseek_key),
             "base_url": settings.deepseek_base_url,
             "model": settings.deepseek_model,
@@ -437,9 +437,10 @@ def _apply_to_process(sanitized: dict[str, str]) -> None:
     for key, value in sanitized.items():
         os.environ[key] = value
 
-    env_values = read_env_values()
-    settings.deepseek_api_key = env_values.get("DEEPSEEK_API_KEY") or None
-    settings.embedding_api_key = env_values.get("EMBEDDING_API_KEY") or None
+    if "DEEPSEEK_API_KEY" in sanitized:
+        settings.deepseek_api_key = sanitized["DEEPSEEK_API_KEY"] or None
+    if "EMBEDDING_API_KEY" in sanitized:
+        settings.embedding_api_key = sanitized["EMBEDDING_API_KEY"] or None
     if "DEEPSEEK_MODEL" in sanitized:
         settings.deepseek_model = sanitized["DEEPSEEK_MODEL"] or settings.deepseek_model
     if "DEEPSEEK_BASE_URL" in sanitized:
@@ -454,4 +455,47 @@ def _apply_to_process(sanitized: dict[str, str]) -> None:
         settings.max_upload_bytes = int(sanitized["NOTEBOOK_MAX_UPLOAD_MB"]) * 1024 * 1024
     if "NOTEBOOK_DOCUMENT_PROCESSING_ROUTE" in sanitized:
         settings.document_processing_route = sanitized["NOTEBOOK_DOCUMENT_PROCESSING_ROUTE"]
+
+
+class DeepSeekWorkerSettings:
+    """Adopt changes from the settings panel between jobs in the separate worker."""
+
+    _keys = ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL", "DEEPSEEK_TIMEOUT_SECONDS")
+
+    def __init__(self) -> None:
+        self._enabled = os.getenv("PYTHON_DOTENV_DISABLED", "").lower() not in {"1", "true", "yes", "y", "t"}
+        self._stamp = self._file_stamp() if self._enabled else None
+        self._values = self._read_values() if self._stamp is not None else {}
+
+    @staticmethod
+    def _file_stamp() -> tuple[int, int, int] | None:
+        try:
+            stat = ENV_PATH.stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+    @classmethod
+    def _read_values(cls) -> dict[str, str]:
+        return {
+            key: value for key, value in read_env_values().items()
+            if key in cls._keys
+        }
+
+    def refresh(self) -> None:
+        if not self._enabled:
+            return
+        stamp = self._file_stamp()
+        if stamp == self._stamp:
+            return
+        values = self._read_values()
+        updates = {}
+        for key in self._keys:
+            if values.get(key) == self._values.get(key):
+                continue
+            if key in values or key == "DEEPSEEK_API_KEY":
+                updates[key] = _sanitize(key, values.get(key, ""))
+        _apply_to_process(updates)
+        self._stamp = stamp
+        self._values = values
 

@@ -10,11 +10,17 @@ import { FOREST_ROOT_CAPTION_Y } from './forestGroveLayout'
 export function ForestBotanicalTree({ tree, canopy, branches, zoom, growingBooks, growingNotes, pins, search, onRoot, onNotebook, onNote, onExpandBooks, onFocus, onReveal, viewKey, onToggleHome, homeBusy }: ComponentProps<typeof WatercolorTree> & { canopy: CanopyGeometry; viewKey: string; onToggleHome?: () => void; homeBusy?: boolean }) {
   const [preview, setPreview] = useState<LeafPreview>()
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const dismissedLeaf = useRef<string | undefined>(undefined)
   const keep = () => clearTimeout(hideTimer.current)
-  const dismiss = () => { keep(); setPreview(undefined) }
-  const leave = () => { keep(); hideTimer.current = setTimeout(() => setPreview(undefined), 180) }
+  const dismiss = () => { keep(); dismissedLeaf.current = preview?.leaf.section.id; setPreview(undefined) }
+  const leave = () => { keep(); dismissedLeaf.current = undefined; hideTimer.current = setTimeout(() => setPreview(undefined), 180) }
   useEffect(() => () => clearTimeout(hideTimer.current), [])
-  useEffect(() => { setPreview(undefined) }, [viewKey])
+  useEffect(() => {
+    setPreview(current => {
+      const anchor = current?.target.closest('[data-note-id]')
+      return anchor?.contains(document.activeElement) || anchor?.matches(':hover') ? current : undefined
+    })
+  }, [viewKey])
   const { course } = tree
   const previewId = `forest-preview-${course.course_id}`
   const detail = detailInteraction(zoom)
@@ -29,8 +35,14 @@ export function ForestBotanicalTree({ tree, canopy, branches, zoom, growingBooks
   const actionsY = titleHitHeight - 30 + size / 2 + 12
   const highlighted = new Set([...pins, ...canopy.items.flatMap(item => item.leaves.filter(leaf => search && leaf.section.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())).map(leaf => leaf.section.id))])
   return <g transform={`translate(${tree.x},${tree.y})`} className={`kt-tree kt-forest-botanical kt-tree-${course.learning_state}`} data-course-id={course.course_id}>
-    <CourseCanopy canopy={canopy} empty={!branches.length} forest zoom={zoom} growingBooks={growingBooks} growingNotes={growingNotes} highlighted={highlighted} previewId={previewId} previewNoteId={preview?.leaf.section.id}
-      onPreview={next => { keep(); setPreview(next); if (document.activeElement?.contains(next.target)) onReveal(next.leaf) }} onLeave={leave} onNotebook={onNotebook} onNote={onNote} />
+    <CourseCanopy canopy={canopy} empty={!branches.length} forest zoom={zoom} growingBooks={growingBooks} growingNotes={growingNotes} highlighted={highlighted} interactivePins={pins} previewId={previewId} previewNoteId={preview?.leaf.section.id}
+      onPreview={next => {
+        if (dismissedLeaf.current === next.leaf.section.id) return
+        dismissedLeaf.current = undefined
+        keep()
+        setPreview(next)
+        if (document.activeElement?.contains(next.target)) onReveal(next.leaf)
+      }} onLeave={leave} onNotebook={onNotebook} onNote={onNote} />
     <g className="kt-forest-course-info" transform={`translate(0,${(tree.captionY ?? tree.y + FOREST_ROOT_CAPTION_Y) - tree.y})`}>
     <TreeAction disabled={!captionActive} label={`${detail ? '课程菜单' : '聚焦课程'}：${course.name}`} onActivate={detail ? onRoot : onFocus} onFocus={detail ? onFocus : undefined} className="kt-root">
       <title>{course.name} · 新建或扩充笔记本</title>
@@ -52,6 +64,6 @@ export function ForestBotanicalTree({ tree, canopy, branches, zoom, growingBooks
       <rect x={-size / 2} y={-size / 2} width={size} height={size} fill="transparent" />
     </TreeAction>}
     </g>
-    {preview && <HomeNotePreview id={previewId} preview={preview} courseId={course.course_id} onEnter={keep} onLeave={leave} onDismiss={dismiss} />}
+    {preview && <HomeNotePreview id={previewId} preview={preview} courseId={course.course_id} layoutKey={viewKey} onEnter={keep} onLeave={leave} onDismiss={dismiss} />}
   </g>
 }
