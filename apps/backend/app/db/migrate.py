@@ -1,7 +1,14 @@
-"""Versioned SQLite startup migration with a verified pre-upgrade checkpoint."""
+"""Versioned startup migration with a verified pre-upgrade checkpoint.
+
+方言边界（ADR-0019 决定 4）：服务启动**默认仍自动迁移**，以保持本地开发与
+`scripts/dev.ps1` 的自助建库行为；设置 `NOTEBOOK_AUTO_MIGRATE=false` 后启动只校验
+版本是否对齐 head，不对齐则拒绝启动。生产部署应使用后者，迁移由独立命令执行。
+PostgreSQL 迁移线尚未落地前，非 SQLite DSN 直接失败关闭，避免对服务端库做未审阅的操作。
+"""
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -73,6 +80,26 @@ def _config() -> Config:
     return Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
 
 
+def auto_migrate_enabled() -> bool:
+    """启动时是否自动迁移。默认启用，保持既有本地开发行为。"""
+    value = os.getenv("NOTEBOOK_AUTO_MIGRATE", "true").strip().lower()
+    return value not in {"0", "false", "no", "off"}
+
+
+def check_database_version() -> str | None:
+    """只校验版本是否对齐 head；不执行任何迁移。"""
+    head = ScriptDirectory.from_config(_config()).get_current_head()
+    current = _revision()
+    if current != head:
+        raise RuntimeError(
+            "Database schema is not at head "
+            f"(current={current!r}, head={head!r}); "
+            "run the migration command before starting the service "
+            "or set NOTEBOOK_AUTO_MIGRATE=true for local development"
+        )
+    return current
+
+
 def _revision() -> str | None:
     with engine.connect() as connection:
         return MigrationContext.configure(connection).get_current_revision()
@@ -123,12 +150,21 @@ def migrate_database() -> Path | None:
     settings.originals_dir.mkdir(parents=True, exist_ok=True)
     settings.derived_dir.mkdir(parents=True, exist_ok=True)
     settings.backups_dir.mkdir(parents=True, exist_ok=True)
+    if not settings.is_sqlite:
+        # PG baseline 落地前，绝不对服务端库执行 SQLite 语义的迁移/检查点逻辑。
+        raise RuntimeError(
+            "PostgreSQL migration line is not available yet (ADR-0019): "
+            "unset DATABASE_URL for local SQLite development"
+        )
     config = _config()
     head = ScriptDirectory.from_config(config).get_current_head()
     database = settings.data_dir / "notebook.sqlite3"
     current = _revision() if database.exists() else None
     if current == head:
         return None
+    if not auto_migrate_enabled():
+        # 生产模式：只校验，不迁移；落后即拒绝启动。
+        check_database_version()
     checkpoint = None
     if database.exists() and database.stat().st_size:
         suffix = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
