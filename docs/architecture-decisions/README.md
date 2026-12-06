@@ -24,6 +24,8 @@
 
 - [ADR-0011　DeepSeek 原文件直读](ADR-0011-deepseek-original-file-reading.md) — Proposed，Notebook 资料统一使用 Files API 直读。历史页级引用与原件继续可用。
 
+- [ADR-0012　从本地 SQLite 迁移到 PostgreSQL，支撑云端多用户部署](ADR-0012-postgresql-cloud-database.md) — Proposed，按云端部署目标引入 `DATABASE_URL`、PG baseline 与备份后端抽象；不重放 35 个历史迁移，租户与文件存储另立 ADR。
+
 ## 状态含义
 
 
