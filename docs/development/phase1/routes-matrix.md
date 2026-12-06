@@ -62,7 +62,7 @@
 | ---: | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | GET | `/` | app/main | `apps/backend/app/main.py:61` | — | — | json | 公开（健康/根） |
 | 2 | POST | `/api/v1/assets/{asset_id}/cancel-processing` | material_routes/processing | `apps/backend/app/api/v1/material_routes/processing.py:35` | asset_id | — | json | 私人（须 owner 判定） |
-| 3 | GET | `/api/v1/assets/{asset_id}/content` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:90` | asset_id | notebook_id | FileResponse | 私人（须 owner 判定） |
+| 3 | GET | `/api/v1/assets/{asset_id}/content` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:118` | asset_id | notebook_id | FileResponse | 私人（须 owner 判定） |
 | 4 | GET | `/api/v1/assets/{asset_id}/document` | material_routes/documents | `apps/backend/app/api/v1/material_routes/documents.py:51` | asset_id | notebook_id | json | 私人（须 owner 判定） |
 | 5 | GET | `/api/v1/assets/{asset_id}/document/coverage` | material_routes/documents | `apps/backend/app/api/v1/material_routes/documents.py:95` | asset_id | notebook_id,run_id | json | 私人（须 owner 判定） |
 | 6 | GET | `/api/v1/assets/{asset_id}/document/figures/{image_token}` | material_routes/documents | `apps/backend/app/api/v1/material_routes/documents.py:83` | asset_id,image_token | notebook_id,run_id | FileResponse | 私人（须 owner 判定） |
@@ -120,7 +120,7 @@
 | 58 | DELETE | `/api/v1/courses/{course_id}/notebooks/{notebook_id}` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:156` | course_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 59 | GET | `/api/v1/courses/{course_id}/notebooks/{notebook_id}` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:179` | course_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 60 | PATCH | `/api/v1/courses/{course_id}/notebooks/{notebook_id}` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:186` | course_id,notebook_id | — | json | 私人（须 owner 判定） |
-| 61 | POST | `/api/v1/courses/{course_id}/notebooks/{notebook_id}/attachments` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:53` | course_id,notebook_id | — | multipart | 私人（须 owner 判定） |
+| 61 | POST | `/api/v1/courses/{course_id}/notebooks/{notebook_id}/attachments` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:75` | course_id,notebook_id | — | multipart | 私人（须 owner 判定） |
 | 62 | GET | `/api/v1/courses/{course_id}/notebooks/{notebook_id}/document` | notebook_routes/documents | `apps/backend/app/api/v1/notebook_routes/documents.py:46` | course_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 63 | PUT | `/api/v1/courses/{course_id}/notebooks/{notebook_id}/document` | notebook_routes/documents | `apps/backend/app/api/v1/notebook_routes/documents.py:51` | course_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 64 | PATCH | `/api/v1/courses/{course_id}/notebooks/{notebook_id}/order` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:194` | course_id,notebook_id | — | json | 私人（须 owner 判定） |
@@ -173,7 +173,7 @@
 | 111 | POST | `/api/v1/materials/{material_id}/restore` | material_routes/materials | `apps/backend/app/api/v1/material_routes/materials.py:98` | material_id | — | json | 私人（须 owner 判定） |
 | 112 | POST | `/api/v1/materials/{material_id}/retry` | material_routes/processing | `apps/backend/app/api/v1/material_routes/processing.py:25` | material_id | — | json | 私人（须 owner 判定） |
 | 113 | GET | `/api/v1/materials/{material_id}/web-sources` | material_routes/materials | `apps/backend/app/api/v1/material_routes/materials.py:135` | material_id | — | json | 私人（须 owner 判定） |
-| 114 | GET | `/api/v1/notebook-attachments/{attachment_id}` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:82` | attachment_id | — | FileResponse | 私人（须 owner 判定） |
+| 114 | GET | `/api/v1/notebook-attachments/{attachment_id}` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:106` | attachment_id | — | FileResponse | 私人（须 owner 判定） |
 | 115 | POST | `/api/v1/notebooks/bulk-manage` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:83` | — | — | json | 私人（须 owner 判定） |
 | 116 | GET | `/api/v1/notebooks/deleted` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:163` | — | — | json | 私人（须 owner 判定） |
 | 117 | GET | `/api/v1/notebooks/unbound` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:91` | — | — | json | 私人（须 owner 判定） |
@@ -186,18 +186,18 @@
 | 124 | GET | `/api/v1/notebooks/{notebook_id}/assets` | material_routes/assets | `apps/backend/app/api/v1/material_routes/assets.py:27` | notebook_id | — | json | 私人（须 owner 判定） |
 | 125 | POST | `/api/v1/notebooks/{notebook_id}/assets` | material_routes/uploads | `apps/backend/app/api/v1/material_routes/uploads.py:29` | notebook_id | — | multipart | 私人（须 owner 判定） |
 | 126 | DELETE | `/api/v1/notebooks/{notebook_id}/assets/{asset_id}` | material_routes/assets | `apps/backend/app/api/v1/material_routes/assets.py:50` | asset_id,notebook_id | — | json | 私人（须 owner 判定） |
-| 127 | GET | `/api/v1/notebooks/{notebook_id}/assets/{asset_id}/content` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:90` | asset_id,notebook_id | notebook_id | FileResponse | 私人（须 owner 判定） |
+| 127 | GET | `/api/v1/notebooks/{notebook_id}/assets/{asset_id}/content` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:118` | asset_id,notebook_id | notebook_id | FileResponse | 私人（须 owner 判定） |
 | 128 | POST | `/api/v1/notebooks/{notebook_id}/assets/{asset_id}/inline` | material_routes/assets | `apps/backend/app/api/v1/material_routes/assets.py:44` | asset_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 129 | GET | `/api/v1/notebooks/{notebook_id}/assets/{asset_id}/processing-jobs` | material_routes/processing | `apps/backend/app/api/v1/material_routes/processing.py:56` | asset_id,notebook_id | — | json | 私人（须 owner 判定） |
 | 130 | POST | `/api/v1/notebooks/{notebook_id}/assets/{asset_id}/restore` | material_routes/assets | `apps/backend/app/api/v1/material_routes/assets.py:38` | asset_id,notebook_id | — | json | 私人（须 owner 判定） |
-| 131 | POST | `/api/v1/notebooks/{notebook_id}/attachments` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:68` | notebook_id | — | multipart | 私人（须 owner 判定） |
+| 131 | POST | `/api/v1/notebooks/{notebook_id}/attachments` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:91` | notebook_id | — | multipart | 私人（须 owner 判定） |
 | 132 | POST | `/api/v1/notebooks/{notebook_id}/bind` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:118` | notebook_id | — | json | 私人（须 owner 判定） |
 | 133 | GET | `/api/v1/notebooks/{notebook_id}/blocks/{block_id}/sources` | notebook_routes/documents | `apps/backend/app/api/v1/notebook_routes/documents.py:59` | notebook_id | — | json | 私人（须 owner 判定） |
 | 134 | GET | `/api/v1/notebooks/{notebook_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:133` | notebook_id | — | json | 私人（须 owner 判定） |
 | 135 | POST | `/api/v1/notebooks/{notebook_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:125` | notebook_id | — | json | 私人（须 owner 判定） |
-| 136 | DELETE | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:48` | notebook_id | — | json | 私人（须 owner 判定） |
-| 137 | GET | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:41` | notebook_id | — | FileResponse | 私人（须 owner 判定） |
-| 138 | PUT | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:31` | notebook_id | — | multipart | 私人（须 owner 判定） |
+| 136 | DELETE | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:69` | notebook_id | — | json | 私人（须 owner 判定） |
+| 137 | GET | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:61` | notebook_id | — | FileResponse | 私人（须 owner 判定） |
+| 138 | PUT | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:50` | notebook_id | — | multipart | 私人（须 owner 判定） |
 | 139 | GET | `/api/v1/notebooks/{notebook_id}/detached-assets` | material_routes/assets | `apps/backend/app/api/v1/material_routes/assets.py:33` | notebook_id | — | json | 私人（须 owner 判定） |
 | 140 | GET | `/api/v1/notebooks/{notebook_id}/edit-suggestions` | notebook_routes/suggestions | `apps/backend/app/api/v1/notebook_routes/suggestions.py:57` | notebook_id | — | json | 私人（须 owner 判定） |
 | 141 | POST | `/api/v1/notebooks/{notebook_id}/edit-suggestions/selection` | notebook_routes/suggestions | `apps/backend/app/api/v1/notebook_routes/suggestions.py:40` | notebook_id | — | json | 私人（须 owner 判定） |

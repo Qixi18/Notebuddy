@@ -1,10 +1,11 @@
 """Notebook file upload/download HTTP adapters."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.core.ownership import current_owner_id, owned_course, owned_notebook
 from app.db.database import get_db
 from app.notes.attachments import MAX_ATTACHMENT_BYTES, public_url
 from app.schemas.notebook import NotebookAttachmentRead
@@ -22,15 +23,34 @@ from app.services.notebook_resources import (
 from app.services.notebook_resources import (
     get_notebook_cover as get_notebook_cover_service,
 )
+from app.services.resource_ownership import (
+    asset_visible_to,
+    attachment_notebook_id,
+)
 
 from .common import _cover_url
 
 router = APIRouter()
 
 
+def _guard_notebook(db: Session, notebook_id: str, *, course_id: str | None = None) -> None:
+    """文件类端点统一守卫（ADR-0021）：课程（若有）与 Notebook 都要匹配主体。"""
+    owner_id = current_owner_id()
+    if course_id is not None:
+        owned_course(db, course_id, owner_id)
+    owned_notebook(db, notebook_id, owner_id)
+
+
+def _guard_asset(db: Session, asset_id: str) -> None:
+    owner_id = current_owner_id()
+    if not asset_visible_to(db, asset_id, owner_id):
+        raise HTTPException(status_code=404, detail="resource not found")
+
+
 @router.put("/notebooks/{notebook_id}/cover")
 async def upload_notebook_cover(notebook_id: str, file: UploadFile = File(...),
                                 db: Session = Depends(get_db)):
+    _guard_notebook(db, notebook_id)
     data = await file.read(MAX_ATTACHMENT_BYTES + 1)
     book = replace_notebook_cover(
         db, notebook_id, filename=file.filename or "cover", data=data,
@@ -40,6 +60,7 @@ async def upload_notebook_cover(notebook_id: str, file: UploadFile = File(...),
 
 @router.get("/notebooks/{notebook_id}/cover")
 def get_notebook_cover(notebook_id: str, db: Session = Depends(get_db)):
+    _guard_notebook(db, notebook_id)
     path, media_type = get_notebook_cover_service(db, notebook_id)
     return FileResponse(path, media_type=media_type,
                         headers={"Cache-Control": "private, max-age=86400"})
@@ -47,6 +68,7 @@ def get_notebook_cover(notebook_id: str, db: Session = Depends(get_db)):
 
 @router.delete("/notebooks/{notebook_id}/cover", status_code=204)
 def delete_notebook_cover(notebook_id: str, db: Session = Depends(get_db)):
+    _guard_notebook(db, notebook_id)
     delete_notebook_cover_service(db, notebook_id)
 
 
@@ -55,6 +77,7 @@ def delete_notebook_cover(notebook_id: str, db: Session = Depends(get_db)):
 async def upload_notebook_attachment(course_id: str, notebook_id: str,
                                      file: UploadFile = File(...),
                                      db: Session = Depends(get_db)):
+    _guard_notebook(db, notebook_id, course_id=course_id)
     data = await file.read(MAX_ATTACHMENT_BYTES + 1)
     attachment = create_notebook_attachment(
         db, notebook_id, course_id=course_id,
@@ -70,6 +93,7 @@ async def upload_notebook_attachment(course_id: str, notebook_id: str,
 async def upload_unbound_notebook_attachment(notebook_id: str,
                                              file: UploadFile = File(...),
                                              db: Session = Depends(get_db)):
+    _guard_notebook(db, notebook_id)
     data = await file.read(MAX_ATTACHMENT_BYTES + 1)
     attachment = create_notebook_attachment(
         db, notebook_id, unbound=True, filename=file.filename or "image", data=data,
@@ -81,6 +105,10 @@ async def upload_unbound_notebook_attachment(notebook_id: str,
 
 @router.get("/notebook-attachments/{attachment_id}")
 def get_notebook_attachment(attachment_id: str, db: Session = Depends(get_db)):
+    notebook_id = attachment_notebook_id(db, attachment_id)
+    if notebook_id is None:
+        raise HTTPException(status_code=404, detail="resource not found")
+    _guard_notebook(db, notebook_id)
     path, media_type = get_notebook_attachment_service(db, attachment_id)
     return FileResponse(path, media_type=media_type,
                         headers={"Cache-Control": "private, max-age=86400",
@@ -92,6 +120,9 @@ def get_notebook_attachment(attachment_id: str, db: Session = Depends(get_db)):
 def get_asset_content(
     asset_id: str, notebook_id: str | None = None, db: Session = Depends(get_db),
 ):
+    if notebook_id is not None:
+        _guard_notebook(db, notebook_id)
+    _guard_asset(db, asset_id)
     path, media_type = get_notebook_asset_content(db, asset_id, notebook_id)
     return FileResponse(path, media_type=media_type,
                         headers={"Cache-Control": "private, max-age=86400",
