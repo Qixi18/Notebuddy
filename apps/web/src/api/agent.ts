@@ -1,4 +1,5 @@
 import { ApiError, readApiError } from './http'
+import { withApiBase } from './apiBase'
 import { parseAgentRemainder, parseAgentStream } from './agentStream'
 import type {
   AgentEvent,
@@ -49,7 +50,7 @@ export async function streamAgentMessage(
   handlers: AgentStreamHandlers,
   signal?: AbortSignal,
 ): Promise<Extract<AgentEvent, { type: 'final' }>> {
-  const response = await fetch(`/api/v1/conversations/${conversationId}/agent-messages`, {
+  const response = await fetch(withApiBase(`/api/v1/conversations/${conversationId}/agent-messages`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

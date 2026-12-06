@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api'
+import { withApiBase } from '../api/apiBase'
 import type { UnboundNotebookSummary } from '../api/notebook'
 import { useWorkspace } from '../components/AppLayout'
 import { COURSE_NOTEBOOK_LIMIT } from '../features/notebook/capacity'
@@ -502,7 +503,7 @@ export function CourseLibraryPage() {
     if (!file || !selectedNote) return
     try {
       await api.uploadNotebookCover(selectedNote.id, file)
-      setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.map((note) => note.id === selectedNote.id ? { ...note, cover_url: `/api/v1/notebooks/${selectedNote.id}/cover?v=${Date.now()}` } : note) })))
+      setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.map((note) => note.id === selectedNote.id ? { ...note, cover_url: withApiBase(`/api/v1/notebooks/${selectedNote.id}/cover?v=${Date.now()}`) } : note) })))
     } catch (cause) { setLibraryError(cause instanceof Error ? cause.message : '封面上传失败') }
     coverNoteRef.current = undefined
   }

@@ -1,9 +1,10 @@
 import type { AssistantSource } from '../../types'
+import { withApiBase } from '../../api/apiBase'
 
 export function originalFileHref(source: AssistantSource | undefined): string | undefined {
   if (source?.location_label !== '原文件' || source.source_status === 'unavailable'
     || !source.notebook_id || !source.asset_id) return undefined
-  return `/api/v1/notebooks/${encodeURIComponent(source.notebook_id)}/assets/${encodeURIComponent(source.asset_id)}/content`
+  return withApiBase(`/api/v1/notebooks/${encodeURIComponent(source.notebook_id)}/assets/${encodeURIComponent(source.asset_id)}/content`)
 }
 
 /**

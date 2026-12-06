@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { api } from '../../api'
+import { withApiBase } from '../../api/apiBase'
 import type { AssetDocument, DocumentBlock, DocumentCoverage, DocumentParseRunSummary, Page, WebSource } from '../../types'
 
 export function DocumentSourcePreview({ assetId, notebookId, materialId, initialPage, initialRunId, fileName, mimeType, originalUrl, onClose }: {
@@ -93,7 +94,7 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
   const legacyPage = legacyPages.find((item) => item.page_number === pageNumber)
   const run = document?.run
   const fileLevel = run?.file_level_source === true
-  const originalFileUrl = originalUrl ?? `/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/${encodeURIComponent(assetId)}/content`
+  const originalFileUrl = originalUrl ?? withApiBase(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/${encodeURIComponent(assetId)}/content`)
   const renderUrl = api.assetPageRenderUrl(assetId, notebookId, pageNumber, runId)
   const isPdf = (mimeType ?? '').toLowerCase().includes('pdf') || (fileName ?? '').toLowerCase().endsWith('.pdf')
 
@@ -160,7 +161,7 @@ export function DocumentSourcePreview({ assetId, notebookId, materialId, initial
                 </small>}
                 <p>{block.text || block.latex || '该块没有可展示文本。'}</p>
                 {block.figure?.image_key && <img className="document-source-render"
-                  src={block.figure.image_key} alt={block.figure.description || '解析出的图像区域'} />}
+                  src={withApiBase(block.figure.image_key)} alt={block.figure.description || '解析出的图像区域'} />}
                 {block.warnings.length > 0 && <small className="document-source-warning">{block.warnings.join('；')}</small>}
                 {citations.length > 0 && <small>关联 Notebook：{citations.map((citation) => citation.notebook_title).join('、')}</small>}
               </article>

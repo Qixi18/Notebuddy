@@ -1,5 +1,7 @@
+import { resolveRequestInput } from './apiBase'
+
 export async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
-  const response = await fetch(input, init)
+  const response = await fetch(resolveRequestInput(input), init)
   if (!response.ok) {
     throw await readApiError(response)
   }

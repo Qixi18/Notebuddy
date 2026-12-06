@@ -70,10 +70,10 @@ function contentSecurityPolicy(): string {
     "script-src 'self'",
     // Vite 产物把样式内联到 <style>，需要允许内联样式；不放行内联脚本。
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob: ${apiBase()}`,
     "font-src 'self' data:",
     `connect-src 'self' ${apiBase()}`,
-    "frame-src 'self' blob:",
+    `frame-src 'self' blob: ${apiBase()}`,
     "object-src 'none'",
     "base-uri 'self'",
   ].join('; ')
@@ -157,6 +157,8 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, 'preload.js'),
+      // 渲染层据此解析 API 基址（ADR-0018 决定 3）；沙箱 preload 读 process.argv。
+      additionalArguments: [`--nb-api-base=${apiBase()}`],
     },
   })
   mainWindow = window
@@ -170,18 +172,30 @@ function createWindow(): void {
   }
 
   if (process.env.NOTEBOOK_SMOKE_OUT) {
-    // 打包产物验收用：把真实来源写到文件后立即退出，供脚本断言。
+    // 打包产物验收用：把真实来源与一次真实 API 调用结果写到文件后立即退出。
     window.webContents.once('did-finish-load', () => {
       void window.webContents
-        .executeJavaScript('({ origin: location.origin, title: document.title })')
-        .then(async (result: { origin: string; title: string }) => {
+        .executeJavaScript(`(async () => {
+          const base = window.__NB_API_BASE__ ?? ''
+          let health = null
+          let healthError = null
+          try {
+            const res = await fetch(base + '/api/v1/health')
+            health = res.status
+          } catch (error) {
+            healthError = String(error)
+          }
+          return { origin: location.origin, title: document.title, health, healthError }
+        })()`)
+        .then(async (result: { origin: string; title: string; health: number | null; healthError: string | null }) => {
           const payload = {
             ...result,
             expectedOrigin: APP_ORIGIN,
             packaged: app.isPackaged,
           }
           await fs.writeFile(process.env.NOTEBOOK_SMOKE_OUT as string, JSON.stringify(payload))
-          app.exit(result.origin === APP_ORIGIN ? 0 : 1)
+          const ok = result.origin === APP_ORIGIN && result.health === 200
+          app.exit(ok ? 0 : 1)
         })
         .catch(async (error: unknown) => {
           await fs.writeFile(

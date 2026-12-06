@@ -59,7 +59,7 @@
 
 | # | Method | Path | 组 | Handler | 资源键 | 可选范围参数 | 形态 | 建议分类 |
 | ---: | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | GET | `/` | app/main | `apps/backend/app/main.py:43` | — | — | json | 公开（健康/根） |
+| 1 | GET | `/` | app/main | `apps/backend/app/main.py:57` | — | — | json | 公开（健康/根） |
 | 2 | POST | `/api/v1/assets/{asset_id}/cancel-processing` | material_routes/processing | `apps/backend/app/api/v1/material_routes/processing.py:35` | asset_id | — | json | 私人（须 owner 判定） |
 | 3 | GET | `/api/v1/assets/{asset_id}/content` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:90` | asset_id | notebook_id | FileResponse | 私人（须 owner 判定） |
 | 4 | GET | `/api/v1/assets/{asset_id}/document` | material_routes/documents | `apps/backend/app/api/v1/material_routes/documents.py:51` | asset_id | notebook_id | json | 私人（须 owner 判定） |

@@ -24,3 +24,12 @@ const desktopApi = {
 }
 
 contextBridge.exposeInMainWorld('noteBuddyDesktop', desktopApi)
+
+// 同步暴露给渲染层的 API 基址：请求可能早于任何异步 IPC 返回，必须同步可用。
+const API_BASE_ARG = '--nb-api-base='
+const injectedApiBase = process.argv
+  .find((arg) => arg.startsWith(API_BASE_ARG))
+  ?.slice(API_BASE_ARG.length)
+if (injectedApiBase) {
+  contextBridge.exposeInMainWorld('__NB_API_BASE__', injectedApiBase)
+}

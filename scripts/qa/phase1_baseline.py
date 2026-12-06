@@ -792,14 +792,21 @@ def desktop_checks() -> list[dict[str, str]]:
         "app:// 下 /api/v1 会被协议处理器回退成 index.html，接口必然失败",
     )
 
-    cors = (BACKEND / "app" / "main.py").read_text(encoding="utf-8")
-    origins_match = re.search(r"allow_origins=\[(.*?)\]", cors, re.DOTALL)
-    origins = re.findall(r'"([^"]+)"', origins_match.group(1)) if origins_match else []
+    # 来源已改为可配置函数，直接调用真实实现，避免再用正则猜字面量。
+    app_main = sys.modules.get("app.main")
+    if app_main is not None and hasattr(app_main, "_cors_origins"):
+        origins = list(app_main._cors_origins())
+        origins_source = "调用 app.main._cors_origins()"
+    else:
+        cors = (BACKEND / "app" / "main.py").read_text(encoding="utf-8")
+        origins_match = re.search(r"allow_origins=\[(.*?)\]", cors, re.DOTALL)
+        origins = re.findall(r'"([^"]+)"', origins_match.group(1)) if origins_match else []
+        origins_source = "静态正则回退"
     desktop_origin_ok = any(o == "null" or "app://" in o for o in origins)
     add(
         "后端 CORS 是否覆盖桌面来源",
         "PASS" if desktop_origin_ok else "FAIL",
-        f"apps/backend/app/main.py allow_origins={origins}",
+        f"{origins_source} → allow_origins={origins}",
         "跨源请求会被浏览器拒绝；同源网关落地前必须显式放行桌面来源",
     )
 

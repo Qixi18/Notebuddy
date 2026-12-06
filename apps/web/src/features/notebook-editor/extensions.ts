@@ -4,6 +4,8 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { BlockMath, InlineMath } from '@tiptap/extension-mathematics'
 import StarterKit from '@tiptap/starter-kit'
+
+import { withApiBase } from '../../api/apiBase'
 import { Placeholder } from '@tiptap/extensions'
 import { ReactNodeViewRenderer } from '@tiptap/react'
 import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
@@ -224,6 +226,11 @@ export const Example = Node.create({
 })
 
 export const NotebookImage = Image.extend({
+  // 正文里持久化的是根相对 URL（文档契约要求稳定、与主机无关），
+  // 桌面 app:// 来源下必须在渲染时补上 API 基址，否则会被协议处理器回退成 HTML。
+  renderHTML({ HTMLAttributes }) {
+    return ['img', { ...HTMLAttributes, src: withApiBase(String(HTMLAttributes.src ?? '')) }]
+  },
   addAttributes() {
     return {
       ...this.parent?.(),
