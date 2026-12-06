@@ -11,6 +11,14 @@ export interface GatewayConfig {
   allowedOrigins: string[]
   /** 仅开发用：在认证接入前把请求视为单一本地主体。默认关闭。 */
   singleUserMode: boolean
+  /** Better Auth 密钥；必填，避免以弱/缺省密钥启动。 */
+  authSecret: string
+  /** 认证库路径（开发 SQLite；生产由 PG 迁移线接管）。 */
+  authDbPath: string
+  /** Better Auth 自身 baseURL，用于回调与 Origin 校验。 */
+  authBaseUrl: string
+  /** 是否允许缺少 Origin 的写请求（默认拒绝，用于补 CSRF 缺口）。 */
+  allowMissingOrigin: boolean
 }
 
 function positiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -37,8 +45,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     )
   }
   const backendUrl = (env.NOTEBOOK_BACKEND_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '')
+  const port = positiveInt(env.GATEWAY_PORT, 8080, 'GATEWAY_PORT')
+  const authSecret = (env.GATEWAY_AUTH_SECRET ?? '').trim()
+  if (authSecret.length < 32) {
+    throw new Error('GATEWAY_AUTH_SECRET is required (>=32 chars) for session signing')
+  }
   return {
-    port: positiveInt(env.GATEWAY_PORT, 8080, 'GATEWAY_PORT'),
+    port,
     backendUrl,
     internalSecret,
     allowedOrigins: csv(
@@ -46,5 +59,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       'http://localhost:5173,http://127.0.0.1:5173,app://notebuddy',
     ),
     singleUserMode: (env.GATEWAY_SINGLE_USER ?? 'false').trim().toLowerCase() === 'true',
+    authSecret,
+    authDbPath: (env.GATEWAY_AUTH_DB ?? '.runtime/gateway-auth.sqlite3').trim(),
+    authBaseUrl: (env.GATEWAY_AUTH_BASE_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, ''),
+    allowMissingOrigin: (env.GATEWAY_ALLOW_MISSING_ORIGIN ?? 'false').trim().toLowerCase() === 'true',
   }
 }

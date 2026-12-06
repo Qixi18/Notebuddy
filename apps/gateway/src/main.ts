@@ -1,26 +1,27 @@
 /**
  * NoteBuddy Gateway（ADR-0020）。
  *
- * 唯一公网入口：判定主体 → 注入内部凭据 → 流式转发到 FastAPI。
- * 认证接入（Better Auth）之前，未开启 `GATEWAY_SINGLE_USER` 时一律 401（默认拒绝），
- * 认证/后端不可用返回 503，不降级为游客。
+ * 唯一公网入口：Better Auth 判定主体 → 注入内部凭据 → 流式转发到 FastAPI。
+ * 认证不可用返回 503，未认证返回 401，不降级为游客。
  */
 
-import express, { type Request, type Response } from 'express'
+import express, { type NextFunction, type Request, type Response } from 'express'
 import { Readable } from 'node:stream'
 
+import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
+
+import { createAuth, type Auth } from './auth/server.js'
 import { loadConfig, type GatewayConfig } from './config.js'
 import { buildIdentityHeaders, type Principal } from './identity/resolve.js'
-import {
-  collectResponseHeaders,
-  sanitizeRequestHeaders,
-} from './proxy/backend.js'
+import { collectResponseHeaders, sanitizeRequestHeaders } from './proxy/backend.js'
 
-export function createApp(config: GatewayConfig): express.Express {
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+export function createApp(config: GatewayConfig, auth: Auth): express.Express {
   const app = express()
   app.disable('x-powered-by')
 
-  app.use((req: Request, res: Response, next) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin
     if (origin) {
       if (!config.allowedOrigins.includes(origin)) {
@@ -35,10 +36,14 @@ export function createApp(config: GatewayConfig): express.Express {
         'Content-Type, Idempotency-Key, X-Upload-Batch-ID, X-Notebook-Settings-Token',
       )
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
-      if (req.method === 'OPTIONS') {
-        res.status(204).end()
-        return
-      }
+    } else if (UNSAFE_METHODS.has(req.method) && !config.allowMissingOrigin) {
+      // Better Auth 对缺失 Origin 的请求是放行的（DEV-009），因此在这里补上拒绝。
+      res.status(403).json({ detail: 'origin required' })
+      return
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end()
+      return
     }
     next()
   })
@@ -47,10 +52,18 @@ export function createApp(config: GatewayConfig): express.Express {
     res.json({ status: 'ok', service: 'notebuddy-gateway' })
   })
 
-  app.use(async (req: Request, res: Response) => {
-    const principal = resolvePrincipal(config, req)
+  // Better Auth 自带 HTTP 处理：登录/注册/匿名/登出/会话。
+  app.all('/api/auth/*', toNodeHandler(auth))
+
+  app.all('/api/*', async (req: Request, res: Response) => {
+    let principal: Principal | null
+    try {
+      principal = await resolvePrincipal(config, auth, req)
+    } catch {
+      res.status(503).json({ detail: 'authentication unavailable' })
+      return
+    }
     if (!principal) {
-      // 默认拒绝：未认证请求不转发、不降级为游客。
       res.status(401).json({ detail: 'authentication required' })
       return
     }
@@ -65,8 +78,7 @@ export function createApp(config: GatewayConfig): express.Express {
       headers,
       redirect: 'manual',
     }
-    const hasBody = req.method !== 'GET' && req.method !== 'HEAD'
-    if (hasBody) {
+    if (!['GET', 'HEAD'].includes(req.method)) {
       init.body = Readable.toWeb(req) as unknown as ReadableStream
       init.duplex = 'half'
     }
@@ -97,23 +109,31 @@ export function createApp(config: GatewayConfig): express.Express {
   return app
 }
 
-function resolvePrincipal(config: GatewayConfig, _req: Request): Principal | null {
+async function resolvePrincipal(
+  config: GatewayConfig,
+  auth: Auth,
+  req: Request,
+): Promise<Principal | null> {
   if (config.singleUserMode) {
     return { id: 'local-single-user', kind: 'user' }
   }
-  // Better Auth 尚未接入：默认拒绝。
-  return null
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+  if (!session?.user) return null
+  const isAnonymous = Boolean((session.user as { isAnonymous?: boolean }).isAnonymous)
+  return { id: session.user.id, kind: isAnonymous ? 'anonymous' : 'user' }
 }
 
 function main(): void {
   let config: GatewayConfig
+  let auth: Auth
   try {
     config = loadConfig()
+    auth = createAuth(config).auth
   } catch (error) {
-    console.error(`[gateway] configuration error: ${(error as Error).message}`)
+    console.error(`[gateway] startup error: ${(error as Error).message}`)
     process.exit(1)
   }
-  const app = createApp(config)
+  const app = createApp(config, auth)
   app.listen(config.port, '127.0.0.1', () => {
     console.log(`[gateway] listening on 127.0.0.1:${config.port} → ${config.backendUrl}`)
   })
