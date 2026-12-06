@@ -4,7 +4,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 当前架构基线 / 重大变更
 
-**用户系统四阶段改造（2026-12-06，全部 Proposed，尚未实施）**：目标形态由“本地单用户”转为“服务端多用户”。三条待审决策：① [ADR-0018](docs/architecture-decisions/ADR-0018-desktop-origin-packaging.md) 桌面改为自定义特权协议 `app://` + electron-builder 打包，现行 `file://` 生产路径被判定为基础链路不成立；② [ADR-0019](docs/architecture-decisions/ADR-0019-postgresql-migration-baseline.md) 修订 [ADR-0012](docs/architecture-decisions/ADR-0012-postgresql-cloud-database.md) 的 `create_all()+stamp` 与双跑条款，冻结已发布 36 个 SQLite revision，新建可复审 PG baseline；③ [ADR-0020](docs/architecture-decisions/ADR-0020-gateway-auth-boundary.md) 以 Better Auth 为唯一认证权威、Gateway 为唯一公网入口、Backend 默认拒绝未分类私人路由。**当前代码仍未认证、仍为 SQLite**；盘点证据见 [第一阶段实证基线](docs/development/phase1/README.md)。技术审查通过前不得按此实施。
+**用户系统四阶段改造（2026-12-06，持续开发中）**：`feat/auth-database` 已加入 Gateway/Better Auth 认证骨架、Backend 签名主体校验及部分业务 owner 隔离、Web 账户/会话页面，以及独立 PostgreSQL 迁移线。它们尚不构成完整用户系统：匿名账户认领、注销清理、任务/文件/检索完整隔离、额度与真实 PostgreSQL/Electron 验收仍未完成。详细开发依据与门禁记录在工作区交流文档目录；架构决策索引见 [ADR 索引](docs/architecture-decisions/README.md)，其中 [ADR-0018](docs/architecture-decisions/ADR-0018-desktop-origin-packaging.md) 至 [ADR-0022](docs/architecture-decisions/ADR-0022-worker-task-identity-and-fencing.md) 仍为 Proposed。不要把代码落地或 SQLite 自动测试通过表述为 PostgreSQL、打包桌面端或生产验收通过。
 
 **学习笔记生成（2026-11-30）**　新 DeepSeek 任务按课程线索分批写讲解，逐批对照资料审读并用编辑器的 KaTeX 验收行内和独立公式。每批最多修正一次，验收合格后再合并保存。生成仍使用 Markdown 和本地批次来源。独立部署后端时，包含公式的新版任务也需要安装 Node.js 和 Web 依赖。见 [ADR-0013](docs/architecture-decisions/ADR-0013-reviewed-notebook-generation.md)（Proposed）。
 
@@ -22,14 +22,9 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 **DeepSeek 原文件直读（2026-11-24）**。Notebook 的 PDF、PPTX、DOCX 和源图片统一交给 DeepSeek 读取。上传前可检查配置。点击笔记工具栏的「查看此段来源」可核对原件。新 PDF 中能在本地文字层唯一核实的引用可直达原页，其他引用可打开整份资料。历史页级引用继续定位旧解析页。[解析说明](docs/parsing.md)
 
-- 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。课程、资料、笔记、会话及修改记录保存在本地 SQLite。
+- 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。默认本地开发使用 SQLite；用户系统开发线正在增加共享 PostgreSQL 部署能力，尚未通过真实数据库验收。
 - 资料上传后进入持久任务队列，由独立执行器解析。解析结果保留原件来源与告警，识别失败可用原件重试。
-<<<<<<< HEAD
-- Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文。Agent 在具有可编辑 Notebook 的会话中可创建待审编辑建议；采纳建议仍须经审核 API，并以 revision/CAS 写入正文。Agent 不直接改写正式正文。
-=======
-- Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文；当前 Agent 答疑不修改正文，旧编辑建议数据与审核 API 暂保留兼容但不由 Agent 新建。
-- Notebook 编辑器支持 AI 局部修订。选中一段或点选独立公式，可提出讲清楚、纠错、补例和自定义修改要求。建议提供前后对比和资料原文，确认后生成可恢复的历史版本。[选区修订](docs/architecture-decisions/ADR-0012-notebook-selection-revision.md)
->>>>>>> MWZ/comprehensive-optimization
+- Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文。Notebook 编辑器支持基于选区的 AI 局部修订；建议须经审核 API，并以 revision/CAS 写入正文。AI 不直接改写正式正文。[选区修订](docs/architecture-decisions/ADR-0012-notebook-selection-revision.md)
 - 课程答疑支持持久会话、资料检索、来源展示与可选的网络搜索。未配置外部模型时存在本地降级路径；降级结果不代表真实模型质量。
 - 首页展示近期课程知识树，森林页浏览全部课程。培养方案先预览再确认导入。
 

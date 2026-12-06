@@ -28,6 +28,19 @@ DeepSeek 审读任务的 `prompt_version` 为 `reviewed-markdown-v2`。`error_co
 | 历史/未注册 | 历史文档中列出的旧 `/notes/...` API | 当前 `routes.py` 未注册 Note Router。Web `api/notes.ts` 标记为 retired 且无运行时导入方；`useNoteEditor` 也无运行时导入方。旧模型、迁移和类型不能据此视为已删除 |
 | 历史/撤销 | 本轮未发现并逐项证明的撤销路由 | 不作废弃清单推断；需有代码与调用方证据后再列 |
 
+## Gateway 账户认领授权（开发中）
+
+以下路径由 Gateway 处理，不属于 FastAPI `routes.py` 的直接路由，也不经普通 Backend 代理：
+
+| 方法/路径 | 权限 | 当前行为 |
+|---|---|---|
+| `POST /api/v1/account/claims/authorize` | 当前有效匿名 Better Auth Session | Gateway 从 Session 解析源用户和 Session ID，忽略客户端提交的 source ID；创建或复用最长 10 分钟的一次性授权，返回 `{authorizationId, expiresAt}`。正式用户为 403，无有效会话为 401 |
+| `POST /api/v1/account/claims/preview` | 当前有效、邮箱已验证的正式 Better Auth Session | 请求 `{authorizationId}`；Gateway 检查目标 Session、持久授权与源 Session 后，从授权记录读取源身份并签名调用 Backend 预览；响应为不含资源 ID/内容的清单统计。无效/过期/已消费授权拒绝 |
+
+授权记录和 Gateway `auth_outbox` 有 SQLite 开发 schema 与 PostgreSQL 迁移；outbox 投递器支持签名投递、租约、重试与拒绝状态。当前还没有公开的确认/状态/取消 API，确认服务尚未接入请求处理器；预览接口不会创建 Backend claim，也不能完成数据迁移。内部 Backend 路径 `/api/v1/internal/account-claims/events` 与 `/api/v1/internal/account-claims/preview` 仅接受 Gateway 短时请求体签名，不是公网客户端接口。
+
+Backend 已增加 Gateway 专用 `POST /api/v1/internal/account-claims/preview`：请求体需使用 `account-claim-preview-v1` 短时 HMAC 签名，并绑定 Gateway 注入的正式目标主体。响应包括源/目标生命周期版本、manifest 版本/hash、资源计数、总文件字节数、活动任务数及冲突代码，不返回资源 ID、文件名或正文。Manifest hash 覆盖被纳入清单的完整数据库行快照。资源清单按课程/Notebook 所有权根遍历外键后代，并显式处理无外键预算、供应商预留和资产处理 checkpoint；跨主体关系、悬空旁路记录、未分类表/复合键资源、活动任务以及仍存在的无归属 `CurriculumImport` 会使 `ready=false`。Backend 端点只提供预览，不冻结源账号、不转移数据。
+
 以下历史分阶段内容含仍注册的当前/兼容 API，也含已演进的旧设计描述，不能整段视为当前 API 清单。特别是其中 `/notes/...`、`/sources/...` 和 NoteSuggestion 路径属于旧 Note API 记录，当前 backend 未注册这些接口；前端 `api/notes.ts` 与 `useNoteEditor` 没有运行时调用方。App 中旧前端地址 `/courses/:courseId/notes/:noteId` 仅重定向到 `/courses`，不是后端 API，也不代表旧笔记已恢复。Knowledge 模块仍提供课程 KnowledgeProposal 查询与审核。上述历史路径不改变 Notebook 正文以 `document_json` 为唯一权威源的契约。当前注册路由为 `config, courses, materials, jobs, knowledge, notebook, generation, assistant, conversations, agent, feedback, backup, terms, forest, forest_imports, quiz`。详细参数请对照路由 schema；此页分组尚未逐端点补全权限、响应字段和自动测试覆盖。
 
 下列按阶段保存的 API 表格是历史契约快照，其中涉及旧 Note API 的行不代表当前路由注册或验收；实际请求能力须以当前 Router 注册和 schema 为准。

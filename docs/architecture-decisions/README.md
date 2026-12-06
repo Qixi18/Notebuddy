@@ -39,6 +39,8 @@
 - [ADR-0019：PostgreSQL 迁移基线与方言改写](ADR-0019-postgresql-migration-baseline.md) — Proposed，修订 ADR-0012 的 `create_all()+stamp` 与双跑条款；冻结已发布 36 个 SQLite revision，新建可复审 PG baseline。
 - [ADR-0020：Gateway 认证边界与可信主体](ADR-0020-gateway-auth-boundary.md) — Proposed，Better Auth 唯一认证权威、Gateway 唯一公网入口、Backend 只信任内部主体凭据并默认拒绝未分类私人路由。
 - [ADR-0021：业务归属与 owner 隔离](ADR-0021-ownership-isolation.md) — Proposed，私有根对象加 `owner_id`、查询带 owner 谓词、跨主体返回 404、未归属数据视为 legacy；课程切片已实施。
+- [ADR-0022：异步任务身份上下文与提交栅栏](ADR-0022-worker-task-identity-and-fencing.md) — Proposed，持久任务绑定 owner 与主体生命周期版本，Worker 在 claim、外部调用和提交前复核；待技术把关者审查。
+- [ADR-0023：匿名账户认领与业务数据转移](ADR-0023-anonymous-account-claim.md) — Accepted（2026-12-06，维护者确认按提案继续实施）；定义源/目标双边证明、认证 outbox/业务 inbox、owner manifest、冻结与逐项对账。
 
 ## 状态含义
 

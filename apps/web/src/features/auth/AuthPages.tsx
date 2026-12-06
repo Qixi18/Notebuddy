@@ -12,11 +12,14 @@ function messageOf(error: unknown): string {
 export function AuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<'loading' | 'ready' | 'signed-out' | 'error'>('loading')
   const [error, setError] = useState('')
+  const [bootstrapEpoch, setBootstrapEpoch] = useState(0)
   const location = useLocation()
   const navigate = useNavigate()
 
   useEffect(() => {
     let active = true
+    setState('loading')
+    setError('')
     void authApi.session().then(async (session) => {
       if (!active) return
       if (!session?.user?.id) {
@@ -37,6 +40,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setState('error')
     })
     return () => { active = false }
+  }, [bootstrapEpoch])
+
+  useEffect(() => {
+    const accountChanged = () => {
+      // Remove the previous identity before bootstrapping the session now held
+      // by the browser cookie jar. This unmounts WorkspaceProvider in between.
+      setExpectedUserId(undefined)
+      setState('loading')
+      setBootstrapEpoch((epoch) => epoch + 1)
+    }
+    window.addEventListener('notebuddy:account-changed', accountChanged)
+    return () => window.removeEventListener('notebuddy:account-changed', accountChanged)
   }, [])
 
   useEffect(() => {
@@ -147,17 +162,32 @@ export function ResetPasswordPage() {
 }
 
 export function AccountPage() {
+  const location = useLocation()
   const [session, setSession] = useState<AuthSession | null>(null)
-  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string; token: string }>>([])
+  const [displayName, setDisplayName] = useState('')
+  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string }>>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [newEmail, setNewEmail] = useState('')
+  const [emailBusy, setEmailBusy] = useState(false)
+  const [nameBusy, setNameBusy] = useState(false)
+  const [verificationBusy, setVerificationBusy] = useState(false)
   const navigate = useNavigate()
-  useEffect(() => { void Promise.all([authApi.session(), authApi.sessions()]).then(([current, list]) => { setSession(current); setSessions(list) }).catch((reason) => setError(messageOf(reason))) }, [])
-  async function revoke(token: string, sessionId: string) {
+  useEffect(() => {
+    let active = true
+    void Promise.all([authApi.session(), authApi.sessions()]).then(([current, list]) => {
+      if (!active) return
+      setSession(current)
+      setDisplayName(current?.user.name ?? '')
+      setSessions(list)
+    }).catch((reason) => { if (active) setError(messageOf(reason)) })
+    return () => { active = false }
+  }, [location.key])
+  async function revoke(sessionId: string) {
     try {
-      setError(''); await authApi.revokeSession(token)
+      setError(''); await authApi.revokeSession(sessionId)
       if (sessionId === session?.session.id) { setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload(); return }
       const remaining = await authApi.sessions(); setSessions(remaining)
     } catch (reason) { setError(messageOf(reason)) }
@@ -169,11 +199,39 @@ export function AccountPage() {
     try { await authApi.changePassword(currentPassword, newPassword); setCurrentPassword(''); setNewPassword(''); setSessions(await authApi.sessions()); setNotice('密码已更新，其他设备已退出。') }
     catch (reason) { setError(messageOf(reason)) }
   }
+  async function changeEmail(event: FormEvent) {
+    event.preventDefault(); setError(''); setNotice(''); setEmailBusy(true)
+    try {
+      await authApi.changeEmail(newEmail.trim())
+      setNewEmail('')
+      setNotice('确认邮件已发送到当前邮箱。确认后还需验证新邮箱，完成前当前邮箱不会改变。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setEmailBusy(false) }
+  }
+  async function updateName(event: FormEvent) {
+    event.preventDefault(); setError(''); setNotice(''); setNameBusy(true)
+    try {
+      const result = await authApi.updateName(displayName.trim())
+      setSession((current) => current ? { ...current, user: result.user } : current)
+      setDisplayName(result.user.name)
+      setNotice('资料已更新。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setNameBusy(false) }
+  }
+  async function resendVerification() {
+    if (!session?.user.email) return
+    setError(''); setNotice(''); setVerificationBusy(true)
+    try {
+      await authApi.sendVerification(session.user.email)
+      setNotice('验证邮件已发送，请检查收件箱和垃圾邮件文件夹。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setVerificationBusy(false) }
+  }
   async function signOut() { await authApi.signOut(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() }
   return <section className="account-page"><header><p className="auth-brand">NoteBuddy / 账户</p><h1>账户与会话</h1></header>
     {error && <p className="auth-error" role="alert">{error}</p>}{notice && <p className="auth-notice" role="status">{notice}</p>}
-    <section className="auth-card"><h2>个人资料</h2><p>{session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}</p>{session?.user.email && <p>{session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}</p>}<button className="auth-danger" onClick={() => void signOut()}>退出登录</button></section>
-    <section className="auth-card"><h2>登录会话</h2><ul className="auth-session-list">{sessions.map((item) => <li key={item.id}><span>{item.id === session?.session.id ? '当前设备 · ' : ''}创建于 {new Date(item.createdAt).toLocaleString()}<br />到期于 {new Date(item.expiresAt).toLocaleString()}</span><button onClick={() => void revoke(item.token, item.id)}>撤销</button></li>)}</ul>{sessions.length === 0 && <p>暂无会话信息</p>}<button className="auth-secondary" onClick={() => void revokeOtherSessions()}>退出其他设备</button><button className="auth-danger" onClick={() => void revokeAllSessions()}>退出所有设备</button></section>
+    <section className="auth-card"><h2>个人资料</h2><p>{session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}</p><form className="auth-form" onSubmit={(event) => void updateName(event)}><label>昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label><button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button></form>{session?.user.email && !session.user.isAnonymous && <p>{session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}</p>}{session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && <button className="auth-secondary" disabled={verificationBusy} onClick={() => void resendVerification()}>{verificationBusy ? '正在发送…' : '重新发送验证邮件'}</button>}{session?.user.isAnonymous ? <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p> : <form className="auth-form" onSubmit={(event) => void changeEmail(event)}><label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label><button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button><p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p></form>}<button className="auth-danger" onClick={() => void signOut()}>退出登录</button></section>
+    <section className="auth-card"><h2>登录会话</h2><ul className="auth-session-list">{sessions.map((item) => <li key={item.id}><span>{item.id === session?.session.id ? '当前设备 · ' : ''}创建于 {new Date(item.createdAt).toLocaleString()}<br />到期于 {new Date(item.expiresAt).toLocaleString()}</span><button onClick={() => void revoke(item.id)}>撤销</button></li>)}</ul>{sessions.length === 0 && <p>暂无会话信息</p>}<button className="auth-secondary" onClick={() => void revokeOtherSessions()}>退出其他设备</button><button className="auth-danger" onClick={() => void revokeAllSessions()}>退出所有设备</button></section>
     <section className="auth-card"><h2>修改密码</h2>{session?.user.isAnonymous ? <p className="auth-subtitle">访客账户尚未设置密码。完成安全的账户认领后可设置密码。</p> : <form className="auth-form" onSubmit={(event) => void changePassword(event)}><label>当前密码<input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label>新密码<input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label><button className="auth-primary">更新密码并退出其他设备</button></form>}</section>
     <section className="auth-card"><h2>账户安全</h2><p className="auth-subtitle">账户注销和匿名账户认领需要后端完成资源迁移与清理账本后开放。当前版本不会直接删除认证记录，以免遗失关联学习数据。</p></section>
   </section>

@@ -48,20 +48,26 @@ function NotFoundPage() {
   )
 }
 
+const DESKTOP_AUTH_PATHS = new Set(['/auth/verify', '/account/reset-password', '/account'])
+
+export function desktopDeepLinkTarget(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl)
+    if (url.protocol !== 'notebuddy:' || url.hostname !== 'auth' || !DESKTOP_AUTH_PATHS.has(url.pathname)) {
+      return null
+    }
+    return `${url.pathname}${url.search}`
+  } catch {
+    return null
+  }
+}
+
 export function AppRoot() {
   const navigate = useNavigate()
   useEffect(() => {
     window.noteBuddyDesktop?.onDeepLink((rawUrl) => {
-      try {
-        const url = new URL(rawUrl)
-        if (url.protocol !== 'notebuddy:' || url.hostname !== 'auth') return
-        const target = `${url.pathname}${url.search}`
-        if (url.pathname === '/auth/verify' || url.pathname === '/account/reset-password') {
-          navigate(target, { replace: true })
-        }
-      } catch {
-        // Ignore malformed operating-system deep links.
-      }
+      const target = desktopDeepLinkTarget(rawUrl)
+      if (target) navigate(target, { replace: true })
     })
   }, [navigate])
   return <Outlet />

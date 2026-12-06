@@ -9,6 +9,7 @@ import type { GatewayConfig } from '../config.js'
 const MIGRATIONS = [
   '0001_auth_baseline',
   '0002_database_rate_limits',
+  '0003_account_claim_outbox',
 ] as const
 const MIGRATION_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations')
 const LATEST_MIGRATION = MIGRATIONS.at(-1)!

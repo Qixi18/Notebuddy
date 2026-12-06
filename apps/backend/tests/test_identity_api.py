@@ -12,6 +12,8 @@ from app.db.database import SessionLocal
 from app.db.identity_models import UserPrincipal
 from app.db.migrate import migrate_database
 from app.main import app
+from app.services.errors import ApplicationError
+from app.services.principal_registry import transition_principal_status
 
 SECRET = "test-secret-0123456789"
 
@@ -98,3 +100,47 @@ def test_identity_rejected_when_enforcement_enabled_without_headers(
     monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
     response = TestClient(app).get("/api/v1/identity")
     assert response.status_code == 401
+
+
+def test_principal_lifecycle_transition_increments_version_and_checks_expected_version() -> None:
+    with SessionLocal() as db:
+        principal = UserPrincipal(id="lifecycle-version-user", kind="anonymous", status="active")
+        db.add(principal)
+        db.commit()
+
+        frozen = transition_principal_status(
+            db, principal.id, to_status="frozen", expected_version=1,
+        )
+        assert frozen.status == "frozen"
+        assert frozen.status_version == 2
+        from app.services.principal_registry import ensure_principal
+
+        persisted = ensure_principal(db, principal_id=principal.id, kind="anonymous")
+        assert persisted.status == "frozen"
+        assert persisted.status_version == 2
+
+        with pytest.raises(ApplicationError) as stale:
+            transition_principal_status(
+                db, principal.id, to_status="active", expected_version=1,
+            )
+        assert stale.value.status_code == 409
+
+        resumed = transition_principal_status(
+            db, principal.id, to_status="active", expected_version=2,
+        )
+        assert resumed.status == "active"
+        assert resumed.status_version == 3
+
+        retired = transition_principal_status(
+            db, principal.id, to_status="frozen", expected_version=3,
+        )
+        retired = transition_principal_status(
+            db, principal.id, to_status="retired", expected_version=retired.status_version,
+        )
+        assert retired.status == "retired"
+        assert retired.status_version == 5
+        with pytest.raises(ApplicationError) as terminal:
+            transition_principal_status(
+                db, principal.id, to_status="active", expected_version=5,
+            )
+        assert terminal.value.status_code == 409

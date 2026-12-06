@@ -24,6 +24,7 @@ from app.db.models import (
     NotebookGenerationJob,
     ProcessingJob,
 )
+from app.db.pg_check import check_postgresql_database
 from app.forest.jobs import (
     claim_next_forest_job,
     mark_interrupted_forest_jobs,
@@ -59,6 +60,14 @@ _last_generation_coordination = 0.0
 def _stop(*_: object) -> None:
     global STOP
     STOP = True
+
+
+def prepare_worker_database() -> None:
+    """Apply local SQLite migrations or fail closed on a stale PostgreSQL schema."""
+    if settings.is_sqlite:
+        migrate_database()
+    else:
+        check_postgresql_database()
 
 
 def mark_interrupted_jobs(*, force: bool = False) -> int:
@@ -224,7 +233,7 @@ def exclusive_runner_lock(path: Path):
 
 def main() -> None:
     provider_settings = DeepSeekWorkerSettings()
-    migrate_database()
+    prepare_worker_database()
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
     with exclusive_runner_lock(settings.data_dir / "worker.lock"):

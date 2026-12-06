@@ -20,6 +20,18 @@ const HOP_BY_HOP = new Set([
 ])
 
 const CLIENT_IDENTITY_PREFIX = 'x-nb-'
+const ALLOWED_CLIENT_HEADERS = new Set([
+  'accept',
+  'content-type',
+  'range',
+  'if-match',
+  'if-none-match',
+  'if-modified-since',
+  'if-unmodified-since',
+  'if-range',
+  'idempotency-key',
+  'x-upload-batch-id',
+])
 
 export type IncomingHeaders = Record<string, string | string[] | undefined>
 
@@ -31,6 +43,7 @@ export function sanitizeRequestHeaders(incoming: IncomingHeaders): Record<string
     if (name === 'authorization' || name === 'cookie') continue
     if (name === 'x-expected-user-id') continue
     if (name.startsWith(CLIENT_IDENTITY_PREFIX)) continue
+    if (!ALLOWED_CLIENT_HEADERS.has(name)) continue
     if (rawValue === undefined) continue
     forwarded[name] = Array.isArray(rawValue) ? rawValue.join(', ') : rawValue
   }

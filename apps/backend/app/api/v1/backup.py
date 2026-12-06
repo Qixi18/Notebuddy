@@ -12,12 +12,20 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.shared import ensure_course
 from app.core.config import settings
+from app.core.identity import current_principal
 from app.db.database import get_db
 from app.db.models import BackupRecord
 from app.schemas.api import BackupExportRequest, BackupPreviewRead, BackupRecordRead
 from app.services.backup import create_backup_archive, preview_backup, restore_backup_to_empty
 
-router = APIRouter()
+
+def _require_local_operator() -> None:
+    """Backups contain data outside a user's course scope; only local operators may use them."""
+    if current_principal() is not None:
+        raise HTTPException(status_code=403, detail="operator access required")
+
+
+router = APIRouter(dependencies=[Depends(_require_local_operator)])
 
 
 @router.post("/backups/export", response_model=BackupRecordRead, status_code=201)

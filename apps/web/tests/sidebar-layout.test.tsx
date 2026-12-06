@@ -120,13 +120,14 @@ test('新建笔记快捷入口传递正确操作', () => {
   expect(router.state.location.state).toEqual({ openCreateNote: true })
 })
 
-test('侧边栏页脚只剩设置，本地状态说明已移除', () => {
+test('侧边栏页脚显示账户和设置，本地状态说明已移除', () => {
   renderSidebar('/')
   const footer = document.querySelector('.sidebar-footer')
   expect(footer).toBeTruthy()
   expect(footer?.querySelector('.local-status-dot')).toBeNull()
-  expect(footer?.querySelectorAll('button').length).toBe(1)
-  expect(footer?.textContent).toBe('⚙设置')
+  expect(footer?.querySelectorAll('button').length).toBe(2)
+  expect(footer?.textContent).toContain('账户')
+  expect(footer?.textContent).toContain('⚙设置')
   expect(document.body.textContent).not.toContain('本地学习空间')
 })
 

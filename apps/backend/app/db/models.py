@@ -19,6 +19,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.db.account_models import (  # noqa: F401 - register tables
+    AccountClaim,
+    AccountClaimItem,
+    AuthInbox,
+)
 from app.db.database import Base
 from app.db.forest_models import (
     CrossCourseRelation,  # noqa: F401 - compatibility exports

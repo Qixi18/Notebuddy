@@ -6,15 +6,24 @@ export function setExpectedUserId(userId: string | undefined): void {
   expectedUserId = userId
 }
 
+/** Current authenticated identity used to partition browser-local user data. */
+export function getExpectedUserId(): string | undefined {
+  return expectedUserId
+}
+
 export async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   if (expectedUserId) headers.set('X-Expected-User-Id', expectedUserId)
   const response = await fetch(resolveRequestInput(input), { ...init, headers, credentials: 'include' })
   if (!response.ok) {
+    const error = await readApiError(response)
     if (response.status === 401 && typeof input === 'string' && input.startsWith('/api/v1/')) {
       window.dispatchEvent(new Event('notebuddy:auth-required'))
     }
-    throw await readApiError(response)
+    if (error.code === 'ACCOUNT_CHANGED') {
+      window.dispatchEvent(new Event('notebuddy:account-changed'))
+    }
+    throw error
   }
   // 204 No Content / 空响应体（如 DELETE 会话）不能再调用 response.json()，
   // 否则会因「unexpected end of JSON input」抛错，让本已成功的操作表现为失败。

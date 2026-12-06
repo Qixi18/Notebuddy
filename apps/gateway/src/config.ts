@@ -40,6 +40,15 @@ function csv(raw: string | undefined, fallback: string): string[] {
     .filter(Boolean)
 }
 
+function isSecureTrustedOrigin(origin: string): boolean {
+  try {
+    const protocol = new URL(origin).protocol
+    return protocol === 'https:' || protocol === 'app:' || protocol === 'notebuddy:'
+  } catch {
+    return false
+  }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
   const internalSecret = (env.GATEWAY_INTERNAL_SECRET ?? '').trim()
   if (internalSecret.length < 16) {
@@ -69,20 +78,39 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if (deploymentMode === 'shared' && !authDatabaseUrl?.match(/^postgres(?:ql)?:\/\//)) {
     throw new Error('GATEWAY_AUTH_DATABASE_URL must point to PostgreSQL in shared mode')
   }
+  const allowMissingOrigin = (env.GATEWAY_ALLOW_MISSING_ORIGIN ?? 'false').trim().toLowerCase() === 'true'
+  if (deploymentMode === 'shared' && allowMissingOrigin) {
+    throw new Error('GATEWAY_ALLOW_MISSING_ORIGIN must be false in shared mode')
+  }
+  const configuredOrigins = (env.GATEWAY_ALLOWED_ORIGINS ?? '').trim()
+  if (deploymentMode === 'shared' && !configuredOrigins) {
+    throw new Error('GATEWAY_ALLOWED_ORIGINS must be explicitly configured in shared mode')
+  }
+  const allowedOrigins = csv(
+    configuredOrigins || undefined,
+    'http://localhost:5173,http://127.0.0.1:5173,app://notebuddy',
+  )
+  if (deploymentMode === 'shared' && allowedOrigins.length === 0) {
+    throw new Error('GATEWAY_ALLOWED_ORIGINS must contain at least one trusted origin in shared mode')
+  }
+  if (deploymentMode === 'shared' && allowedOrigins.some((origin) => !isSecureTrustedOrigin(origin))) {
+    throw new Error('GATEWAY_ALLOWED_ORIGINS must use HTTPS or approved desktop protocols in shared mode')
+  }
+  const authBaseUrl = (env.GATEWAY_AUTH_BASE_URL ?? '').trim().replace(/\/+$/, '') || `http://127.0.0.1:${port}`
+  if (deploymentMode === 'shared' && new URL(authBaseUrl).protocol !== 'https:') {
+    throw new Error('GATEWAY_AUTH_BASE_URL must use HTTPS in shared mode')
+  }
   return {
     host: (env.GATEWAY_HOST ?? (deploymentMode === 'shared' ? '0.0.0.0' : '127.0.0.1')).trim(),
     port,
     backendUrl,
     internalSecret,
-    allowedOrigins: csv(
-      env.GATEWAY_ALLOWED_ORIGINS,
-      'http://localhost:5173,http://127.0.0.1:5173,app://notebuddy',
-    ).concat('notebuddy://auth'),
+    allowedOrigins: allowedOrigins.concat('notebuddy://auth'),
     authSecret,
     authDbPath: (env.GATEWAY_AUTH_DB ?? '.runtime/gateway-auth.sqlite3').trim(),
     authDatabaseUrl,
-    authBaseUrl: (env.GATEWAY_AUTH_BASE_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, ''),
-    allowMissingOrigin: (env.GATEWAY_ALLOW_MISSING_ORIGIN ?? 'false').trim().toLowerCase() === 'true',
+    authBaseUrl,
+    allowMissingOrigin,
     deploymentMode,
     mailFrom,
     mailApiKey,

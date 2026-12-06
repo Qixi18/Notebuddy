@@ -1,9 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, ApiError } from '../src/api'
+import { setExpectedUserId } from '../src/api/http'
 import { useNotebookSave } from '../src/features/notebook-editor/useNotebookSave'
 import type { DocNode } from '../src/features/notebook-editor/document'
-import { readDraft, writeDraft } from '../src/features/notebook-editor/draftStore'
+import { clearDraft, readDraft, writeDraft } from '../src/features/notebook-editor/draftStore'
 
 vi.mock('../src/api', () => ({
   ApiError: class ApiError extends Error {
@@ -45,9 +46,36 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   localStorage.clear()
+  setExpectedUserId(undefined)
 })
 
 describe('unbound Notebook saving', () => {
+  test('keeps local recovery drafts isolated between authenticated owners', async () => {
+    await writeDraft(null, 'shared-book', edited, 2, 'account-a')
+    await writeDraft(null, 'shared-book', base, 5, 'account-b')
+
+    expect(await readDraft(null, 'shared-book', 'account-a')).toMatchObject({ content: edited, revision: 2 })
+    expect(await readDraft(null, 'shared-book', 'account-b')).toMatchObject({ content: base, revision: 5 })
+
+    await clearDraft(null, 'shared-book', undefined, 'account-a')
+
+    expect(await readDraft(null, 'shared-book', 'account-a')).toBeNull()
+    expect(await readDraft(null, 'shared-book', 'account-b')).toMatchObject({ content: base, revision: 5 })
+  })
+
+  test('keeps a pending draft under the identity that opened the editor', async () => {
+    setExpectedUserId('account-a')
+    const { result } = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'switching-book' }))
+    act(() => result.current.reset(base, 1))
+    act(() => result.current.markEdited(edited))
+
+    setExpectedUserId('account-b')
+    await act(async () => { await vi.advanceTimersByTimeAsync(550) })
+
+    expect(await readDraft(null, 'switching-book', 'account-a')).toMatchObject({ content: edited, revision: 1 })
+    expect(await readDraft(null, 'switching-book', 'account-b')).toBeNull()
+  })
+
   test('autosaves the body and clears its recovery draft after confirmation', async () => {
     const { result } = renderHook(() => useNotebookSave({ courseId: null, notebookId: 'book' }))
     act(() => result.current.reset(base, 1))

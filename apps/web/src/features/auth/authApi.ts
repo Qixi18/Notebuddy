@@ -29,6 +29,12 @@ export const authApi = {
   sendVerification: (email: string) => request<{ status: boolean }>('/api/auth/send-verification-email', {
     method: 'POST', body: JSON.stringify({ email, callbackURL: callbackUrl('/auth/verify') }), headers: { 'Content-Type': 'application/json' },
   }),
+  changeEmail: (newEmail: string) => request<{ status: boolean }>('/api/auth/change-email', {
+    method: 'POST', body: JSON.stringify({ newEmail, callbackURL: callbackUrl('/account') }), headers: { 'Content-Type': 'application/json' },
+  }),
+  updateName: (name: string) => request<{ user: AuthUser }>('/api/auth/update-user', {
+    method: 'POST', body: JSON.stringify({ name }), headers: { 'Content-Type': 'application/json' },
+  }),
   requestPasswordReset: (email: string) => request<{ status: boolean }>('/api/auth/request-password-reset', {
     method: 'POST', body: JSON.stringify({ email, redirectTo: callbackUrl('/account/reset-password') }),
     headers: { 'Content-Type': 'application/json' },
@@ -41,9 +47,9 @@ export const authApi = {
   }),
   revokeOtherSessions: () => request<{ status: boolean }>('/api/auth/revoke-other-sessions', { method: 'POST' }),
   revokeSessions: () => request<{ status: boolean }>('/api/auth/revoke-sessions', { method: 'POST' }),
-  sessions: () => request<Array<{ id: string; createdAt: string; expiresAt: string; token: string }>>('/api/auth/list-sessions'),
-  revokeSession: (token: string) => request<void>('/api/auth/revoke-session', {
-    method: 'POST', body: JSON.stringify({ token }), headers: { 'Content-Type': 'application/json' },
+  sessions: () => request<Array<{ id: string; createdAt: string; expiresAt: string }>>('/api/auth/list-sessions'),
+  revokeSession: (sessionId: string) => request<{ status: boolean }>('/api/auth/revoke-session', {
+    method: 'POST', body: JSON.stringify({ sessionId }), headers: { 'Content-Type': 'application/json' },
   }),
   signOut: () => request<void>('/api/auth/sign-out', { method: 'POST' }),
 }

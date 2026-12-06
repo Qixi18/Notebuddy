@@ -10,11 +10,17 @@ export type NotebookDraft = {
 const DB_NAME = 'notebuddy-editor'
 const STORE = 'drafts'
 
-/** 本地草稿命名空间：未分类 Notebook 用显式 ``unbound`` 段，而不是把伪课程 ID
-    传进业务 API。键格式与历史版本一致，旧草稿仍能读到。 */
+/** Local draft keys separate authenticated owners; ownerless keys retain the
+    historical format for local-mode callers. Old ownerless drafts are never
+    automatically attributed to an authenticated account. */
 const UNBOUND_NAMESPACE = 'unbound'
 
-function draftKey(courseId: string | null, notebookId: string): string {
+export function draftStorageKey(courseId: string | null, notebookId: string, ownerId?: string): string {
+  if (ownerId) {
+    return `notebook:user:${encodeURIComponent(ownerId)}:${encodeURIComponent(courseId ?? UNBOUND_NAMESPACE)}:${encodeURIComponent(notebookId)}`
+  }
+  // Ownerless keys are retained for single-user/legacy callers. Authenticated
+  // workspace code always supplies an owner and never falls back to these keys.
   return `notebook:${courseId ?? UNBOUND_NAMESPACE}:${notebookId}`
 }
 
@@ -34,8 +40,8 @@ function openDatabase(): Promise<IDBDatabase | null> {
   })
 }
 
-export async function readDraft(courseId: string | null, notebookId: string): Promise<NotebookDraft | null> {
-  const key = draftKey(courseId, notebookId)
+export async function readDraft(courseId: string | null, notebookId: string, ownerId?: string): Promise<NotebookDraft | null> {
+  const key = draftStorageKey(courseId, notebookId, ownerId)
   const database = await openDatabase()
   if (!database) return readFallback(key)
   return new Promise((resolve) => {
@@ -47,8 +53,8 @@ export async function readDraft(courseId: string | null, notebookId: string): Pr
   })
 }
 
-export async function writeDraft(courseId: string | null, notebookId: string, content: DocNode, revision: number): Promise<NotebookDraft> {
-  const draft: NotebookDraft = { key: draftKey(courseId, notebookId), content, revision, updatedAt: new Date().toISOString() }
+export async function writeDraft(courseId: string | null, notebookId: string, content: DocNode, revision: number, ownerId?: string): Promise<NotebookDraft> {
+  const draft: NotebookDraft = { key: draftStorageKey(courseId, notebookId, ownerId), content, revision, updatedAt: new Date().toISOString() }
   const database = await openDatabase()
   if (database) {
     await new Promise<void>((resolve) => {
@@ -61,8 +67,8 @@ export async function writeDraft(courseId: string | null, notebookId: string, co
   return draft
 }
 
-export async function clearDraft(courseId: string | null, notebookId: string, expected?: NotebookDraft): Promise<void> {
-  const key = draftKey(courseId, notebookId)
+export async function clearDraft(courseId: string | null, notebookId: string, expected?: NotebookDraft, ownerId?: string): Promise<void> {
+  const key = draftStorageKey(courseId, notebookId, ownerId)
   const matches = (draft: NotebookDraft | null | undefined) => expected && draft
     && draft.key === expected.key && draft.revision === expected.revision && draft.updatedAt === expected.updatedAt
     && JSON.stringify(draft.content) === JSON.stringify(expected.content)

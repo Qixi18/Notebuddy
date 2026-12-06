@@ -40,7 +40,20 @@ export function createAuth(config: GatewayConfig) {
       defaultCookieAttributes: { sameSite: 'none' },
     },
     // 账户删除必须先经过业务侧注销/资源清理账本，禁止直接删除认证用户。
-    user: { deleteUser: { enabled: false }, changeEmail: { enabled: true } },
+    user: {
+      deleteUser: { enabled: false },
+      changeEmail: {
+        enabled: true,
+        sendChangeEmailConfirmation: async ({ user, url }) => {
+          await sendAuthMail(config, {
+            to: user.email,
+            subject: '确认更改 NoteBuddy 邮箱',
+            url,
+            action: '确认邮箱变更',
+          })
+        },
+      },
+    },
     session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
     rateLimit: {
       enabled: config.deploymentMode === 'shared',

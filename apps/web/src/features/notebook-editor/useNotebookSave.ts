@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../../api'
+import { getExpectedUserId } from '../../api/http'
 import { stableStringify, type DocNode, type NotebookDocumentResponse } from './document'
-import { clearDraft, writeDraft, type NotebookDraft } from './draftStore'
+import { clearDraft, draftStorageKey, writeDraft, type NotebookDraft } from './draftStore'
 
 export type NotebookSaveState = 'saved' | 'unsaved' | 'saving' | 'error' | 'conflict'
 
@@ -35,6 +36,10 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
   const draftTimer = useRef<number | undefined>(undefined)
   const draftOperations = useRef<Promise<void>>(Promise.resolve())
   const ownedDraft = useRef<NotebookDraft | undefined>(undefined)
+  // Bind local writes to the identity that opened this editor. If the auth
+  // session changes while a request is pending, old content cannot enter the
+  // newly selected account's draft namespace.
+  const draftOwnerId = useRef<string | undefined>(getExpectedUserId()).current
   const mountedRef = useRef(true)
   const onDirtyChangeRef = useRef(onDirtyChange)
   onDirtyChangeRef.current = onDirtyChange
@@ -58,11 +63,11 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     if (draftTimer.current) window.clearTimeout(draftTimer.current)
     const revision = revisionRef.current
     const write = () => queueDraftOperation(async () => {
-      ownedDraft.current = await writeDraft(courseId, notebookId, content, revision)
+      ownedDraft.current = await writeDraft(courseId, notebookId, content, revision, draftOwnerId)
     })
     if (immediate) write()
     else draftTimer.current = window.setTimeout(write, DRAFT_DELAY)
-  }, [courseId, notebookId, queueDraftOperation])
+  }, [courseId, draftOwnerId, notebookId, queueDraftOperation])
 
   const isDirty = useCallback(() => {
     if (!contentRef.current) return false
@@ -102,7 +107,7 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
       } else if (mountedRef.current) {
         if (draftTimer.current) window.clearTimeout(draftTimer.current)
         queueDraftOperation(async () => {
-          await clearDraft(courseId, notebookId)
+          await clearDraft(courseId, notebookId, undefined, draftOwnerId)
           ownedDraft.current = undefined
         })
       }
@@ -135,7 +140,7 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     } finally {
       inFlightRef.current = false
     }
-  }, [courseId, notebookId, persistDraft, queueDraftOperation])
+  }, [courseId, draftOwnerId, notebookId, persistDraft, queueDraftOperation])
   const saveNowRef = useRef(saveNow)
   saveNowRef.current = saveNow
 
@@ -157,7 +162,7 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
       if (courseId !== undefined && notebookId) {
         queueDraftOperation(async () => {
           const draft = ownedDraft.current
-          if (draft) await clearDraft(courseId, notebookId, draft)
+          if (draft) await clearDraft(courseId, notebookId, draft, draftOwnerId)
           ownedDraft.current = undefined
         })
       }
@@ -170,7 +175,7 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     onDirtyChangeRef.current?.(true)
     persistDraft(content)
     scheduleSave()
-  }, [courseId, notebookId, persistDraft, queueDraftOperation, scheduleSave])
+  }, [courseId, draftOwnerId, notebookId, persistDraft, queueDraftOperation, scheduleSave])
 
   const reset = useCallback((content: DocNode, nextRevision: number, updatedAt?: string) => {
     contentRef.current = content
@@ -187,14 +192,14 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
   }, [])
 
   const restoreDraft = useCallback((draft: NotebookDraft, content = draft.content) => {
-    if (courseId === undefined || !notebookId || draft.key !== `notebook:${courseId ?? 'unbound'}:${notebookId}`) return
+    if (courseId === undefined || !notebookId || draft.key !== draftStorageKey(courseId, notebookId, draftOwnerId)) return
     // The draft's revision is the version it was edited against. Keeping the
     // freshly loaded server revision here would silently overwrite newer text.
     revisionRef.current = draft.revision
     setRevision(draft.revision)
     ownedDraft.current = draft
     markEdited(content)
-  }, [courseId, notebookId, markEdited])
+  }, [courseId, draftOwnerId, notebookId, markEdited])
 
   const retry = useCallback(() => {
     if (conflictRef.current) return

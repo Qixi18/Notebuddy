@@ -12,7 +12,7 @@ from alembic.config import Config
 
 def main() -> int:
     dsn = os.getenv("DATABASE_URL", "").strip()
-    if not dsn.startswith(("postgresql://", "postgresql+psycopg://")):
+    if not dsn.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
         raise SystemExit("DATABASE_URL must point to PostgreSQL for this migration command")
     if dsn.startswith("postgres://"):
         dsn = "postgresql+psycopg://" + dsn.removeprefix("postgres://")

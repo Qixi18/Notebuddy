@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createServer } from 'node:http'
+import { createServer, get as httpGet } from 'node:http'
 import test from 'node:test'
 
 import { createApp } from '../dist/main.js'
@@ -11,7 +12,19 @@ import { loadConfig } from '../dist/config.js'
 
 test('anonymous session is issued and config capabilities remain available through the Gateway', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-auth-'))
+  let markSlowStreamAborted
+  const slowStreamAborted = new Promise((resolve) => { markSlowStreamAborted = resolve })
   const backend = createServer((request, response) => {
+    if (request.url === '/api/v1/slow-stream') {
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.write('data: started\n\n')
+      const endTimer = setTimeout(() => response.end('data: completed\n\n'), 1_500)
+      response.on('close', () => {
+        clearTimeout(endTimer)
+        if (!response.writableEnded) markSlowStreamAborted()
+      })
+      return
+    }
     response.setHeader('content-type', 'application/json')
     response.end(JSON.stringify({
       path: request.url,
@@ -29,13 +42,23 @@ test('anonymous session is issued and config capabilities remain available throu
     NOTEBOOK_BACKEND_URL: `http://127.0.0.1:${backendAddress.port}`,
   })
   const { auth, db } = createAuth(config)
-  const server = createServer(createApp(config, auth))
+  const server = createServer(createApp(config, auth, db))
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
   const base = `http://127.0.0.1:${address.port}`
   const origin = 'http://localhost:5173'
   try {
+    const preflight = await fetch(`${base}/api/v1/assets/test-id`, {
+      method: 'OPTIONS',
+      headers: {
+        origin,
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'range,if-range',
+      },
+    })
+    assert.equal(preflight.status, 204)
+    assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /If-Range/i)
     const signIn = await fetch(`${base}/api/auth/sign-in/anonymous`, {
       method: 'POST',
       headers: { origin, 'content-type': 'application/json' },
@@ -56,11 +79,408 @@ test('anonymous session is issued and config capabilities remain available throu
     assert.equal(forwarded.principal, sessionBody.user.id)
     assert.equal(forwarded.kind, 'anonymous')
     assert.ok(forwarded.signature)
+    const changedAccount = await fetch(`${base}/api/v1/config/capabilities`, {
+      headers: { origin, cookie, 'x-expected-user-id': 'another-account' },
+    })
+    assert.equal(changedAccount.status, 409)
+    assert.deepEqual(await changedAccount.json(), {
+      detail: { code: 'ACCOUNT_CHANGED', message: 'account changed; reload before retrying' },
+    })
+    const streamRequest = httpGet(`${base}/api/v1/slow-stream`, { headers: { origin, cookie } }, (streamResponse) => {
+      streamResponse.once('data', () => streamResponse.destroy())
+    })
+    streamRequest.on('error', () => undefined)
+    let abortTimeout
+    const streamWasAborted = await Promise.race([
+      slowStreamAborted.then(() => true),
+      new Promise((resolve) => { abortTimeout = setTimeout(() => resolve(false), 800) }),
+    ])
+    clearTimeout(abortTimeout)
+    assert.equal(streamWasAborted, true, 'disconnecting the browser must abort the upstream stream')
     const settings = await fetch(`${base}/api/v1/settings`, { headers: { origin, cookie } })
     assert.equal(settings.status, 403)
+    const backupExport = await fetch(`${base}/api/v1/backups/export`, {
+      method: 'POST',
+      headers: { origin, cookie, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(backupExport.status, 403, 'ordinary users must not export whole-database backups')
+    const courseBackups = await fetch(`${base}/api/v1/courses/not-a-real-course/backups`, { headers: { origin, cookie } })
+    assert.equal(courseBackups.status, 403, 'ordinary users must not inspect operator backup records')
+    const connectivityCheck = await fetch(`${base}/api/v1/config/test-connectivity`, {
+      method: 'POST',
+      headers: { origin, cookie, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(connectivityCheck.status, 403, 'ordinary users must not trigger provider diagnostics')
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     await new Promise((resolve, reject) => backend.close((error) => error ? reject(error) : resolve()))
+    db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('anonymous sessions can create a persisted claim authorization without submitting a source ID', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-claim-auth-'))
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const config = loadConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DB: path.join(dir, 'auth.sqlite'),
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+  })
+  const { auth, db } = createAuth(config)
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const anonymous = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+    })
+    assert.equal(anonymous.status, 200, await anonymous.text())
+    const cookie = anonymous.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const currentSession = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+    const session = await currentSession.json()
+    const body = JSON.stringify({ source_user_id: 'attacker-controlled' })
+    const response = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST',
+      headers: { origin, cookie, 'content-type': 'application/json' },
+      body,
+    })
+
+    assert.equal(response.status, 201)
+    const authorization = await response.json()
+    assert.equal(typeof authorization.authorizationId, 'string')
+    assert.equal(typeof authorization.expiresAt, 'string')
+    assert.equal('sourceUserId' in authorization, false)
+    const stored = db.prepare(`
+      SELECT source_user_id, source_session_id, status
+      FROM claim_authorizations WHERE id = ?
+    `).get(authorization.authorizationId)
+    assert.equal(stored.source_user_id, session.user.id)
+    assert.equal(stored.source_session_id, session.session.id)
+    assert.equal(stored.status, 'pending')
+
+    const repeated = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST',
+      headers: { origin, cookie, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(repeated.status, 201)
+    assert.equal((await repeated.json()).authorizationId, authorization.authorizationId)
+
+    db.prepare(`UPDATE claim_authorizations SET expires_at = ? WHERE id = ?`)
+      .run(Date.now() - 1, authorization.authorizationId)
+    const renewed = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST',
+      headers: { origin, cookie, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(renewed.status, 201)
+    const replacement = await renewed.json()
+    assert.notEqual(replacement.authorizationId, authorization.authorizationId)
+    assert.equal(db.prepare('SELECT status FROM claim_authorizations WHERE id = ?')
+      .get(authorization.authorizationId).status, 'expired')
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('claim confirmation consumes a live dual-identity authorization and enqueues its event atomically', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-claim-outbox-'))
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const config = loadConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DB: path.join(dir, 'auth.sqlite'),
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+  })
+  const { auth, db } = createAuth(config)
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const signIn = async () => {
+      const response = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+        method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+      })
+      const cookie = response.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+      const sessionResponse = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+      return { cookie, ...(await sessionResponse.json()) }
+    }
+    const source = await signIn()
+    const target = await signIn()
+    const authorizationResponse = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST',
+      headers: { origin, cookie: source.cookie, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(authorizationResponse.status, 201)
+    const { authorizationId } = await authorizationResponse.json()
+    const { confirmClaimAuthorization } = await import('../dist/auth/claim-authorization.js')
+    assert.equal(typeof confirmClaimAuthorization, 'function')
+    const preview = {
+      sourceVersion: 1,
+      targetVersion: 1,
+      requestHash: 'a'.repeat(64),
+      manifestVersion: 1,
+      manifestHash: 'b'.repeat(64),
+    }
+    await assert.rejects(
+      confirmClaimAuthorization(db, authorizationId, target.user.id, target.session.id, preview),
+      { statusCode: 403 },
+    )
+    assert.equal(db.prepare('SELECT status FROM claim_authorizations WHERE id = ?')
+      .get(authorizationId).status, 'pending')
+    assert.equal(db.prepare('SELECT count(*) AS count FROM auth_outbox').get().count, 0)
+    db.prepare('UPDATE user SET isAnonymous = 0, emailVerified = 1 WHERE id = ?').run(target.user.id)
+
+    const first = await confirmClaimAuthorization(db, authorizationId, target.user.id, target.session.id, preview)
+    const replay = await confirmClaimAuthorization(db, authorizationId, target.user.id, target.session.id, preview)
+
+    assert.equal(first.id, replay.id)
+    assert.equal(first.status, 'pending')
+    const authRow = db.prepare('SELECT status, target_user_id FROM claim_authorizations WHERE id = ?')
+      .get(authorizationId)
+    assert.deepEqual(authRow, { status: 'consumed', target_user_id: target.user.id })
+    const outbox = db.prepare('SELECT authorization_id, status, payload FROM auth_outbox WHERE id = ?')
+      .get(first.id)
+    assert.equal(outbox.authorization_id, authorizationId)
+    assert.equal(outbox.status, 'pending')
+    const event = JSON.parse(outbox.payload)
+    assert.equal(event.source_owner_id, source.user.id)
+    assert.equal(event.target_owner_id, target.user.id)
+    assert.equal(event.authorization_id, authorizationId)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('claim confirmation rejects an authorization whose source session was revoked', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-claim-revoked-'))
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const config = loadConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DB: path.join(dir, 'auth.sqlite'),
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+  })
+  const { auth, db } = createAuth(config)
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const signIn = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+    })
+    const cookie = signIn.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const sourceResponse = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+    const source = await sourceResponse.json()
+    const targetSignIn = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+    })
+    const targetCookie = targetSignIn.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const targetResponse = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie: targetCookie } })
+    const target = await targetResponse.json()
+    const authorizationResponse = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: '{}',
+    })
+    const { authorizationId } = await authorizationResponse.json()
+    db.prepare('UPDATE user SET isAnonymous = 0, emailVerified = 1 WHERE id = ?').run(target.user.id)
+    db.prepare('DELETE FROM session WHERE id = ?').run(source.session.id)
+
+    const { confirmClaimAuthorization } = await import('../dist/auth/claim-authorization.js')
+    assert.equal(typeof confirmClaimAuthorization, 'function')
+    await assert.rejects(confirmClaimAuthorization(db, authorizationId, target.user.id, target.session.id, {
+      sourceVersion: 1,
+      targetVersion: 1,
+      requestHash: 'a'.repeat(64),
+      manifestVersion: 1,
+      manifestHash: 'b'.repeat(64),
+    }), { statusCode: 409 })
+    assert.equal(db.prepare('SELECT status FROM claim_authorizations WHERE id = ?')
+      .get(authorizationId).status, 'pending')
+    assert.equal(db.prepare('SELECT count(*) AS count FROM auth_outbox').get().count, 0)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('claim preview resolves the source from its authorization and signs a private Backend request', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-claim-preview-'))
+  let backendRequest
+  const backend = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    backendRequest = { url: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() }
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify({
+      source_owner_id: JSON.parse(backendRequest.body).source_owner_id,
+      target_owner_id: JSON.parse(backendRequest.body).target_owner_id,
+      source_version: 1,
+      target_version: 2,
+      manifest_version: 1,
+      manifest_hash: 'b'.repeat(64),
+      ready: true,
+      resource_counts: { courses: 1, notebooks: 1 },
+      total_bytes: 0,
+      active_job_count: 0,
+      conflict_codes: [],
+    }))
+  })
+  await new Promise((resolve) => backend.listen(0, '127.0.0.1', resolve))
+  const backendAddress = backend.address()
+  const config = loadConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DB: path.join(dir, 'auth.sqlite'),
+    NOTEBOOK_BACKEND_URL: `http://127.0.0.1:${backendAddress.port}`,
+  })
+  const { auth, db } = createAuth(config)
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const base = `http://127.0.0.1:${address.port}`
+  const origin = 'http://localhost:5173'
+  try {
+    const sourceSignin = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+    })
+    const sourceCookie = sourceSignin.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const source = await (await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie: sourceCookie } })).json()
+    const authorizationResponse = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST', headers: { origin, cookie: sourceCookie, 'content-type': 'application/json' }, body: '{}',
+    })
+    assert.equal(authorizationResponse.status, 201)
+    const { authorizationId } = await authorizationResponse.json()
+
+    const targetSignin = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+    })
+    const targetCookie = targetSignin.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const target = await (await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie: targetCookie } })).json()
+    db.prepare('UPDATE user SET isAnonymous = 0, emailVerified = 1 WHERE id = ?').run(target.user.id)
+
+    const response = await fetch(`${base}/api/v1/account/claims/preview`, {
+      method: 'POST',
+      headers: { origin, cookie: targetCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ authorizationId }),
+    })
+
+    const responseText = await response.text()
+    assert.equal(response.status, 200, responseText)
+    const payload = JSON.parse(responseText)
+    assert.equal(payload.source_owner_id, source.user.id)
+    assert.equal(payload.target_owner_id, target.user.id)
+    assert.equal(backendRequest.url, '/api/v1/internal/account-claims/preview')
+    assert.deepEqual(JSON.parse(backendRequest.body), {
+      source_owner_id: source.user.id,
+      target_owner_id: target.user.id,
+    })
+    const timestamp = backendRequest.headers['x-nb-claim-timestamp']
+    const expectedSignature = createHmac('sha256', config.internalSecret)
+      .update(`account-claim-preview-v1.${timestamp}.${backendRequest.body}`)
+      .digest('hex')
+    assert.equal(backendRequest.headers['x-nb-claim-signature'], expectedSignature)
+    assert.equal(backendRequest.headers['x-nb-internal-principal'], target.user.id)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    db.close()
+    await new Promise((resolve, reject) => backend.close((error) => error ? reject(error) : resolve()))
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('unauthenticated requests cannot create anonymous-source claim authorizations', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-claim-owner-'))
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const config = loadConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DB: path.join(dir, 'auth.sqlite'),
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+  })
+  const { auth, db } = createAuth(config)
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const response = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(response.status, 401)
+    assert.equal(db.prepare('SELECT count(*) AS count FROM claim_authorizations').get().count, 0)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('formal sessions cannot create anonymous-source claim authorizations', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-claim-formal-'))
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const config = loadConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DB: path.join(dir, 'auth.sqlite'),
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+  })
+  const { auth, db } = createAuth(config)
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const anonymous = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+    })
+    const cookie = anonymous.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const sessionResponse = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+    const session = await sessionResponse.json()
+    db.prepare('UPDATE user SET isAnonymous = 0, emailVerified = 1 WHERE id = ?').run(session.user.id)
+
+    const response = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: '{}',
+    })
+    assert.equal(response.status, 403)
+    assert.equal(db.prepare('SELECT count(*) AS count FROM claim_authorizations').get().count, 0)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     db.close()
     await rm(dir, { recursive: true, force: true })
   }
@@ -83,7 +503,7 @@ test('email verification gates password sign-in and the user can revoke their ow
     GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
   })
   const { auth, db } = createAuth(config)
-  const server = createServer(createApp(config, auth))
+  const server = createServer(createApp(config, auth, db))
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${port}`
   const verificationLogs = []
@@ -143,15 +563,144 @@ test('email verification gates password sign-in and the user can revoke their ow
     const sessionsResponse = await fetch(`${base}/api/auth/list-sessions`, { headers: { origin, cookie: currentCookie } })
     const sessionsBody = await sessionsResponse.text()
     assert.equal(sessionsResponse.status, 200, sessionsBody)
+    assert.equal(sessionsResponse.headers.get('cache-control'), 'no-store')
     const sessions = JSON.parse(sessionsBody)
     assert.ok(sessions.some((item) => item.id === currentSession.session.id))
+    assert.ok(sessions.every((item) => !('token' in item)), 'raw session tokens must not reach the browser')
     const revoked = await fetch(`${base}/api/auth/revoke-session`, {
       method: 'POST', headers: { origin, cookie: currentCookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ token: currentSession.session.token }),
+      body: JSON.stringify({ sessionId: currentSession.session.id }),
     })
     assert.equal(revoked.status, 200)
+    assert.ok(revoked.headers.getSetCookie().some((cookie) => /session_token/i.test(cookie)))
     const expired = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie: currentCookie } })
     assert.equal(await expired.json(), null)
+
+    verificationLogs.length = 0
+    const resetRequested = await fetch(`${base}/api/auth/request-password-reset`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, redirectTo: `${origin}/account/reset-password` }),
+    })
+    const resetRequestedText = await resetRequested.text()
+    assert.equal(resetRequested.status, 200, resetRequestedText)
+    const resetRequestedBody = JSON.parse(resetRequestedText)
+    assert.equal(verificationLogs.length, 1)
+    const resetLink = verificationLogs[0].match(/https?:\/\/\S+/)?.[0]
+    assert.ok(resetLink, 'local mail adapter should expose a development password reset URL')
+    const unknownReset = await fetch(`${base}/api/auth/request-password-reset`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: `missing-${Date.now()}@example.test`, redirectTo: `${origin}/account/reset-password` }),
+    })
+    assert.equal(unknownReset.status, 200)
+    assert.equal((await unknownReset.json()).message, resetRequestedBody.message)
+    assert.equal(verificationLogs.length, 1, 'unknown addresses must not trigger a reset email')
+    const resetUrl = new URL(resetLink)
+    const tokenRoute = await fetch(`${base}${resetUrl.pathname}${resetUrl.search}`, {
+      redirect: 'manual', headers: { origin },
+    })
+    assert.equal(tokenRoute.status, 302)
+    const resetCallback = new URL(tokenRoute.headers.get('location'))
+    assert.equal(resetCallback.pathname, '/account/reset-password')
+    const resetToken = resetCallback.searchParams.get('token')
+    assert.ok(resetToken)
+
+    const resetPassword = `${password}Reset!`
+    const reset = await fetch(`${base}/api/auth/reset-password`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: resetToken, newPassword: resetPassword }),
+    })
+    assert.equal(reset.status, 200, await reset.text())
+    const oldSession = await fetch(`${base}/api/auth/get-session`, {
+      headers: { origin, cookie: currentCookie },
+    })
+    assert.equal(await oldSession.json(), null, 'password reset must revoke existing sessions')
+    const replay = await fetch(`${base}/api/auth/reset-password`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: resetToken, newPassword: `${resetPassword}Again!` }),
+    })
+    assert.notEqual(replay.status, 200, 'a consumed reset token must not be reusable')
+    const resetSignin = await fetch(`${base}/api/auth/sign-in/email`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: resetPassword }),
+    })
+    assert.equal(resetSignin.status, 200, await resetSignin.text())
+  } finally {
+    console.info = originalInfo
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('changing a verified email requires confirming the old address before verifying the new one', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-change-email-'))
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const email = `change-${Date.now()}@example.test`
+  const newEmail = `changed-${Date.now()}@example.test`
+  const password = 'A-local-test-password-25!'
+  const config = loadConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DB: path.join(dir, 'auth.sqlite'),
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+  })
+  const { auth, db } = createAuth(config)
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  const mailLogs = []
+  const originalInfo = console.info
+  try {
+    console.info = (...args) => mailLogs.push(args.join(' '))
+    const signup = await fetch(`${base}/api/auth/sign-up/email`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Email Change Learner', email, password, callbackURL: `${origin}/auth/verify` }),
+    })
+    assert.equal(signup.status, 200, await signup.text())
+    const verifyOld = mailLogs.at(-1).match(/https?:\/\/\S+/)?.[0]
+    assert.ok(verifyOld)
+    const oldVerifyUrl = new URL(verifyOld)
+    await fetch(`${base}${oldVerifyUrl.pathname}${oldVerifyUrl.search}`, { redirect: 'manual', headers: { origin } })
+    const signin = await fetch(`${base}/api/auth/sign-in/email`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    })
+    assert.equal(signin.status, 200, await signin.text())
+    const cookie = signin.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    mailLogs.length = 0
+
+    const change = await fetch(`${base}/api/auth/change-email`, {
+      method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ newEmail, callbackURL: `${origin}/account` }),
+    })
+    assert.equal(change.status, 200, await change.text())
+    assert.equal(mailLogs.length, 1, 'a confirmation must be sent to the current address first')
+    const confirmOld = mailLogs[0].match(/https?:\/\/\S+/)?.[0]
+    assert.ok(confirmOld)
+
+    const oldSession = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+    assert.equal((await oldSession.json()).user.email, email)
+    const oldConfirmation = new URL(confirmOld)
+    await fetch(`${base}${oldConfirmation.pathname}${oldConfirmation.search}`, {
+      redirect: 'manual', headers: { origin, cookie },
+    })
+    assert.equal(mailLogs.length, 2, 'old address confirmation must trigger verification at the new address')
+    const verifyNew = mailLogs[1].match(/https?:\/\/\S+/)?.[0]
+    assert.ok(verifyNew)
+    const stillOld = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+    assert.equal((await stillOld.json()).user.email, email)
+
+    const newVerification = new URL(verifyNew)
+    await fetch(`${base}${newVerification.pathname}${newVerification.search}`, {
+      redirect: 'manual', headers: { origin, cookie },
+    })
+    const updatedSession = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+    assert.equal((await updatedSession.json()).user.email, newEmail)
   } finally {
     console.info = originalInfo
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))

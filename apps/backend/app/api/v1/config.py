@@ -112,6 +112,7 @@ def get_ocr_status() -> dict:
 def check_config_provider(provider: str, db: Session = Depends(get_db)) -> dict:
     if provider == "ocr":
         return ocr_status()
+    _require_operator()
     if provider not in ("deepseek", "embedding", "tavily"):
         raise HTTPException(status_code=404, detail="服务类型不存在")
     return check_provider(provider, db)
@@ -123,6 +124,7 @@ def test_api_connectivity(
     db: Session = Depends(get_db),
 ) -> dict:
     """单项连通性测试：用请求中的草稿值（不落盘）独立验证某个 API。"""
+    _require_operator()
     api_key = payload.api_key
     base_url = payload.base_url
     model = payload.model
@@ -147,6 +149,7 @@ def test_vision_image_capability(
     db: Session = Depends(get_db),
 ) -> dict:
     """Explicitly test image input with a tiny PNG; only metadata is audited."""
+    _require_operator()
     from app.document_processing.engines.vision import preflight_image_support
 
     if payload.api_key and len(payload.api_key.strip()) < 8:

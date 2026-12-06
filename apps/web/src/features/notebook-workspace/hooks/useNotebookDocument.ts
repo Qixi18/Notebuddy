@@ -1,6 +1,7 @@
 ﻿import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 import type { NotebookDocumentResponse, NotebookRead } from '../../../types'
+import { getExpectedUserId } from '../../../api/http'
 import {
   clearDraft, readDraft, type NotebookDraft,
 } from '../../notebook-editor/draftStore'
@@ -50,6 +51,7 @@ export function useNotebookDocument({
 
   const editorReadyRef = useRef(false)
   const pageActiveRef = useRef(true)
+  const draftOwnerId = useRef<string | undefined>(getExpectedUserId()).current
   const onNoticeRef = useRef(onNotice)
   onNoticeRef.current = onNotice
 
@@ -81,7 +83,7 @@ export function useNotebookDocument({
         setDocumentWarning(document.warning ?? undefined)
         save.reset(normalized, document.revision, document.updated_at)
         setLoaded(true)
-        const draft = await readDraft(courseId, notebookId)
+        const draft = await readDraft(courseId, notebookId, draftOwnerId)
         if (active && draft && stableStringify(draft.content) !== stableStringify(normalized)) setDraftFound(draft)
       })
       .catch((cause: unknown) => {
@@ -89,7 +91,7 @@ export function useNotebookDocument({
       })
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courseId, notebookApi, notebookId])
+  }, [courseId, draftOwnerId, notebookApi, notebookId])
 
   const handleChange = useCallback((doc: DocNode) => {
     if (!editorReadyRef.current) return
@@ -205,7 +207,7 @@ export function useNotebookDocument({
 
   async function discardDraft() {
     setDraftFound(null)
-    if (notebookId) await clearDraft(courseId, notebookId)
+    if (notebookId) await clearDraft(courseId, notebookId, undefined, draftOwnerId)
   }
 
   async function showServerVersion() {

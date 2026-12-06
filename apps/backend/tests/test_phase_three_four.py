@@ -6,15 +6,54 @@ import zipfile
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.api.v1 import backup as backup_api
+from app.api.v1 import config as config_api
+from app.core.identity import Principal
 from app.db.database import Base, get_db
 from app.db.models import Course, Material
 from app.main import app
 from app.services.backup import create_backup_archive, preview_backup, restore_backup_to_empty
 from app.services.restore import replace_data_dir
+
+
+def test_backup_routes_reject_authenticated_user_principal(monkeypatch):
+    monkeypatch.setattr(
+        backup_api,
+        "current_principal",
+        lambda: Principal(id="user-1", kind="user"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        backup_api._require_local_operator()
+
+    assert error.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "args"),
+    [
+        (config_api.check_config_provider, ("deepseek", None)),
+        (config_api.test_api_connectivity, (None, None)),
+        (config_api.test_vision_image_capability, (None, None)),
+    ],
+)
+def test_provider_diagnostics_reject_authenticated_user_principal(monkeypatch, endpoint, args):
+    monkeypatch.setattr(
+        config_api,
+        "current_principal",
+        lambda: Principal(id="user-1", kind="user"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        endpoint(*args)
+
+    assert error.value.status_code == 403
 
 
 def test_persistent_conversation_feedback_and_proposal(tmp_path):

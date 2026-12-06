@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { api } from '../src/api'
+import { setExpectedUserId } from '../src/api/http'
 import { WorkspaceProvider, type WorkspaceContextValue } from '../src/components/AppLayout'
 import { writeDraft } from '../src/features/notebook-editor/draftStore'
 import type { DocNode } from '../src/features/notebook-editor/document'
@@ -46,6 +47,7 @@ afterEach(() => {
   localStorage.clear()
   vi.clearAllMocks()
   editorControl.ready = undefined
+  setExpectedUserId(undefined)
 })
 
 test.each([null, 'course'])('editor readiness preserves a restored draft for courseId=%s', async (courseId) => {
@@ -80,6 +82,25 @@ test.each([null, 'course'])('editor readiness preserves a restored draft for cou
   await waitFor(() => expect(documentStatus()).toContain('已保存'), { timeout: 2_000 })
   if (courseId === null) expect(api.saveUnboundNotebookDocument).toHaveBeenCalledWith('book', draftBody, 1)
   else expect(api.saveNotebookDocument).toHaveBeenCalledWith(courseId, 'book', draftBody, 1)
+})
+
+test('does not offer a local draft owned by another account', async () => {
+  const outline = { id: 'book', course_id: null, title: '账号隔离验证', tree_slot: 0, order_revision: 0,
+    chapters: [], historical_sections: [], removed_chapters: [] }
+  const serverDocument = { schema_version: 2 as const, content: serverBody, blocks: [], revision: 1, updated_at: '2026-11-16T10:00:00Z' }
+  vi.mocked(api.getUnboundNotebook).mockResolvedValue(outline as never)
+  vi.mocked(api.getUnboundNotebookDocument).mockResolvedValue(serverDocument)
+  await writeDraft(null, 'book', draftBody, 1, 'account-b')
+  setExpectedUserId('account-a')
+
+  const workspace = { course: undefined, materials: [], busy: false, setDocumentDirty: vi.fn(), refreshCurrentMaterials: vi.fn(),
+  } as unknown as WorkspaceContextValue
+  render(<MemoryRouter initialEntries={['/notebooks/unbound/book']}><WorkspaceProvider value={workspace}><Routes>
+    <Route path="/notebooks/unbound/:notebookId" element={<NotebookPage />} />
+  </Routes></WorkspaceProvider></MemoryRouter>)
+
+  await screen.findByText('编辑器正在准备')
+  expect(screen.queryByRole('button', { name: '恢复草稿', exact: true })).toBeNull()
 })
 
 function documentStatus() {
