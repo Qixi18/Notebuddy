@@ -1,12 +1,12 @@
 {
   "base_branch": "feat/auth-database",
-  "base_commit": "401ef7cd4ae2b0b75846328c6e87831ed4171e1f",
+  "base_commit": "8fa5183964cd565455ebe179c2fa3441a201fc68",
   "command": "apps\\backend\\.venv-document\\Scripts\\python.exe scripts\\qa\\phase1_baseline.py",
   "counts": {
     "api_routes": 170,
     "bare_media_urls": 5,
     "desktop_checks": 7,
-    "desktop_failures": 6,
+    "desktop_failures": 2,
     "extra_in_walk": 0,
     "file_namespaces": 10,
     "file_path_sites": 44,

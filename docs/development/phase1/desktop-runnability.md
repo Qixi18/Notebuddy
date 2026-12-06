@@ -3,17 +3,17 @@
 > 由 `scripts/qa/phase1_baseline.py` 生成。这是**静态**判定，不等于已运行打包版；
 > 真实运行证据需在打包产物上单独登记。
 
-FAIL 项：**6** / 7
+FAIL 项：**2** / 7
 
 | 检查项 | 状态 | 证据 | 后果 |
 | --- | --- | --- | --- |
-| 打包/安装包配置 | **FAIL** | apps/desktop/package.json: build=缺失, electron-builder/forge=缺失；scripts=['build:main', 'dev', 'start'] | 无打包产物，Gate 4 的「Electron 打包版」无法验收 |
-| Web 构建 base 路径 | **PASS** | apps/web/vite.config.ts 未设置 base（默认 '/'） | dist/index.html 资源为根绝对路径，file:// 下解析到磁盘根 |
-| 生产加载方式与来源 | **FAIL** | apps/desktop/src/main.ts:31 loadFile(getWebEntry()) → 渲染进程来源为 file:// | file:// 的 origin 为不透明(OPAQUE)，Cookie/存储分区/回调均不可用 |
-| 前端路由模式 | **FAIL** | createBrowserRouter 出现在 main.tsx（history 模式） | file:// 下无法用 history 路由，刷新/深链会失败 |
-| API 基址 | **FAIL** | apps/web/src/api/http.ts 直接 fetch(input) 且全仓调用使用根相对 /api/v1/... | file:// 下 /api/v1 解析为 file:///api/v1，请求必然失败 |
-| 后端 CORS 是否覆盖桌面来源 | **FAIL** | apps/backend/app/main.py allow_origins=['http://localhost:5173', 'http://127.0.0.1:5173'] | 即使换成自定义协议来源，也必须先改 CORS/同源策略 |
-| 受控 IPC 与凭证通道 | **FAIL** | ipcMain 出现于 无；preload 只暴露 ['noteBuddyDesktop'] | 无主进程会话存储与回调通道，正式账户流程无处落地 |
+| 打包/安装包配置 | **PASS** | electron-builder 依赖=True、dist 脚本=True、electron-builder.yml=True；scripts=['build:main', 'dev', 'dist', 'dist:dir', 'start'] | 无打包配置则 Gate 4 的「Electron 打包版」无法验收 |
+| Web 构建 base 路径 | **PASS** | apps/web/vite.config.ts 已设置 base | 根绝对资源路径在非 http 来源下会解析到磁盘根 |
+| 生产加载方式与来源 | **PASS** | apps/desktop/src/main.ts: protocol.handle=True、loadFile=False | file:// 的 origin 为不透明(OPAQUE)，Cookie/存储分区/回调均不可用 |
+| 前端路由模式 | **PASS** | 协议处理器含 index.html SPA 回退=True | 稳定来源 + 回退后 history 路由可用；缺回退则刷新/深链 404 |
+| API 基址可注入 | **FAIL** | apps/web/src/api/http.ts 读取外部基址=False；调用仍为根相对 /api/v1/... | app:// 下 /api/v1 会被协议处理器回退成 index.html，接口必然失败 |
+| 后端 CORS 是否覆盖桌面来源 | **FAIL** | apps/backend/app/main.py allow_origins=['http://localhost:5173', 'http://127.0.0.1:5173'] | 跨源请求会被浏览器拒绝；同源网关落地前必须显式放行桌面来源 |
+| 受控 IPC 与凭证通道 | **PASS** | ipcMain 出现于 ['apps\\desktop\\src\\main.ts']；preload 暴露 ['noteBuddyDesktop'] | 无主进程会话存储与回调通道，正式账户流程无处落地 |
 
 ## 含义
 

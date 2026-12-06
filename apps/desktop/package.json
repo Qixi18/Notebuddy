@@ -7,11 +7,14 @@
   "scripts": {
     "build:main": "tsc -p tsconfig.json",
     "dev": "npm run build:main && electron .",
-    "start": "npm run build:main && electron ."
+    "start": "npm run build:main && electron .",
+    "dist": "npm run build:main && electron-builder --config electron-builder.yml",
+    "dist:dir": "npm run build:main && electron-builder --dir --config electron-builder.yml"
   },
   "devDependencies": {
     "@types/node": "^24.5.0",
     "electron": "^38.1.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.2"
   }
 }

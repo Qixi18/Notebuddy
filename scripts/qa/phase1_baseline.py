@@ -740,53 +740,56 @@ def desktop_checks() -> list[dict[str, str]]:
         )
 
     desktop_pkg = json.loads((DESKTOP / "package.json").read_text(encoding="utf-8"))
-    has_build = "build" in desktop_pkg
-    has_builder = any(
-        "builder" in k or "forge" in k
-        for k in {**desktop_pkg.get("dependencies", {}), **desktop_pkg.get("devDependencies", {})}
-    )
+    desktop_deps = {
+        **desktop_pkg.get("dependencies", {}),
+        **desktop_pkg.get("devDependencies", {}),
+    }
+    scripts = desktop_pkg.get("scripts", {})
+    has_builder_dep = "electron-builder" in desktop_deps
+    has_dist_script = "dist" in scripts
+    has_builder_config = (DESKTOP / "electron-builder.yml").exists()
     add(
         "打包/安装包配置",
-        "FAIL" if not has_build else "PASS",
-        f"apps/desktop/package.json: build={'有' if has_build else '缺失'}, "
-        f"electron-builder/forge={'有' if has_builder else '缺失'}；scripts={sorted(desktop_pkg.get('scripts', {}))}",
-        "无打包产物，Gate 4 的「Electron 打包版」无法验收",
+        "PASS" if has_builder_dep and has_dist_script and has_builder_config else "FAIL",
+        f"electron-builder 依赖={has_builder_dep}、dist 脚本={has_dist_script}、"
+        f"electron-builder.yml={has_builder_config}；scripts={sorted(scripts)}",
+        "无打包配置则 Gate 4 的「Electron 打包版」无法验收",
     )
 
     vite = (WEB / "vite.config.ts").read_text(encoding="utf-8")
+    has_base = "base:" in vite
     add(
         "Web 构建 base 路径",
-        "FAIL" if "base:" not in vite else "PASS",
-        "apps/web/vite.config.ts 未设置 base（默认 '/'）",
-        "dist/index.html 资源为根绝对路径，file:// 下解析到磁盘根",
+        "PASS" if has_base else "FAIL",
+        f"apps/web/vite.config.ts {'已设置' if has_base else '未设置'} base",
+        "根绝对资源路径在非 http 来源下会解析到磁盘根",
     )
 
     main_ts = (DESKTOP / "src" / "main.ts").read_text(encoding="utf-8")
+    uses_protocol = "protocol.handle" in main_ts
     uses_loadfile = "loadFile(" in main_ts
     add(
         "生产加载方式与来源",
-        "FAIL" if uses_loadfile else "PASS",
-        "apps/desktop/src/main.ts:31 loadFile(getWebEntry()) → 渲染进程来源为 file://",
+        "PASS" if uses_protocol and not uses_loadfile else "FAIL",
+        f"apps/desktop/src/main.ts: protocol.handle={uses_protocol}、loadFile={uses_loadfile}",
         "file:// 的 origin 为不透明(OPAQUE)，Cookie/存储分区/回调均不可用",
     )
 
-    router_hits = sorted(
-        p.name for p in WEB.glob("src/**/*.tsx") if "createBrowserRouter" in p.read_text(encoding="utf-8", errors="ignore")
-    )
+    spa_fallback = "index.html" in main_ts and uses_protocol
     add(
         "前端路由模式",
-        "FAIL" if router_hits else "PASS",
-        f"createBrowserRouter 出现在 {', '.join(router_hits) or '无'}（history 模式）",
-        "file:// 下无法用 history 路由，刷新/深链会失败",
+        "PASS" if spa_fallback else "FAIL",
+        f"协议处理器含 index.html SPA 回退={spa_fallback}",
+        "稳定来源 + 回退后 history 路由可用；缺回退则刷新/深链 404",
     )
 
     http_ts = (WEB / "src" / "api" / "http.ts").read_text(encoding="utf-8")
-    relative_api = "http://" not in http_ts and "https://" not in http_ts
+    has_api_base = any(token in http_ts for token in ("__NB_API_BASE__", "apiBase"))
     add(
-        "API 基址",
-        "FAIL" if relative_api else "PASS",
-        "apps/web/src/api/http.ts 直接 fetch(input) 且全仓调用使用根相对 /api/v1/...",
-        "file:// 下 /api/v1 解析为 file:///api/v1，请求必然失败",
+        "API 基址可注入",
+        "PASS" if has_api_base else "FAIL",
+        f"apps/web/src/api/http.ts 读取外部基址={has_api_base}；调用仍为根相对 /api/v1/...",
+        "app:// 下 /api/v1 会被协议处理器回退成 index.html，接口必然失败",
     )
 
     cors = (BACKEND / "app" / "main.py").read_text(encoding="utf-8")
@@ -797,7 +800,7 @@ def desktop_checks() -> list[dict[str, str]]:
         "后端 CORS 是否覆盖桌面来源",
         "PASS" if desktop_origin_ok else "FAIL",
         f"apps/backend/app/main.py allow_origins={origins}",
-        "即使换成自定义协议来源，也必须先改 CORS/同源策略",
+        "跨源请求会被浏览器拒绝；同源网关落地前必须显式放行桌面来源",
     )
 
     ipc_hits = [
@@ -811,8 +814,8 @@ def desktop_checks() -> list[dict[str, str]]:
     )
     add(
         "受控 IPC 与凭证通道",
-        "FAIL" if not ipc_hits else "PASS",
-        f"ipcMain 出现于 {ipc_hits or '无'}；preload 只暴露 {preload_exposed or '无'}",
+        "PASS" if ipc_hits and preload_exposed else "FAIL",
+        f"ipcMain 出现于 {ipc_hits or '无'}；preload 暴露 {preload_exposed or '无'}",
         "无主进程会话存储与回调通道，正式账户流程无处落地",
     )
     return checks
