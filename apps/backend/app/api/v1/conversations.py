@@ -8,6 +8,7 @@ from app.core.ownership import (
     owned_conversation,
     owned_course,
     owned_notebook,
+    require_owned_resource_ids,
 )
 from app.db.database import get_db
 from app.db.models import Conversation, ConversationMessage
@@ -204,6 +205,13 @@ def send_message(
     db: Session = Depends(get_db),
 ) -> ConversationMessageRead:
     _guard_conversation(db, conversation_id)
+    # 会话已归属本人，但请求体可自带 material / notebook 上下文，必须逐一核对。
+    require_owned_resource_ids(
+        db,
+        current_owner_id(),
+        material_id=payload.material_id,
+        notebook_id=(payload.notebook_context or {}).get("notebook_id"),
+    )
     conversation, assistant = send_conversation_message(
         db, conversation_id, question=payload.question,
         learning_goal=payload.learning_goal,

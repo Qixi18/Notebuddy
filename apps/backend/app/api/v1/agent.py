@@ -11,7 +11,11 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.ownership import current_owner_id, owned_conversation
+from app.core.ownership import (
+    current_owner_id,
+    owned_conversation,
+    require_owned_resource_ids,
+)
 from app.db.database import get_db
 from app.schemas.api import AgentMessageCreate
 from app.services.agent_execution import (
@@ -54,6 +58,13 @@ def send_agent_message(
 ) -> StreamingResponse:
     # SSE 会回放会话证据与提示词：必须在建流之前确认归属，避免跨主体泄露。
     owned_conversation(db, conversation_id, current_owner_id())
+    # 请求体可选携带资料与 Notebook 上下文；越权时同样在建流前拒绝。
+    require_owned_resource_ids(
+        db,
+        current_owner_id(),
+        material_id=payload.material_id,
+        notebook_id=getattr(payload.notebook_context, "notebook_id", None),
+    )
     events = agent_message_events(conversation_id, _command(payload), db)
 
     def event_stream() -> Iterator[str]:

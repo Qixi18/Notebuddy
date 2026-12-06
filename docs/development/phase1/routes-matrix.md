@@ -84,21 +84,21 @@
 | 22 | GET | `/api/v1/config/status` | config | `apps/backend/app/api/v1/config.py:70` | — | — | json | 运维/管理（须封闭） |
 | 23 | POST | `/api/v1/config/test-connectivity` | config | `apps/backend/app/api/v1/config.py:110` | — | — | json | 运维/管理（须封闭） |
 | 24 | POST | `/api/v1/config/test-vision-capability` | config | `apps/backend/app/api/v1/config.py:134` | — | — | json | 运维/管理（须封闭） |
-| 25 | DELETE | `/api/v1/conversations/{conversation_id}` | conversations | `apps/backend/app/api/v1/conversations.py:170` | conversation_id | — | json | 私人（须 owner 判定） |
-| 26 | PATCH | `/api/v1/conversations/{conversation_id}` | conversations | `apps/backend/app/api/v1/conversations.py:161` | conversation_id | — | json | 私人（须 owner 判定） |
-| 27 | POST | `/api/v1/conversations/{conversation_id}/agent-messages` | agent | `apps/backend/app/api/v1/agent.py:49` | conversation_id | — | SSE | 私人（须 owner 判定） |
-| 28 | GET | `/api/v1/conversations/{conversation_id}/messages` | conversations | `apps/backend/app/api/v1/conversations.py:193` | conversation_id | — | json | 私人（须 owner 判定） |
-| 29 | POST | `/api/v1/conversations/{conversation_id}/messages` | conversations | `apps/backend/app/api/v1/conversations.py:200` | conversation_id | — | json | 私人（须 owner 判定） |
+| 25 | DELETE | `/api/v1/conversations/{conversation_id}` | conversations | `apps/backend/app/api/v1/conversations.py:171` | conversation_id | — | json | 私人（须 owner 判定） |
+| 26 | PATCH | `/api/v1/conversations/{conversation_id}` | conversations | `apps/backend/app/api/v1/conversations.py:162` | conversation_id | — | json | 私人（须 owner 判定） |
+| 27 | POST | `/api/v1/conversations/{conversation_id}/agent-messages` | agent | `apps/backend/app/api/v1/agent.py:53` | conversation_id | — | SSE | 私人（须 owner 判定） |
+| 28 | GET | `/api/v1/conversations/{conversation_id}/messages` | conversations | `apps/backend/app/api/v1/conversations.py:194` | conversation_id | — | json | 私人（须 owner 判定） |
+| 29 | POST | `/api/v1/conversations/{conversation_id}/messages` | conversations | `apps/backend/app/api/v1/conversations.py:201` | conversation_id | — | json | 私人（须 owner 判定） |
 | 30 | GET | `/api/v1/courses` | courses | `apps/backend/app/api/v1/courses.py:61` | — | — | json | 私人（须 owner 判定） |
 | 31 | POST | `/api/v1/courses` | courses | `apps/backend/app/api/v1/courses.py:51` | — | — | json | 私人（须 owner 判定） |
 | 32 | GET | `/api/v1/courses/deleted` | courses | `apps/backend/app/api/v1/courses.py:76` | — | — | json | 私人（须 owner 判定） |
 | 33 | DELETE | `/api/v1/courses/{course_id}` | courses | `apps/backend/app/api/v1/courses.py:98` | course_id | — | json | 私人（须 owner 判定） |
 | 34 | PATCH | `/api/v1/courses/{course_id}` | courses | `apps/backend/app/api/v1/courses.py:70` | course_id | — | json | 私人（须 owner 判定） |
-| 35 | POST | `/api/v1/courses/{course_id}/assistant` | assistant | `apps/backend/app/api/v1/assistant.py:29` | course_id | — | json | 私人（须 owner 判定） |
+| 35 | POST | `/api/v1/courses/{course_id}/assistant` | assistant | `apps/backend/app/api/v1/assistant.py:35` | course_id | — | json | 私人（须 owner 判定） |
 | 36 | GET | `/api/v1/courses/{course_id}/backups` | backup | `apps/backend/app/api/v1/backup.py:116` | course_id | — | json | 运维/管理（须封闭） |
-| 37 | GET | `/api/v1/courses/{course_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:178` | course_id | — | json | 私人（须 owner 判定） |
-| 38 | POST | `/api/v1/courses/{course_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:135` | course_id | — | json | 私人（须 owner 判定） |
-| 39 | GET | `/api/v1/courses/{course_id}/conversations/search` | conversations | `apps/backend/app/api/v1/conversations.py:184` | course_id | — | json | 私人（须 owner 判定） |
+| 37 | GET | `/api/v1/courses/{course_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:179` | course_id | — | json | 私人（须 owner 判定） |
+| 38 | POST | `/api/v1/courses/{course_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:136` | course_id | — | json | 私人（须 owner 判定） |
+| 39 | GET | `/api/v1/courses/{course_id}/conversations/search` | conversations | `apps/backend/app/api/v1/conversations.py:185` | course_id | — | json | 私人（须 owner 判定） |
 | 40 | GET | `/api/v1/courses/{course_id}/deleted-materials` | material_routes/materials | `apps/backend/app/api/v1/material_routes/materials.py:83` | course_id | — | json | 私人（须 owner 判定） |
 | 41 | GET | `/api/v1/courses/{course_id}/deletion-preview` | courses | `apps/backend/app/api/v1/courses.py:92` | course_id | — | json | 私人（须 owner 判定） |
 | 42 | GET | `/api/v1/courses/{course_id}/feedback` | feedback | `apps/backend/app/api/v1/feedback.py:31` | course_id | — | json | 私人（须 owner 判定） |
@@ -193,8 +193,8 @@
 | 131 | POST | `/api/v1/notebooks/{notebook_id}/attachments` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:91` | notebook_id | — | multipart | 私人（须 owner 判定） |
 | 132 | POST | `/api/v1/notebooks/{notebook_id}/bind` | notebook_routes/lifecycle | `apps/backend/app/api/v1/notebook_routes/lifecycle.py:118` | notebook_id | — | json | 私人（须 owner 判定） |
 | 133 | GET | `/api/v1/notebooks/{notebook_id}/blocks/{block_id}/sources` | notebook_routes/documents | `apps/backend/app/api/v1/notebook_routes/documents.py:59` | notebook_id | — | json | 私人（须 owner 判定） |
-| 134 | GET | `/api/v1/notebooks/{notebook_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:155` | notebook_id | — | json | 私人（须 owner 判定） |
-| 135 | POST | `/api/v1/notebooks/{notebook_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:146` | notebook_id | — | json | 私人（须 owner 判定） |
+| 134 | GET | `/api/v1/notebooks/{notebook_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:156` | notebook_id | — | json | 私人（须 owner 判定） |
+| 135 | POST | `/api/v1/notebooks/{notebook_id}/conversations` | conversations | `apps/backend/app/api/v1/conversations.py:147` | notebook_id | — | json | 私人（须 owner 判定） |
 | 136 | DELETE | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:69` | notebook_id | — | json | 私人（须 owner 判定） |
 | 137 | GET | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:61` | notebook_id | — | FileResponse | 私人（须 owner 判定） |
 | 138 | PUT | `/api/v1/notebooks/{notebook_id}/cover` | notebook_routes/resources | `apps/backend/app/api/v1/notebook_routes/resources.py:50` | notebook_id | — | multipart | 私人（须 owner 判定） |

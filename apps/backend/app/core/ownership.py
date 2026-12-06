@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal
-from app.db.models import Conversation, Course, Notebook
+from app.db.models import Conversation, Course, Material, Notebook
 
 NOT_FOUND_DETAIL = "resource not found"
 
@@ -76,3 +76,44 @@ def owned_conversation(
     ):
         raise _reject()
     return conversation
+
+
+def material_owner_id(db: Session, material: Material) -> str | None:
+    """资料归属：优先所属 Notebook，其次旧版课程归属。"""
+    if material.notebook_id is not None:
+        book = db.get(Notebook, material.notebook_id)
+        return notebook_owner_id(db, book) if book is not None else None
+    if material.course_id is not None:
+        course = db.get(Course, material.course_id)
+        return course.owner_id if course is not None else None
+    return None
+
+
+def owned_material(db: Session, material_id: str, owner_id: str | None) -> Material:
+    material = db.get(Material, material_id)
+    if material is None or (
+        owner_id is not None and material_owner_id(db, material) != owner_id
+    ):
+        raise _reject()
+    return material
+
+
+def require_owned_resource_ids(
+    db: Session,
+    owner_id: str | None,
+    *,
+    material_id: str | None = None,
+    notebook_id: str | None = None,
+) -> None:
+    """校验请求体里客户端自带的资源 id。
+
+    会话/课程本身已由路由守卫，但请求体仍可携带任意 `material_id`、
+    `notebook_context.notebook_id`；这些必须与主体归属一致，否则检索会把
+    别人的资料送进提示词（ADR-0021 决定 2）。
+    """
+    if owner_id is None:
+        return
+    if notebook_id:
+        owned_notebook(db, notebook_id, owner_id)
+    if material_id:
+        owned_material(db, material_id, owner_id)
