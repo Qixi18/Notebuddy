@@ -4,10 +4,10 @@
 
 ## 统计
 
-- 表数：**60**（ORM 映射类 58）
+- 表数：**61**（ORM 映射类 59）
 - FK 列引用：**113**（ondelete 分布：CASCADE=83、NO ACTION=1、RESTRICT=4、SET NULL=25）
 - 方言风险项（`sqlite_where` / 布尔 `server_default`）：**14**
-- 无法通过 FK 到达 `courses` 的表：**4**
+- 无法通过 FK 到达 `courses` 的表：**5**
 - 存在多条等长归属路径、需逐条裁决的表：**14**
 
 ## 矩阵
@@ -77,4 +77,5 @@
 | `retrieval_chunks` | RetrievalChunk | 7 | 2 | courses.course_id(CASCADE), page_blocks.page_block_id(CASCADE) | retrieval_chunks→courses | 1 | 1 | 随父级 CASCADE | 1 | — |
 | `review_artifacts` | ReviewArtifact | 9 | 2 | conversations.conversation_id(SET NULL), courses.course_id(CASCADE) | review_artifacts→courses | 1 | 1 | CASCADE 为主 + 混合 | 0 | 布尔 server_default=0: dismissed; 布尔 server_default=0: favorite |
 | `source_refs` | SourceRef | 8 | 1 | page_blocks.page_block_id(CASCADE) | source_refs←knowledge_node_source_refs→knowledge_nodes→courses | 3 | 5 | 随父级 CASCADE | 0 | — |
+| `user_principals` | UserPrincipal | 6 | 0 | — | 不可达：无 FK 路径到 courses | -1 | 0 | 根对象（需显式生命周期） | 0 | — |
 | `web_sources` | WebSource | 13 | 4 | courses.course_id(CASCADE), knowledge_nodes.knowledge_node_id(SET NULL), materials.material_id(CASCADE), notebooks.notebook_id(CASCADE) | web_sources→courses | 1 | 1 | CASCADE 为主 + 混合 | 0 | — |

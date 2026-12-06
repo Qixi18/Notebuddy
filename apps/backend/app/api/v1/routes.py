@@ -11,6 +11,7 @@ from app.api.v1 import (
     forest,
     forest_imports,
     generation,
+    identity,
     jobs,
     knowledge,
     materials,
@@ -20,5 +21,5 @@ from app.api.v1 import (
 )
 
 router = APIRouter()
-for module in (config, courses, materials, jobs, knowledge, notebook, generation, assistant, conversations, agent, feedback, backup, terms, forest, forest_imports, quiz):
+for module in (config, courses, materials, jobs, knowledge, notebook, generation, assistant, conversations, agent, feedback, backup, terms, forest, forest_imports, quiz, identity):
     router.include_router(module.router)

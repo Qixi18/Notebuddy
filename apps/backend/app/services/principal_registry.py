@@ -1,0 +1,55 @@
+"""主体登记（ADR-0020）。
+
+幂等：同一主体首次出现时创建，之后只更新 `last_seen_at` 与 `kind`。
+并发首次登记时依赖主键冲突回退，不产生重复行。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.db.identity_models import UserPrincipal
+from app.db.model_utils import utc_now
+
+
+def ensure_principal(
+    db: Session,
+    *,
+    principal_id: str,
+    kind: str,
+    display_name: str | None = None,
+) -> UserPrincipal:
+    """幂等返回主体记录；首次调用创建，之后刷新 `last_seen_at`。"""
+    row = db.get(UserPrincipal, principal_id)
+    now = utc_now()
+    if row is None:
+        row = UserPrincipal(
+            id=principal_id,
+            kind=kind,
+            status="active",
+            display_name=display_name,
+            created_at=now,
+            last_seen_at=now,
+        )
+        db.add(row)
+        try:
+            db.commit()
+        except IntegrityError:
+            # 并发首次登记：另一请求已插入，回退并读取既有行。
+            db.rollback()
+            existing = db.get(UserPrincipal, principal_id)
+            if existing is None:
+                raise
+            row = existing
+        return row
+    changed = False
+    if row.kind != kind:
+        row.kind = kind
+        changed = True
+    if row.last_seen_at != now:
+        row.last_seen_at = now
+        changed = True
+    if changed:
+        db.commit()
+    return row

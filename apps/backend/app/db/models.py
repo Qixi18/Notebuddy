@@ -26,6 +26,7 @@ from app.db.forest_models import (
     ForestCourseProfile,  # noqa: F401 - compatibility exports
     ForestJob,  # noqa: F401 - compatibility exports
 )
+from app.db.identity_models import UserPrincipal  # noqa: F401 - register table
 from app.db.model_utils import new_id, utc_now
 
 note_source_refs = Table(

@@ -29,8 +29,8 @@
 | --- | --- | --- |
 | `apps/web/src/features/assistant/citations.ts:7` | URL 生产点（消费者在别处） | `return withApiBase(`/api/v1/notebooks/${encodeURIComponent(source.notebook_id)}/assets/${encodeURIComponent(source.asset_id)}/content`)` |
 | `apps/web/src/features/notebook-editor/DocumentSourcePreview.tsx:97` | originalFileUrl | `const originalFileUrl = originalUrl ?? withApiBase(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/${encodeURIComponent(assetId)}/content`)` |
-| `apps/web/src/features/notebook-workspace/hooks/useNotebookResources.ts:205` | src: | `// the document contract intentionally stores /api/v1/assets/{id}/content.` |
-| `apps/web/src/features/notebook-workspace/hooks/useNotebookResources.ts:206` | src: | `src: `/api/v1/assets/${inline.id}/content`, assetId: inline.id, alt: asset.original_name,` |
+| `apps/web/src/features/notebook-workspace/hooks/useNotebookResources.ts:204` | src: | `// the document contract intentionally stores /api/v1/assets/{id}/content.` |
+| `apps/web/src/features/notebook-workspace/hooks/useNotebookResources.ts:205` | src: | `src: `/api/v1/assets/${inline.id}/content`, assetId: inline.id, alt: asset.original_name,` |
 | `apps/web/src/pages/CourseLibraryPage.tsx:506` | cover_url | `setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.map((note) => note.id === selectedNote.id ? { ...note, cover_url: withApiBase(`/ap` |
 
 ## 影响

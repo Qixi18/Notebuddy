@@ -97,7 +97,9 @@ export function createApp(config: GatewayConfig, auth: Auth): express.Express {
       Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0])
         .on('error', () => res.destroy())
         .pipe(res)
-    } catch {
+    } catch (error) {
+      // 打日志但不回显细节给客户端，避免泄露上游地址/堆栈。
+      console.error(`[gateway] proxy error for ${req.method} ${req.originalUrl}:`, (error as Error).message)
       if (!res.headersSent) {
         res.status(503).json({ detail: 'backend unavailable' })
       } else {

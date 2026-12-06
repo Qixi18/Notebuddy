@@ -1,9 +1,9 @@
 {
   "base_branch": "feat/auth-database",
-  "base_commit": "f9027c0aa3039c7f3a43294139e0bde7d7287e24",
+  "base_commit": "8a8382a1fb791cc8184a1258ce8621828ff0d962",
   "command": "apps\\backend\\.venv-document\\Scripts\\python.exe scripts\\qa\\phase1_baseline.py",
   "counts": {
-    "api_routes": 170,
+    "api_routes": 171,
     "bare_media_urls": 5,
     "desktop_checks": 7,
     "desktop_failures": 0,
@@ -14,17 +14,17 @@
     "migration_batch_alter_revisions": 11,
     "migration_heads": 1,
     "migration_merges": 4,
-    "migration_revisions": 36,
+    "migration_revisions": 37,
     "migration_roots": 1,
     "migration_sqlite_dialect_revisions": 4,
     "missing_from_walk": 0,
     "multipart_operations": 9,
-    "openapi_operations": 170,
-    "openapi_paths": 144,
-    "operations": 170,
+    "openapi_operations": 171,
+    "openapi_paths": 145,
+    "operations": 171,
     "operations_with_optional_scope": 11,
-    "operations_without_any_resource_key": 31,
-    "operations_without_course_or_notebook": 74,
+    "operations_without_any_resource_key": 32,
+    "operations_without_course_or_notebook": 75,
     "optional_scope_operations": 11,
     "orphan_bytecode": 1,
     "sse_operations": 1,
@@ -37,9 +37,9 @@
       "SET NULL": 25
     },
     "table_multi_path_tables": 14,
-    "table_orm_classes": 58,
-    "table_tables": 60,
-    "table_unreachable_tables": 4
+    "table_orm_classes": 59,
+    "table_tables": 61,
+    "table_unreachable_tables": 5
   },
   "outputs": [
     "desktop-runnability.md",
