@@ -23,8 +23,10 @@ def visit_course(db: Session, course_id: str) -> dict:
     return {"last_opened_at": course.last_opened_at}
 
 
-def create_course(db: Session, *, name: str, description: str | None) -> Course:
-    course = Course(name=name, description=description)
+def create_course(
+    db: Session, *, name: str, description: str | None, owner_id: str | None = None
+) -> Course:
+    course = Course(name=name, description=description, owner_id=owner_id)
     db.add(course)
     db.flush()
     ensure_profile(db, course, auto_home=True)

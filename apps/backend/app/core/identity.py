@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import os
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Final
 
@@ -40,6 +41,12 @@ class Principal:
 
     id: str
     kind: str
+
+
+# 当前请求主体。中间件写入；路由可直接读取，无需新增 Request 参数。
+_CURRENT_PRINCIPAL: ContextVar[Principal | None] = ContextVar(
+    "notebuddy_current_principal", default=None
+)
 
 
 def internal_secret() -> str:
@@ -101,13 +108,23 @@ class IdentityMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         principal = principal_from_request(request)
         request.state.principal = principal
-        if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+        token = _CURRENT_PRINCIPAL.set(principal)
+        try:
+            if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+                return await call_next(request)
+            if require_identity_enabled() and principal is None:
+                return JSONResponse(status_code=401, content={"detail": "authentication required"})
             return await call_next(request)
-        if require_identity_enabled() and principal is None:
-            return JSONResponse(status_code=401, content={"detail": "authentication required"})
-        return await call_next(request)
+        finally:
+            _CURRENT_PRINCIPAL.reset(token)
 
 
-def current_principal(request: Request) -> Principal | None:
-    """供路由/服务读取已校验主体。"""
-    return getattr(request.state, "principal", None)
+def current_principal(request: Request | None = None) -> Principal | None:
+    """读取当前请求的主体。
+
+    优先用 `request.state`（有请求对象时）；路由函数被直接调用（测试/内部用例）
+    时退化为 contextvar，默认 None。这样路由签名不必新增 `Request` 参数。
+    """
+    if request is not None:
+        return getattr(request.state, "principal", None)
+    return _CURRENT_PRINCIPAL.get()

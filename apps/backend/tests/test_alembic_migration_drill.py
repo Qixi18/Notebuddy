@@ -20,7 +20,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 BASE_REVISION = "d9e4a7b21c60"
 AGENT_REVISION = "e29a10c7f501"
-HEAD_REVISION = "c9e21f4a7b30"
+HEAD_REVISION = "d5b8a1c3f720"
 PROCESSING_REVISION = "a5e3c8d1f209"
 
 NOTEBOOK_DOCUMENT = json.dumps(

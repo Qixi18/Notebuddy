@@ -1,6 +1,6 @@
 {
   "base_branch": "feat/auth-database",
-  "base_commit": "8a8382a1fb791cc8184a1258ce8621828ff0d962",
+  "base_commit": "6b0c9248817d4688ed948188533da038d099be3e",
   "command": "apps\\backend\\.venv-document\\Scripts\\python.exe scripts\\qa\\phase1_baseline.py",
   "counts": {
     "api_routes": 171,
@@ -14,7 +14,7 @@
     "migration_batch_alter_revisions": 11,
     "migration_heads": 1,
     "migration_merges": 4,
-    "migration_revisions": 37,
+    "migration_revisions": 38,
     "migration_roots": 1,
     "migration_sqlite_dialect_revisions": 4,
     "missing_from_walk": 0,

@@ -4,7 +4,7 @@
 
 ## 统计
 
-- revision 数：**37**
+- revision 数：**38**
 - head 数：**1**
 - 根 revision 数：**1**
 - merge revision 数：**4**
@@ -49,6 +49,7 @@
 | `c9e21f4a7b30_user_principals.py` | `c9e21f4a7b30` | a0f9e62cc183 | — | 否 |
 | `d0a6f3c9b812_merge_course_and_agent_heads.py` | `d0a6f3c9b812` | b7e4c2a19f63, c5a7b2e91f34 | — | 否 |
 | `d51e8f0a2b63_knowledge_forest.py` | `d51e8f0a2b63` | a81c6e204f35 | — | 否 |
+| `d5b8a1c3f720_owner_columns.py` | `d5b8a1c3f720` | c9e21f4a7b30 | — | 否 |
 | `d8e3f0b15c27_notebook_relation_anchors.py` | `d8e3f0b15c27` | c7d2e9a04b16 | — | 是 |
 | `d9e4a7b21c60_document_ir_persistence_contract.py` | `d9e4a7b21c60` | a41d9c7e2b60 | — | 是 |
 | `e29a10c7f501_agent_learning_artifacts.py` | `e29a10c7f501` | d9e4a7b21c60 | — | 否 |

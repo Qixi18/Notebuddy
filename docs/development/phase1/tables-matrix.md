@@ -25,7 +25,7 @@
 | `backup_records` | BackupRecord | 9 | 1 | courses.course_id(SET NULL) | backup_records→courses | 1 | 1 | 父级删除时解绑（SET NULL） | 0 | — |
 | `conversation_messages` | ConversationMessage | 12 | 1 | conversations.conversation_id(CASCADE) | conversation_messages→conversations→courses | 2 | 1 | 随父级 CASCADE | 1 | — |
 | `conversations` | Conversation | 10 | 2 | courses.course_id(CASCADE), notebooks.notebook_id(SET NULL) | conversations→courses | 1 | 1 | CASCADE 为主 + 混合 | 0 | — |
-| `courses` | Course | 7 | 0 | — | courses（自身即根） | 0 | 1 | 软删除（deleted_at）+ 需显式清理 | 0 | — |
+| `courses` | Course | 8 | 0 | — | courses（自身即根） | 0 | 1 | 软删除（deleted_at）+ 需显式清理 | 0 | — |
 | `cross_course_relations` | CrossCourseRelation | 16 | 4 | courses.source_course_id(CASCADE), courses.target_course_id(CASCADE), notes.source_note_id(CASCADE), notes.target_note_id(CASCADE) | cross_course_relations→courses | 1 | 2 | 随父级 CASCADE | 1 | — |
 | `curriculum_imports` | CurriculumImport | 11 | 0 | — | curriculum_imports←forest_jobs→courses | 2 | 1 | 根对象（需显式生命周期） | 0 | — |
 | `document_blocks` | DocumentBlock | 19 | 2 | document_pages.page_id(CASCADE), document_parse_runs.parse_run_id(CASCADE) | document_blocks→document_parse_runs→assets←materials→courses | 4 | 2 | 随父级 CASCADE | 1 | — |
@@ -64,7 +64,7 @@
 | `notebook_revision_assets` | NotebookRevisionAsset | 6 | 5 | notebook_assets.asset_id(RESTRICT), notebook_assets.notebook_id(RESTRICT), notebook_assets.owner_link_id(RESTRICT), notebook_document_revisions.notebook_id(CASCADE), notebook_document_revisions.revision_id(CASCADE) | notebook_revision_assets→notebook_assets→notebooks→courses | 3 | 5 | CASCADE 为主 + 混合 | 1 | — |
 | `notebook_sections` | NotebookSection | 10 | 2 | courses.course_id(SET NULL), notebooks.notebook_id(CASCADE) | notebook_sections→courses | 1 | 1 | CASCADE 为主 + 混合 | 1 | — |
 | `notebook_upload_batches` | NotebookUploadBatch | 6 | 1 | notebooks.notebook_id(CASCADE) | notebook_upload_batches→notebooks→courses | 2 | 1 | 随父级 CASCADE | 0 | — |
-| `notebooks` | Notebook | 15 | 1 | courses.course_id(SET NULL) | notebooks→courses | 1 | 1 | 软删除（deleted_at）+ 需显式清理 | 2 | sqlite_where: uq_notebooks_default; 布尔 server_default=0: is_default |
+| `notebooks` | Notebook | 16 | 1 | courses.course_id(SET NULL) | notebooks→courses | 1 | 1 | 软删除（deleted_at）+ 需显式清理 | 2 | sqlite_where: uq_notebooks_default; 布尔 server_default=0: is_default |
 | `notes` | Note | 18 | 4 | courses.course_id(CASCADE), knowledge_nodes.knowledge_node_id(CASCADE), materials.material_id(SET NULL), notebooks.notebook_id(NO ACTION) | notes→courses | 1 | 1 | CASCADE 为主 + 混合 | 1 | — |
 | `page_blocks` | PageBlock | 12 | 1 | material_pages.page_id(CASCADE) | page_blocks←retrieval_chunks→courses | 2 | 1 | 随父级 CASCADE | 0 | — |
 | `processing_jobs` | ProcessingJob | 18 | 1 | materials.material_id(CASCADE) | processing_jobs→materials→courses | 2 | 1 | 随父级 CASCADE | 2 | sqlite_where: uq_processing_jobs_active_material |

@@ -38,6 +38,7 @@
 - [ADR-0018：桌面来源、打包与认证回调](ADR-0018-desktop-origin-packaging.md) — Proposed，裁决 Electron 打包版的运行来源、打包配置、深链回调与凭证通道；当前打包链路 7 项静态检查全 FAIL，见 [第一阶段证据](../development/phase1/desktop-runnability.md)。
 - [ADR-0019：PostgreSQL 迁移基线与方言改写](ADR-0019-postgresql-migration-baseline.md) — Proposed，修订 ADR-0012 的 `create_all()+stamp` 与双跑条款；冻结已发布 36 个 SQLite revision，新建可复审 PG baseline。
 - [ADR-0020：Gateway 认证边界与可信主体](ADR-0020-gateway-auth-boundary.md) — Proposed，Better Auth 唯一认证权威、Gateway 唯一公网入口、Backend 只信任内部主体凭据并默认拒绝未分类私人路由。
+- [ADR-0021：业务归属与 owner 隔离](ADR-0021-ownership-isolation.md) — Proposed，私有根对象加 `owner_id`、查询带 owner 谓词、跨主体返回 404、未归属数据视为 legacy；课程切片已实施。
 
 ## 状态含义
 
