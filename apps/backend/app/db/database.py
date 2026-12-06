@@ -1,3 +1,10 @@
+"""数据库引擎与 Session。
+
+方言归一边界（ADR-0019）：SQLite 的连接参数与 PRAGMA 只在 DSN 为 sqlite 时生效；
+服务端业务使用 `DATABASE_URL` 指向 PostgreSQL，连接池参数也按方言分支。
+默认（未设置 `DATABASE_URL`）仍是本地 SQLite，行为与改造前完全一致。
+"""
+
 from __future__ import annotations
 
 from collections.abc import Generator
@@ -17,19 +24,35 @@ class Base(DeclarativeBase):
 # 给足等待时间，让并发的写操作排队而不是直接失败。
 _SQLITE_BUSY_TIMEOUT_SECONDS = 30
 
-engine = create_engine(
-    settings.database_url,
-    connect_args={
-        "check_same_thread": False,
-        "timeout": _SQLITE_BUSY_TIMEOUT_SECONDS,
-    },
-)
+
+def _engine_kwargs() -> dict[str, object]:
+    """按 DSN 方言返回引擎参数。
+
+    `check_same_thread`/`timeout` 是 sqlite3 专用，传给 psycopg 会直接报错；
+    反之 PostgreSQL 需要连接池探活，避免云库空闲断连后首个请求失败。
+    """
+    if settings.is_sqlite:
+        return {
+            "connect_args": {
+                "check_same_thread": False,
+                "timeout": _SQLITE_BUSY_TIMEOUT_SECONDS,
+            },
+        }
+    return {
+        "pool_pre_ping": True,
+        "pool_size": 5,
+        "max_overflow": 5,
+        "pool_recycle": 1800,
+    }
+
+
+engine = create_engine(settings.database_url, **_engine_kwargs())
 
 
 @event.listens_for(engine, "connect")
 def configure_sqlite(dbapi_connection: object, _: object) -> None:
-    """连接建立时统一设置 SQLite 行为。"""
-    if not settings.database_url.startswith("sqlite"):
+    """连接建立时统一设置 SQLite 行为；非 SQLite 方言直接返回。"""
+    if not settings.is_sqlite:
         return
     cursor = dbapi_connection.cursor()
     try:
