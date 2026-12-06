@@ -17,6 +17,7 @@ from app.db.forest_models import ForestJob
 from app.db.models import (
     Conversation,
     Course,
+    KnowledgeProposal,
     Material,
     Notebook,
     NotebookRelation,
@@ -190,3 +191,17 @@ def owned_forest_job(db: Session, job_id: str, owner_id: str | None) -> ForestJo
         raise HTTPException(status_code=403, detail="该森林任务无法归属到当前主体")
     owned_course(db, job.course_id, owner_id)
     return job
+
+
+def owned_knowledge_proposal(
+    db: Session, proposal_id: str, owner_id: str | None
+) -> KnowledgeProposal:
+    """知识提案归属：按所属课程判定。"""
+    proposal = db.get(KnowledgeProposal, proposal_id)
+    if proposal is None:
+        raise _reject()
+    if owner_id is not None:
+        if proposal.course_id is None:
+            raise _reject()
+        owned_course(db, proposal.course_id, owner_id)
+    return proposal

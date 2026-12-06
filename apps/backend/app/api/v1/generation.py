@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.ownership import current_owner_id, owned_notebook
 from app.db.database import get_db
-from app.db.models import Notebook, NotebookGenerationJob
+from app.db.models import NotebookGenerationJob
 from app.schemas.generation import NotebookGenerationCreate, NotebookGenerationJobRead
 from app.services.generation_jobs import _job_read
 from app.services.generation_jobs import cancel_generation_job as _cancel_generation_job
@@ -23,14 +24,13 @@ def create_generation_job(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
 ):
+    owned_notebook(db, notebook_id, current_owner_id())
     return _create_generation_job(db, notebook_id, payload.asset_ids, idempotency_key)
 
 
 @router.get("/notebooks/{notebook_id}/generation-jobs", response_model=list[NotebookGenerationJobRead])
 def list_generation_jobs(notebook_id: str, db: Session = Depends(get_db)):
-    notebook = db.get(Notebook, notebook_id)
-    if notebook is None or notebook.deleted_at is not None:
-        raise HTTPException(404, "笔记不存在")
+    owned_notebook(db, notebook_id, current_owner_id())
     jobs = db.scalars(select(NotebookGenerationJob).where(
         NotebookGenerationJob.notebook_id == notebook_id,
     ).order_by(NotebookGenerationJob.created_at.desc()).limit(100)).all()
@@ -39,6 +39,7 @@ def list_generation_jobs(notebook_id: str, db: Session = Depends(get_db)):
 
 @router.get("/notebooks/{notebook_id}/generation-jobs/{job_id}", response_model=NotebookGenerationJobRead)
 def get_generation_job(notebook_id: str, job_id: str, db: Session = Depends(get_db)):
+    owned_notebook(db, notebook_id, current_owner_id())
     job = db.scalar(select(NotebookGenerationJob).where(
         NotebookGenerationJob.id == job_id,
         NotebookGenerationJob.notebook_id == notebook_id,
@@ -51,10 +52,12 @@ def get_generation_job(notebook_id: str, job_id: str, db: Session = Depends(get_
 @router.post("/notebooks/{notebook_id}/generation-jobs/{job_id}/retry",
              response_model=NotebookGenerationJobRead, status_code=202)
 def retry_generation_job(notebook_id: str, job_id: str, db: Session = Depends(get_db)):
+    owned_notebook(db, notebook_id, current_owner_id())
     return _retry_generation_job(db, notebook_id, job_id)
 
 
 @router.post("/notebooks/{notebook_id}/generation-jobs/{job_id}/cancel",
              response_model=NotebookGenerationJobRead)
 def cancel_generation_job(notebook_id: str, job_id: str, db: Session = Depends(get_db)):
+    owned_notebook(db, notebook_id, current_owner_id())
     return _cancel_generation_job(db, notebook_id, job_id)
