@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.identity import current_principal
+from app.core.ownership import current_owner_id as _owner_id
+from app.core.ownership import owned_course as _owned_course
 from app.db.database import get_db
 from app.db.models import Course
 from app.schemas.api import (
@@ -39,23 +40,6 @@ from app.services.course_management import (
 )
 
 router = APIRouter()
-
-
-def _owner_id() -> str | None:
-    """当前主体 id；未启用身份时返回 None（单机开发行为不变，ADR-0021 决定 4）。
-
-    主体经 contextvar 传递，路由函数签名保持原样，便于内部用例直接调用。
-    """
-    principal = current_principal()
-    return principal.id if principal else None
-
-
-def _owned_course(db: Session, course_id: str, owner_id: str | None) -> Course:
-    """按主体校验课程归属；跨主体一律 404，不泄露存在性（ADR-0021 决定 3）。"""
-    course = db.get(Course, course_id)
-    if course is None or (owner_id is not None and course.owner_id != owner_id):
-        raise HTTPException(status_code=404, detail="course not found")
-    return course
 
 
 @router.post("/courses/{course_id}/visit")

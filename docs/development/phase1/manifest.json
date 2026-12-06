@@ -1,6 +1,6 @@
 {
   "base_branch": "feat/auth-database",
-  "base_commit": "6b0c9248817d4688ed948188533da038d099be3e",
+  "base_commit": "bf71e5b85bbe93c2843cf65a4ae1e11f1f5f5c55",
   "command": "apps\\backend\\.venv-document\\Scripts\\python.exe scripts\\qa\\phase1_baseline.py",
   "counts": {
     "api_routes": 171,

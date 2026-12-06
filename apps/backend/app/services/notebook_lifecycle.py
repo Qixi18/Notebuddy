@@ -81,11 +81,11 @@ def permanently_delete_notebook_service(db: Session, notebook_id: str) -> None:
         raise ApplicationError(409, str(exc)) from exc
 
 
-def create_unbound_notebook(db: Session, title: str) -> Notebook:
+def create_unbound_notebook(db: Session, title: str, owner_id: str | None = None) -> Notebook:
     normalized = title.strip()
     if not normalized:
         raise ApplicationError(422, "笔记名称不能为空")
-    book = Notebook(course_id=None, title=normalized, tree_slot=0, is_default=False)
+    book = Notebook(course_id=None, title=normalized, tree_slot=0, is_default=False, owner_id=owner_id)
     db.add(book)
     db.commit()
     db.refresh(book)
@@ -217,13 +217,15 @@ def unbind_notebook(db: Session, notebook_id: str) -> Notebook:
     return book
 
 
-def create_course_notebook(db: Session, course_id: str, title: str) -> Notebook:
+def create_course_notebook(
+    db: Session, course_id: str, title: str, owner_id: str | None = None
+) -> Notebook:
     normalized = title.strip()
     if not normalized:
         raise ApplicationError(422, "笔记本名称不能为空")
     slot, active_count = _reserve_course_notebook_slots(db, course_id)
     book = Notebook(course_id=course_id, title=normalized, tree_slot=slot,
-                    display_order=slot, is_default=active_count == 0)
+                    display_order=slot, is_default=active_count == 0, owner_id=owner_id)
     db.add(book)
     db.commit()
     db.refresh(book)
