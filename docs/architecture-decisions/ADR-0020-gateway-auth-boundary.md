@@ -80,6 +80,29 @@
 - Gateway 若缓冲 SSE，前端 30s 空闲超时会误判为断线（现有 `agentStream` 行为）。
 - 代理层若不加限流，匿名游客可放大模型费用。
 
+## Spike 实测结论（2026-12-06，better-auth 1.7.29）
+
+用真实 `auth.handler`（内存 SQLite）跑通后确认以下行为，**取代此前按文档的推测**。
+复现：`apps/gateway/scripts/better-auth-spike.mjs`（`node scripts/better-auth-spike.mjs`）。
+
+| 问题 | 实测结果 | 对本方案的影响 |
+| --- | --- | --- |
+| 匿名身份形态 | 邮箱为 `<随机>@anonymous.placeholder.invalid`（可用 `emailDomainName` 改），`user.isAnonymous = true` | 不可把匿名邮箱当作真实邮箱；限额与清理按 `isAnonymous` 判定 |
+| Origin/CSRF | 未信任 Origin → `403 INVALID_ORIGIN`；**缺少 Origin → 200（放行）**；`app://notebuddy` 加入 `trustedOrigins` 后 → 200 | 必须在 Gateway 侧强制 Origin 校验，不能只依赖 Better Auth；桌面来源必须显式登记 |
+| `onLinkAccount` | 匿名会话下 `sign-up/email` **触发**，参数为 `{ anonymousUser: { user }, newUser: { user } }` | 可在其中记录关联事实，但**不得**在其中搬文件（规划 §5.2） |
+| 关联后匿名身份 | **默认自动删除**匿名用户，其会话随即失效（`get-session` → `null`） | 与规划“取消/稍后认领保留源”冲突；实现认领流程必须设 `disableDeleteAnonymousUser: true` 并自行管理生命周期 |
+| 匿名删除开关 | 插件提供 `disableDeleteAnonymousUser`、`generateName`、`generateRandomEmail`、`emailDomainName` | 认领/注销状态机需显式选择这些参数，不能吃默认值 |
+| 会话撤销 | `sign-out` → 200，随后 `get-session` 为 `null` | 退出与账号切换可依赖该语义 |
+
+**由此追加两条决定**：
+
+8. 匿名插件必须显式配置 `disableDeleteAnonymousUser: true`，由我们的认领/注销状态机
+   决定何时删除源身份；不得依赖默认的“关联即删除”。
+9. Gateway 对携带 `Origin` 的请求做白名单校验（ADR-0018 的 `app://notebuddy` 与 Web 来源），
+   并对**缺失 Origin** 的浏览器式请求保持默认拒绝；服务间调用改用可信内部路径，不复用浏览器入口。
+
+
+
 ## 待裁决参数
 
 邮件服务商与发信域名、OTP/Session 时限、游客保留期与额度、限流阈值、
