@@ -11,6 +11,7 @@ from datetime import UTC, timedelta
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy import and_, exists, or_, select
 
 from app.db.identity_models import UserPrincipal
 from app.db.model_utils import utc_now
@@ -68,6 +69,64 @@ def ensure_principal(
     if changed:
         db.commit()
     return row
+
+
+def principal_execution_snapshot(db: Session) -> tuple[str | None, int | None]:
+    """Return the active trusted request principal and its lifecycle version.
+
+    The version is captured while the request is creating a durable task; workers
+    later compare this immutable snapshot before external work and result commits.
+    Local single-user calls without an authenticated principal retain NULL fields.
+    """
+    from app.core.identity import current_principal
+
+    principal = current_principal()
+    if principal is None:
+        return None, None
+    row = db.get(UserPrincipal, principal.id)
+    if row is None or row.kind != principal.kind or row.status != "active":
+        raise ApplicationError(403, "principal is unavailable for new work")
+    return row.id, row.status_version
+
+
+def eligible_task_owner(task_model):
+    """SQL predicate fencing queued work to a currently active principal version.
+
+    Local SQLite remains compatible with its single-user legacy queue. Shared
+    PostgreSQL workers require an explicit owner/version pair and a live registry row.
+    """
+    from app.core.config import settings
+
+    anonymous_legacy = and_(task_model.owner_id.is_(None), task_model.principal_version.is_(None))
+    registered_live = exists(select(UserPrincipal.id).where(
+        UserPrincipal.id == task_model.owner_id,
+        UserPrincipal.status == "active",
+        UserPrincipal.status_version == task_model.principal_version,
+    ))
+    if settings.is_sqlite:
+        return or_(anonymous_legacy, and_(task_model.owner_id.is_not(None), registered_live))
+    return and_(task_model.owner_id.is_not(None), task_model.principal_version.is_not(None), registered_live)
+
+
+def require_admin(db: Session, principal_id: str | None) -> UserPrincipal:
+    """Resolve an active administrator from the trusted request principal."""
+    if not principal_id:
+        raise ApplicationError(403, "administrator role required")
+    row = db.get(UserPrincipal, principal_id)
+    if row is None or row.status != "active" or row.role != "admin":
+        raise ApplicationError(403, "administrator role required")
+    return row
+
+
+def principal_snapshot_is_current(db: Session, owner_id: str | None, version: int | None) -> bool:
+    from app.core.config import settings
+
+    if owner_id is None and version is None:
+        return settings.is_sqlite
+    if owner_id is None or version is None:
+        return False
+    row = db.get(UserPrincipal, owner_id)
+    return bool(row and row.status == "active" and row.status_version == version)
 
 
 def transition_principal_status(

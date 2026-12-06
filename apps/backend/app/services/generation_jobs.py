@@ -15,6 +15,7 @@ from app.db.models import Notebook, NotebookAsset, NotebookGenerationInput, Note
 from app.generation.context import GenerationInputError, build_snapshot
 from app.generation.markdown_review import REVIEWED_MARKDOWN_VERSION
 from app.services.errors import ApplicationError
+from app.services.principal_registry import principal_execution_snapshot
 from app.workers.notebook_generation_worker import PROMPT_VERSION
 
 
@@ -140,8 +141,10 @@ def create_generation_job(
     if generator == 'deepseek':
         prompt_version = REVIEWED_MARKDOWN_VERSION
         snapshot.update(generator=generator, generation_workflow=prompt_version)
+    owner_id, principal_version = principal_execution_snapshot(db)
     job = NotebookGenerationJob(
         id=new_id(), notebook_id=notebook_id, idempotency_key=key,
+        owner_id=owner_id, principal_version=principal_version,
         request_fingerprint=request_fingerprint,
         status="pending", base_document_revision=notebook.document_revision,
         input_snapshot_json=json.dumps(snapshot, ensure_ascii=False),

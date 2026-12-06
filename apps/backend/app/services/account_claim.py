@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 import re
+import hashlib
+import shutil
+import uuid
+from threading import Event, Thread
+from datetime import timedelta
+from pathlib import Path
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -11,7 +17,13 @@ from sqlalchemy.orm import Session
 from app.db.account_models import AccountClaim, AuthInbox
 from app.db.identity_models import UserPrincipal
 from app.db.model_utils import new_id, utc_now
+from app.db.database import Base
+from app.db.account_models import AccountClaimItem
+from app.core.config import settings
+from app.db.models import Asset
+from app.notes.assets import AssetUnavailable, storage_path
 from app.services.errors import ApplicationError
+from app.services.account_claim_manifest import build_account_claim_manifest
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -81,6 +93,403 @@ def freeze_account_claim(db: Session, *, claim_id: str) -> AccountClaim:
 
     db.refresh(claim)
     return claim
+
+
+def execute_frozen_account_claim(
+    db: Session, *, claim_id: str, lease_token: str, lease_lost: Event | None = None,
+) -> AccountClaim:
+    """Run a resumable item-ledger Saga for a frozen account claim."""
+    claim = db.scalar(select(AccountClaim).where(AccountClaim.id == claim_id).with_for_update())
+    if claim is None:
+        raise ApplicationError(404, "account claim not found")
+    if claim.status == "completed":
+        return claim
+    if claim.status not in {"frozen", "failed_retryable", "reconciled", "transferring"}:
+        raise ApplicationError(409, "claim is not ready for transfer")
+    if claim.status == "transferring" and claim.lease_token != lease_token:
+        raise ApplicationError(409, "claim lease was taken by another worker")
+    if claim.lease_until is not None and claim.lease_until <= utc_now():
+        raise ApplicationError(409, "claim worker lease expired")
+    source = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.source_owner_id).with_for_update())
+    target = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.target_owner_id).with_for_update())
+    if source is None or target is None or source.status != "frozen" or target.status != "active":
+        if claim.status == "transferring":
+            claim.status = "manual_review"
+            claim.error_code = "principal_lifecycle_changed"
+            claim.lease_token = None
+            claim.lease_until = None
+            claim.updated_at = utc_now()
+            db.commit()
+            return claim
+        raise ApplicationError(409, "claim principals are not in a transferable state")
+    if source.status_version != claim.source_version or target.status_version != claim.target_version:
+        if claim.status == "transferring":
+            claim.status = "manual_review"
+            claim.error_code = "principal_lifecycle_changed"
+            claim.lease_token = None
+            claim.lease_until = None
+            claim.updated_at = utc_now()
+            db.commit()
+            return claim
+        raise ApplicationError(409, "claim principal version changed")
+    db.commit()
+
+    if claim.status in {"frozen", "failed_retryable"}:
+        manifest = build_account_claim_manifest(db, source_owner_id=source.id)
+        if not manifest.ready:
+            claim.status = (
+                "failed_retryable"
+                if manifest.conflict_codes and set(manifest.conflict_codes) == {"active_jobs_require_quiescence"}
+                else "manual_review"
+            )
+            claim.error_code = ",".join(manifest.conflict_codes)[:80]
+            claim.lease_token = None
+            claim.lease_until = None
+            claim.updated_at = utc_now()
+            db.commit()
+            return claim
+        if manifest.manifest_version != claim.manifest_version or manifest.manifest_hash != claim.manifest_hash:
+            claim.status = "manual_review"
+            claim.error_code = "manifest_changed"
+            claim.updated_at = utc_now()
+            db.commit()
+            return claim
+        existing_items = db.scalar(select(AccountClaimItem.id).where(
+            AccountClaimItem.claim_id == claim.id,
+        ).limit(1))
+        if existing_items is None:
+            now = utc_now()
+            for resource_type, resource_ids in sorted(manifest.resource_ids.items()):
+                for resource_id in resource_ids:
+                    if resource_type not in Base.metadata.tables or resource_type in {
+                        "user_principals", "user_system_policies", "user_daily_usage",
+                        "account_claims", "account_claim_items", "auth_inbox", "account_deletions",
+                    }:
+                        continue
+                    db.add(AccountClaimItem(
+                        claim_id=claim.id, resource_type=resource_type, resource_id=resource_id,
+                        source_owner_id=source.id, target_owner_id=target.id,
+                        status="pending", expected_hash=manifest.manifest_hash,
+                        created_at=now, updated_at=now,
+                    ))
+        claim.status = "transferring"
+        claim.lease_token = lease_token
+        claim.lease_until = utc_now() + timedelta(seconds=120)
+        claim.error_code = None
+        claim.updated_at = utc_now()
+        db.commit()
+    while True:
+        if lease_lost is not None and lease_lost.is_set():
+            raise ApplicationError(409, "claim worker lease was lost")
+        now = utc_now()
+        lease_update = db.execute(update(AccountClaim).where(
+            AccountClaim.id == claim.id,
+            AccountClaim.status == "transferring",
+            AccountClaim.lease_token == lease_token,
+            AccountClaim.lease_until > now,
+        ).values(lease_until=now + timedelta(seconds=120), updated_at=now))
+        if lease_update.rowcount != 1:
+            db.rollback()
+            raise ApplicationError(409, "claim worker lease was lost")
+        # A long-running Saga must not continue writing into an account that
+        # was frozen or retired after a previous batch committed.
+        principals = db.execute(select(UserPrincipal.id, UserPrincipal.status, UserPrincipal.status_version).where(
+            UserPrincipal.id.in_((source.id, target.id)),
+        ).with_for_update()).all()
+        states = {row.id: (row.status, row.status_version) for row in principals}
+        if states.get(source.id) != ("frozen", claim.source_version) or states.get(target.id) != ("active", claim.target_version):
+            db.execute(update(AccountClaim).where(
+                AccountClaim.id == claim.id,
+                AccountClaim.status == "transferring",
+                AccountClaim.lease_token == lease_token,
+            ).values(
+                status="manual_review", error_code="principal_lifecycle_changed",
+                lease_token=None, lease_until=None, updated_at=utc_now(),
+            ))
+            db.commit()
+            db.refresh(claim)
+            return claim
+        items = db.scalars(select(AccountClaimItem).where(
+            AccountClaimItem.claim_id == claim.id,
+            AccountClaimItem.status == "pending",
+        ).order_by(AccountClaimItem.resource_type, AccountClaimItem.resource_id)
+          .with_for_update(skip_locked=True).limit(100)).all()
+        if not items:
+            break
+        try:
+            for item in items:
+                table = Base.metadata.tables.get(item.resource_type)
+                if table is not None and item.resource_type == "assets":
+                    _transfer_claim_asset(db, item, source_owner_id=source.id, target_owner_id=target.id)
+                elif table is not None and "owner_id" in table.c and len(table.primary_key.columns) == 1 and item.resource_type != "notebooks":
+                    key = next(iter(table.primary_key.columns))
+                    current_owner = db.scalar(select(table.c.owner_id).where(key == item.resource_id))
+                    if current_owner == target.id:
+                        if "principal_version" in table.c:
+                            db.execute(update(table).where(
+                                key == item.resource_id, table.c.owner_id == target.id,
+                            ).values(principal_version=target.status_version))
+                        item.status = "transferred"
+                        item.updated_at = utc_now()
+                        continue
+                    if current_owner != source.id:
+                        raise ApplicationError(409, "claim resource ownership changed; manual review required")
+                    values = {"owner_id": target.id}
+                    if "principal_version" in table.c:
+                        values["principal_version"] = target.status_version
+                    moved = db.execute(update(table).where(
+                        key == item.resource_id, table.c.owner_id == source.id,
+                    ).values(**values))
+                    if moved.rowcount != 1:
+                        current_owner = db.scalar(select(table.c.owner_id).where(key == item.resource_id))
+                        if current_owner != target.id:
+                            raise ApplicationError(409, "claim resource ownership changed; manual review required")
+                        if "principal_version" in table.c:
+                            db.execute(update(table).where(
+                                key == item.resource_id, table.c.owner_id == target.id,
+                            ).values(principal_version=target.status_version))
+                elif table is not None and item.resource_type == "notebooks":
+                    key = next(iter(table.primary_key.columns))
+                    notebook = db.execute(select(table).where(key == item.resource_id)).mappings().first()
+                    if notebook is None or notebook.get("owner_id") not in {None, source.id}:
+                        raise ApplicationError(409, "claim notebook disappeared; manual review required")
+                    if notebook.get("owner_id") == source.id:
+                        db.execute(update(table).where(
+                            key == item.resource_id, table.c.owner_id == source.id,
+                        ).values(owner_id=target.id))
+                    elif notebook.get("course_id") is None:
+                        db.execute(update(table).where(
+                            key == item.resource_id, table.c.owner_id.is_(None),
+                        ).values(owner_id=target.id))
+                elif table is not None and item.resource_type == "curriculum_imports":
+                    key = next(iter(table.primary_key.columns))
+                    if "owner_id" in table.c:
+                        db.execute(update(table).where(
+                            key == item.resource_id,
+                            table.c.owner_id == source.id,
+                        ).values(owner_id=target.id))
+                item.status = "transferred"
+                item.updated_at = utc_now()
+            live_claim = db.scalar(select(AccountClaim).where(
+                AccountClaim.id == claim.id,
+                AccountClaim.status == "transferring",
+                AccountClaim.lease_token == lease_token,
+            ).with_for_update())
+            if live_claim is None:
+                raise ApplicationError(409, "claim transfer is already being processed")
+            live_claim.lease_until = utc_now() + timedelta(seconds=120)
+            live_claim.updated_at = utc_now()
+            db.commit()
+            _cleanup_claim_asset_files(db, claim.id)
+        except Exception:
+            db.rollback()
+            raise
+
+    pending_count = db.scalar(select(AccountClaimItem.id).where(
+        AccountClaimItem.claim_id == claim.id,
+        AccountClaimItem.status != "transferred",
+    ).limit(1))
+    if pending_count is not None:
+        raise ApplicationError(409, "claim ledger still has unresolved resources")
+    _cleanup_claim_asset_files(db, claim.id)
+    claim = db.scalar(select(AccountClaim).where(
+        AccountClaim.id == claim_id,
+        AccountClaim.status == "transferring",
+        AccountClaim.lease_token == lease_token,
+    ).with_for_update())
+    if claim is None:
+        raise ApplicationError(409, "claim worker lease was lost before completion")
+    source = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.source_owner_id).with_for_update())
+    target = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.target_owner_id).with_for_update())
+    if (
+        source is None or target is None or source.status != "frozen"
+        or target.status != "active" or source.status_version != claim.source_version
+        or target.status_version != claim.target_version
+    ):
+        claim.status = "manual_review"
+        claim.error_code = "principal_lifecycle_changed"
+        claim.lease_token = None
+        claim.lease_until = None
+        claim.updated_at = utc_now()
+        db.commit()
+        return claim
+    pending_count = db.scalar(select(AccountClaimItem.id).where(
+        AccountClaimItem.claim_id == claim.id,
+        AccountClaimItem.status != "transferred",
+    ).limit(1))
+    if pending_count is not None:
+        raise ApplicationError(409, "claim ledger still has unresolved resources")
+    claim.status = "completed"
+    claim.lease_token = None
+    claim.lease_until = None
+    claim.error_code = None
+    claim.completed_at = claim.updated_at = utc_now()
+    source.status = "retired"
+    source.status_version += 1
+    db.commit()
+    db.refresh(claim)
+    return claim
+
+
+def _transfer_claim_asset(
+    db: Session,
+    item: AccountClaimItem,
+    *,
+    source_owner_id: str,
+    target_owner_id: str,
+) -> None:
+    asset = db.get(Asset, item.resource_id)
+    if asset is None:
+        raise ApplicationError(409, "claim asset disappeared; manual review required")
+    current_key = asset.storage_key
+    source_prefix = f"owners/{source_owner_id}/"
+    logical_key = current_key.removeprefix(source_prefix)
+    logical_path = Path(logical_key)
+    if logical_path.is_absolute() or "\\" in logical_key or any(part in {"", ".", ".."} for part in logical_path.parts):
+        raise ApplicationError(409, "claim asset has an unsafe storage key")
+    target_key = (Path("owners") / target_owner_id / "assets" / asset.id / logical_path.name).as_posix()
+    root = settings.data_dir.resolve()
+    target_path = (root / target_key).resolve()
+    if not target_path.is_relative_to(root):
+        raise ApplicationError(409, "claim asset target path escapes configured storage")
+    try:
+        source_path = storage_path(asset)
+    except AssetUnavailable as exc:
+        raise ApplicationError(409, "claim asset file is unavailable") from exc
+    source_digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    if not asset.sha256 or source_digest != asset.sha256:
+        raise ApplicationError(409, "claim source file hash verification failed")
+    if target_path.exists():
+        digest = hashlib.sha256(target_path.read_bytes()).hexdigest()
+        if digest != source_digest:
+            # The destination name is unique to this owner and Asset ID, so a
+            # mismatching existing file can only be an interrupted prior copy.
+            target_path.unlink(missing_ok=True)
+    if not target_path.exists():
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_path, target_path)
+        digest = hashlib.sha256(target_path.read_bytes()).hexdigest()
+        if digest != source_digest:
+            target_path.unlink(missing_ok=True)
+            raise ApplicationError(409, "claim file hash verification failed")
+    if item.before_ref is None:
+        item.before_ref = current_key
+    item.after_ref = target_key
+    asset.storage_key = target_key
+
+
+def _cleanup_claim_asset_files(db: Session, claim_id: str) -> None:
+    items = db.scalars(select(AccountClaimItem).where(
+        AccountClaimItem.claim_id == claim_id,
+        AccountClaimItem.resource_type == "assets",
+        AccountClaimItem.status == "transferred",
+        AccountClaimItem.before_ref.is_not(None),
+        AccountClaimItem.after_ref.is_not(None),
+    )).all()
+    root = settings.data_dir.resolve()
+    changed = False
+    for item in items:
+        if item.before_ref == item.after_ref:
+            item.before_ref = None
+            changed = True
+            continue
+        old_path = (root / item.before_ref).resolve()
+        if not old_path.is_relative_to(root):
+            raise ApplicationError(409, "claim ledger contains an unsafe source path")
+        old_path.unlink(missing_ok=True)
+        item.before_ref = None
+        changed = True
+    if changed:
+        db.commit()
+
+
+def claim_next_account_claim(db: Session) -> str | None:
+    now = utc_now()
+    claim = db.scalar(select(AccountClaim.id).where(
+        (AccountClaim.status.in_(("frozen", "reconciled")))
+        | ((AccountClaim.status == "failed_retryable") & (AccountClaim.updated_at < now - timedelta(seconds=20)))
+        | ((AccountClaim.status == "transferring") & (
+            AccountClaim.lease_until.is_(None) | (AccountClaim.lease_until < now)
+        )),
+    ).order_by(AccountClaim.created_at, AccountClaim.id).with_for_update(skip_locked=True).limit(1))
+    if claim is None:
+        return None
+    claim_row = db.get(AccountClaim, claim)
+    if claim_row is None:
+        db.rollback()
+        return None
+    claim_row.status = "transferring"
+    claim_row.lease_token = str(uuid.uuid4())
+    claim_row.lease_until = now + timedelta(seconds=120)
+    claim_row.updated_at = now
+    db.commit()
+    return claim
+
+
+def _heartbeat_account_claim(claim_id: str, lease_token: str, stop: Event, lost: Event) -> None:
+    from app.db.database import SessionLocal
+
+    while not stop.wait(30):
+        now = utc_now()
+        try:
+            with SessionLocal() as db:
+                result = db.execute(update(AccountClaim).where(
+                    AccountClaim.id == claim_id,
+                    AccountClaim.status == "transferring",
+                    AccountClaim.lease_token == lease_token,
+                    AccountClaim.lease_until > now,
+                ).values(lease_until=now + timedelta(seconds=120), updated_at=now))
+                db.commit()
+                if result.rowcount != 1:
+                    lost.set()
+                    return
+        except Exception:
+            lost.set()
+            return
+
+
+def reconcile_account_claim(claim_id: str) -> None:
+    from app.db.database import SessionLocal
+
+    with SessionLocal() as db:
+        claim = db.get(AccountClaim, claim_id)
+        if claim is None or claim.status != "transferring" or not claim.lease_token:
+            return
+        lease_token = claim.lease_token
+        stop = Event()
+        lost = Event()
+        heartbeat = Thread(
+            target=_heartbeat_account_claim,
+            args=(claim_id, lease_token, stop, lost),
+            name=f"account-claim-lease-{claim_id[:8]}",
+            daemon=True,
+        )
+        heartbeat.start()
+        try:
+            execute_frozen_account_claim(db, claim_id=claim_id, lease_token=lease_token, lease_lost=lost)
+        except ApplicationError:
+            db.rollback()
+            claim = db.get(AccountClaim, claim_id)
+            if claim is not None and claim.status == "transferring" and claim.lease_token == lease_token:
+                claim.status = "failed_retryable"
+                claim.error_code = "transfer_retryable"
+                claim.lease_token = None
+                claim.lease_until = None
+                claim.updated_at = utc_now()
+                db.commit()
+        except Exception:
+            db.rollback()
+            claim = db.get(AccountClaim, claim_id)
+            if claim is not None and claim.status == "transferring" and claim.lease_token == lease_token:
+                claim.status = "failed_retryable"
+                claim.error_code = "transfer_retryable"
+                claim.lease_token = None
+                claim.lease_until = None
+                claim.updated_at = utc_now()
+                db.commit()
+        finally:
+            stop.set()
+            heartbeat.join(timeout=1)
 
 
 def _validate_hash(name: str, value: str) -> None:

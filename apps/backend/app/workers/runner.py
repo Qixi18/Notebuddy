@@ -6,8 +6,9 @@ import logging
 import os
 import signal
 import time
-from contextlib import contextmanager
-from datetime import UTC, datetime
+import uuid
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import or_, select, update
@@ -20,7 +21,6 @@ from app.db.models import (
     Asset,
     AssetProcessingJob,
     Material,
-    NotebookGenerationInput,
     NotebookGenerationJob,
     ProcessingJob,
 )
@@ -37,6 +37,14 @@ from app.notes.attachments import (
     prune_unreferenced_attachments,
 )
 from app.services.image_assets import reconcile_staged_images
+from app.services.principal_registry import eligible_task_owner
+from app.services.task_scheduler import reserve_task_slot
+from app.services.account_claim import claim_next_account_claim, reconcile_account_claim
+from app.services.account_deletion import (
+    claim_next_account_deletion,
+    expire_old_anonymous_accounts,
+    process_account_deletion,
+)
 from app.services.notebook_generation_inputs import coordinate_generation_inputs
 from app.services.uploads import reconcile_staged_document_assets
 from app.workers.asset_worker import claim_next_asset_job, process_asset_job
@@ -54,6 +62,7 @@ _material_jobs_since_asset = 0
 _jobs_since_generation = 0
 FOREST_CHECK_INTERVAL = 3
 GENERATION_COORDINATION_INTERVAL = 1.0
+WORKER_LEASE_TIMEOUT_SECONDS = 120
 _last_generation_coordination = 0.0
 
 
@@ -71,81 +80,126 @@ def prepare_worker_database() -> None:
 
 
 def mark_interrupted_jobs(*, force: bool = False) -> int:
-    """Do not silently replay a partly committed job after its owner disappears."""
+    """Requeue expired task leases, fencing the previous worker attempt."""
     with SessionLocal() as db:
+        stale_before = datetime.now(UTC) - timedelta(seconds=WORKER_LEASE_TIMEOUT_SECONDS)
         query = select(ProcessingJob).where(ProcessingJob.status == "processing")
         if not force:
-            query = query.where(ProcessingJob.heartbeat_at.is_(None))
+            query = query.where(or_(ProcessingJob.heartbeat_at.is_(None), ProcessingJob.heartbeat_at < stale_before))
+        query = query.with_for_update(skip_locked=True)
         jobs = list(db.scalars(query).all())
+        recovered = len(jobs)
         for job in jobs:
-            job.status = "failed"
-            job.phase = "failed"
-            job.error_code = "interrupted"
-            job.error_message = "处理进程中断；原文件仍保留，可重试"
-            job.finished_at = datetime.now(UTC)
+            now = datetime.now(UTC)
+            resumable = principal_snapshot_is_current(db, job.owner_id, job.principal_version)
+            job.status = "pending" if resumable else "cancelled"
+            job.error_code = "lease_expired" if resumable else "principal_changed"
+            job.error_message = "Worker 租约过期，任务正在重新排队" if resumable else "账户状态已变化，任务已停止"
+            job.lease_token = None
+            job.heartbeat_at = None
+            job.updated_at = now
+            job.finished_at = None if resumable else now
             material = db.get(Material, job.material_id)
-            if material is not None:
+            if material is not None and not resumable:
                 material.status = "failed"
-        image_jobs = db.scalars(select(AssetProcessingJob).where(
-            AssetProcessingJob.status == "processing",
-        )).all()
+        image_query = select(AssetProcessingJob).where(AssetProcessingJob.status == "processing")
+        if not force:
+            image_query = image_query.where(AssetProcessingJob.updated_at < stale_before)
+        image_query = image_query.with_for_update(skip_locked=True)
+        image_jobs = db.scalars(image_query).all()
+        recovered += len(image_jobs)
         for job in image_jobs:
-            job.status = "failed"
-            job.error_code = "interrupted"
-            job.error_message = "图片解析进程中断；原图仍保留，可重试"
-            job.finished_at = datetime.now(UTC)
-            job.updated_at = job.finished_at
-        generation_jobs = db.scalars(select(NotebookGenerationJob).where(
+            now = datetime.now(UTC)
+            resumable = principal_snapshot_is_current(db, job.owner_id, job.principal_version)
+            job.status = "pending" if resumable else "cancelled"
+            job.error_code = "lease_expired" if resumable else "principal_changed"
+            job.error_message = "Worker 租约过期，图片解析正在重新排队" if resumable else "账户状态已变化，图片任务已停止"
+            job.lease_token = None
+            job.updated_at = now
+            job.finished_at = None if resumable else now
+        generation_query = select(NotebookGenerationJob).where(
             NotebookGenerationJob.status.in_(("processing", "cancel_requested")),
-        )).all()
+        )
+        if not force:
+            generation_query = generation_query.where(NotebookGenerationJob.updated_at < stale_before)
+        generation_query = generation_query.with_for_update(skip_locked=True)
+        generation_jobs = db.scalars(generation_query).all()
+        recovered += len(generation_jobs)
         for job in generation_jobs:
             cancelled = job.status == "cancel_requested"
-            job.status = "cancelled" if cancelled else "failed"
-            job.error_code = "cancelled" if cancelled else "interrupted"
-            job.error_message = "生成已取消" if cancelled else "生成进程中断；可使用相同输入重新尝试"
-            job.finished_at = datetime.now(UTC)
-            job.updated_at = job.finished_at
-            db.query(NotebookGenerationInput).filter(
-                NotebookGenerationInput.generation_job_id == job.id,
-                NotebookGenerationInput.status == "generating",
-            ).update({
-                NotebookGenerationInput.status: "generation_failed",
-                NotebookGenerationInput.error_code: job.error_code,
-                NotebookGenerationInput.error_message: job.error_message,
-                NotebookGenerationInput.updated_at: job.finished_at,
-            }, synchronize_session=False)
+            resumable = not cancelled and principal_snapshot_is_current(db, job.owner_id, job.principal_version)
+            job.status = "pending" if resumable else "cancelled"
+            job.error_code = "lease_expired" if resumable else ("cancelled" if cancelled else "principal_changed")
+            job.error_message = "Worker 租约过期，生成任务正在重新排队" if resumable else (
+                "生成已取消" if cancelled else "账户状态已变化，生成已停止"
+            )
+            job.lease_token = None
+            job.updated_at = datetime.now(UTC)
+            job.finished_at = None if resumable else job.updated_at
+            if not resumable:
+                from app.services.notebook_generation_inputs import cancel_generation_inputs
+
+                cancel_generation_inputs(db, job.id)
         db.commit()
-        return len(jobs)
+        return recovered
 
 
 def claim_next_job() -> str | None:
     """Atomic status transition prevents two runners from taking one pending row."""
     with SessionLocal() as db:
-        candidate = db.scalar(select(ProcessingJob.id).where(
-            ProcessingJob.status == "pending",
-        ).join(Material, Material.id == ProcessingJob.material_id)
-          .outerjoin(Asset, Asset.id == Material.asset_id)
-          .where(or_(Material.asset_id.is_(None), Asset.state == "ready"))
-          .order_by(ProcessingJob.updated_at, ProcessingJob.created_at, ProcessingJob.id).limit(1))
-        if candidate is None:
-            return None
+        blocked_owners: set[str] = set()
+        while True:
+            query = select(ProcessingJob.id, ProcessingJob.owner_id).where(
+                ProcessingJob.status == "pending",
+                eligible_task_owner(ProcessingJob),
+            ).join(Material, Material.id == ProcessingJob.material_id)
+            if blocked_owners:
+                query = query.where(ProcessingJob.owner_id.not_in(blocked_owners))
+            candidate = db.execute(query.outerjoin(Asset, Asset.id == Material.asset_id)
+              .where(or_(Material.asset_id.is_(None), Asset.state == "ready"))
+              .order_by(ProcessingJob.updated_at, ProcessingJob.created_at, ProcessingJob.id)
+              .with_for_update(of=ProcessingJob, skip_locked=True).limit(1)).first()
+            if candidate is None:
+                return None
+            candidate_id, owner_id = candidate
+            admission = reserve_task_slot(db, owner_id)
+            if admission is None:
+                db.rollback()
+                return None
+            if admission:
+                break
+            db.rollback()
+            blocked_owners.add(owner_id)
         now = datetime.now(UTC)
         claimed = db.execute(
             update(ProcessingJob)
-            .where(ProcessingJob.id == candidate, ProcessingJob.status == "pending")
+            .where(ProcessingJob.id == candidate_id, ProcessingJob.status == "pending")
             .values(
                 status="processing", phase="parse", started_at=now,
                 heartbeat_at=now, attempt_count=ProcessingJob.attempt_count + 1,
+                lease_token=str(uuid.uuid4()),
+                error_code=None, error_message=None, finished_at=None,
             )
         )
         db.commit()
-        return candidate if claimed.rowcount == 1 else None
+        return candidate_id if claimed.rowcount == 1 else None
 
 
 def run_once() -> bool:
     global _material_jobs_since_forest, _material_jobs_since_asset, _jobs_since_generation
     global _last_generation_coordination
     now = time.monotonic()
+    with SessionLocal() as db:
+        deletion_id = claim_next_account_deletion(db)
+    if deletion_id is not None:
+        process_account_deletion(deletion_id)
+        return True
+    with SessionLocal() as db:
+        claim_id = claim_next_account_claim(db)
+        db.rollback()
+    if claim_id is not None:
+        reconcile_account_claim(claim_id)
+        return True
     if now - _last_generation_coordination >= GENERATION_COORDINATION_INTERVAL:
         try:
             with SessionLocal() as db:
@@ -236,11 +290,30 @@ def main() -> None:
     prepare_worker_database()
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
-    with exclusive_runner_lock(settings.data_dir / "worker.lock"):
-        mark_interrupted_jobs(force=True)
-        mark_interrupted_forest_jobs(force=True)
+    # SQLite's file-backed worker mode is intentionally single-process. Shared
+    # PostgreSQL workers coordinate through SKIP LOCKED leases in the task tables.
+    runner_guard = exclusive_runner_lock(settings.data_dir / "worker.lock") if settings.is_sqlite else nullcontext()
+    with runner_guard:
+        mark_interrupted_jobs(force=settings.is_sqlite)
+        mark_interrupted_forest_jobs(force=settings.is_sqlite)
         next_attachment_cleanup = 0.0
+        next_anonymous_expiration = 0.0
+        next_task_lease_recovery = time.monotonic() + 15.0
         while not STOP:
+            if time.monotonic() >= next_task_lease_recovery:
+                try:
+                    mark_interrupted_jobs()
+                    mark_interrupted_forest_jobs()
+                except Exception:
+                    logger.exception("Expired worker lease recovery failed")
+                next_task_lease_recovery = time.monotonic() + 15.0
+            if time.monotonic() >= next_anonymous_expiration:
+                try:
+                    with SessionLocal() as db:
+                        expire_old_anonymous_accounts(db)
+                except Exception:
+                    logger.exception("Anonymous account retention cleanup failed")
+                next_anonymous_expiration = time.monotonic() + 60 * 60
             if time.monotonic() >= next_attachment_cleanup:
                 try:
                     with SessionLocal() as db:

@@ -164,3 +164,8 @@ Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用
 所有付费非流式模型调用必须先用保守输入、输出及图像 Token 上界完成原子预留。调用成功且供应商返回完整 prompt/completion usage 时结算并释放差额；调用失败、超时或 usage 缺失保留未结算额度并将文件置 `uncertain`，不自动重试/退款。超过预留的实际 usage 标 `overrun`。余额不足、价格缺失、FX 日期超过 30 天或来源/模型配置不合规时不发起请求，错误码通过 Worker 任务暴露为 `budget_*`。供应商最终账单可能偏离本地 usage/维护者配置的计价规则；本契约只保证配置假设下的本地 1000 fen 闸门。
 
 共享一次调用会把整笔保守费用计到每个相关 Asset，允许保守高估，不允许事后按结果不透明分摊。上传完成后自动触发的收费关系任务暂时关闭；普通对话、单独网页搜索和显式发起的关系任务不属于本文件账本。可通过 `GET /api/v1/assets/{asset_id}/processing-budget?notebook_id=...` 查询金额、状态与预留明细；设置 API 的 `budget` 暴露脱敏价目 readiness 与快照元数据，不含密钥。
+# 用户 Worker 并发策略（2026-12 当前分支）
+
+`UserSystemPolicy` 单例行新增 `global_worker_concurrency`（默认 8）与 `per_principal_worker_concurrency`（默认 2），两者都必须大于 0。管理员 API/Web 表单负责配置。四类用户任务的 claim 在变更任务状态的同一事务中锁定策略行，统计 `processing`/`cancel_requested` 行后决定准入；策略行锁将 PostgreSQL 多 Worker 的准入判定串行化，终态提交后槽位由活动计数释放。SQLite 单 Worker 路径跳过此策略。
+
+任务计数依赖 owner 快照，额度按业务任务 owner，而非认证用户 Cookie 或客户端参数决定。饱和主体被跳过并在同队列尝试下一主体；没有跨队列 FIFO/严格公平保证。此调度护栏不替代每个任务自身的 attempt/lease/主体版本写回栅栏，也不覆盖账户认领与注销清理任务。

@@ -37,6 +37,8 @@ from app.forest.relation_reason import clean_model_relation_reason
 from app.forest.service import relation_anchor_fingerprint
 from app.forest.suppressions import is_suppressed
 from app.services.processing_budget import processing_budget_scope
+from app.services.principal_registry import principal_snapshot_is_current
+from app.db.identity_models import UserPrincipal
 
 _RELATION_LIMIT = 12
 _REASON_LIMIT = 220
@@ -83,8 +85,12 @@ def enqueue_relation_rating(db, course_ids: tuple[str, str]) -> ForestJob | None
 
 def _enqueue(db, course_id: str, snapshot: dict, *, key: str) -> ForestJob:
     now = datetime.now(UTC)
+    course = db.get(Course, course_id)
+    owner_id = course.owner_id if course is not None else None
+    principal = db.get(UserPrincipal, owner_id) if owner_id else None
     db.execute(insert(ForestJob).values(
         kind="notebook_relations", course_id=course_id, status="pending", progress=0,
+        owner_id=owner_id, principal_version=principal.status_version if principal else None,
         idempotency_key=key, source_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
         created_at=now, updated_at=now,
     ).on_conflict_do_nothing(index_elements=[ForestJob.idempotency_key]))
@@ -151,6 +157,8 @@ def _checkpointed_call(db, job: ForestJob, attempt: int, client, snapshot: dict)
         db.refresh(job)
         if job.status != "processing" or job.attempt_count != attempt:
             raise ValueError("关系任务已停止")
+        if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+            raise ValueError("账户状态已变化，关系任务已停止")
         job.heartbeat_at = datetime.now(UTC)
         put_step(db, job.id, "relations", identity, identity, result, client.last_usage)
         steps += 1
@@ -166,6 +174,11 @@ def process_notebook_relation_job(job_id: str) -> None:
             return
         attempt = job.attempt_count
         try:
+            if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+                job.status = "cancelled"
+                job.finished_at = datetime.now(UTC)
+                db.commit()
+                return
             from app.document_processing.config import provider_client
 
             snapshot = json.loads(job.source_snapshot_json)
@@ -190,8 +203,12 @@ def process_notebook_relation_job(job_id: str) -> None:
             guarded = db.execute(update(ForestJob).where(
                 ForestJob.id == job_id, ForestJob.status == "processing",
                 ForestJob.attempt_count == attempt,
+                ForestJob.lease_token.is_not(None),
             ).values(heartbeat_at=datetime.now(UTC)).execution_options(synchronize_session=False))
             if guarded.rowcount != 1:
+                db.rollback()
+                return
+            if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
                 db.rollback()
                 return
             if rank_existing:
@@ -259,6 +276,7 @@ def process_notebook_relation_job(job_id: str) -> None:
             db.execute(update(ForestJob).where(
                 ForestJob.id == job_id, ForestJob.status == "processing",
                 ForestJob.attempt_count == attempt,
+                ForestJob.lease_token.is_not(None),
             ).values(status="failed", error_message=message,
                      finished_at=datetime.now(UTC), updated_at=datetime.now(UTC)))
             db.commit()

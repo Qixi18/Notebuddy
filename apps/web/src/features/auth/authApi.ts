@@ -9,7 +9,12 @@ export type AuthUser = {
 }
 
 export type AuthSession = { user: AuthUser; session: { id: string; expiresAt: string } }
-export type PrincipalIdentity = { id: string; kind: 'user' | 'anonymous'; status: 'active' | 'frozen' | 'retired'; display_name?: string | null }
+export type PrincipalIdentity = {
+  id: string; kind: 'user' | 'anonymous'; status: 'active' | 'frozen' | 'retired'; role: 'user' | 'admin'
+  display_name?: string | null; daily_ai_calls_used: number; daily_ai_calls_limit: number
+  storage_bytes_used: number; storage_bytes_limit: number; anonymous_retention_days?: number | null
+  account_claim_status?: string | null; account_claim_error_code?: string | null; account_deletion_status?: string | null
+}
 
 function callbackUrl(path: string): string {
   if (typeof window !== 'undefined' && window.noteBuddyDesktop) return `notebuddy://auth${path}`
@@ -17,6 +22,9 @@ function callbackUrl(path: string): string {
 }
 
 export const authApi = {
+  clearDesktopSession: async () => {
+    if (typeof window !== 'undefined') await window.noteBuddyDesktop?.clearAuthSession()
+  },
   session: () => request<AuthSession | null>('/api/auth/get-session'),
   identity: () => request<PrincipalIdentity>('/api/v1/identity'),
   anonymous: () => request<AuthSession>('/api/auth/sign-in/anonymous', { method: 'POST' }),
@@ -50,6 +58,16 @@ export const authApi = {
   sessions: () => request<Array<{ id: string; createdAt: string; expiresAt: string }>>('/api/auth/list-sessions'),
   revokeSession: (sessionId: string) => request<{ status: boolean }>('/api/auth/revoke-session', {
     method: 'POST', body: JSON.stringify({ sessionId }), headers: { 'Content-Type': 'application/json' },
+  }),
+  startAccountClaim: () => request<{ authorizationId: string; expiresAt: string }>('/api/v1/account/claims/authorize', { method: 'POST' }),
+  previewAccountClaim: (authorizationId: string) => request<{
+    ready: boolean; resource_counts: Record<string, number>; total_bytes: number
+    active_job_count: number; conflict_codes: string[]
+  }>('/api/v1/account/claims/preview', {
+    method: 'POST', body: JSON.stringify({ authorizationId }), headers: { 'Content-Type': 'application/json' },
+  }),
+  confirmAccountClaim: (authorizationId: string) => request<{ eventId: string; status: string }>('/api/v1/account/claims/confirm', {
+    method: 'POST', body: JSON.stringify({ authorizationId }), headers: { 'Content-Type': 'application/json' },
   }),
   signOut: () => request<void>('/api/auth/sign-out', { method: 'POST' }),
 }

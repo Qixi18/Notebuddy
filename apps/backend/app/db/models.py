@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.account_models import (  # noqa: F401 - register tables
     AccountClaim,
     AccountClaimItem,
+    AccountDeletion,
     AuthInbox,
 )
 from app.db.database import Base
@@ -31,7 +32,7 @@ from app.db.forest_models import (
     ForestCourseProfile,  # noqa: F401 - compatibility exports
     ForestJob,  # noqa: F401 - compatibility exports
 )
-from app.db.identity_models import UserPrincipal  # noqa: F401 - register table
+from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy  # noqa: F401 - register tables
 from app.db.model_utils import new_id, utc_now
 
 note_source_refs = Table(
@@ -552,6 +553,9 @@ class AssetProcessingJob(Base):
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
     notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), nullable=False)
     owner_link_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    principal_version: Mapped[int | None] = mapped_column(nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(30), nullable=False, default="image_parse")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     attempt_count: Mapped[int] = mapped_column(default=0, nullable=False)
@@ -591,6 +595,9 @@ class NotebookGenerationJob(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), nullable=False)
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    principal_version: Mapped[int | None] = mapped_column(nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
@@ -871,6 +878,8 @@ class ProcessingJob(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     material_id: Mapped[str] = mapped_column(ForeignKey("materials.id", ondelete="CASCADE"))
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    principal_version: Mapped[int | None] = mapped_column(nullable=True)
     kind: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
     progress: Mapped[int] = mapped_column(default=0, nullable=False)
@@ -887,6 +896,7 @@ class ProcessingJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     material: Mapped[Material] = relationship(back_populates="jobs")
 

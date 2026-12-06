@@ -64,7 +64,11 @@ export function createAuth(config: GatewayConfig) {
         '/sign-in/email': { window: 60, max: 5 },
         '/sign-up/email': { window: 3600, max: 5 },
         '/sign-in/anonymous': { window: 3600, max: 10 },
+        '/send-verification-email': { window: 3600, max: 5 },
+        '/change-email': { window: 3600, max: 5 },
         '/request-password-reset': { window: 3600, max: 5 },
+        '/reset-password': { window: 3600, max: 5 },
+        '/change-password': { window: 3600, max: 5 },
       },
     },
     emailVerification: {

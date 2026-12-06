@@ -110,6 +110,7 @@ async function serveAppRequest(request: Request): Promise<Response> {
 }
 
 let mainWindow: BrowserWindow | null = null
+const pendingDeepLinks: string[] = []
 
 function focusMainWindow(): void {
   if (!mainWindow) return
@@ -118,10 +119,20 @@ function focusMainWindow(): void {
 }
 
 function handleDeepLink(url: string): void {
-  // 认证回调由渲染层处理；主进程只负责把链接送进已存在的窗口。
-  if (!mainWindow) return
+  // 冷启动时窗口尚未加载；先缓存认证回调，首屏 ready 后再交给渲染层。
+  if (!mainWindow || mainWindow.webContents.isLoading()) {
+    pendingDeepLinks.push(url)
+    return
+  }
   mainWindow.webContents.send('nb:deep-link', url)
   focusMainWindow()
+}
+
+function deliverPendingDeepLinks(): void {
+  if (!mainWindow || mainWindow.webContents.isLoading()) return
+  for (const url of pendingDeepLinks.splice(0)) {
+    mainWindow.webContents.send('nb:deep-link', url)
+  }
 }
 
 function hardenNavigation(window: BrowserWindow): void {
@@ -163,6 +174,7 @@ function createWindow(): void {
   })
   mainWindow = window
   hardenNavigation(window)
+  window.webContents.once('did-finish-load', deliverPendingDeepLinks)
 
   const devUrl = process.env.NOTEBOOK_DESKTOP_DEV_URL
   if (devUrl) {
@@ -228,6 +240,9 @@ if (!hasSingleInstanceLock) {
   })
 
   void app.whenReady().then(() => {
+    for (const link of process.argv.filter((arg) => arg.startsWith('notebuddy://'))) {
+      pendingDeepLinks.push(link)
+    }
     if (!process.env.NOTEBOOK_DESKTOP_DEV_URL) {
       session.defaultSession.protocol.handle(APP_SCHEME, serveAppRequest)
     }
@@ -238,6 +253,11 @@ if (!hasSingleInstanceLock) {
       origin: APP_ORIGIN,
       packaged: app.isPackaged,
     }))
+    ipcMain.handle('nb:clear-auth-session', async () => {
+      const authOrigin = new URL(apiBase()).origin
+      await session.defaultSession.clearStorageData({ origin: authOrigin, storages: ['cookies'] })
+      await session.defaultSession.clearCache()
+    })
     app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)
     createWindow()
     app.on('activate', () => {

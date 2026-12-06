@@ -36,7 +36,7 @@ export interface ClaimOutboxEvent {
   status: 'pending' | 'delivering' | 'delivered' | 'rejected'
 }
 
-const AUTHORIZATION_TTL_MS = 10 * 60 * 1000
+const AUTHORIZATION_TTL_MS = 24 * 60 * 60 * 1000
 
 export async function createClaimAuthorization(
   db: AuthDatabase,

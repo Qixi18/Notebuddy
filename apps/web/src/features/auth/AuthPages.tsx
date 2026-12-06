@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 
 import { ApiError, setExpectedUserId } from '../../api/http'
-import { authApi, type AuthSession } from './authApi'
+import { authApi, type AuthSession, type PrincipalIdentity } from './authApi'
 
 function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.message
@@ -56,6 +56,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const expire = () => {
+      void authApi.clearDesktopSession().catch(() => undefined)
       setExpectedUserId(undefined)
       setState('signed-out')
       navigate('/auth', { replace: true, state: { from: location.pathname, expired: true } })
@@ -105,6 +106,7 @@ export function AuthPage() {
         setNotice('注册已提交。请查收验证邮件，验证后再登录。')
         setMode('signin')
       } else {
+        await authApi.clearDesktopSession()
         const session = await authApi.signIn(email.trim(), password)
         await establishSession(session)
       }
@@ -114,7 +116,7 @@ export function AuthPage() {
 
   async function continueAnonymously() {
     setBusy(true); setError('')
-    try { await establishSession(await authApi.anonymous()) }
+    try { await authApi.clearDesktopSession(); await establishSession(await authApi.anonymous()) }
     catch (reason) { setError(messageOf(reason)) }
     finally { setBusy(false) }
   }
@@ -164,6 +166,7 @@ export function ResetPasswordPage() {
 export function AccountPage() {
   const location = useLocation()
   const [session, setSession] = useState<AuthSession | null>(null)
+  const [identity, setIdentity] = useState<PrincipalIdentity | null>(null)
   const [displayName, setDisplayName] = useState('')
   const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string }>>([])
   const [error, setError] = useState('')
@@ -174,17 +177,36 @@ export function AccountPage() {
   const [emailBusy, setEmailBusy] = useState(false)
   const [nameBusy, setNameBusy] = useState(false)
   const [verificationBusy, setVerificationBusy] = useState(false)
+  const [claimAuthorizationId, setClaimAuthorizationId] = useState(() => {
+    try { return localStorage.getItem('notebuddy.account-claim-authorization') ?? '' } catch { return '' }
+  })
+  const [claimPreview, setClaimPreview] = useState<Awaited<ReturnType<typeof authApi.previewAccountClaim>> | null>(null)
+  const [claimBusy, setClaimBusy] = useState(false)
+  const [deletionConfirmed, setDeletionConfirmed] = useState(false)
   const navigate = useNavigate()
   useEffect(() => {
     let active = true
-    void Promise.all([authApi.session(), authApi.sessions()]).then(([current, list]) => {
+    void Promise.all([authApi.session(), authApi.sessions(), authApi.identity()]).then(([current, list, principal]) => {
       if (!active) return
       setSession(current)
       setDisplayName(current?.user.name ?? '')
       setSessions(list)
+      setIdentity(principal)
+      if (current && !current.user.isAnonymous && claimAuthorizationId) {
+        void authApi.previewAccountClaim(claimAuthorizationId).then(setClaimPreview).catch((reason) => setError(messageOf(reason)))
+      }
     }).catch((reason) => { if (active) setError(messageOf(reason)) })
     return () => { active = false }
-  }, [location.key])
+  }, [location.key, claimAuthorizationId])
+  useEffect(() => {
+    const status = identity?.account_claim_status
+    if (!status || !['pending', 'frozen', 'transferring', 'reconciled', 'failed_retryable'].includes(status)) return
+    let active = true
+    const timer = window.setInterval(() => {
+      void authApi.identity().then((next) => { if (active) setIdentity(next) }).catch(() => undefined)
+    }, 2500)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [identity?.account_claim_status])
   async function revoke(sessionId: string) {
     try {
       setError(''); await authApi.revokeSession(sessionId)
@@ -227,12 +249,48 @@ export function AccountPage() {
     } catch (reason) { setError(messageOf(reason)) }
     finally { setVerificationBusy(false) }
   }
-  async function signOut() { await authApi.signOut(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() }
+  async function signOut() { await authApi.signOut(); await authApi.clearDesktopSession(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() }
+  async function beginClaim() {
+    setError(''); setNotice(''); setClaimBusy(true)
+    try {
+      const authorization = await authApi.startAccountClaim()
+      try { localStorage.setItem('notebuddy.account-claim-authorization', authorization.authorizationId) } catch { /* The authorization remains recoverable from the current session. */ }
+      setClaimAuthorizationId(authorization.authorizationId)
+      setNotice('升级授权已创建。保持当前账户有效，完成邮箱注册与验证后登录正式账户，再回到账户页面确认迁移。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setClaimBusy(false) }
+  }
+  async function confirmClaim() {
+    if (!claimAuthorizationId) return
+    setError(''); setNotice(''); setClaimBusy(true)
+    try {
+      const result = await authApi.confirmAccountClaim(claimAuthorizationId)
+      setIdentity(await authApi.identity())
+      setNotice(result.status === 'delivered' ? '迁移已提交，正在安全转移资源。' : '迁移确认已排队，正在安全转移资源。')
+      setClaimPreview(null)
+      try { localStorage.removeItem('notebuddy.account-claim-authorization') } catch { /* No local authorization cache. */ }
+      setClaimAuthorizationId('')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setClaimBusy(false) }
+  }
+  async function deleteAccount() {
+    setError(''); setNotice(''); setClaimBusy(true)
+    try {
+      await authApi.requestAccountDeletion()
+      try { localStorage.removeItem('notebuddy.account-claim-authorization') } catch { /* No local authorization cache. */ }
+      setExpectedUserId(undefined)
+      setNotice('账户已冻结，正在撤销会话并清理关联数据。此操作不能撤销。')
+      navigate('/auth', { replace: true })
+      window.location.reload()
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setClaimBusy(false) }
+  }
   return <section className="account-page"><header><p className="auth-brand">NoteBuddy / 账户</p><h1>账户与会话</h1></header>
     {error && <p className="auth-error" role="alert">{error}</p>}{notice && <p className="auth-notice" role="status">{notice}</p>}
-    <section className="auth-card"><h2>个人资料</h2><p>{session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}</p><form className="auth-form" onSubmit={(event) => void updateName(event)}><label>昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label><button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button></form>{session?.user.email && !session.user.isAnonymous && <p>{session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}</p>}{session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && <button className="auth-secondary" disabled={verificationBusy} onClick={() => void resendVerification()}>{verificationBusy ? '正在发送…' : '重新发送验证邮件'}</button>}{session?.user.isAnonymous ? <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p> : <form className="auth-form" onSubmit={(event) => void changeEmail(event)}><label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label><button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button><p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p></form>}<button className="auth-danger" onClick={() => void signOut()}>退出登录</button></section>
+    {identity?.role === 'admin' && <Link className="user-system-admin-link" to="/admin/user-system">打开用户系统管理</Link>}
+    <section className="auth-card"><h2>个人资料</h2><p>{session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}</p>{identity && <p className="auth-subtitle">今日 AI 使用 {identity.daily_ai_calls_used} / {identity.daily_ai_calls_limit} 次 · 文件占用 {(identity.storage_bytes_used / 1048576).toFixed(1)} / {(identity.storage_bytes_limit / 1048576).toFixed(1)} MB{identity.anonymous_retention_days ? ` · 访客数据保留 ${identity.anonymous_retention_days} 天` : ''}</p>}<form className="auth-form" onSubmit={(event) => void updateName(event)}><label>昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label><button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button></form>{session?.user.email && !session.user.isAnonymous && <p>{session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}</p>}{session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && <button className="auth-secondary" disabled={verificationBusy} onClick={() => void resendVerification()}>{verificationBusy ? '正在发送…' : '重新发送验证邮件'}</button>}{session?.user.isAnonymous ? <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p> : <form className="auth-form" onSubmit={(event) => void changeEmail(event)}><label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label><button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button><p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p></form>}<button className="auth-danger" onClick={() => void signOut()}>退出登录</button></section>
     <section className="auth-card"><h2>登录会话</h2><ul className="auth-session-list">{sessions.map((item) => <li key={item.id}><span>{item.id === session?.session.id ? '当前设备 · ' : ''}创建于 {new Date(item.createdAt).toLocaleString()}<br />到期于 {new Date(item.expiresAt).toLocaleString()}</span><button onClick={() => void revoke(item.id)}>撤销</button></li>)}</ul>{sessions.length === 0 && <p>暂无会话信息</p>}<button className="auth-secondary" onClick={() => void revokeOtherSessions()}>退出其他设备</button><button className="auth-danger" onClick={() => void revokeAllSessions()}>退出所有设备</button></section>
     <section className="auth-card"><h2>修改密码</h2>{session?.user.isAnonymous ? <p className="auth-subtitle">访客账户尚未设置密码。完成安全的账户认领后可设置密码。</p> : <form className="auth-form" onSubmit={(event) => void changePassword(event)}><label>当前密码<input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label>新密码<input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label><button className="auth-primary">更新密码并退出其他设备</button></form>}</section>
-    <section className="auth-card"><h2>账户安全</h2><p className="auth-subtitle">账户注销和匿名账户认领需要后端完成资源迁移与清理账本后开放。当前版本不会直接删除认证记录，以免遗失关联学习数据。</p></section>
+    <section className="auth-card"><h2>账户安全</h2>{identity?.account_claim_status && <p className={identity.account_claim_status === 'completed' ? 'auth-notice' : identity.account_claim_status === 'manual_review' ? 'auth-error' : 'auth-subtitle'} role="status">账户迁移状态：{({ pending: '已提交，等待处理', frozen: '访客账户已冻结', transferring: '正在转移资源', reconciled: '正在核对迁移结果', completed: '迁移完成', failed_retryable: '迁移遇到暂时问题，系统将自动重试', manual_review: '需要管理员处理' } as Record<string, string>)[identity.account_claim_status] ?? identity.account_claim_status}{identity.account_claim_error_code ? `（${identity.account_claim_error_code}）` : ''}</p>}{session?.user.isAnonymous ? <><p className="auth-subtitle">这是一个独立的访客账户。课程、笔记和文件保存在此账户下；会话过期不会立即清除账户数据。</p><button className="auth-primary" disabled={claimBusy} onClick={() => void beginClaim()}>{claimBusy ? '正在创建授权…' : '升级并保留学习数据'}</button></> : claimAuthorizationId ? <><p className="auth-subtitle">确认后，系统会冻结访客账户并将预览中的资源转移到当前已验证账户。</p>{claimPreview && <><p>{claimPreview.ready ? '资源已核对，可以迁移。' : '当前资源需要处理后才能迁移。'} · 共 {claimPreview.total_bytes.toLocaleString()} 字节</p><ul>{Object.entries(claimPreview.resource_counts).map(([name, count]) => <li key={name}>{name}：{count}</li>)}</ul>{claimPreview.conflict_codes.length > 0 && <p className="auth-error">待处理事项：{claimPreview.conflict_codes.join('、')}</p>}<button className="auth-primary" disabled={claimBusy || !claimPreview.ready} onClick={() => void confirmClaim()}>{claimBusy ? '正在确认…' : '确认迁移资源'}</button></>}</> : <p className="auth-subtitle">账户注销将冻结当前身份、撤销登录会话并清理归属资源。无法安全归属的数据会进入管理员复核。</p>}{session && <><label className="auth-delete-confirm"><input type="checkbox" checked={deletionConfirmed} onChange={(event) => setDeletionConfirmed(event.target.checked)} />我已了解账户数据将被清理，且无法撤销。</label><button className="auth-danger" disabled={claimBusy || !deletionConfirmed} onClick={() => void deleteAccount()}>{claimBusy ? '正在提交注销…' : '注销并删除账户数据'}</button></>}</section>
   </section>
 }

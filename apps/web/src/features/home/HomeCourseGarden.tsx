@@ -12,17 +12,20 @@ import { growthLedger } from '../tree/growth/ledger'
 import { useGrowthPlayback, type GrowthAnimations } from '../tree/growth/useGrowthPlayback'
 import { hashId } from '../tree/layout'
 import { HOME_TREE_GROWTH_TIME_SCALE } from '../tree/growth/timing'
+import { getExpectedUserId } from '../../api/http'
 
 type Actions = {
   onRoot: (courseId: string) => void
   onNotebook: (courseId: string, notebookId: string) => void
   onNote: (courseId: string, notebookId: string, section: SectionRead) => void
 }
-const PICKER_KEY = 'notebuddy.home.notebooks.v1'
+const pickerKey = (ownerId?: string) => ownerId
+  ? `notebuddy.user.${encodeURIComponent(ownerId)}.home.notebooks.v1`
+  : 'notebuddy.home.notebooks.v1'
 const NO_RELATIONS: NotebookRelation[] = []
-function readSelectedBooks(): Record<string, string> {
+function readSelectedBooks(key: string): Record<string, string> {
   try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(PICKER_KEY) ?? '{}')
+    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? '{}')
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
     return Object.fromEntries(Object.entries(value).filter(([key, item]) => key && typeof item === 'string'))
   } catch { return {} }
@@ -31,15 +34,16 @@ export function HomeCourseGarden({ courses, trees, relations = [], relationRecor
   courses: ForestCourse[]; trees: CourseTree[]; onVisibleCourseIdsChange?: (ids: string[]) => void
   relations?: TreeRelation[]; relationRecords?: NotebookRelation[]; selectedRelationId?: string; onRelation?: (relation: TreeRelation) => void
 }) {
+  const selectedStorageKey = pickerKey(getExpectedUserId())
   const grove = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { for (const tree of trees) growthLedger.observeDirectory(tree) }, [trees])
   const courseIds = courses.map(course => course.course_id)
   const growth = useGrowthPlayback(trees, courseIds, courseIds, HOME_TREE_GROWTH_TIME_SCALE)
-  const [selectedBooks, setSelectedBooks] = useState<Record<string, string>>(readSelectedBooks)
+  const [selectedBooks, setSelectedBooks] = useState<Record<string, string>>(() => readSelectedBooks(selectedStorageKey))
   const selectBook = (courseId: string, notebookId: string) => {
     setSelectedBooks(previous => {
       const next = { ...previous, [courseId]: notebookId }
-      try { sessionStorage.setItem(PICKER_KEY, JSON.stringify(next)) } catch { /* Browsing remains available. */ }
+      try { sessionStorage.setItem(selectedStorageKey, JSON.stringify(next)) } catch { /* Browsing remains available. */ }
       return next
     })
   }

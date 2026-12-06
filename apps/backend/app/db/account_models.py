@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     ForeignKey,
     Index,
@@ -66,6 +67,9 @@ class AccountClaim(Base):
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    auth_cleanup_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    lease_until: Mapped[datetime | None] = mapped_column(nullable=True, index=True)
 
 
 class AccountClaimItem(Base):
@@ -114,3 +118,32 @@ class AuthInbox(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="processed", server_default="processed")
     received_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     processed_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+
+
+class AccountDeletion(Base):
+    __tablename__ = "account_deletions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'files_pending', 'retryable', 'manual_review', 'completed', 'cancelled')",
+            name="ck_account_deletions_status",
+        ),
+        Index("ix_account_deletions_status_created", "status", "created_at"),
+        Index(
+            "uq_account_deletions_one_active", "principal_id", unique=True,
+            sqlite_where=text("status NOT IN ('completed', 'cancelled')"),
+            postgresql_where=text("status NOT IN ('completed', 'cancelled')"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    principal_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False,
+    )
+    principal_version: Mapped[int] = mapped_column(nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    pending_files_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auth_cleanup_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)

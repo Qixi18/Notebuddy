@@ -41,6 +41,8 @@
 - [ADR-0021：业务归属与 owner 隔离](ADR-0021-ownership-isolation.md) — Proposed，私有根对象加 `owner_id`、查询带 owner 谓词、跨主体返回 404、未归属数据视为 legacy；课程切片已实施。
 - [ADR-0022：异步任务身份上下文与提交栅栏](ADR-0022-worker-task-identity-and-fencing.md) — Proposed，持久任务绑定 owner 与主体生命周期版本，Worker 在 claim、外部调用和提交前复核；待技术把关者审查。
 - [ADR-0023：匿名账户认领与业务数据转移](ADR-0023-anonymous-account-claim.md) — Accepted（2026-12-06，维护者确认按提案继续实施）；定义源/目标双边证明、认证 outbox/业务 inbox、owner manifest、冻结与逐项对账。
+- [ADR-0024：SQLite 历史数据按显式主体映射导入 PostgreSQL](ADR-0024-explicit-owner-postgresql-import.md) — Proposed，迁移工具要求逐主体映射、FK 归属解析、owner 隔离文件路径、源快照 dry-run 和幂等续跑；需数据库/运维审查及隔离演练。
+- [ADR-0025：跨队列 Worker 并发与主体配额](ADR-0025-worker-concurrency-policy.md) — Proposed，四类用户任务共享 PostgreSQL 策略行锁及全局/主体并发上限；公平 FIFO 与真实多 Worker 竞争仍待后续决策和隔离验收。
 
 ## 状态含义
 

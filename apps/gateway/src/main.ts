@@ -6,7 +6,7 @@
  */
 
 import express, { type NextFunction, type Request, type Response } from 'express'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { Readable } from 'node:stream'
 
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
@@ -14,11 +14,13 @@ import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
 import { createAuth, type Auth } from './auth/server.js'
 import {
   ClaimAuthorizationError,
+  confirmClaimAuthorization,
   createClaimAuthorization,
   getClaimPreviewAuthorization,
   type AuthDatabase,
 } from './auth/claim-authorization.js'
 import { startClaimOutboxWorker } from './auth/claim-outbox.js'
+import { startAccountDeletionWorker } from './auth/account-deletion.js'
 import { checkAuthDatabase } from './auth/migrate.js'
 import { loadConfig, type GatewayConfig } from './config.js'
 import { buildIdentityHeaders, type Principal } from './identity/resolve.js'
@@ -225,8 +227,153 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     }
   })
 
+  app.post('/api/v1/account/claims/confirm', express.json({ limit: '4kb' }), async (req, res) => {
+    if (!authDatabase) {
+      res.status(503).json({ detail: 'claim authorization storage is unavailable' })
+      return
+    }
+    const authorizationId = req.body?.authorizationId
+    if (typeof authorizationId !== 'string' || !authorizationId.trim() || authorizationId.length > 128) {
+      res.status(422).json({ detail: 'authorization ID is required' })
+      return
+    }
+    try {
+      const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+      if (!current?.user || !current.session) {
+        res.status(401).json({ detail: 'authentication required' })
+        return
+      }
+      if ((current.user as { isAnonymous?: boolean }).isAnonymous || !current.user.emailVerified) {
+        res.status(403).json({ detail: 'a verified registered account is required' })
+        return
+      }
+      const authorization = await getClaimPreviewAuthorization(
+        authDatabase, authorizationId, current.user.id, current.session.id,
+      )
+      const body = JSON.stringify({ source_owner_id: authorization.sourceUserId, target_owner_id: current.user.id })
+      const timestamp = String(Math.floor(Date.now() / 1000))
+      const signature = createHmac('sha256', config.internalSecret)
+        .update(`account-claim-preview-v1.${timestamp}.${body}`).digest('hex')
+      const upstream = await fetch(`${config.backendUrl}/api/v1/internal/account-claims/preview`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...buildIdentityHeaders(config.internalSecret, { id: current.user.id, kind: 'user' }),
+          'x-nb-claim-timestamp': timestamp,
+          'x-nb-claim-signature': signature,
+        },
+        body,
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!upstream.ok) {
+        res.status(upstream.status >= 500 ? 503 : upstream.status)
+          .json({ detail: 'claim preview could not be verified' })
+        return
+      }
+      const preview = await upstream.json() as {
+        source_version: number; target_version: number; manifest_version: number
+        manifest_hash: string; ready: boolean
+      }
+      if (!preview.ready) {
+        res.status(409).json({ detail: 'some resources need attention before they can be claimed' })
+        return
+      }
+      const requestHash = createHash('sha256').update(JSON.stringify({
+        authorization_id: authorizationId,
+        source_owner_id: authorization.sourceUserId,
+        target_owner_id: current.user.id,
+        source_version: preview.source_version,
+        target_version: preview.target_version,
+        manifest_version: preview.manifest_version,
+        manifest_hash: preview.manifest_hash,
+      })).digest('hex')
+      const event = await confirmClaimAuthorization(
+        authDatabase, authorizationId, current.user.id, current.session.id,
+        {
+          sourceVersion: preview.source_version,
+          targetVersion: preview.target_version,
+          requestHash,
+          manifestVersion: preview.manifest_version,
+          manifestHash: preview.manifest_hash,
+        },
+      )
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(202).json({ eventId: event.id, status: event.status })
+    } catch (error) {
+      if (error instanceof ClaimAuthorizationError) {
+        res.status(error.statusCode).json({ detail: error.message })
+        return
+      }
+      const status = authSessionFailureStatus(error)
+      console.error('[gateway] failed to confirm account claim:', status, error instanceof Error ? error.name : 'unknown error')
+      res.status(status).json({ detail: status === 401 ? 'session unavailable' : 'claim confirmation unavailable' })
+    }
+  })
+
+  app.post('/api/v1/identity/deletion', async (req: Request, res: Response) => {
+    try {
+      const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+      if (!current?.user || !current.session) {
+        res.status(401).json({ detail: 'authentication required' })
+        return
+      }
+      const principal = {
+        id: current.user.id,
+        kind: (current.user as { isAnonymous?: boolean }).isAnonymous ? 'anonymous' as const : 'user' as const,
+      }
+      const upstream = await fetch(`${config.backendUrl}/api/v1/identity/deletion`, {
+        method: 'POST',
+        headers: { ...buildIdentityHeaders(config.internalSecret, principal) },
+        signal: AbortSignal.timeout(10_000),
+      })
+      const body = await upstream.json().catch(() => ({ detail: 'account deletion could not be started' }))
+      if (upstream.status === 202) {
+        try {
+          await auth.api.revokeSessions({ headers: fromNodeHeaders(req.headers) })
+        } catch {
+          console.error('[gateway] account deletion started but session revocation needs retry')
+        }
+      }
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(upstream.status).json(body)
+    } catch (error) {
+      const status = authSessionFailureStatus(error)
+      console.error('[gateway] failed to start account deletion:', status)
+      res.status(status).json({ detail: status === 401 ? 'session unavailable' : 'account deletion unavailable' })
+    }
+  })
+
   // Better Auth handles the remaining login/registration/anonymous/password flows.
-  app.all('/api/auth/*', toNodeHandler(auth))
+  app.all('/api/auth/*', async (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && req.path === '/api/auth/sign-in/anonymous') {
+      try {
+        const timestamp = String(Math.floor(Date.now() / 1000))
+        const signature = createHmac('sha256', config.internalSecret)
+          .update(`anonymous-policy-v1.${timestamp}`)
+          .digest('hex')
+        const policy = await fetch(`${config.backendUrl}/api/v1/internal/user-system/anonymous-policy`, {
+          headers: {
+            'x-nb-policy-timestamp': timestamp,
+            'x-nb-policy-signature': signature,
+          },
+          signal: AbortSignal.timeout(5_000),
+        })
+        if (!policy.ok) {
+          res.status(503).json({ detail: 'account policy is temporarily unavailable' })
+          return
+        }
+        const value = await policy.json() as { allow_anonymous?: unknown }
+        if (value.allow_anonymous !== true) {
+          res.status(403).json({ detail: 'anonymous accounts are currently disabled' })
+          return
+        }
+      } catch {
+        res.status(503).json({ detail: 'account policy is temporarily unavailable' })
+        return
+      }
+    }
+    next()
+  }, toNodeHandler(auth))
 
   app.all('/api/*', async (req: Request, res: Response) => {
     if (
@@ -351,6 +498,7 @@ async function main(): Promise<void> {
   const app = createApp(config, auth, authDatabase)
   app.listen(config.port, config.host, () => {
     startClaimOutboxWorker(authDatabase, config)
+    startAccountDeletionWorker(authDatabase, config)
     console.log(`[gateway] listening on ${config.host}:${config.port} → ${config.backendUrl}`)
   })
 }

@@ -27,6 +27,7 @@ class CurriculumImport(Base):
     __tablename__ = "curriculum_imports"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     stored_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     input_text: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
@@ -47,6 +48,8 @@ class ForestJob(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    principal_version: Mapped[int | None] = mapped_column(nullable=True)
     kind: Mapped[str] = mapped_column(String(50), nullable=False)
     course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=True)
     curriculum_import_id: Mapped[str | None] = mapped_column(ForeignKey("curriculum_imports.id", ondelete="CASCADE"), nullable=True)
@@ -62,6 +65,7 @@ class ForestJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
 
 class CrossCourseRelation(Base):

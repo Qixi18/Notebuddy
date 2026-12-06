@@ -2,13 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { matchPath, useLocation } from 'react-router-dom'
 
 import { api } from '../../api'
+import { getExpectedUserId } from '../../api/http'
 import { useConversation } from '../conversation/useConversation'
 import { resolveConversationCourseId } from './currentCourse'
 import { readStorage, writeStorage } from '../../utils/safeStorage'
 import type { Course, Job, KnowledgeGraph, Material, NotebookSummary, Page } from '../../types'
 
 const emptyGraph: KnowledgeGraph = { nodes: [], edges: [] }
-const assistantCourseStorageKey = 'notebuddy.assistant.course'
+const assistantCourseStorageKey = () => {
+  const ownerId = getExpectedUserId()
+  return ownerId ? `notebuddy.user.${encodeURIComponent(ownerId)}.assistant.course` : 'notebuddy.assistant.course'
+}
 type AssistantNotebook = Pick<NotebookSummary, 'id' | 'title'>
 type AssistantSelection = { page: string; courseId: string; notebook?: AssistantNotebook }
 
@@ -22,7 +26,7 @@ export function useWorkspaceState() {
   const currentCourseId = useRef(courseId)
   currentCourseId.current = courseId
   const [courses, setCourses] = useState<Course[]>([])
-  const [assistantCourseId, setAssistantCourseId] = useState(() => readStorage(assistantCourseStorageKey) ?? undefined)
+  const [assistantCourseId, setAssistantCourseId] = useState(() => readStorage(assistantCourseStorageKey()) ?? undefined)
   const [assistantSelection, setAssistantSelection] = useState<AssistantSelection>()
   const [coursesLoading, setCoursesLoading] = useState(true)
   const [courseContentLoading, setCourseContentLoading] = useState(false)
@@ -57,7 +61,7 @@ export function useWorkspaceState() {
     setAssistantSelection({ page: assistantPage, courseId: id })
     if (!assistantPage) {
       setAssistantCourseId(id)
-      writeStorage(assistantCourseStorageKey, id)
+      writeStorage(assistantCourseStorageKey(), id)
     }
   }, [assistantPage, courses])
   const selectAssistantNotebook = useCallback((notebook: AssistantNotebook | undefined, targetCourseId = conversationCourseId) => {
@@ -77,7 +81,11 @@ export function useWorkspaceState() {
     void api.visitCourse(courseId).then(({ last_opened_at }) => {
       if (!active) return
       setCourses(current => current.map(item => item.id === courseId ? { ...item, last_opened_at } : item))
-      try { localStorage.setItem(`notebuddy.course.${courseId}.lastVisited`, last_opened_at) } catch { /* Server remains the recency source. */ }
+      const ownerId = getExpectedUserId()
+      const key = ownerId
+        ? `notebuddy.user.${encodeURIComponent(ownerId)}.course.${courseId}.lastVisited`
+        : `notebuddy.course.${courseId}.lastVisited`
+      try { localStorage.setItem(key, last_opened_at) } catch { /* Server remains the recency source. */ }
     }).catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : '课程访问时间保存失败') })
     return () => { active = false }
   }, [courseId, course?.id, location.pathname])

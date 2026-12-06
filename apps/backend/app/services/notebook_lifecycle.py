@@ -18,6 +18,7 @@ from app.db.models import (
 from app.notes.notebook import default_notebook, list_course_notebooks, notebook_outline
 from app.services.deletion import DeletionConflict, _checkpoint, permanently_delete_notebook
 from app.services.errors import ApplicationError
+from app.services.principal_registry import principal_execution_snapshot
 from app.services.notebook_order import reorder_notebook as reorder_notebook_service
 from app.services.resource_scopes import require_notebook
 
@@ -82,6 +83,9 @@ def permanently_delete_notebook_service(db: Session, notebook_id: str) -> None:
 
 
 def create_unbound_notebook(db: Session, title: str, owner_id: str | None = None) -> Notebook:
+    verified_owner, _ = principal_execution_snapshot(db)
+    if verified_owner is not None:
+        owner_id = verified_owner
     normalized = title.strip()
     if not normalized:
         raise ApplicationError(422, "笔记名称不能为空")
@@ -220,6 +224,9 @@ def unbind_notebook(db: Session, notebook_id: str) -> Notebook:
 def create_course_notebook(
     db: Session, course_id: str, title: str, owner_id: str | None = None
 ) -> Notebook:
+    verified_owner, _ = principal_execution_snapshot(db)
+    if verified_owner is not None:
+        owner_id = verified_owner
     normalized = title.strip()
     if not normalized:
         raise ApplicationError(422, "笔记本名称不能为空")

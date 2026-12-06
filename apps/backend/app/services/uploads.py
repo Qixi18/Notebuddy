@@ -31,6 +31,8 @@ from app.document_processing.config import (
 )
 from app.notes.assets import AssetUnavailable
 from app.notes.notebook import bump_order_revision
+from app.services.principal_registry import principal_execution_snapshot
+from app.services.user_usage import assert_storage_quota
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +287,8 @@ def ingest_document(
         ))
         if duplicate is not None and not allow_duplicate:
             raise UploadRejected(f"该笔记已上传相同文件：{duplicate.lecture_title}。如需作为新讲次导入，请确认。", 409)
+        owner_id, principal_version = principal_execution_snapshot(db)
+        assert_storage_quota(db, owner_id, size)
         material_id = new_id()
         # Serialize chapter allocation with reorders and other uploads.
         bump_order_revision(db, book.course_id, notebook_id)
@@ -314,7 +318,10 @@ def ingest_document(
             processing_route=route,
             chapter_order=0 if last_order is None else last_order + 1,
         )
-        job = ProcessingJob(material_id=material_id, kind="parse_material", idempotency_key=key)
+        job = ProcessingJob(
+            material_id=material_id, kind="parse_material", idempotency_key=key,
+            owner_id=owner_id, principal_version=principal_version,
+        )
         db.add_all([
             asset,
             NotebookAsset(notebook_id=notebook_id, asset_id=material_id,

@@ -4,6 +4,7 @@ import { api } from '../../api'
 import type { AgentSuggestion } from '../../api/agentStream'
 import type { QuizDto } from '../../api/quiz'
 import type { NotebookEditSuggestion } from '../../types'
+import { getExpectedUserId } from '../../api/http'
 import { readStorage, writeStorage } from '../../utils/safeStorage'
 import { docToMarkdown } from '../notebook-editor/document'
 import { AssistantMessageMarkdown } from './AssistantMessageContent'
@@ -463,10 +464,12 @@ function QuizCard({ quiz, onAsk }: { quiz: QuizDto; onAsk?: (prompt: string) => 
 export type OutlineSuggestion = Extract<AgentSuggestion, { type: 'review_outline' }>
 export type ContrastSuggestion = Extract<AgentSuggestion, { type: 'concept_contrast' }>
 
-const OUTLINE_CHECKS_KEY = 'nb-outline-checks'
+const outlineChecksKey = (ownerId?: string) => ownerId
+  ? `notebuddy.user.${encodeURIComponent(ownerId)}.outline-checks`
+  : 'nb-outline-checks'
 
-function loadOutlineChecks(): Record<string, boolean> {
-  const raw = readStorage(OUTLINE_CHECKS_KEY)
+function loadOutlineChecks(key: string): Record<string, boolean> {
+  const raw = readStorage(key)
   if (!raw) return {}
   try {
     return JSON.parse(raw) as Record<string, boolean>
@@ -605,7 +608,8 @@ export function OutlineCards({ outlines, onAsk }: {
   outlines: OutlineSuggestion[]
   onAsk?: (text: string) => void
 }) {
-  const [checks, setChecks] = useState<Record<string, boolean>>(loadOutlineChecks)
+  const checksStorageKey = outlineChecksKey(getExpectedUserId())
+  const [checks, setChecks] = useState<Record<string, boolean>>(() => loadOutlineChecks(checksStorageKey))
   const { favoriteOf, toggleFavorite, dismissedOf, setDismissed, busy } = useArtifactActions(
     outlines.map((outline) => outline.artifact_id).filter((id): id is string => Boolean(id)),
   )
@@ -624,7 +628,7 @@ export function OutlineCards({ outlines, onAsk }: {
   function toggle(key: string) {
     setChecks((current) => {
       const next = { ...current, [key]: !current[key] }
-      writeStorage(OUTLINE_CHECKS_KEY, JSON.stringify(next))
+      writeStorage(checksStorageKey, JSON.stringify(next))
       return next
     })
   }

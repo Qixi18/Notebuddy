@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import uuid
 
 from sqlalchemy import select, update
 
@@ -17,25 +18,48 @@ from app.document_processing.service import (
     load_ir,
 )
 from app.notes.assets import AssetUnavailable, storage_path
+from app.services.principal_registry import eligible_task_owner
+from app.services.principal_registry import principal_snapshot_is_current
+from app.services.task_scheduler import reserve_task_slot
+from app.services.worker_leases import maintain_task_lease
 
 
 def claim_next_asset_job() -> str | None:
     with SessionLocal() as db:
-        job_id = db.scalar(select(AssetProcessingJob.id).where(
-            AssetProcessingJob.status == "pending",
-        ).order_by(AssetProcessingJob.created_at, AssetProcessingJob.id).limit(1))
-        if job_id is None:
-            return None
+        blocked_owners: set[str] = set()
+        while True:
+            query = select(AssetProcessingJob.id, AssetProcessingJob.owner_id).where(
+                AssetProcessingJob.status == "pending",
+                eligible_task_owner(AssetProcessingJob),
+            )
+            if blocked_owners:
+                query = query.where(AssetProcessingJob.owner_id.not_in(blocked_owners))
+            candidate = db.execute(query.order_by(AssetProcessingJob.created_at, AssetProcessingJob.id)
+              .with_for_update(skip_locked=True).limit(1)).first()
+            if candidate is None:
+                return None
+            job_id, owner_id = candidate
+            admission = reserve_task_slot(db, owner_id)
+            if admission is None:
+                db.rollback()
+                return None
+            if admission:
+                break
+            db.rollback()
+            blocked_owners.add(owner_id)
         result = db.execute(update(AssetProcessingJob).where(
             AssetProcessingJob.id == job_id,
             AssetProcessingJob.status == "pending",
         ).values(status="processing", finished_at=None,
                  attempt_count=AssetProcessingJob.attempt_count + 1,
+                 lease_token=str(uuid.uuid4()),
+                 error_code=None, error_message=None,
                  updated_at=datetime.now(UTC)))
         db.commit()
         return job_id if result.rowcount == 1 else None
 
 
+@maintain_task_lease(AssetProcessingJob)
 def process_asset_job(job_id: str) -> None:
     with SessionLocal() as db:
         job = db.get(AssetProcessingJob, job_id)
@@ -64,12 +88,19 @@ def process_asset_job(job_id: str) -> None:
                     db.refresh(job)
                     if job.status != 'processing' or job.attempt_count != attempt:
                         raise DocumentProcessingError('图片任务已停止', code='job_interrupted')
+                    if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+                        raise DocumentProcessingError('账户状态已变化，图片任务已停止', code='principal_changed')
                     job.phase = 'ai_read'
                     job.completed_pages = done
                     job.total_pages = total
                     db.commit()
                 outcome = execute_parse_run(db, run.id, source_path=source_path, progress=reading_progress)
                 quality = outcome.ir.quality
+            db.refresh(job)
+            if job.status != "processing" or job.attempt_count != attempt:
+                raise DocumentProcessingError("图片任务已停止", code="job_interrupted")
+            if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+                raise DocumentProcessingError("账户状态已变化，图片任务已停止", code="principal_changed")
             job.error_code = None
             job.error_message = None
             if quality.status in {"complete", "partial"} and quality.generation_allowed:
@@ -99,6 +130,13 @@ def process_asset_job(job_id: str) -> None:
                 return
             db.refresh(job)
             if job.status != 'processing' or job.attempt_count != attempt:
+                return
+            if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+                job.status = "cancelled"
+                job.error_code = "principal_changed"
+                job.error_message = "账户状态已变化，图片任务已停止"
+                job.finished_at = datetime.now(UTC)
+                db.commit()
                 return
             code = exc.code if isinstance(exc, DocumentProcessingError) else "image_parse_failed"
             message = str(exc) or type(exc).__name__

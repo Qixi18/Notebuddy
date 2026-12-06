@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import uuid
 from pathlib import Path
 
 from sqlalchemy import select
@@ -15,6 +16,8 @@ from app.core.config import settings
 from app.db.model_utils import new_id
 from app.db.models import Asset, AssetProcessingJob, Notebook, NotebookAsset, utc_now
 from app.notes.attachments import image_dimensions, sniff_image_mime
+from app.services.principal_registry import principal_execution_snapshot
+from app.services.user_usage import assert_notebook_storage_quota
 
 MAX_SOURCE_IMAGE_BYTES = 20 * 1024 * 1024
 logger = logging.getLogger(__name__)
@@ -109,9 +112,11 @@ def finalize_staged_image(db: Session, asset: Asset) -> AssetProcessingJob | Non
             AssetProcessingJob.status.in_(("pending", "processing")),
         ))
     if owner is not None and owner.role == "source_material" and job is None:
+        principal_id, principal_version = principal_execution_snapshot(db)
         job = AssetProcessingJob(
             asset_id=asset.id, notebook_id=owner.notebook_id, owner_link_id=owner.id,
-            kind="image_parse", status="pending", attempt_count=0,
+            owner_id=principal_id, principal_version=principal_version,
+            kind="image_parse", status="pending", attempt_count=0, lease_token=None,
         )
         db.add(job)
     db.commit()
@@ -131,6 +136,7 @@ def ingest_source_image(
         raise ImageUploadRejected("图片内容为空")
     if len(data) > MAX_SOURCE_IMAGE_BYTES:
         raise ImageUploadRejected("原始图片不能超过 20 MB", 413)
+    assert_notebook_storage_quota(db, notebook_id, len(data))
     mime = sniff_image_mime(data)
     if mime not in IMAGE_EXTENSIONS:
         raise ImageUploadRejected("原始学习资料仅支持 PNG 或 JPG/JPEG")

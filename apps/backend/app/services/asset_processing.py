@@ -29,6 +29,7 @@ from app.document_processing.config import (
 from app.notes.assets import AssetUnavailable, assert_notebook_asset
 from app.services.document_reads import ensure_asset_access
 from app.services.errors import ApplicationError
+from app.services.principal_registry import principal_execution_snapshot
 from app.services.processing_budget import budget_read
 
 
@@ -87,7 +88,11 @@ def _queue_parse(db: Session, material: Material, kind: str) -> ProcessingJob:
         _use_direct_reading(asset)
         material.processing_route = SOURCE_ROUTE
     material.status = "pending"
-    job = ProcessingJob(material_id=material.id, kind=kind)
+    owner_id, principal_version = principal_execution_snapshot(db)
+    job = ProcessingJob(
+        material_id=material.id, kind=kind, owner_id=owner_id,
+        principal_version=principal_version,
+    )
     db.add(job)
     db.flush()
     if material.asset_id:
@@ -196,8 +201,10 @@ def retry_asset_parse(db: Session, asset_id: str) -> AssetProcessingJob:
     if active:
         raise ApplicationError(409, "图片解析任务已在队列中")
     _use_direct_reading(asset)
+    owner_id, principal_version = principal_execution_snapshot(db)
     job = AssetProcessingJob(
         asset_id=asset_id, notebook_id=owner.notebook_id, owner_link_id=owner.id,
+        owner_id=owner_id, principal_version=principal_version,
         kind="image_reparse", status="pending", attempt_count=0,
     )
     db.add(job)

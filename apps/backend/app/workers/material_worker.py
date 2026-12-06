@@ -23,8 +23,11 @@ from app.document_processing.service import (
     load_ir,
 )
 from app.notes.assets import AssetUnavailable, storage_path
+from app.services.principal_registry import principal_snapshot_is_current
+from app.services.worker_leases import maintain_task_lease
 
 
+@maintain_task_lease(ProcessingJob)
 def process_material(job_id: str) -> None:
     db = SessionLocal()
     job = None
@@ -72,6 +75,10 @@ def process_material(job_id: str) -> None:
                 db.refresh(material)
                 if job.status != 'processing' or job.attempt_count != attempt or material.deleted_at:
                     raise DocumentProcessingError('任务已停止或资料已移除', code='job_interrupted')
+                if job.lease_token is None:
+                    raise DocumentProcessingError('任务租约已失效', code='lease_lost')
+                if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+                    raise DocumentProcessingError('账户状态已变化，任务已停止', code='principal_changed')
                 job.phase = 'ai_read'
                 job.completed_pages = done
                 job.total_pages = total
@@ -82,6 +89,11 @@ def process_material(job_id: str) -> None:
                 db, run.id, source_path=source_path, progress=reading_progress,
             )
             quality = outcome.ir.quality
+
+        if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+            raise DocumentProcessingError('账户状态已变化，任务已停止', code='principal_changed')
+        if job.status != "processing" or job.lease_token is None:
+            raise DocumentProcessingError("任务租约已失效", code="lease_lost")
 
         material.parser_version = run.parser_version
         material.page_count = run.page_count
@@ -117,7 +129,7 @@ def process_material(job_id: str) -> None:
         if job is None:
             return
         db.refresh(job)
-        if job.status != 'processing' or job.attempt_count != attempt:
+        if job.status != 'processing' or job.attempt_count != attempt or job.lease_token is None:
             return
         job.status = "failed"
         job.phase = "failed"

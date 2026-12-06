@@ -14,6 +14,7 @@ from app.services.course_scope import materials_for_course, notebooks_for_course
 from app.services.deletion import impact_preview, permanently_delete_course, soft_delete_course
 from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_course
+from app.services.principal_registry import principal_execution_snapshot
 
 
 def visit_course(db: Session, course_id: str) -> dict:
@@ -26,6 +27,9 @@ def visit_course(db: Session, course_id: str) -> dict:
 def create_course(
     db: Session, *, name: str, description: str | None, owner_id: str | None = None
 ) -> Course:
+    verified_owner, _ = principal_execution_snapshot(db)
+    if verified_owner is not None:
+        owner_id = verified_owner
     course = Course(name=name, description=description, owner_id=owner_id)
     db.add(course)
     db.flush()

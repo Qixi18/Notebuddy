@@ -26,6 +26,7 @@ from app.notes.assets import (
     remove_notebook_asset,
     storage_path,
 )
+from app.services.user_usage import assert_notebook_storage_quota
 from app.notes.attachments import (
     MAX_ATTACHMENT_BYTES,
     AttachmentRejected,
@@ -109,6 +110,8 @@ def mark_notebook_asset_inline(db: Session, notebook_id: str, asset_id: str) -> 
     if link is not None:
         return asset, "inline_image"
 
+    assert_notebook_storage_quota(db, notebook_id, asset.byte_size)
+
     inline_id = new_id()
     extension = asset.extension.lower()
     if extension not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
@@ -161,6 +164,7 @@ def create_notebook_attachment(
     course_id: str | None = None, unbound: bool = False,
 ) -> NotebookAttachment:
     require_notebook(db, notebook_id, course_id=course_id, unbound=unbound)
+    assert_notebook_storage_quota(db, notebook_id, len(data))
     try:
         attachment = store_attachment(
             db, notebook_id=notebook_id, filename=filename, data=data,
@@ -205,12 +209,16 @@ def replace_notebook_cover(db: Session, notebook_id: str, *, filename: str, data
     if not data or len(data) > MAX_ATTACHMENT_BYTES or mime is None:
         raise ApplicationError(413 if len(data) > MAX_ATTACHMENT_BYTES else 422,
                             "封面需为不超过 10 MB 的 PNG、JPEG、WebP 或 GIF 图片")
+    assert_notebook_storage_quota(db, notebook_id, len(data))
     extension = {"image/png": ".png", "image/jpeg": ".jpg",
                  "image/webp": ".webp", "image/gif": ".gif"}[mime]
+    old_cover = db.get(NotebookCoverAsset, notebook_id)
+    if old_cover is not None:
+        old_asset = db.get(Asset, old_cover.asset_id)
+        assert_notebook_storage_quota(db, notebook_id, max(0, len(data) - (old_asset.byte_size if old_asset else 0)))
     asset_id = str(uuid.uuid4())
     storage_name = f"{notebook_id}-{asset_id}{extension}"
     staging_path = write_staged_image(asset_id, data)
-    old_cover = db.get(NotebookCoverAsset, notebook_id)
     asset = Asset(
         id=asset_id, source_type="user_upload", media_type="image", mime_type=mime,
         extension=extension, original_name=(filename or "cover")[:255],

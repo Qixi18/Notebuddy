@@ -37,6 +37,12 @@ PHASE_ONE_COLUMNS = {
         "finished_at", "heartbeat_at",
     },
 }
+TASK_LEASE_COLUMNS = {
+    "processing_jobs": {"lease_token"},
+    "asset_processing_jobs": {"lease_token"},
+    "notebook_generation_jobs": {"lease_token"},
+    "forest_jobs": {"lease_token"},
+}
 PHASE_TWO_COLUMNS = {
     "materials": {"parser_version", "document_warning"},
     "material_pages": {"location_type", "location_label", "stable_location_key", "extraction_method", "confidence", "is_active"},
@@ -52,10 +58,11 @@ PHASE_THREE_TABLES = {
     "knowledge_proposals", "knowledge_changes", "note_suggestions",
     "feedback", "backup_records", "provider_calls",
 }
+IDENTITY_TABLES = {"user_principals", "account_claims", "account_claim_items", "auth_inbox", "account_deletions", "user_system_policies", "user_daily_usage"}
 FOREST_TABLES = {
     "forest_course_profiles", "curriculum_imports", "forest_jobs", "cross_course_relations",
 }
-MIGRATED_TABLES = PHASE_THREE_TABLES | FOREST_TABLES | {
+MIGRATED_TABLES = PHASE_THREE_TABLES | FOREST_TABLES | IDENTITY_TABLES | {
     "notebooks", "notebook_reading_positions", "unbound_notebooks",
     "notebook_document_revisions", "notebook_attachments", "notebook_relations",
     "assets", "asset_migration_issues", "notebook_assets", "notebook_cover_assets",
@@ -140,6 +147,7 @@ def _prepare_legacy_schema() -> None:
                 - PHASE_TWO_COLUMNS.get(table.name, set())
                 - NOTEBOOK_COLUMNS.get(table.name, set())
                 - ASSET_COLUMNS.get(table.name, set())
+                - TASK_LEASE_COLUMNS.get(table.name, set())
             )
             if not baseline.issubset(existing):
                 raise RuntimeError(f"Unsupported legacy columns in {table.name}: {sorted(baseline - existing)}")

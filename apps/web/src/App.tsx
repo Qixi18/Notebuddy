@@ -12,6 +12,7 @@ import { RecycleBinPage } from './pages/RecycleBinPage'
 import { RouteErrorPage } from './components/RouteErrorPage'
 import { LegacyNotebookRedirect as LegacyNotebookRedirectV2 } from './features/notebook-workspace/LegacyNotebookRedirect'
 import { AccountPage, AuthGate, AuthPage, ResetPasswordPage, VerifyEmailPage } from './features/auth/AuthPages'
+import { UserSystemAdminPage } from './features/auth/UserSystemAdminPage'
 
 const ForestPage = lazy(() => import('./pages/ForestPage').then((module) => ({ default: module.ForestPage })))
 const AssistantPage = lazy(() => import('./pages/AssistantPage').then((module) => ({ default: module.AssistantPage })))
@@ -91,6 +92,7 @@ export const appRoutes: RouteObject[] = [{
         element: <AppLayout />,
         children: [
       { path: '/account', element: <AccountPage /> },
+      { path: '/admin/user-system', element: <UserSystemAdminPage /> },
       { path: '/account/claim', element: <Navigate to="/account" replace /> },
       { index: true, element: <HomePage /> },
       { path: '/courses', element: <CourseLibraryPage /> },

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.identity import current_principal, internal_secret
 from app.db.database import get_db
 from app.db.identity_models import UserPrincipal
-from app.services.account_claim import record_verified_claim_event
+from app.services.account_claim import freeze_account_claim, record_verified_claim_event
 from app.services.account_claim_manifest import build_account_claim_manifest
 
 router = APIRouter(tags=["internal-account-claims"])
@@ -116,6 +116,7 @@ async def preview_account_claim(
         raise HTTPException(status_code=409, detail="claim source is not an active anonymous account")
     if target is None or target.kind != "user" or target.status != "active":
         raise HTTPException(status_code=409, detail="claim target is not an active registered account")
+    db.rollback()
 
     manifest = build_account_claim_manifest(db, source_owner_id=source.id)
     result = manifest.to_public_dict()
@@ -179,4 +180,5 @@ async def ingest_claim_event(
         manifest_version=payload.manifest_version,
         manifest_hash=payload.manifest_hash,
     )
+    claim = freeze_account_claim(db, claim_id=claim.id)
     return ClaimEventAccepted(claim_id=claim.id, status=claim.status)

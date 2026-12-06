@@ -13,7 +13,10 @@
 declare global {
   interface Window {
     __NB_API_BASE__?: string
-    noteBuddyDesktop?: { onDeepLink: (listener: (url: string) => void) => void }
+    noteBuddyDesktop?: {
+      onDeepLink: (listener: (url: string) => void) => void
+      clearAuthSession: () => Promise<void>
+    }
   }
 }
 

@@ -33,7 +33,14 @@ _MAX_SKEW_SECONDS: Final = 60
 _VALID_KINDS: Final = frozenset({"user", "anonymous"})
 
 # 公开路径：健康检查与文档。其余一律需要主体（开启强制模式时）。
-PUBLIC_PATHS: Final = frozenset({"/", "/api/v1/health", "/docs", "/redoc", "/openapi.json"})
+PUBLIC_PATHS: Final = frozenset({
+    "/", "/api/v1/health", "/docs", "/redoc", "/openapi.json",
+    "/api/v1/internal/user-system/anonymous-policy",
+    "/api/v1/internal/user-system/completed-deletions",
+    "/api/v1/internal/user-system/completed-deletions/ack",
+    "/api/v1/internal/user-system/completed-claims",
+    "/api/v1/internal/user-system/completed-claims/ack",
+})
 
 
 @dataclass(frozen=True)
@@ -69,6 +76,9 @@ def enforce_identity_configuration() -> None:
             raise RuntimeError("NOTEBOOK_REQUIRE_IDENTITY=true is required in shared mode")
         if len(internal_secret()) < 16:
             raise RuntimeError("GATEWAY_INTERNAL_SECRET is required in shared mode")
+        from app.core.config import settings
+        if settings.is_sqlite:
+            raise RuntimeError("DATABASE_URL must point to PostgreSQL in shared mode")
 
 
 def sign_principal(secret: str, principal: Principal, timestamp: str) -> str:
@@ -118,15 +128,28 @@ class IdentityMiddleware(BaseHTTPMiddleware):
     """校验可信主体、在首个业务请求登记，并强制应用主体生命周期状态。"""
 
     @staticmethod
-    def _principal_status(principal: Principal) -> str:
+    def _principal_status(principal: Principal) -> tuple[str, bool]:
         # Gateway 是认证权威；本表只保存业务侧主体最小状态。每个可信请求都查状态，
         # 因此冻结/注销能在下一个请求生效，且 Backend 断库时不会放行。
         from app.db.database import SessionLocal
+        from app.db.identity_models import UserSystemPolicy
         from app.services.principal_registry import ensure_principal
 
         with SessionLocal() as db:
             row = ensure_principal(db, principal_id=principal.id, kind=principal.kind)
-            return row.status
+            policy = db.get(UserSystemPolicy, 1)
+            allow = principal.kind != "anonymous" or bool(policy and policy.allow_anonymous)
+            return row.status, allow
+
+    @staticmethod
+    def _reserve_ai_request(principal: Principal) -> tuple[bool, int, int]:
+        from app.db.database import SessionLocal
+        from app.services.principal_registry import ensure_principal
+        from app.services.user_usage import reserve_ai_request
+
+        with SessionLocal() as db:
+            row = ensure_principal(db, principal_id=principal.id, kind=principal.kind)
+            return reserve_ai_request(db, row)
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         principal = principal_from_request(request)
@@ -139,7 +162,7 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(status_code=401, content={"detail": "authentication required"})
             if principal is not None:
                 try:
-                    status = await run_in_threadpool(self._principal_status, principal)
+                    status, anonymous_allowed = await run_in_threadpool(self._principal_status, principal)
                 except ValueError:
                     return JSONResponse(status_code=403, content={"detail": "account is unavailable"})
                 except Exception:
@@ -148,6 +171,21 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                 if status != "active":
                     detail = "account is frozen" if status == "frozen" else "account is unavailable"
                     return JSONResponse(status_code=403, content={"detail": detail})
+                if not anonymous_allowed:
+                    return JSONResponse(status_code=403, content={"detail": "anonymous accounts are currently disabled"})
+                path = request.url.path
+                ai_request = request.method == "POST" and any(token in path for token in (
+                    "/assistant", "/agent", "/generation", "/suggest-relations", "/curriculum-import",
+                ))
+                if ai_request:
+                    try:
+                        allowed, used, limit = await run_in_threadpool(self._reserve_ai_request, principal)
+                    except Exception:
+                        return JSONResponse(status_code=503, content={"detail": "account usage service unavailable"})
+                    if not allowed:
+                        return JSONResponse(status_code=429, content={
+                            "detail": "daily AI request limit reached", "used": used, "limit": limit,
+                        })
             return await call_next(request)
         finally:
             _CURRENT_PRINCIPAL.reset(token)

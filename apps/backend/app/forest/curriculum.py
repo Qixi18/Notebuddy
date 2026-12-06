@@ -35,6 +35,7 @@ from app.forest.curriculum_processing import (
 from app.parsers.document import parse_document
 from app.schemas.forest_imports import CurriculumCourseFields, CurriculumRow
 from app.services.uploads import UploadRejected, validate_upload_container
+from app.services.principal_registry import principal_execution_snapshot
 
 __all__ = ['CurriculumError', 'confirm_import', 'create_import', 'extract_curriculum']
 
@@ -130,7 +131,10 @@ def create_import(
     if not use_original and route == 'llm' and not settings.deepseek_api_key:
         raise UploadRejected("全程 AI 需要先在设置中配置模型服务", 422)
     max_upload_bytes = source_upload_limit() if use_original else route_limits(route)[0]
-    record = CurriculumImport(id=new_id(), input_text=(text or "").strip())
+    owner_id, principal_version = principal_execution_snapshot(db)
+    record = CurriculumImport(
+        id=new_id(), input_text=(text or "").strip(), owner_id=owner_id,
+    )
     destination = temporary = None
     try:
         if source is not None:
@@ -160,6 +164,7 @@ def create_import(
             raise UploadRejected("粘贴文本超过本地限制", 413)
         db.add(record)
         db.add(ForestJob(kind="curriculum_import", curriculum_import_id=record.id,
+                        owner_id=owner_id, principal_version=principal_version,
                         source_snapshot_json=json.dumps(new_snapshot(record, route, direct_file=use_original), ensure_ascii=False)))
         db.commit()
         db.refresh(record)

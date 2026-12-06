@@ -190,3 +190,8 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 当前藤蔓以 Notebook 和稳定块 ID 为端点。正文和来源成功生成后，有外课正文时会登记独立的 `notebook_relations` 任务，通过现有上传批次的 `relation_jobs` 查看状态和重试。每侧最多 24 个候选小节，按笔记本分配名额，以有限长度的一次模型请求评估。提交结果前校验两端仍有效且正文指纹匹配。关系的 `origin` 区分 `ai` 与 `manual`。过期关系可在列表核对，画布只呈现有效端点。无模型时关系任务单独失败，正文仍可阅读。[ADR-0016](architecture-decisions/ADR-0016-notebook-vines.md)
 
 `GET /api/v1/forest/relations` 返回模型给出的教学重要度 `importance`（1–5，未评估为 `null`）。`POST /api/v1/forest/courses/{course_id}/rank-relations` 接收 `{"target_course_id":"…"}`，为两门课之间未评估的有效关系登记补评任务，返回 `ForestJobRead`。找不到课程时返回 404，无待评估关系时返回 409。用现有森林任务接口轮询与重试。[ADR-0017](architecture-decisions/ADR-0017-vine-importance.md)
+# 用户系统管理 API（2026-12 当前分支）
+
+`/api/v1/admin/user-system/policy` 的 GET/PUT 仅管理员可用。策略响应除匿名开关、保留天数、AI 日配额与存储配额外，还包含 `global_worker_concurrency`（全局用户任务并发，1–1024）和 `per_principal_worker_concurrency`（每主体并发，1–128）。管理员页面会保存完整策略对象。变更需 Backend 对应 SQLite 或 PostgreSQL migration 已升级。
+
+四类持久用户任务（材料解析、Asset 解析、Notebook 生成、森林任务）在同一 PostgreSQL 策略行锁下计数和认领，达到全局容量时停止认领；达到主体容量时跳过该主体，尝试同队列的其他主体。SQLite 仍以单 Worker 运行，不使用 PostgreSQL 配额逻辑。认领/注销清理队列不占 AI 任务槽。此策略不承诺跨队列 FIFO 或严格无饥饿。

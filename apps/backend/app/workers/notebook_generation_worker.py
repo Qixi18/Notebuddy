@@ -54,6 +54,9 @@ from app.services.notebook_generation_inputs import cancel_generation_inputs
 from app.services.processing_budget import (
     processing_budget_scope,
 )
+from app.services.principal_registry import eligible_task_owner, principal_snapshot_is_current
+from app.services.task_scheduler import reserve_task_slot
+from app.services.worker_leases import maintain_task_lease
 
 PROMPT_VERSION = "notebook-generation-markdown-batch-v1"
 logger = logging.getLogger(__name__)
@@ -72,12 +75,29 @@ def claim_next_generation_job() -> str | None:
                     and_(busy.created_at == NotebookGenerationJob.created_at,
                          busy.id < NotebookGenerationJob.id)))),
         ).exists()
-        job_id = db.scalar(select(NotebookGenerationJob.id).where(
-            NotebookGenerationJob.status == "pending",
-            available,
-        ).order_by(NotebookGenerationJob.updated_at, NotebookGenerationJob.created_at, NotebookGenerationJob.id).limit(1))
-        if job_id is None:
-            return None
+        blocked_owners: set[str] = set()
+        while True:
+            query = select(NotebookGenerationJob.id, NotebookGenerationJob.owner_id).where(
+                NotebookGenerationJob.status == "pending",
+                eligible_task_owner(NotebookGenerationJob),
+                available,
+            )
+            if blocked_owners:
+                query = query.where(NotebookGenerationJob.owner_id.not_in(blocked_owners))
+            candidate = db.execute(query.order_by(
+                NotebookGenerationJob.updated_at, NotebookGenerationJob.created_at, NotebookGenerationJob.id,
+            ).with_for_update(skip_locked=True).limit(1)).first()
+            if candidate is None:
+                return None
+            job_id, owner_id = candidate
+            admission = reserve_task_slot(db, owner_id)
+            if admission is None:
+                db.rollback()
+                return None
+            if admission:
+                break
+            db.rollback()
+            blocked_owners.add(owner_id)
         result = db.execute(update(NotebookGenerationJob).where(
             NotebookGenerationJob.id == job_id,
             NotebookGenerationJob.status == "pending",
@@ -85,11 +105,14 @@ def claim_next_generation_job() -> str | None:
             # a different job for the same Notebook after our SELECT.
             available,
         ).values(status="processing", attempt_count=NotebookGenerationJob.attempt_count + 1,
+                 lease_token=str(uuid.uuid4()),
+                 error_code=None, error_message=None, finished_at=None,
                  updated_at=datetime.now(UTC)))
         db.commit()
         return job_id if result.rowcount == 1 else None
 
 
+@maintain_task_lease(NotebookGenerationJob)
 def process_generation_job(job_id: str) -> None:
     with SessionLocal() as db:
         job = db.get(NotebookGenerationJob, job_id)
@@ -547,6 +570,7 @@ def _guard_processing(db, job_id: str, attempt: int) -> bool:
         NotebookGenerationJob.id == job_id,
         NotebookGenerationJob.status == "processing",
         NotebookGenerationJob.attempt_count == attempt,
+            NotebookGenerationJob.lease_token.is_not(None),
     ).values(updated_at=datetime.now(UTC)).execution_options(synchronize_session=False))
     return result.rowcount == 1
 
@@ -586,6 +610,17 @@ def _complete_without_append(db, job: NotebookGenerationJob, attempt: int) -> No
 def _checkpoint(db, job: NotebookGenerationJob, attempt: int) -> bool:
     db.refresh(job)
     if job.attempt_count != attempt:
+        return False
+    if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
+        db.execute(update(NotebookGenerationJob).where(
+            NotebookGenerationJob.id == job.id,
+            NotebookGenerationJob.status.in_(("processing", "cancel_requested")),
+            NotebookGenerationJob.attempt_count == attempt,
+        ).values(status="cancelled", error_code="principal_changed",
+                 error_message="账户状态已变化，生成已停止", finished_at=datetime.now(UTC),
+                 updated_at=datetime.now(UTC)))
+        cancel_generation_inputs(db, job.id)
+        db.commit()
         return False
     if job.status == "cancel_requested":
         cancelled = db.execute(update(NotebookGenerationJob).where(
