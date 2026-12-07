@@ -144,6 +144,7 @@ jobs:
           tests/test_account_claim_api.py
           tests/test_account_claim_worker.py
           tests/test_account_deletion.py
+          tests/test_claim_event_status.py
           tests/test_user_admin_permissions.py
           tests/test_principal_lifecycle.py
           tests/test_identity_api.py

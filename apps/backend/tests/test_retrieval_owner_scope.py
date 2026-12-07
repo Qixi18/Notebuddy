@@ -11,6 +11,7 @@ import pytest
 
 from app.core.identity import _CURRENT_PRINCIPAL, Principal
 from app.db.database import SessionLocal
+from app.db.identity_models import UserPrincipal
 from app.db.migrate import migrate_database
 from app.db.model_utils import new_id
 from app.db.models import Course, Notebook, NotebookSection
@@ -22,7 +23,18 @@ def _schema() -> None:
     migrate_database()
 
 
+def _ensure_principal(principal_id: str) -> None:
+    """``courses.owner_id`` is guarded by a real FK to ``user_principals``."""
+    with SessionLocal() as db:
+        if db.get(UserPrincipal, principal_id) is None:
+            db.add(UserPrincipal(
+                id=principal_id, kind="user", status="active", status_version=1,
+            ))
+            db.commit()
+
+
 def _seed_notebook_with_section(owner_id: str, token: str) -> str:
+    _ensure_principal(owner_id)
     now = datetime.now(UTC).replace(tzinfo=None)
     with SessionLocal() as db:
         course = Course(id=new_id(), name=f"{owner_id} 课程", owner_id=owner_id)
@@ -78,6 +90,8 @@ def test_no_principal_keeps_single_user_behavior() -> None:
 
 def _seed_mismatched_owner_notebook(notebook_owner: str, course_owner: str, token: str) -> str:
     """Notebook owned by one principal inside a course owned by another."""
+    _ensure_principal(notebook_owner)
+    _ensure_principal(course_owner)
     now = datetime.now(UTC).replace(tzinfo=None)
     with SessionLocal() as db:
         course = Course(id=new_id(), name=f"{course_owner} 课程", owner_id=course_owner)

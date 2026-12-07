@@ -9,6 +9,7 @@ const authMocks = vi.hoisted(() => ({
   updateName: vi.fn(),
   previewAccountClaim: vi.fn(),
   confirmAccountClaim: vi.fn(),
+  claimEventStatus: vi.fn(),
 }))
 
 vi.mock('../src/features/auth/authApi', () => ({
@@ -19,6 +20,7 @@ vi.mock('../src/features/auth/authApi', () => ({
     updateName: authMocks.updateName,
     previewAccountClaim: authMocks.previewAccountClaim,
     confirmAccountClaim: authMocks.confirmAccountClaim,
+    claimEventStatus: authMocks.claimEventStatus,
   },
 }))
 
@@ -105,6 +107,7 @@ test('a verified account can preview and confirm a cookie-backed claim', async (
     ready: true, resource_counts: { courses: 1 }, total_bytes: 123, active_job_count: 0, conflict_codes: [],
   })
   authMocks.confirmAccountClaim.mockResolvedValue({ eventId: 'event-1', status: 'delivered' })
+  authMocks.claimEventStatus.mockResolvedValue({ eventId: 'event-1', outboxStatus: 'delivered', claim: null })
   const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
     initialEntries: ['/account'],
   })
@@ -114,5 +117,7 @@ test('a verified account can preview and confirm a cookie-backed claim', async (
   expect(authMocks.previewAccountClaim).toHaveBeenCalledWith()
   fireEvent.click(confirm)
   await waitFor(() => expect(authMocks.confirmAccountClaim).toHaveBeenCalledWith())
-  expect(await screen.findByRole('status')).toBeTruthy()
+  // The page now shows both the notice and the claim progress, so assert the
+  // claim-specific status instead of any role=status element.
+  expect(await screen.findByText(/账户迁移状态：/)).toBeTruthy()
 })

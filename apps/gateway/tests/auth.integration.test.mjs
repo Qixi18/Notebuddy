@@ -432,6 +432,17 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
     for await (const chunk of request) chunks.push(chunk)
     backendRequest = { url: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() }
     response.setHeader('content-type', 'application/json')
+    if (request.url?.startsWith('/api/v1/identity/claim-events/')) {
+      response.end(JSON.stringify({
+        event_id: request.url.split('/').pop(),
+        claim_id: 'claim-test',
+        claim_status: 'transferring',
+        error_code: null,
+        received_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }))
+      return
+    }
     response.end(JSON.stringify({
       source_owner_id: JSON.parse(backendRequest.body).source_owner_id,
       target_owner_id: JSON.parse(backendRequest.body).target_owner_id,
@@ -543,6 +554,22 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
     })
     assert.equal(hijack.status, 409)
     assert.equal(Number((await firstRow(db, 'SELECT count(*) AS count FROM auth_outbox')).count), 1)
+
+    // Event-level status is readable by both parties and only by them.
+    const eventStatus = await fetch(`${base}/api/v1/account/claims/events/${confirmationBody.eventId}`, {
+      headers: { origin, cookie: targetCookie },
+    })
+    const eventBody = await eventStatus.json()
+    assert.equal(eventStatus.status, 200)
+    assert.equal(eventBody.eventId, confirmationBody.eventId)
+    assert.equal(eventBody.outboxStatus, 'pending')
+    assert.equal(eventBody.claim.claim_status, 'transferring')
+
+    const strangerView = await fetch(`${base}/api/v1/account/claims/events/${confirmationBody.eventId}`, {
+      headers: { origin, cookie: strangerCookie },
+    })
+    assert.equal(strangerView.status, 404)
+    assert.equal(strangerView.headers.get('cache-control'), 'no-store')
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     await db.end()

@@ -33,9 +33,12 @@ def put_step(db, scope: str, stage: str, key: str, identity: str, result, usage=
         id=new_id(), scope=scope, stage=stage, step_key=key, fingerprint=identity,
         result_json=json.dumps(result, ensure_ascii=False),
         usage_json=json.dumps(usage) if usage else None, created_at=utc_now(),
-    ).on_conflict_do_nothing(index_elements=['scope', 'stage', 'step_key', 'fingerprint']))
+    ).on_conflict_do_nothing(index_elements=['scope', 'stage', 'step_key', 'fingerprint'])
+      .returning(ProcessingStep.id))
     db.commit()
-    return inserted.rowcount == 1
+    # psycopg3 reports -1 for ``INSERT ... ON CONFLICT DO NOTHING`` rowcount, so
+    # the RETURNING row is the only reliable "did this insert win" signal.
+    return inserted.first() is not None
 
 
 def structured_call(client, messages, *, max_tokens=8000):

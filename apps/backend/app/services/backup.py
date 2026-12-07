@@ -77,8 +77,17 @@ def _asset_source_path(data_dir: Path, storage_key: str) -> Path:
     return source
 
 
-def _collect_db_metadata(dsn: str) -> dict[str, Any]:
+def _current_schema(dsn: str) -> str:
     with psycopg.connect(psycopg_dsn(dsn)) as connection:
+        return connection.execute("SELECT current_schema()").fetchone()[0] or "public"
+
+
+def _schema_options(schema: str | None) -> dict[str, str]:
+    return {"options": f"-csearch_path={schema}"} if schema else {}
+
+
+def _collect_db_metadata(dsn: str, schema: str | None = None) -> dict[str, Any]:
+    with psycopg.connect(psycopg_dsn(dsn), **_schema_options(schema)) as connection:
         courses = connection.execute(
             "SELECT id, name FROM courses ORDER BY id"
         ).fetchall()
@@ -119,8 +128,11 @@ def _course_database(full_dump: Path, source_dsn: str) -> Iterator[str]:
             connection.execute(f'DROP DATABASE IF EXISTS "{scratch_name}"')
 
 
-def _filter_course(dsn: str, course_id: str) -> None:
-    with psycopg.connect(psycopg_dsn(dsn)) as connection, connection.transaction():
+def _filter_course(dsn: str, course_id: str, schema: str | None = None) -> None:
+    with (
+        psycopg.connect(psycopg_dsn(dsn), **_schema_options(schema)) as connection,
+        connection.transaction(),
+    ):
         if connection.execute("SELECT 1 FROM courses WHERE id = %s", (course_id,)).fetchone() is None:
             raise ValueError("course does not exist in backup snapshot")
         tables = {row[0] for row in connection.execute(
@@ -158,9 +170,10 @@ def _snapshot_database(root: Path, *, course_id: str | None) -> Iterator[tuple[P
         yield snapshot, _collect_db_metadata(settings.database_url)
         return
     with _course_database(snapshot, settings.database_url) as course_dsn:
-        _filter_course(course_dsn, course_id)
+        schema = _current_schema(settings.database_url)
+        _filter_course(course_dsn, course_id, schema)
         pg_dump_custom(course_dsn, snapshot)
-        yield snapshot, _collect_db_metadata(course_dsn)
+        yield snapshot, _collect_db_metadata(course_dsn, schema=schema)
 
 
 def _copy_files(data_dir: Path, root: Path, metadata: dict[str, Any]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:

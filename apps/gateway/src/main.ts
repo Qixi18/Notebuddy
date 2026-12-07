@@ -373,6 +373,70 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     }
   })
 
+  app.get('/api/v1/account/claims/events/:eventId', async (req: Request, res: Response) => {
+    if (!authDatabase) {
+      res.status(503).json({ detail: 'claim authorization storage is unavailable' })
+      return
+    }
+    const eventId = String(req.params.eventId ?? '')
+    try {
+      const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+      if (!current?.user || !current.session) {
+        res.status(401).json({ detail: 'authentication required' })
+        return
+      }
+      const found = await authDatabase.query<{
+        id: string
+        payload: Record<string, string | number>
+        status: string
+      }>(`
+        SELECT "id", "payload", "status" FROM "auth_outbox"
+        WHERE "id" = $1 AND "event_type" = 'account_claim_authorized'
+      `, [eventId])
+      const event = found.rows[0]
+      const payload = event?.payload
+      // Only the source and target accounts of this event may read it. A miss
+      // and a foreign event return the same 404 so ids cannot be probed.
+      const parties = [String(payload?.source_owner_id ?? ''), String(payload?.target_owner_id ?? '')]
+      if (!event || !parties.includes(current.user.id)) {
+        res.setHeader('Cache-Control', 'no-store')
+        res.status(404).json({ detail: 'claim event not found' })
+        return
+      }
+      const principal = {
+        id: current.user.id,
+        kind: (current.user as { isAnonymous?: boolean }).isAnonymous ? 'anonymous' as const : 'user' as const,
+      }
+      let claim: Record<string, unknown> | null = null
+      try {
+        const upstream = await fetch(
+          `${config.backendUrl}/api/v1/identity/claim-events/${encodeURIComponent(eventId)}`,
+          { headers: { ...buildIdentityHeaders(config.internalSecret, principal) }, signal: AbortSignal.timeout(10_000) },
+        )
+        if (upstream.ok) {
+          claim = await upstream.json() as Record<string, unknown>
+        } else if (upstream.status !== 404) {
+          res.setHeader('Cache-Control', 'no-store')
+          res.status(503).json({ detail: 'claim event status is temporarily unavailable' })
+          return
+        }
+      } catch (error) {
+        if (error instanceof Error && error.name === 'TimeoutError') {
+          res.setHeader('Cache-Control', 'no-store')
+          res.status(503).json({ detail: 'claim event status timed out' })
+          return
+        }
+        throw error
+      }
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(200).json({ eventId: event.id, outboxStatus: event.status, claim })
+    } catch (error) {
+      const status = authSessionFailureStatus(error)
+      console.error('[gateway] failed to read claim event:', status, error instanceof Error ? error.name : 'unknown error')
+      res.status(status).json({ detail: status === 401 ? 'session unavailable' : 'claim event status unavailable' })
+    }
+  })
+
   app.post('/api/v1/identity/deletion', async (req: Request, res: Response) => {
     try {
       const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })

@@ -13,11 +13,15 @@ import threading
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import Quiz, QuizAttempt, QuizItem
+from app.db.database import Base
+from app.db.models import Course, Quiz, QuizAttempt, QuizItem
 from app.services.quiz import grade_answers
 
 
 def _make_quiz(db: Session) -> tuple[str, str]:
+    if db.get(Course, "course-1") is None:
+        db.add(Course(id="course-1", name="Review course"))
+        db.flush()
     quiz = Quiz(course_id="course-1", title="Review")
     quiz.items.append(QuizItem(
         seq=1, item_type="choice", stem="Question?", options_json='["A","B"]', answer="A",
@@ -29,9 +33,9 @@ def _make_quiz(db: Session) -> tuple[str, str]:
 
 def _memory_engine():
     engine = create_engine("sqlite:///:memory:")
-    Quiz.__table__.create(engine)
-    QuizItem.__table__.create(engine)
-    QuizAttempt.__table__.create(engine)
+    # Quiz tables reference courses/materials, so create the whole metadata in
+    # the isolated test schema instead of three standalone tables.
+    Base.metadata.create_all(engine)
     return engine
 
 
@@ -78,9 +82,7 @@ def test_concurrent_same_request_key_writes_one_row(tmp_path):
         f"sqlite:///{(tmp_path / 'quiz.sqlite3').as_posix()}",
         connect_args={"timeout": 10},
     )
-    Quiz.__table__.create(engine)
-    QuizItem.__table__.create(engine)
-    QuizAttempt.__table__.create(engine)
+    Base.metadata.create_all(engine)
     factory = sessionmaker(engine, expire_on_commit=False)
     with factory() as db:
         quiz_id, item_id = _make_quiz(db)

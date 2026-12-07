@@ -293,6 +293,8 @@ export function AccountPage() {
   const [claimBusy, setClaimBusy] = useState(false)
   const [pendingClaim, setPendingClaim] = useState<PendingClaim | null>(null)
   const [claimWaitExpired, setClaimWaitExpired] = useState(false)
+  const [eventClaim, setEventClaim] = useState<{ status: string; errorCode: string | null } | null>(null)
+  const [claimRejected, setClaimRejected] = useState(false)
   const [deletionConfirmed, setDeletionConfirmed] = useState(false)
   const navigate = useNavigate()
   useEffect(() => {
@@ -317,16 +319,19 @@ export function AccountPage() {
     return () => { active = false }
   }, [location.key])
   useEffect(() => {
-    const status = identity?.account_claim_status
+    // While an accepted event id exists it is authoritative. The newest claim
+    // recorded on the account may be an older, already completed migration, so
+    // it must not terminate polling for the new one.
+    const status = pendingClaim
+      ? (eventClaim?.status ?? null)
+      : identity?.account_claim_status
     if (status && CLAIM_TERMINAL_STATUSES.includes(status)) {
       clearPendingClaim()
       setPendingClaim(null)
+      setEventClaim(null)
       setClaimWaitExpired(false)
       return
     }
-    // Keep polling while a claim is visibly in progress, and also while the
-    // Gateway has confirmed but the Backend has not recorded the claim yet
-    // (status still null). Stopping on a null status strands the migration.
     const inProgress = status ? CLAIM_IN_PROGRESS_STATUSES.includes(status) : false
     if (!pendingClaim && !inProgress) return
     if (pendingClaim && Date.now() - pendingClaim.startedAt > CLAIM_POLL_TIMEOUT_MS) {
@@ -338,18 +343,33 @@ export function AccountPage() {
       return
     }
     let active = true
-    const timer = window.setInterval(() => {
-      void authApi.identity().then((next) => {
-        if (!active) return
-        setIdentity(next)
-        const nextStatus = next?.account_claim_status
-        if (nextStatus && !CLAIM_IN_PROGRESS_STATUSES.includes(nextStatus)) {
-          clearPendingClaim()
-          setPendingClaim(null)
-          setClaimWaitExpired(false)
+    const refresh = async () => {
+      try {
+        if (pendingClaim) {
+          const result = await authApi.claimEventStatus(pendingClaim.eventId)
+          if (!active) return
+          if (result.outboxStatus === 'rejected') {
+            clearPendingClaim()
+            setPendingClaim(null)
+            setEventClaim(null)
+            setClaimRejected(true)
+            setClaimWaitExpired(false)
+            return
+          }
+          if (result.claim) {
+            setEventClaim({
+              status: result.claim.claim_status,
+              errorCode: result.claim.error_code,
+            })
+          }
         }
-      }).catch(() => undefined)
-    }, CLAIM_POLL_INTERVAL_MS)
+        const next = await authApi.identity()
+        if (active) setIdentity(next)
+      } catch {
+        // Transient transport errors keep the last known state until timeout.
+      }
+    }
+    const timer = window.setInterval(() => { void refresh() }, CLAIM_POLL_INTERVAL_MS)
     const timeoutTimer = pendingClaim
       ? window.setTimeout(() => {
           if (!active) return
@@ -363,7 +383,7 @@ export function AccountPage() {
       window.clearInterval(timer)
       if (timeoutTimer !== undefined) window.clearTimeout(timeoutTimer)
     }
-  }, [identity?.account_claim_status, pendingClaim])
+  }, [identity?.account_claim_status, pendingClaim, eventClaim])
   async function revoke(sessionId: string) {
     try {
       setError(''); await authApi.revokeSession(sessionId)
@@ -408,7 +428,7 @@ export function AccountPage() {
   }
   async function signOut() { clearPendingClaim(); await authApi.signOut(); await authApi.clearDesktopSession(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() }
   async function beginClaim() {
-    setError(''); setNotice(''); setClaimBusy(true); setClaimWaitExpired(false)
+    setError(''); setNotice(''); setClaimBusy(true); setClaimWaitExpired(false); setClaimRejected(false)
     try {
       const authorization = await authApi.startAccountClaim()
       setClaimAuthorizationActive(true)
@@ -434,6 +454,7 @@ export function AccountPage() {
         setPendingClaim(claim)
       }
       setClaimWaitExpired(false)
+      setClaimRejected(false)
     } catch (reason) { setError(messageOf(reason)) }
     finally { setClaimBusy(false) }
   }
@@ -450,13 +471,16 @@ export function AccountPage() {
   }
   // Surface a Gateway-confirmed migration as pending even before the Backend
   // inbox creates the claim row, so the screen never silently stalls.
-  const claimStatus = identity?.account_claim_status ?? (pendingClaim ? 'pending' : null)
+  const claimStatus = pendingClaim
+    ? (eventClaim?.status ?? 'pending')
+    : (identity?.account_claim_status ?? null)
+  const claimErrorCode = eventClaim?.errorCode ?? identity?.account_claim_error_code ?? null
   return <section className="account-page"><header><p className="auth-brand">NoteBuddy / 账户</p><h1>账户与会话</h1></header>
     {error && <p className="auth-error" role="alert">{error}</p>}{notice && <p className="auth-notice" role="status">{notice}</p>}
     {identity?.role === 'admin' && <Link className="user-system-admin-link" to="/admin/user-system">打开用户系统管理</Link>}
     <section className="auth-card"><h2>个人资料</h2><p>{session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}</p>{identity && <p className="auth-subtitle">今日 AI 使用 {identity.daily_ai_calls_used} / {identity.daily_ai_calls_limit} 次 · 文件占用 {(identity.storage_bytes_used / 1048576).toFixed(1)} / {(identity.storage_bytes_limit / 1048576).toFixed(1)} MB{identity.anonymous_retention_days ? ` · 访客数据保留 ${identity.anonymous_retention_days} 天` : ''}</p>}<form className="auth-form" onSubmit={(event) => void updateName(event)}><label>昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label><button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button></form>{session?.user.email && !session.user.isAnonymous && <p>{session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}</p>}{session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && <button className="auth-secondary" disabled={verificationBusy} onClick={() => void resendVerification()}>{verificationBusy ? '正在发送…' : '重新发送验证验证码'}</button>}{session?.user.isAnonymous ? <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p> : <form className="auth-form" onSubmit={(event) => void changeEmail(event)}><label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label><button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button><p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p></form>}<button className="auth-danger" onClick={() => void signOut()}>退出登录</button></section>
     <section className="auth-card"><h2>登录会话</h2><ul className="auth-session-list">{sessions.map((item) => <li key={item.id}><span>{item.id === session?.session.id ? '当前设备 · ' : ''}创建于 {new Date(item.createdAt).toLocaleString()}<br />到期于 {new Date(item.expiresAt).toLocaleString()}</span><button onClick={() => void revoke(item.id)}>撤销</button></li>)}</ul>{sessions.length === 0 && <p>暂无会话信息</p>}<button className="auth-secondary" onClick={() => void revokeOtherSessions()}>退出其他设备</button><button className="auth-danger" onClick={() => void revokeAllSessions()}>退出所有设备</button></section>
     <section className="auth-card"><h2>修改密码</h2>{session?.user.isAnonymous ? <p className="auth-subtitle">访客账户尚未设置密码。完成安全的账户认领后可设置密码。</p> : <form className="auth-form" onSubmit={(event) => void changePassword(event)}><label>当前密码<input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label>新密码<input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label><button className="auth-primary">更新密码并退出其他设备</button></form>}</section>
-    <section className="auth-card"><h2>账户安全</h2>{claimStatus && <p className={claimStatus === 'completed' ? 'auth-notice' : claimStatus === 'manual_review' ? 'auth-error' : 'auth-subtitle'} role="status">账户迁移状态：{({ pending: '已提交，等待处理', frozen: '访客账户已冻结', transferring: '正在转移资源', reconciled: '正在核对迁移结果', completed: '迁移完成', failed_retryable: '迁移遇到暂时问题，系统将自动重试', manual_review: '需要管理员处理' } as Record<string, string>)[claimStatus] ?? claimStatus}{identity?.account_claim_error_code ? `（${identity.account_claim_error_code}）` : ''}</p>}{claimWaitExpired && !identity?.account_claim_status && <p className="auth-error" role="status">尚未收到后端确认：可能仍在校验资源，或 Outbox 投递已失败。请稍后刷新页面；若仍无进展，请联系管理员重试。</p>}{session?.user.isAnonymous ? <><p className="auth-subtitle">这是一个独立的访客账户。课程、笔记和文件保存在此账户下；会话过期不会立即清除账户数据。</p><button className="auth-primary" disabled={claimBusy} onClick={() => void beginClaim()}>{claimBusy ? '正在创建授权…' : '升级并保留学习数据'}</button></> : claimAuthorizationActive ? <><p className="auth-subtitle">确认后，系统会冻结访客账户并将预览中的资源转移到当前已验证账户。</p>{claimPreview && <><p>{claimPreview.ready ? '资源已核对，可以迁移。' : '当前资源需要处理后才能迁移。'} · 共 {claimPreview.total_bytes.toLocaleString()} 字节</p><ul>{Object.entries(claimPreview.resource_counts).map(([name, count]) => <li key={name}>{name}：{count}</li>)}</ul>{claimPreview.conflict_codes.length > 0 && <p className="auth-error">待处理事项：{claimPreview.conflict_codes.join('、')}</p>}<button className="auth-primary" disabled={claimBusy || !claimPreview.ready} onClick={() => void confirmClaim()}>{claimBusy ? '正在确认…' : '确认迁移资源'}</button></>}</> : <p className="auth-subtitle">账户注销将冻结当前身份、撤销登录会话并清理归属资源。无法安全归属的数据会进入管理员复核。</p>}{session && <><label className="auth-delete-confirm"><input type="checkbox" checked={deletionConfirmed} onChange={(event) => setDeletionConfirmed(event.target.checked)} />我已了解账户数据将被清理，且无法撤销。</label><button className="auth-danger" disabled={claimBusy || !deletionConfirmed} onClick={() => void deleteAccount()}>{claimBusy ? '正在提交注销…' : '注销并删除账户数据'}</button></>}</section>
+    <section className="auth-card"><h2>账户安全</h2>{claimStatus && <p className={claimStatus === 'completed' ? 'auth-notice' : claimStatus === 'manual_review' ? 'auth-error' : 'auth-subtitle'} role="status">账户迁移状态：{({ pending: '已提交，等待处理', frozen: '访客账户已冻结', transferring: '正在转移资源', reconciled: '正在核对迁移结果', completed: '迁移完成', failed_retryable: '迁移遇到暂时问题，系统将自动重试', manual_review: '需要管理员处理' } as Record<string, string>)[claimStatus] ?? claimStatus}{claimErrorCode ? `（${claimErrorCode}）` : ''}</p>}{claimRejected && <p className="auth-error" role="status">迁移事件已被网关拒绝，未产生任何迁移。请联系管理员重新发起认领。</p>}{claimWaitExpired && !claimStatus && <p className="auth-error" role="status">尚未收到后端确认：可能仍在校验资源，或 Outbox 投递已失败。请稍后刷新页面；若仍无进展，请联系管理员重试。</p>}{session?.user.isAnonymous ? <><p className="auth-subtitle">这是一个独立的访客账户。课程、笔记和文件保存在此账户下；会话过期不会立即清除账户数据。</p><button className="auth-primary" disabled={claimBusy} onClick={() => void beginClaim()}>{claimBusy ? '正在创建授权…' : '升级并保留学习数据'}</button></> : claimAuthorizationActive ? <><p className="auth-subtitle">确认后，系统会冻结访客账户并将预览中的资源转移到当前已验证账户。</p>{claimPreview && <><p>{claimPreview.ready ? '资源已核对，可以迁移。' : '当前资源需要处理后才能迁移。'} · 共 {claimPreview.total_bytes.toLocaleString()} 字节</p><ul>{Object.entries(claimPreview.resource_counts).map(([name, count]) => <li key={name}>{name}：{count}</li>)}</ul>{claimPreview.conflict_codes.length > 0 && <p className="auth-error">待处理事项：{claimPreview.conflict_codes.join('、')}</p>}<button className="auth-primary" disabled={claimBusy || !claimPreview.ready} onClick={() => void confirmClaim()}>{claimBusy ? '正在确认…' : '确认迁移资源'}</button></>}</> : <p className="auth-subtitle">账户注销将冻结当前身份、撤销登录会话并清理归属资源。无法安全归属的数据会进入管理员复核。</p>}{session && <><label className="auth-delete-confirm"><input type="checkbox" checked={deletionConfirmed} onChange={(event) => setDeletionConfirmed(event.target.checked)} />我已了解账户数据将被清理，且无法撤销。</label><button className="auth-danger" disabled={claimBusy || !deletionConfirmed} onClick={() => void deleteAccount()}>{claimBusy ? '正在提交注销…' : '注销并删除账户数据'}</button></>}</section>
   </section>
 }

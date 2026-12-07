@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal
-from app.db.account_models import AccountClaim, AccountDeletion
+from app.db.account_models import AccountClaim, AccountDeletion, AuthInbox
 from app.db.database import get_db
 from app.db.identity_models import UserDailyUsage, UserSystemPolicy
 from app.services.account_deletion import request_account_deletion
@@ -83,3 +83,37 @@ def begin_identity_deletion(request: Request, db: Session = Depends(get_db)) -> 
         raise HTTPException(status_code=401, detail="authentication required")
     deletion = request_account_deletion(db, principal.id)
     return {"deletion_id": deletion.id, "status": deletion.status}
+
+
+class ClaimEventRead(BaseModel):
+    """Progress of one Gateway event and the business claim it created."""
+
+    event_id: str
+    claim_id: str
+    claim_status: str
+    error_code: str | None = None
+    received_at: datetime
+    updated_at: datetime
+
+
+@router.get("/identity/claim-events/{event_id}", response_model=ClaimEventRead)
+def read_claim_event(
+    event_id: str, request: Request, db: Session = Depends(get_db),
+) -> ClaimEventRead:
+    principal = current_principal(request)
+    if principal is None:
+        raise HTTPException(status_code=401, detail="authentication required")
+    inbox = db.get(AuthInbox, event_id)
+    claim = db.get(AccountClaim, inbox.claim_id) if inbox is not None else None
+    # Only the two parties of the claim may read its progress. Everything else
+    # is reported as missing so an event id cannot be probed for existence.
+    if claim is None or principal.id not in {claim.source_owner_id, claim.target_owner_id}:
+        raise HTTPException(status_code=404, detail="claim event not found")
+    return ClaimEventRead(
+        event_id=inbox.event_id,
+        claim_id=claim.id,
+        claim_status=claim.status,
+        error_code=claim.error_code,
+        received_at=inbox.received_at,
+        updated_at=claim.updated_at,
+    )

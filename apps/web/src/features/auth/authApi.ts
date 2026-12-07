@@ -82,6 +82,14 @@ export const authApi = {
     active_job_count: number; conflict_codes: string[]
   }>('/api/v1/account/claims/preview', { method: 'POST' }),
   confirmAccountClaim: () => request<{ eventId: string; status: string }>('/api/v1/account/claims/confirm', { method: 'POST' }),
+  claimEventStatus: (eventId: string) => request<{
+    eventId: string
+    outboxStatus: 'pending' | 'delivering' | 'delivered' | 'rejected'
+    claim: {
+      event_id: string; claim_id: string; claim_status: string
+      error_code: string | null; received_at: string; updated_at: string
+    } | null
+  }>(`/api/v1/account/claims/events/${encodeURIComponent(eventId)}`),
   requestAccountDeletion: () => request<{ deletion_id: string; status: string }>('/api/v1/identity/deletion', { method: 'POST' }),
   signOut: () => request<void>('/api/auth/sign-out', { method: 'POST' }),
 }

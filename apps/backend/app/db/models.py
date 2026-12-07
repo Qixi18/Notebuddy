@@ -214,7 +214,7 @@ class NotebookDocumentRevision(Base):
     revision: Mapped[int] = mapped_column(nullable=False)
     schema_version: Mapped[int] = mapped_column(default=2, server_default="2", nullable=False)
     document_json: Mapped[str] = mapped_column(Text, nullable=False)
-    origin: Mapped[str] = mapped_column(String(20), default="autosave", server_default="autosave")
+    origin: Mapped[str] = mapped_column(String(40), default="autosave", server_default="autosave")
     # Migrated legacy history keeps its original timestamp and is never trimmed
     # by the rolling autosave retention policy.
     legacy_created_at: Mapped[datetime | None] = mapped_column(nullable=True)

@@ -132,7 +132,10 @@ def test_reading_pending_image_job_does_not_receive_finished_at(
     source.parent.mkdir(parents=True)
     source.write_bytes(b"image")
     job = AssetProcessingJob(
-        asset_id=asset.id, notebook_id=book.id, owner_link_id="owner-probe",
+        asset_id=asset.id, notebook_id=book.id,
+        owner_link_id=session.scalar(select(NotebookAsset.id).where(
+            NotebookAsset.asset_id == asset.id,
+        )),
         kind="image_parse", status="pending",
     )
     session.add(job)

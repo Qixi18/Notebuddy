@@ -5,15 +5,14 @@ The claim is leased before the Saga runs, so ``claim.status`` is already
 manifest ledger must be persisted by the worker itself, resources must actually
 move, and only then may the claim complete and the source principal retire.
 
-Every test module shares one PostgreSQL schema, and the claim API/ledger modules
-leave non-terminal ``account_claims`` rows behind. ``claim_next_account_claim``
-orders by ``created_at``, so the row under test is backdated to the past. That
-keeps the tests independent without touching the production claiming logic.
+``conftest.py`` truncates every business table at the module boundary, so the
+claim queue contains only the rows created by this module and the tests never
+rewrite another test's data.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
@@ -69,18 +68,7 @@ def _record_claim(source_id: str, target_id: str) -> AccountClaim:
             manifest_version=manifest.manifest_version,
             manifest_hash=manifest.manifest_hash,
         )
-    _backdate_claim(claim.id)
     return claim
-
-
-def _backdate_claim(claim_id: str) -> None:
-    """Make this claim the oldest non-terminal row in the shared test schema."""
-    with SessionLocal() as db:
-        row = db.get(AccountClaim, claim_id)
-        assert row is not None
-        row.created_at = datetime(2000, 1, 1, tzinfo=UTC)
-        row.updated_at = datetime(2000, 1, 1, tzinfo=UTC)
-        db.commit()
 
 
 def _items(claim_id: str) -> list[AccountClaimItem]:
@@ -194,8 +182,8 @@ def test_resuming_a_claim_reuses_the_existing_ledger() -> None:
             target_owner_id=target_id,
             status="pending",
             expected_hash=claim.manifest_hash,
-            created_at=datetime(2000, 1, 1, tzinfo=UTC),
-            updated_at=datetime(2000, 1, 1, tzinfo=UTC),
+            created_at=utc_now(),
+            updated_at=utc_now(),
         ))
         row = db.get(AccountClaim, claim.id)
         assert row is not None
@@ -208,8 +196,10 @@ def test_resuming_a_claim_reuses_the_existing_ledger() -> None:
         resumed = execute_frozen_account_claim(
             db, claim_id=claim.id, lease_token="resume-lease",
         )
+        resumed_status = resumed.status
+        resumed_error = resumed.error_code
         db.rollback()
-    assert resumed.status == "completed", resumed.error_code
+    assert resumed_status == "completed", resumed_error
 
     with SessionLocal() as db:
         transferred = db.get(Course, course_id)
@@ -232,5 +222,6 @@ def test_a_completed_claim_is_not_executed_twice() -> None:
         replay = execute_frozen_account_claim(
             db, claim_id=claim.id, lease_token="stale-lease-token",
         )
+        replay_status = replay.status
         db.rollback()
-    assert replay.status == "completed"
+    assert replay_status == "completed"

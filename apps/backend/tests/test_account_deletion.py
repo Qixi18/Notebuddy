@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.db.account_models import AccountClaim, AccountDeletion
 from app.db.database import SessionLocal
@@ -35,28 +35,42 @@ def _seed(*, status: str = "active", version: int = 1, kind: str = "user") -> st
     return principal_id
 
 
-def _claim_own_deletion(deletion_id: str) -> None:
-    """Lease the deletion under test.
+@pytest.fixture()
+def deletion_factory():
+    """Create deletions owned by the current test and remove them afterwards.
 
-    Deletion rows from other tests share this schema; cancel them first so the
-    production queue (which has no per-test scoping) returns the row we created.
+    The worker claims the oldest global row, so a deletion left behind by an
+    earlier test would be leased first. Each test therefore cleans up only the
+    rows it created; no test rewrites another test's data.
     """
-    with SessionLocal() as db:
-        db.execute(update(AccountDeletion).where(
-            AccountDeletion.id != deletion_id,
-            AccountDeletion.status.notin_(("completed", "cancelled")),
-        ).values(status="cancelled", updated_at=utc_now()))
-        db.commit()
+    created: list[str] = []
+
+    def create(principal_id: str) -> AccountDeletion:
+        with SessionLocal() as db:
+            row = request_account_deletion(db, principal_id)
+        created.append(row.id)
+        return row
+
+    yield create
+
+    if created:
+        with SessionLocal() as db:
+            db.execute(delete(AccountDeletion).where(AccountDeletion.id.in_(created)))
+            db.commit()
+
+
+def _claim_deletion(deletion_id: str) -> None:
     with SessionLocal() as db:
         claimed = claim_next_account_deletion(db)
         db.rollback()
-    assert claimed == deletion_id
+    assert claimed == deletion_id, "the test deletion must be the leased candidate"
 
 
-def test_requesting_deletion_freezes_the_principal_and_is_idempotent() -> None:
+def test_requesting_deletion_freezes_the_principal_and_is_idempotent(
+    deletion_factory,
+) -> None:
     principal_id = _seed()
-    with SessionLocal() as db:
-        first = request_account_deletion(db, principal_id)
+    first = deletion_factory(principal_id)
     assert first.status == "pending"
 
     with SessionLocal() as db:
@@ -71,11 +85,10 @@ def test_requesting_deletion_freezes_the_principal_and_is_idempotent() -> None:
         assert db.get(AccountDeletion, first.id) is not None
 
 
-def test_worker_completes_the_deletion_and_retires_the_principal() -> None:
+def test_worker_completes_the_deletion_and_retires_the_principal(deletion_factory) -> None:
     principal_id = _seed()
-    with SessionLocal() as db:
-        deletion = request_account_deletion(db, principal_id)
-    _claim_own_deletion(deletion.id)
+    deletion = deletion_factory(principal_id)
+    _claim_deletion(deletion.id)
 
     process_account_deletion(deletion.id)
 
@@ -91,11 +104,10 @@ def test_worker_completes_the_deletion_and_retires_the_principal() -> None:
     assert usage is None
 
 
-def test_deletion_is_not_reprocessed_after_completion() -> None:
+def test_deletion_is_not_reprocessed_after_completion(deletion_factory) -> None:
     principal_id = _seed()
-    with SessionLocal() as db:
-        deletion = request_account_deletion(db, principal_id)
-    _claim_own_deletion(deletion.id)
+    deletion = deletion_factory(principal_id)
+    _claim_deletion(deletion.id)
     process_account_deletion(deletion.id)
 
     # A duplicate worker pickup must be a no-op, not a second retirement.
@@ -108,23 +120,24 @@ def test_deletion_is_not_reprocessed_after_completion() -> None:
     assert principal.status_version == 3
 
 
-def test_interrupted_deletion_is_reclaimed_after_its_lease_expires() -> None:
+def test_interrupted_deletion_is_reclaimed_after_its_lease_expires(deletion_factory) -> None:
     principal_id = _seed()
-    with SessionLocal() as db:
-        deletion = request_account_deletion(db, principal_id)
-    _claim_own_deletion(deletion.id)
+    deletion = deletion_factory(principal_id)
+    _claim_deletion(deletion.id)
 
-    # Simulate a worker crash after claiming, before finishing.
+    # Simulate a worker crash after claiming: the lease is stale and no one
+    # refreshed it.
     with SessionLocal() as db:
         db.execute(update(AccountDeletion).where(
             AccountDeletion.id == deletion.id,
-        ).values(status="processing", updated_at=utc_now() - timedelta(minutes=5)))
+        ).values(
+            status="processing",
+            updated_at=utc_now() - timedelta(minutes=5),
+            lease_until=utc_now() - timedelta(minutes=5),
+        ))
         db.commit()
 
-    with SessionLocal() as db:
-        reclaimed = claim_next_account_deletion(db)
-        db.rollback()
-    assert reclaimed == deletion.id
+    _claim_deletion(deletion.id)
     process_account_deletion(deletion.id)
 
     with SessionLocal() as db:
@@ -134,7 +147,26 @@ def test_interrupted_deletion_is_reclaimed_after_its_lease_expires() -> None:
     assert principal is not None and principal.status == "retired"
 
 
-def test_an_active_claim_blocks_the_deletion_for_manual_review() -> None:
+def test_a_second_worker_cannot_claim_a_live_deletion(deletion_factory) -> None:
+    principal_id = _seed()
+    deletion = deletion_factory(principal_id)
+    _claim_deletion(deletion.id)
+
+    # The first worker still holds an unexpired lease.
+    with SessionLocal() as db:
+        stolen = claim_next_account_deletion(db)
+        db.rollback()
+    assert stolen is None
+
+    process_account_deletion(deletion.id)
+    with SessionLocal() as db:
+        row = db.get(AccountDeletion, deletion.id)
+        principal = db.get(UserPrincipal, principal_id)
+    assert row is not None and row.status == "completed"
+    assert principal is not None and principal.status == "retired"
+
+
+def test_an_active_claim_blocks_the_deletion_for_manual_review(deletion_factory) -> None:
     target_id = _seed()
     source_id = _seed(kind="anonymous")
     with SessionLocal() as db:
@@ -155,9 +187,8 @@ def test_an_active_claim_blocks_the_deletion_for_manual_review() -> None:
         ))
         db.commit()
 
-    with SessionLocal() as db:
-        deletion = request_account_deletion(db, target_id)
-    _claim_own_deletion(deletion.id)
+    deletion = deletion_factory(target_id)
+    _claim_deletion(deletion.id)
     process_account_deletion(deletion.id)
 
     with SessionLocal() as db:

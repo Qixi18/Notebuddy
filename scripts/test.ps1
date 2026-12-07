@@ -57,7 +57,7 @@ try {
     }
     Invoke-CheckStep 'Web production build' $node @($npmCli, 'run', 'build') (Join-Path $repo 'apps\web')
     Invoke-CheckStep 'Desktop main-process build' $node @($npmCli, 'run', 'build:main') (Join-Path $repo 'apps\desktop')
-    Invoke-CheckStep 'Desktop auth cookie policy tests' $node @('--test', 'tests') (Join-Path $repo 'apps\desktop')
+    Invoke-CheckStep 'Desktop auth cookie policy tests' $node @('--test', 'tests/*.test.mjs') (Join-Path $repo 'apps\desktop')
     Write-Host "Checks completed. Log: $log"
 } catch {
     Write-Error "$($_.Exception.Message) If dependencies are missing, run scripts/setup.ps1." -ErrorAction Continue

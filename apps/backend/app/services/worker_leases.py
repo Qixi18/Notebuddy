@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import wraps
@@ -15,15 +16,42 @@ logger = logging.getLogger(__name__)
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+def _session_factory_for(process: Callable[..., Any]) -> Callable[..., Any]:
+    """Resolve the Session factory the wrapped worker itself uses.
+
+    Production workers and the lease wrapper must share one database
+    configuration. Tests replace ``SessionLocal`` on the worker module to point
+    at an isolated schema, so the wrapper resolves the factory through the
+    worker module at call time instead of importing the global one.
+    """
+    module = sys.modules.get(process.__module__)
+    factory = getattr(module, "SessionLocal", None) if module is not None else None
+    if factory is not None:
+        return factory
+    from app.db.database import SessionLocal as global_factory
+
+    return global_factory
+
+
 class TaskLeaseHeartbeat:
     """Keep a claimed task alive while its worker performs a long operation."""
 
-    def __init__(self, model: Any, task_id: str, attempt: int, lease_token: str, *, interval_seconds: int = 30):
+    def __init__(
+        self,
+        model: Any,
+        task_id: str,
+        attempt: int,
+        lease_token: str,
+        *,
+        interval_seconds: int = 30,
+        session_factory: Callable[..., Any] | None = None,
+    ):
         self.model = model
         self.task_id = task_id
         self.attempt = attempt
         self.lease_token = lease_token
         self.interval_seconds = interval_seconds
+        self.session_factory = session_factory
         self._stop = Event()
         self._thread = Thread(target=self._run, name=f"task-heartbeat-{task_id[:8]}", daemon=True)
 
@@ -35,7 +63,10 @@ class TaskLeaseHeartbeat:
         self._thread.join(timeout=2)
 
     def _run(self) -> None:
-        from app.db.database import SessionLocal
+        if self.session_factory is not None:
+            session_factory = self.session_factory
+        else:
+            from app.db.database import SessionLocal as session_factory
 
         heartbeat_column = self.model.__table__.c.get("heartbeat_at")
         while not self._stop.wait(self.interval_seconds):
@@ -44,7 +75,9 @@ class TaskLeaseHeartbeat:
             if heartbeat_column is not None:
                 values["heartbeat_at"] = now
             try:
-                with SessionLocal() as db:
+                # Each interval opens its own Session; SQLAlchemy Sessions are
+                # not shared across the worker thread and this heartbeat.
+                with session_factory() as db:
                     result = db.execute(update(self.model).where(
                         self.model.id == self.task_id,
                         self.model.status.in_(("processing", "cancel_requested")),
@@ -65,9 +98,8 @@ def maintain_task_lease(model: Any) -> Callable[[F], F]:
     def decorate(process: F) -> F:
         @wraps(process)
         def wrapped(task_id: str, *args: Any, **kwargs: Any) -> Any:
-            from app.db.database import SessionLocal
-
-            with SessionLocal() as db:
+            session_factory = _session_factory_for(process)
+            with session_factory() as db:
                 task = db.get(model, task_id)
                 if (
                     task is None
@@ -76,7 +108,9 @@ def maintain_task_lease(model: Any) -> Callable[[F], F]:
                 ):
                     return None
                 attempt, token = task.attempt_count, task.lease_token
-            heartbeat = TaskLeaseHeartbeat(model, task_id, attempt, token)
+            heartbeat = TaskLeaseHeartbeat(
+                model, task_id, attempt, token, session_factory=session_factory,
+            )
             heartbeat.start()
             try:
                 return process(task_id, *args, **kwargs)

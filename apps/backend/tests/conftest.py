@@ -62,6 +62,9 @@ _isolated_run_url = make_url(_TEST_DATABASE_URL).set(
 os.environ["DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_TEST_DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_REQUIRE_IDENTITY"] = "false"
+# Backup/restore tests read the pg_dump admin DSN directly from the environment.
+if _project_env.get("NOTEBUDDY_PG_ADMIN_URL"):
+    os.environ.setdefault("NOTEBUDDY_PG_ADMIN_URL", str(_project_env["NOTEBUDDY_PG_ADMIN_URL"]))
 os.environ.setdefault("NOTEBOOK_GENERATOR", "offline-extractive")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PARSER", "native")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PROCESSING_ROUTE", "standard")
@@ -89,6 +92,54 @@ for _key, _value in {
     "NOTEBOOK_BUDGET_FX_BUFFER_PERCENT": "25",
 }.items():
     os.environ[_key] = _value
+
+
+def pytest_sessionstart(session):
+    """Create the whole schema once for this run.
+
+    Only a minority of test modules used to call ``migrate_database()``
+    themselves; the rest silently depended on an earlier module having created
+    the tables. Every module now starts from a fully migrated, empty schema.
+    """
+    from app.db.migrate import migrate_database
+
+    migrate_database()
+
+
+_LAST_MODULE: str | None = None
+
+
+def _truncate_business_tables() -> None:
+    from sqlalchemy import text
+
+    from app.db.database import Base, engine
+
+    tables = ", ".join(f'"{name}"' for name in Base.metadata.tables)
+    with engine.begin() as connection:
+        connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
+        connection.execute(text(
+            "INSERT INTO user_system_policies (id, updated_at) VALUES (1, now()) "
+            "ON CONFLICT (id) DO NOTHING"
+        ))
+
+
+def pytest_runtest_setup(item):
+    """Reset data before the first test of every module.
+
+    Queue-based workers (claims, deletions, jobs) claim the oldest global row,
+    so leftover rows from a previous module used to decide which row a test
+    leased. Truncating at the module boundary makes each module independent
+    without letting a test rewrite another test's rows.
+    """
+    global _LAST_MODULE
+    module = getattr(item, "module", None)
+    if module is None:
+        return
+    name = module.__name__
+    if name == _LAST_MODULE:
+        return
+    _LAST_MODULE = name
+    _truncate_business_tables()
 
 
 def pytest_sessionfinish(session, exitstatus):

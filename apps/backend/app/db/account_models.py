@@ -17,7 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
-from app.db.model_utils import new_id, utc_now
+from app.db.model_utils import UTCDateTime, new_id, utc_now
 
 CLAIM_STATUSES = (
     "pending", "frozen", "transferring", "reconciled", "completed", "cancelled",
@@ -63,12 +63,12 @@ class AccountClaim(Base):
     manifest_version: Mapped[int] = mapped_column(nullable=False)
     manifest_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
-    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     auth_cleanup_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
-    lease_until: Mapped[datetime | None] = mapped_column(nullable=True, index=True)
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
 
 
 class AccountClaimItem(Base):
@@ -97,8 +97,8 @@ class AccountClaimItem(Base):
     expected_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     before_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     after_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False)
 
 
 class AuthInbox(Base):
@@ -115,8 +115,8 @@ class AuthInbox(Base):
     )
     payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="processed", server_default="processed")
-    received_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
-    processed_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
+    processed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
 
 
 class AccountDeletion(Base):
@@ -142,6 +142,8 @@ class AccountDeletion(Base):
     error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     pending_files_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     auth_cleanup_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
-    completed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
