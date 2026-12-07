@@ -184,10 +184,13 @@ def _retrieve_documents(
     if course_id:
         query = query.where(Notebook.course_id == course_id)
     # 主体存在时先按归属裁剪候选：course_id 为空（global 范围）时**不得**扫全库。
+    # 归属必须与 core.ownership.notebook_owner_id 一致：Notebook 自身 owner 优先，
+    # 为空时才继承课程 owner。用 OR 会把「Notebook 属于 A、课程属于 B」的笔记同时
+    # 暴露给 A 和 B，形成跨账户读取。
     owner_id = _owner_id()
     if owner_id is not None:
         query = query.outerjoin(Course, Course.id == Notebook.course_id).where(
-            or_(Course.owner_id == owner_id, Notebook.owner_id == owner_id)
+            func.coalesce(Notebook.owner_id, Course.owner_id) == owner_id
         )
     if material_id:
         material = db.get(Material, material_id)
@@ -272,8 +275,9 @@ def _retrieve_notebooks(
     )
     owner_id = _owner_id()
     if owner_id is not None:
+        # Same effective-owner rule as ``core.ownership.notebook_owner_id``.
         query = query.outerjoin(Course, Course.id == Notebook.course_id).where(
-            or_(Course.owner_id == owner_id, Notebook.owner_id == owner_id)
+            func.coalesce(Notebook.owner_id, Course.owner_id) == owner_id
         )
     rows = db.execute(query).all()
     results: list[RetrievedChunk] = []

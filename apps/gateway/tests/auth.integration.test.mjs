@@ -304,6 +304,10 @@ pgTest('claim confirmation consumes a live dual-identity authorization and enque
 
     assert.equal(first.id, replay.id)
     assert.equal(first.status, 'pending')
+    // A duplicate confirmation must return the original event instead of
+    // enqueueing a second migration or rebinding the authorization.
+    assert.deepEqual(replay.payload, first.payload)
+    assert.equal(Number((await firstRow(db, 'SELECT count(*) AS count FROM auth_outbox')).count), 1)
     const authRow = await firstRow(db, 'SELECT status, target_user_id FROM claim_authorizations WHERE id = ?', [authorizationId])
     assert.deepEqual(authRow, { status: 'consumed', target_user_id: target.user.id })
     const outbox = await firstRow(db, 'SELECT authorization_id, status, payload FROM auth_outbox WHERE id = ?', [first.id])

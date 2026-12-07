@@ -49,13 +49,15 @@ try {
             Invoke-CheckStep 'Backend critical-path tests' $python @('-m', 'pytest', 'tests/test_health.py', 'tests/test_notebook_document_v2.py', 'tests/test_notebook_lifecycle.py', 'tests/test_asset_upload_service.py') $backend
         }
         Invoke-CheckStep 'Web navigation contracts' $node @($npmCli, 'run', 'test:navigation') (Join-Path $repo 'apps\web')
-        Invoke-CheckStep 'Web critical-path tests' $node @($npmCli, 'exec', 'vitest', 'run', 'tests/multi-book-dirty-navigation.test.tsx', 'tests/notebook-document.test.tsx', 'tests/processing-route-upload.test.tsx', 'tests/auth-page.test.tsx') (Join-Path $repo 'apps\web')
+        Invoke-CheckStep 'Web critical-path tests' $node @($npmCli, 'exec', 'vitest', 'run', 'tests/multi-book-dirty-navigation.test.tsx', 'tests/notebook-document.test.tsx', 'tests/processing-route-upload.test.tsx', 'tests/auth-page.test.tsx', 'tests/auth-gate.test.tsx', 'tests/auth-request.test.tsx') (Join-Path $repo 'apps\web')
     } else {
         Invoke-CheckStep 'Backend tests' $python @('-m', 'pytest') $backend
         Invoke-CheckStep 'Web behavior tests' $node @($npmCli, 'test') (Join-Path $repo 'apps\web')
+        Invoke-CheckStep 'Gateway build and behavior tests' $node @($npmCli, 'test') (Join-Path $repo 'apps\gateway')
     }
     Invoke-CheckStep 'Web production build' $node @($npmCli, 'run', 'build') (Join-Path $repo 'apps\web')
     Invoke-CheckStep 'Desktop main-process build' $node @($npmCli, 'run', 'build:main') (Join-Path $repo 'apps\desktop')
+    Invoke-CheckStep 'Desktop auth cookie policy tests' $node @('--test', 'tests') (Join-Path $repo 'apps\desktop')
     Write-Host "Checks completed. Log: $log"
 } catch {
     Write-Error "$($_.Exception.Message) If dependencies are missing, run scripts/setup.ps1." -ErrorAction Continue

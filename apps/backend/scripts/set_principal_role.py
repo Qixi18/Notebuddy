@@ -24,6 +24,9 @@ def main() -> int:
         principal = db.get(UserPrincipal, principal_id)
         if principal is None:
             raise SystemExit("principal not found")
+        # Mirror the API guard: only registered accounts may become administrators.
+        if role == "admin" and principal.kind != "user":
+            raise SystemExit("administrator role can only be assigned to a registered account")
         principal.role = role
         db.commit()
     print(f"Updated principal role to {role}.")

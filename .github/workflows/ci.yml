@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - fix/overall-debug-integration
+      - feat/auth-database
   push:
     branches:
       - main
       - fix/overall-debug-integration
+      - feat/auth-database
   workflow_dispatch:
 
 permissions:
@@ -140,6 +142,12 @@ jobs:
           tests/test_account_claim_manifest.py
           tests/test_account_claim_ledger.py
           tests/test_account_claim_api.py
+          tests/test_account_claim_worker.py
+          tests/test_account_deletion.py
+          tests/test_user_admin_permissions.py
+          tests/test_principal_lifecycle.py
+          tests/test_identity_api.py
+          tests/test_internal_identity.py
           tests/test_worker_fairness.py
           tests/test_worker_database_startup.py
           tests/test_health.py

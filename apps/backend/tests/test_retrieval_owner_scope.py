@@ -74,3 +74,53 @@ def test_no_principal_keeps_single_user_behavior() -> None:
 
     # 单机模式（无主体）不做归属裁剪，行为与改造前一致。
     assert any("gammaunique" in chunk.text for chunk in results)
+
+
+def _seed_mismatched_owner_notebook(notebook_owner: str, course_owner: str, token: str) -> str:
+    """Notebook owned by one principal inside a course owned by another."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with SessionLocal() as db:
+        course = Course(id=new_id(), name=f"{course_owner} 课程", owner_id=course_owner)
+        db.add(course)
+        db.commit()
+        book = Notebook(
+            id=new_id(), course_id=course.id, title=f"{notebook_owner} 笔记", tree_slot=0,
+            is_default=True, owner_id=notebook_owner,
+            document_json='{"schema_version":2,"doc":{"type":"doc","content":[]}}',
+            document_revision=0,
+        )
+        db.add(book)
+        db.commit()
+        db.add(NotebookSection(
+            id=new_id(), notebook_id=book.id, course_id=course.id, block_id=new_id(),
+            heading=f"{token} 小节", text=f"{token} 正文内容", order=0, revision=0,
+            created_at=now,
+        ))
+        db.commit()
+        return book.id
+
+
+def test_notebook_owner_takes_precedence_over_the_course_owner() -> None:
+    """Effective ownership is the Notebook owner, falling back to the course.
+
+    A union (``course.owner OR notebook.owner``) would expose a notebook owned by
+    one account inside another account's course to both principals.
+    """
+    _seed_mismatched_owner_notebook("scope-d", "scope-e", "deltaunique")
+
+    notebook_owner = _CURRENT_PRINCIPAL.set(Principal("scope-d", "user"))
+    try:
+        with SessionLocal() as db:
+            allowed = retrieve(db, course_id=None, question="deltaunique", limit=10)
+    finally:
+        _CURRENT_PRINCIPAL.reset(notebook_owner)
+
+    course_owner = _CURRENT_PRINCIPAL.set(Principal("scope-e", "user"))
+    try:
+        with SessionLocal() as db:
+            denied = retrieve(db, course_id=None, question="deltaunique", limit=10)
+    finally:
+        _CURRENT_PRINCIPAL.reset(course_owner)
+
+    assert any("deltaunique" in chunk.text for chunk in allowed)
+    assert not any("deltaunique" in chunk.text for chunk in denied)

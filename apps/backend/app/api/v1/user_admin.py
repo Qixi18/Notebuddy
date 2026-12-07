@@ -131,6 +131,11 @@ def set_principal_role(
         raise HTTPException(404, "principal not found")
     if target.id == actor.id and payload.role != "admin":
         raise HTTPException(409, "an administrator cannot remove their own administrator role")
+    # Only registered accounts may hold the administrator role. Rejecting the
+    # promotion here keeps anonymous principals out of the administrative
+    # surface even though they share the same role column.
+    if payload.role == "admin" and target.kind != "user":
+        raise HTTPException(409, "administrator role can only be assigned to a registered account")
     target.role = payload.role
     db.commit()
 

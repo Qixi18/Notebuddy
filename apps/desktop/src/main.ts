@@ -2,6 +2,8 @@ import { app, BrowserWindow, ipcMain, protocol, session, shell } from 'electron'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
+import { shouldClearAuthCookie } from './authCookiePolicy'
+
 /**
  * 桌面外壳的来源与安全边界（ADR-0018）。
  *
@@ -255,7 +257,14 @@ if (!hasSingleInstanceLock) {
     }))
     ipcMain.handle('nb:clear-auth-session', async () => {
       const authOrigin = new URL(apiBase()).origin
-      await session.defaultSession.clearStorageData({ origin: authOrigin, storages: ['cookies'] })
+      // Remove only the Better Auth session cookies. Clearing every cookie on
+      // the origin (the previous behaviour) also dropped the pending
+      // `nb_claim_authorization` cookie and cancelled in-flight account claims.
+      const cookies = await session.defaultSession.cookies.get({ url: authOrigin })
+      for (const cookie of cookies) {
+        if (!shouldClearAuthCookie(cookie.name)) continue
+        await session.defaultSession.cookies.remove(authOrigin, cookie.name)
+      }
       await session.defaultSession.clearCache()
     })
     app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME)

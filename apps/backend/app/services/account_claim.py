@@ -133,7 +133,16 @@ def execute_frozen_account_claim(
         raise ApplicationError(409, "claim principal version changed")
     db.commit()
 
-    if claim.status in {"frozen", "failed_retryable"}:
+    # A worker leases the claim before calling into this Saga, so ``claim.status``
+    # is already ``transferring`` on the very first execution. Decide from the
+    # ledger instead of the claim status: build and persist the resource manifest
+    # only while no item row exists. Rebuilding it on a resume would derive a
+    # shrunken manifest (transferred resources already left the source owner) and
+    # trip the ``manifest_changed`` guard below.
+    ledger_initialized = db.scalar(select(AccountClaimItem.id).where(
+        AccountClaimItem.claim_id == claim.id,
+    ).limit(1)) is not None
+    if not ledger_initialized:
         manifest = build_account_claim_manifest(db, source_owner_id=source.id)
         if not manifest.ready:
             claim.status = (
@@ -153,24 +162,21 @@ def execute_frozen_account_claim(
             claim.updated_at = utc_now()
             db.commit()
             return claim
-        existing_items = db.scalar(select(AccountClaimItem.id).where(
-            AccountClaimItem.claim_id == claim.id,
-        ).limit(1))
-        if existing_items is None:
-            now = utc_now()
-            for resource_type, resource_ids in sorted(manifest.resource_ids.items()):
-                for resource_id in resource_ids:
-                    if resource_type not in Base.metadata.tables or resource_type in {
-                        "user_principals", "user_system_policies", "user_daily_usage",
-                        "account_claims", "account_claim_items", "auth_inbox", "account_deletions",
-                    }:
-                        continue
-                    db.add(AccountClaimItem(
-                        claim_id=claim.id, resource_type=resource_type, resource_id=resource_id,
-                        source_owner_id=source.id, target_owner_id=target.id,
-                        status="pending", expected_hash=manifest.manifest_hash,
-                        created_at=now, updated_at=now,
-                    ))
+        now = utc_now()
+        for resource_type, resource_ids in sorted(manifest.resource_ids.items()):
+            for resource_id in resource_ids:
+                if resource_type not in Base.metadata.tables or resource_type in {
+                    "user_principals", "user_system_policies", "user_daily_usage",
+                    "account_claims", "account_claim_items", "auth_inbox", "account_deletions",
+                }:
+                    continue
+                db.add(AccountClaimItem(
+                    claim_id=claim.id, resource_type=resource_type, resource_id=resource_id,
+                    source_owner_id=source.id, target_owner_id=target.id,
+                    status="pending", expected_hash=manifest.manifest_hash,
+                    created_at=now, updated_at=now,
+                ))
+        ledger_initialized = True
         claim.status = "transferring"
         claim.lease_token = lease_token
         claim.lease_until = utc_now() + timedelta(seconds=120)
@@ -318,6 +324,8 @@ def execute_frozen_account_claim(
     ).limit(1))
     if pending_count is not None:
         raise ApplicationError(409, "claim ledger still has unresolved resources")
+    if not ledger_initialized:
+        raise ApplicationError(409, "claim ledger was never initialised")
     claim.status = "completed"
     claim.lease_token = None
     claim.lease_until = None

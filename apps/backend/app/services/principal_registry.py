@@ -125,6 +125,11 @@ def require_admin(db: Session, principal_id: str | None) -> UserPrincipal:
     row = db.get(UserPrincipal, principal_id)
     if row is None or row.status != "active" or row.role != "admin":
         raise ApplicationError(403, "administrator role required")
+    # Administrative authority is reserved for registered accounts; an
+    # anonymous principal must never act as an administrator even if a stale
+    # row still carries the role column.
+    if row.kind != "user":
+        raise ApplicationError(403, "administrator role required")
     return row
 
 
