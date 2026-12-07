@@ -11,6 +11,14 @@ import { createAuth } from '../dist/auth/server.js'
 import { loadConfig } from '../dist/config.js'
 
 const nativeFetch = globalThis.fetch.bind(globalThis)
+function cookiePair(headers, name) {
+  const value = headers.getSetCookie().find((item) => item.startsWith(`${name}=`))
+  assert.ok(value, `${name} cookie should be present`)
+  return value.split(';', 1)[0]
+}
+function cookieValue(headers, name) {
+  return decodeURIComponent(cookiePair(headers, name).slice(name.length + 1))
+}
 globalThis.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   if (url.endsWith('/api/v1/internal/user-system/anonymous-policy')) {
@@ -167,14 +175,20 @@ test('anonymous sessions can create a persisted claim authorization without subm
     })
 
     assert.equal(response.status, 201)
+    const claimCookie = response.headers.getSetCookie().find((item) => item.startsWith('nb_claim_authorization='))
+    assert.ok(claimCookie, 'claim authorization should be retained in an HttpOnly cookie')
+    assert.match(claimCookie, /HttpOnly/i)
+    assert.match(claimCookie, /Path=\/api\/v1\/account\/claims/i)
+    assert.match(claimCookie, /SameSite=Lax/i)
     const authorization = await response.json()
-    assert.equal(typeof authorization.authorizationId, 'string')
+    assert.equal('authorizationId' in authorization, false, 'claim authorization must not be exposed to browser storage')
     assert.equal(typeof authorization.expiresAt, 'string')
+    const authorizationId = cookieValue(response.headers, 'nb_claim_authorization')
     assert.equal('sourceUserId' in authorization, false)
     const stored = db.prepare(`
       SELECT source_user_id, source_session_id, status
       FROM claim_authorizations WHERE id = ?
-    `).get(authorization.authorizationId)
+    `).get(authorizationId)
     assert.equal(stored.source_user_id, session.user.id)
     assert.equal(stored.source_session_id, session.session.id)
     assert.equal(stored.status, 'pending')
@@ -185,20 +199,33 @@ test('anonymous sessions can create a persisted claim authorization without subm
       body: '{}',
     })
     assert.equal(repeated.status, 201)
-    assert.equal((await repeated.json()).authorizationId, authorization.authorizationId)
+    assert.equal('authorizationId' in await repeated.json(), false)
+    assert.equal(cookieValue(repeated.headers, 'nb_claim_authorization'), authorizationId)
+
+    const desktopAuthorization = await fetch(`${base}/api/v1/account/claims/authorize`, {
+      method: 'POST',
+      headers: { origin: 'app://notebuddy', cookie, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    const desktopCookie = desktopAuthorization.headers.getSetCookie()
+      .find((item) => item.startsWith('nb_claim_authorization='))
+    assert.ok(desktopCookie)
+    assert.match(desktopCookie, /HttpOnly/i)
+    assert.match(desktopCookie, /Secure/i)
+    assert.match(desktopCookie, /SameSite=None/i)
 
     db.prepare(`UPDATE claim_authorizations SET expires_at = ? WHERE id = ?`)
-      .run(Date.now() - 1, authorization.authorizationId)
+      .run(Date.now() - 1, authorizationId)
     const renewed = await fetch(`${base}/api/v1/account/claims/authorize`, {
       method: 'POST',
       headers: { origin, cookie, 'content-type': 'application/json' },
       body: '{}',
     })
     assert.equal(renewed.status, 201)
-    const replacement = await renewed.json()
-    assert.notEqual(replacement.authorizationId, authorization.authorizationId)
+    const replacementId = cookieValue(renewed.headers, 'nb_claim_authorization')
+    assert.notEqual(replacementId, authorizationId)
     assert.equal(db.prepare('SELECT status FROM claim_authorizations WHERE id = ?')
-      .get(authorization.authorizationId).status, 'expired')
+      .get(authorizationId).status, 'expired')
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     db.close()
@@ -241,7 +268,7 @@ test('claim confirmation consumes a live dual-identity authorization and enqueue
       body: '{}',
     })
     assert.equal(authorizationResponse.status, 201)
-    const { authorizationId } = await authorizationResponse.json()
+    const authorizationId = cookieValue(authorizationResponse.headers, 'nb_claim_authorization')
     const { confirmClaimAuthorization } = await import('../dist/auth/claim-authorization.js')
     assert.equal(typeof confirmClaimAuthorization, 'function')
     const preview = {
@@ -317,7 +344,7 @@ test('claim confirmation rejects an authorization whose source session was revok
     const authorizationResponse = await fetch(`${base}/api/v1/account/claims/authorize`, {
       method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: '{}',
     })
-    const { authorizationId } = await authorizationResponse.json()
+    const authorizationId = cookieValue(authorizationResponse.headers, 'nb_claim_authorization')
     db.prepare('UPDATE user SET isAnonymous = 0, emailVerified = 1 WHERE id = ?').run(target.user.id)
     db.prepare('DELETE FROM session WHERE id = ?').run(source.session.id)
 
@@ -387,7 +414,7 @@ test('claim preview resolves the source from its authorization and signs a priva
       method: 'POST', headers: { origin, cookie: sourceCookie, 'content-type': 'application/json' }, body: '{}',
     })
     assert.equal(authorizationResponse.status, 201)
-    const { authorizationId } = await authorizationResponse.json()
+    const claimCookie = cookiePair(authorizationResponse.headers, 'nb_claim_authorization')
 
     const targetSignin = await fetch(`${base}/api/auth/sign-in/anonymous`, {
       method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
@@ -398,8 +425,8 @@ test('claim preview resolves the source from its authorization and signs a priva
 
     const response = await fetch(`${base}/api/v1/account/claims/preview`, {
       method: 'POST',
-      headers: { origin, cookie: targetCookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ authorizationId }),
+      headers: { origin, cookie: `${targetCookie}; ${claimCookie}` },
+      body: undefined,
     })
 
     const responseText = await response.text()
@@ -418,6 +445,19 @@ test('claim preview resolves the source from its authorization and signs a priva
       .digest('hex')
     assert.equal(backendRequest.headers['x-nb-claim-signature'], expectedSignature)
     assert.equal(backendRequest.headers['x-nb-internal-principal'], target.user.id)
+
+    const confirmation = await fetch(`${base}/api/v1/account/claims/confirm`, {
+      method: 'POST',
+      headers: { origin, cookie: `${targetCookie}; ${claimCookie}` },
+    })
+    assert.equal(confirmation.status, 202)
+    const confirmationBody = await confirmation.json()
+    assert.equal(typeof confirmationBody.eventId, 'string')
+    assert.ok(confirmation.headers.getSetCookie().some((item) =>
+      item.startsWith('nb_claim_authorization=') && /Expires=Thu, 01 Jan 1970/i.test(item),
+    ), 'confirmation should clear the one-time authorization cookie')
+    assert.equal(db.prepare('SELECT status FROM claim_authorizations WHERE id = ?')
+      .get(decodeURIComponent(claimCookie.slice('nb_claim_authorization='.length))).status, 'consumed')
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     db.close()

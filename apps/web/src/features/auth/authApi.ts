@@ -59,16 +59,12 @@ export const authApi = {
   revokeSession: (sessionId: string) => request<{ status: boolean }>('/api/auth/revoke-session', {
     method: 'POST', body: JSON.stringify({ sessionId }), headers: { 'Content-Type': 'application/json' },
   }),
-  startAccountClaim: () => request<{ authorizationId: string; expiresAt: string }>('/api/v1/account/claims/authorize', { method: 'POST' }),
-  previewAccountClaim: (authorizationId: string) => request<{
+  startAccountClaim: () => request<{ expiresAt: string }>('/api/v1/account/claims/authorize', { method: 'POST' }),
+  previewAccountClaim: () => request<{
     ready: boolean; resource_counts: Record<string, number>; total_bytes: number
     active_job_count: number; conflict_codes: string[]
-  }>('/api/v1/account/claims/preview', {
-    method: 'POST', body: JSON.stringify({ authorizationId }), headers: { 'Content-Type': 'application/json' },
-  }),
-  confirmAccountClaim: (authorizationId: string) => request<{ eventId: string; status: string }>('/api/v1/account/claims/confirm', {
-    method: 'POST', body: JSON.stringify({ authorizationId }), headers: { 'Content-Type': 'application/json' },
-  }),
+  }>('/api/v1/account/claims/preview', { method: 'POST' }),
+  confirmAccountClaim: () => request<{ eventId: string; status: string }>('/api/v1/account/claims/confirm', { method: 'POST' }),
   requestAccountDeletion: () => request<{ deletion_id: string; status: string }>('/api/v1/identity/deletion', { method: 'POST' }),
   signOut: () => request<void>('/api/auth/sign-out', { method: 'POST' }),
 }

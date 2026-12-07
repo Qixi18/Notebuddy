@@ -27,6 +27,8 @@ import { buildIdentityHeaders, type Principal } from './identity/resolve.js'
 import { collectResponseHeaders, sanitizeRequestHeaders } from './proxy/backend.js'
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const CLAIM_AUTH_COOKIE = 'nb_claim_authorization'
+const CLAIM_AUTH_COOKIE_PATH = '/api/v1/account/claims'
 const OPERATOR_ONLY_PATHS = new Set([
   '/api/v1/settings', '/api/v1/web-search/status', '/api/v1/config/status',
   '/api/v1/config/check/deepseek', '/api/v1/config/check/embedding', '/api/v1/config/check/tavily',
@@ -38,6 +40,45 @@ function authSessionFailureStatus(error: unknown): number {
   if (!error || typeof error !== 'object' || !('statusCode' in error)) return 503
   const statusCode = (error as { statusCode?: unknown }).statusCode
   return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500 ? statusCode : 503
+}
+
+function readClaimAuthorizationCookie(req: Request): string | null {
+  const cookieHeader = req.headers.cookie
+  if (!cookieHeader) return null
+  for (const cookie of cookieHeader.split(';')) {
+    const separator = cookie.indexOf('=')
+    if (separator < 0 || cookie.slice(0, separator).trim() !== CLAIM_AUTH_COOKIE) continue
+    try {
+      const value = decodeURIComponent(cookie.slice(separator + 1).trim())
+      return value && value.length <= 128 ? value : null
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+function claimCookieOptions(req: Request, config: GatewayConfig) {
+  const secure = config.deploymentMode === 'shared' || req.headers.origin === 'app://notebuddy'
+  return {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? 'none' as const : 'lax' as const,
+    path: CLAIM_AUTH_COOKIE_PATH,
+  }
+}
+
+function setClaimAuthorizationCookie(
+  req: Request, res: Response, config: GatewayConfig, authorizationId: string, expiresAt: Date,
+): void {
+  res.cookie(CLAIM_AUTH_COOKIE, authorizationId, {
+    ...claimCookieOptions(req, config),
+    expires: expiresAt,
+  })
+}
+
+function clearClaimAuthorizationCookie(req: Request, res: Response, config: GatewayConfig): void {
+  res.clearCookie(CLAIM_AUTH_COOKIE, claimCookieOptions(req, config))
 }
 
 export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: AuthDatabase): express.Express {
@@ -138,9 +179,9 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         current.user.id,
         current.session.id,
       )
+      setClaimAuthorizationCookie(req, res, config, authorization.id, authorization.expiresAt)
       res.setHeader('Cache-Control', 'no-store')
       res.status(201).json({
-        authorizationId: authorization.id,
         expiresAt: authorization.expiresAt.toISOString(),
       })
     } catch (error) {
@@ -159,9 +200,10 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       res.status(503).json({ detail: 'claim authorization storage is unavailable' })
       return
     }
-    const authorizationId = req.body?.authorizationId
-    if (typeof authorizationId !== 'string' || !authorizationId.trim() || authorizationId.length > 128) {
-      res.status(422).json({ detail: 'authorization ID is required' })
+    const authorizationId = readClaimAuthorizationCookie(req)
+    if (!authorizationId) {
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(404).json({ detail: 'claim authorization not found' })
       return
     }
     try {
@@ -214,6 +256,9 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       res.status(200).json(payload)
     } catch (error) {
       if (error instanceof ClaimAuthorizationError) {
+        if (error.statusCode === 404 || error.statusCode === 409) {
+          clearClaimAuthorizationCookie(req, res, config)
+        }
         res.status(error.statusCode).json({ detail: error.message })
         return
       }
@@ -232,9 +277,10 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       res.status(503).json({ detail: 'claim authorization storage is unavailable' })
       return
     }
-    const authorizationId = req.body?.authorizationId
-    if (typeof authorizationId !== 'string' || !authorizationId.trim() || authorizationId.length > 128) {
-      res.status(422).json({ detail: 'authorization ID is required' })
+    const authorizationId = readClaimAuthorizationCookie(req)
+    if (!authorizationId) {
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(404).json({ detail: 'claim authorization not found' })
       return
     }
     try {
@@ -298,9 +344,13 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         },
       )
       res.setHeader('Cache-Control', 'no-store')
+      clearClaimAuthorizationCookie(req, res, config)
       res.status(202).json({ eventId: event.id, status: event.status })
     } catch (error) {
       if (error instanceof ClaimAuthorizationError) {
+        if (error.statusCode === 404 || error.statusCode === 409) {
+          clearClaimAuthorizationCookie(req, res, config)
+        }
         res.status(error.statusCode).json({ detail: error.message })
         return
       }
@@ -328,6 +378,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       })
       const body = await upstream.json().catch(() => ({ detail: 'account deletion could not be started' }))
       if (upstream.status === 202) {
+        clearClaimAuthorizationCookie(req, res, config)
         try {
           await auth.api.revokeSessions({ headers: fromNodeHeaders(req.headers) })
         } catch {

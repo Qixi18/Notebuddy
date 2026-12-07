@@ -86,6 +86,10 @@
 所有读取按 source/target owner 授权，其他主体统一 404。Gateway 专用内部接口须有独立签名
 和重放防护，不通过普通 Backend 代理头暴露。
 
+### MVP 浏览器授权承接
+
+2026-12-07 的 MVP 实现以 Gateway 限定路径的 `HttpOnly` 授权 Cookie 承接跨登录流程；授权 ID 不进入 JSON、URL、`localStorage` 或日志。Cookie 有效期不超过授权和源 Session 的有效期。本地同源 Web 使用 `SameSite=Lax`；shared 部署和 `app://notebuddy` 使用 `Secure; SameSite=None`，写请求仍受 Gateway Origin 白名单校验。预览和确认从 Cookie 读取授权，确认被接受后清除 Cookie。打包 Electron 中 Cookie 分区、真实 PostgreSQL 和完整生产认领仍需独立验收。
+
 ## 迁移与回滚
 
 - 不改写 SQLite 已发布迁移或 PostgreSQL `0001_pg_baseline`；通过新的 PG revision 建表及
