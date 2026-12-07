@@ -75,6 +75,47 @@ export async function confirmClaimAuthorization(
   return confirmPostgresAuthorization(db, authorizationId, targetUserId, targetSessionId, preview, now)
 }
 
+/**
+ * Return the outbox event of an authorization that was already confirmed.
+ *
+ * The confirm route clears the one-time cookie after a successful response, but
+ * a lost response leaves the caller retrying with the same cookie. Those retries
+ * must receive the original event instead of a conflict error and must never
+ * enqueue a second migration. Returns ``null`` while the authorization is still
+ * pending so the caller can run the normal confirmation path.
+ */
+export async function getConfirmedClaimEvent(
+  db: AuthDatabase,
+  authorizationId: string,
+  targetUserId: string,
+): Promise<ClaimOutboxEvent | null> {
+  const authorization = await db.query<{ target_user_id: string | null; status: string }>(`
+    SELECT "target_user_id", "status" FROM "claim_authorizations" WHERE "id" = $1
+  `, [authorizationId])
+  const row = authorization.rows[0]
+  if (!row || row.status !== 'consumed') return null
+  if (row.target_user_id !== targetUserId) {
+    throw new ClaimAuthorizationError(409, 'claim authorization is bound to another target')
+  }
+  const prior = await db.query<{
+    id: string
+    authorization_id: string
+    payload: Record<string, string | number>
+    status: ClaimOutboxEvent['status']
+  }>(`
+    SELECT "id", "authorization_id", "payload", "status"
+    FROM "auth_outbox" WHERE "authorization_id" = $1 AND "event_type" = 'account_claim_authorized'
+  `, [authorizationId])
+  const event = prior.rows[0]
+  if (!event) throw new ClaimAuthorizationError(500, 'consumed authorization has no outbox event')
+  return {
+    id: event.id,
+    authorizationId: event.authorization_id,
+    payload: event.payload,
+    status: event.status,
+  }
+}
+
 async function confirmPostgresAuthorization(
   pool: Pool,
   authorizationId: string,
@@ -281,9 +322,21 @@ async function createPostgresAuthorization(
       throw new ClaimAuthorizationError(403, 'only an anonymous account can start a claim')
     }
 
+    // Expire authorizations that can never be confirmed: past their TTL, or
+    // bound to a source session that is gone/expired. Otherwise a dead session
+    // would permanently block the user from starting a new, valid claim.
     await client.query(`
-      UPDATE "claim_authorizations" SET "status" = 'expired'
-      WHERE "source_user_id" = $1 AND "status" = 'pending' AND "expires_at" <= $2
+      UPDATE "claim_authorizations" a SET "status" = 'expired'
+      WHERE a."source_user_id" = $1 AND a."status" = 'pending'
+        AND (
+          a."expires_at" <= $2
+          OR NOT EXISTS (
+            SELECT 1 FROM "session" s
+            WHERE s."id" = a."source_session_id"
+              AND s."userId" = $1
+              AND s."expiresAt" > $2
+          )
+        )
     `, [sourceUserId, now])
     const existing = await client.query<{
       id: string

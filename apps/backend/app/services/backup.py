@@ -10,18 +10,29 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 import psycopg
 from sqlalchemy.engine import make_url
 
 from app.core.config import settings
 from app.core.security import validate_archive_member
-from app.db.checkpoint import referenced_asset_keys, referenced_original_names, validate_original_name
-from app.db.postgres_tools import pg_dump_custom, pg_restore_into, pg_restore_listing, pg_restore_validate, psycopg_dsn
+from app.db.checkpoint import (
+    referenced_asset_keys,
+    referenced_original_names,
+    validate_original_name,
+)
+from app.db.postgres_tools import (
+    pg_dump_custom,
+    pg_restore_into,
+    pg_restore_listing,
+    pg_restore_validate,
+    psycopg_dsn,
+)
 
 FORMAT_VERSION = 3
 MAX_FILES = 2000

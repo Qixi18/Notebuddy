@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from dotenv import dotenv_values
 import psycopg
 import sqlalchemy
+from dotenv import dotenv_values
 from sqlalchemy.engine import make_url
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]

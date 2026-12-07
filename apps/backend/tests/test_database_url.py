@@ -4,7 +4,7 @@ from app.core.config import settings
 def test_missing_database_url_is_rejected(monkeypatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     try:
-        settings.database_url
+        _ = settings.database_url
     except RuntimeError as error:
         assert "DATABASE_URL" in str(error)
     else:
@@ -14,7 +14,7 @@ def test_missing_database_url_is_rejected(monkeypatch) -> None:
 def test_sqlite_database_url_is_rejected(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "sqlite:///./data/notebook.sqlite3")
     try:
-        settings.database_url
+        _ = settings.database_url
     except RuntimeError as error:
         assert "PostgreSQL" in str(error)
     else:

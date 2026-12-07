@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import zipfile
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -14,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.v1 import backup as backup_api
 from app.api.v1 import config as config_api
 from app.core.identity import Principal
-from app.db.database import Base, SessionLocal, engine, get_db
+from app.db.database import Base, SessionLocal, get_db
 from app.db.identity_models import UserPrincipal
 from app.db.migrate import migrate_database
 from app.db.models import Course, Material

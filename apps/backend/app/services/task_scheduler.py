@@ -20,7 +20,7 @@ def reserve_task_slot(db: Session, owner_id: str | None) -> bool | None:
     admission has succeeded but before the task becomes active.
     """
     if not owner_id:
-        return False if require_identity_enabled() else True
+        return not require_identity_enabled()
     policy = db.scalar(select(UserSystemPolicy).where(
         UserSystemPolicy.id == 1,
     ).with_for_update())

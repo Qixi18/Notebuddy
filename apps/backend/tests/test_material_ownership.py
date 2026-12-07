@@ -14,8 +14,8 @@ from app.db.database import SessionLocal
 from app.db.migrate import migrate_database
 from app.db.model_utils import new_id
 from app.db.models import Asset, Course, Material, Notebook, NotebookAsset
-from app.services.principal_registry import ensure_principal
 from app.main import app
+from app.services.principal_registry import ensure_principal
 
 SECRET = "test-secret-0123456789"
 

@@ -17,6 +17,7 @@ import {
   confirmClaimAuthorization,
   createClaimAuthorization,
   getClaimPreviewAuthorization,
+  getConfirmedClaimEvent,
   type AuthDatabase,
 } from './auth/claim-authorization.js'
 import { startClaimOutboxWorker } from './auth/claim-outbox.js'
@@ -291,6 +292,18 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       }
       if ((current.user as { isAnonymous?: boolean }).isAnonymous || !current.user.emailVerified) {
         res.status(403).json({ detail: 'a verified registered account is required' })
+        return
+      }
+      // A retry after a lost response still carries the one-time cookie but the
+      // authorization is already consumed. Return the original outbox event so
+      // the retry is idempotent instead of failing the pending-only pre-checks.
+      const confirmed = await getConfirmedClaimEvent(
+        authDatabase, authorizationId, current.user.id,
+      )
+      if (confirmed) {
+        res.setHeader('Cache-Control', 'no-store')
+        clearClaimAuthorizationCookie(req, res, config)
+        res.status(202).json({ eventId: confirmed.id, status: confirmed.status })
         return
       }
       const authorization = await getClaimPreviewAuthorization(

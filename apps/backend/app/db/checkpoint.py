@@ -12,7 +12,12 @@ from pathlib import Path
 import psycopg
 
 from app.core.config import settings
-from app.db.postgres_tools import pg_dump_custom, pg_restore_listing, pg_restore_validate, psycopg_dsn
+from app.db.postgres_tools import (
+    pg_dump_custom,
+    pg_restore_listing,
+    pg_restore_validate,
+    psycopg_dsn,
+)
 
 
 def _sha256(path: Path) -> str:

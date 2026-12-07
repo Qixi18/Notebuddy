@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -324,6 +324,50 @@ pgTest('claim confirmation consumes a live dual-identity authorization and enque
   }
 })
 
+pgTest('an expired source session releases the pending claim authorization', async () => {
+  const config = testConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DATABASE_URL: authTestDatabaseUrl,
+  })
+  const { db } = createAuth(config)
+  const now = new Date()
+  const later = new Date(now.getTime() + 3_600_000)
+  const past = new Date(now.getTime() - 60_000)
+  const userId = randomUUID()
+  const oldSession = randomUUID()
+  const newSession = randomUUID()
+  try {
+    await query(db, `
+      INSERT INTO "user" ("id", "name", "email", "emailVerified", "isAnonymous", "createdAt", "updatedAt")
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [userId, 'anon', `${userId}@example.invalid`, false, true, now, now])
+    await query(db, `
+      INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId")
+      VALUES (?, ?, ?, ?, ?, ?)
+    `, [oldSession, later, `${oldSession}-token`, now, now, userId])
+
+    const { createClaimAuthorization } = await import('../dist/auth/claim-authorization.js')
+    const first = await createClaimAuthorization(db, userId, oldSession)
+
+    // The anonymous session dies; the user returns with a new one.
+    await query(db, 'UPDATE "session" SET "expiresAt" = ? WHERE "id" = ?', [past, oldSession])
+    await query(db, `
+      INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId")
+      VALUES (?, ?, ?, ?, ?, ?)
+    `, [newSession, later, `${newSession}-token`, now, now, userId])
+
+    const second = await createClaimAuthorization(db, userId, newSession)
+    assert.notEqual(second.id, first.id, 'a dead session must not block a new authorization')
+    assert.equal(
+      (await firstRow(db, 'SELECT status FROM claim_authorizations WHERE id = ?', [first.id])).status,
+      'expired',
+    )
+  } finally {
+    await db.end()
+  }
+})
+
 pgTest('claim confirmation rejects an authorization whose source session was revoked', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-claim-revoked-'))
   const probe = createServer()
@@ -471,6 +515,34 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
     ), 'confirmation should clear the one-time authorization cookie')
     assert.equal((await firstRow(db, 'SELECT status FROM claim_authorizations WHERE id = ?',
       [decodeURIComponent(claimCookie.slice('nb_claim_authorization='.length))])).status, 'consumed')
+
+    // A client that lost the first response retries with the same cookie. The
+    // route must answer with the original event and must not enqueue a second
+    // migration, even though the authorization is no longer pending.
+    const replay = await fetch(`${base}/api/v1/account/claims/confirm`, {
+      method: 'POST',
+      headers: { origin, cookie: `${targetCookie}; ${claimCookie}` },
+    })
+    const replayText = await replay.text()
+    assert.equal(replay.status, 202, replayText)
+    assert.equal(JSON.parse(replayText).eventId, confirmationBody.eventId)
+    assert.equal(Number((await firstRow(db, 'SELECT count(*) AS count FROM auth_outbox')).count), 1)
+
+    // Another registered account cannot reuse the consumed authorization.
+    const strangerSignin = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}',
+    })
+    const strangerCookie = strangerSignin.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const stranger = await (await fetch(`${base}/api/auth/get-session`, {
+      headers: { origin, cookie: strangerCookie },
+    })).json()
+    await query(db, 'UPDATE "user" SET "isAnonymous" = false, "emailVerified" = true WHERE id = ?', [stranger.user.id])
+    const hijack = await fetch(`${base}/api/v1/account/claims/confirm`, {
+      method: 'POST',
+      headers: { origin, cookie: `${strangerCookie}; ${claimCookie}` },
+    })
+    assert.equal(hijack.status, 409)
+    assert.equal(Number((await firstRow(db, 'SELECT count(*) AS count FROM auth_outbox')).count), 1)
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     await db.end()

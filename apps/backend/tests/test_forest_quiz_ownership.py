@@ -26,8 +26,8 @@ from app.db.models import (
     QuizItem,
     ReviewArtifact,
 )
-from app.services.principal_registry import ensure_principal
 from app.main import app
+from app.services.principal_registry import ensure_principal
 
 SECRET = "test-secret-0123456789"
 
