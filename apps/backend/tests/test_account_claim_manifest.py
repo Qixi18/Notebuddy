@@ -119,3 +119,60 @@ def test_manifest_requires_active_jobs_to_quiesce_before_claim() -> None:
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_manifest_blocks_shared_asset_with_foreign_detached_reference() -> None:
+    import hashlib
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from app.core.config import settings
+    from app.db.models import Asset, NotebookAsset
+
+    engine, db = _session()
+    settings.data_dir = Path(__import__("tempfile").mkdtemp())
+    try:
+        owner_id, other_owner_id = new_id(), new_id()
+        source = Notebook(id=new_id(), owner_id=owner_id, title="source", tree_slot=0)
+        other = Notebook(id=new_id(), owner_id=other_owner_id, title="other", tree_slot=0)
+        asset = Asset(id=new_id(), source_type="user_upload", media_type="document",
+                      mime_type="application/pdf", extension=".pdf", original_name="x.pdf",
+                      storage_key=f"originals/{new_id()}.pdf", byte_size=5,
+                      sha256=hashlib.sha256(b"asset").hexdigest(), state="ready")
+        db.add_all([source, other, asset])
+        db.flush()
+        now = datetime.now(UTC).replace(tzinfo=None)
+        db.add_all([
+            NotebookAsset(notebook_id=other.id, asset_id=asset.id, role="source_material",
+                          is_owner=True, detached_at=now, created_at=now),
+            NotebookAsset(notebook_id=source.id, asset_id=asset.id, role="source_material",
+                          is_owner=True, detached_at=now, created_at=now),
+        ])
+        (settings.data_dir / "originals").mkdir(parents=True)
+        (settings.data_dir / asset.storage_key).write_bytes(b"asset")
+        db.commit()
+        manifest = build_account_claim_manifest(db, source_owner_id=owner_id)
+        assert manifest.ready is False
+        assert "shared_asset_across_owners" in manifest.conflict_codes
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_manifest_blocks_course_with_foreign_owned_notebook() -> None:
+    engine, db = _session()
+    try:
+        owner_id, other_owner_id = new_id(), new_id()
+        course = Course(id=new_id(), name="owner course", owner_id=owner_id)
+        notebook = Notebook(id=new_id(), course_id=course.id, owner_id=other_owner_id,
+                            title="foreign notebook", tree_slot=0)
+        db.add_all([course, notebook])
+        db.commit()
+        manifest = build_account_claim_manifest(db, source_owner_id=owner_id)
+        assert manifest.ready is False
+        assert "cross_owner_relation" in manifest.conflict_codes
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()

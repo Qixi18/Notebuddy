@@ -127,6 +127,23 @@ jobs:
           tests/test_deepseek_files.py
           tests/test_processing_routes.py
           tests/test_notebook_workspace.py
+          tests/test_notebook_api_v2.py
+          tests/test_notebook_edit_suggestion_review.py
+          tests/test_material_ownership.py
+          tests/test_course_ownership.py
+          tests/test_notebook_ownership.py
+          tests/test_conversation_ownership.py
+          tests/test_document_ownership.py
+          tests/test_forest_quiz_ownership.py
+          tests/test_knowledge_generation_ownership.py
+          tests/test_resource_ownership.py
+          tests/test_account_claim_manifest.py
+          tests/test_account_claim_ledger.py
+          tests/test_account_claim_api.py
+          tests/test_worker_fairness.py
+          tests/test_worker_database_startup.py
+          tests/test_health.py
+          tests/test_pg_migrations.py
           tests/test_mineru_integration.py::test_model_inference_does_not_hold_database_write_lock
 
   gateway-postgresql:

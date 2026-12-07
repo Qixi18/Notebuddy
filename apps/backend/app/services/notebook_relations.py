@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.models import Notebook, NotebookRelation
 from app.forest.service import notebook_relation_display, relation_anchor_fingerprint
 from app.services.errors import ApplicationError
+from app.services.resource_scopes import require_notebook
 
 
 def _anchor_pair(source: Notebook, target: Notebook, source_block_id: str | None,
@@ -26,9 +27,7 @@ def _anchor_pair(source: Notebook, target: Notebook, source_block_id: str | None
 
 def list_notebook_relations(db: Session, notebook_id: str) -> list[dict]:
     """Return outgoing and incoming explicit relations for an active Notebook."""
-    book = db.get(Notebook, notebook_id)
-    if book is None or book.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    book = require_notebook(db, notebook_id)
     # Resolve the related Notebook and retain the response shape expected by
     # the existing API clients.
     relations = []
@@ -38,7 +37,7 @@ def list_notebook_relations(db: Session, notebook_id: str) -> list[dict]:
             NotebookRelation.source_notebook_id == notebook_id,
         )).all()
     ):
-        if related is not None:
+        if related is not None and _same_owner(db, book, related):
             relations.append(_relation_list_item(relation, related, direction))
     for direction, relation, related in (
         ("incoming", relation, db.get(Notebook, relation.source_notebook_id))
@@ -46,9 +45,14 @@ def list_notebook_relations(db: Session, notebook_id: str) -> list[dict]:
             NotebookRelation.target_notebook_id == notebook_id,
         )).all()
     ):
-        if related is not None:
+        if related is not None and _same_owner(db, book, related):
             relations.append(_relation_list_item(relation, related, direction))
     return sorted(relations, key=lambda relation: (relation["created_at"], relation["id"]), reverse=True)
+
+
+def _same_owner(db: Session, left: Notebook, right: Notebook) -> bool:
+    from app.core.ownership import notebook_owner_id
+    return notebook_owner_id(db, left) == notebook_owner_id(db, right)
 
 
 def _relation_list_item(
@@ -72,13 +76,11 @@ def _relation_list_item(
 
 def create_notebook_relation(db: Session, *, source_id: str, target_id: str,
                              relation_type: str, description: str | None) -> dict:
-    source, target = db.get(Notebook, source_id), db.get(Notebook, target_id)
-    if source is None or source.deleted_at is not None:
-        raise ApplicationError(404, "源笔记不存在")
-    if target is None or target.deleted_at is not None:
-        raise ApplicationError(404, "目标笔记不存在")
+    source, target = require_notebook(db, source_id), require_notebook(db, target_id)
     if source.id == target.id:
         raise ApplicationError(422, "笔记不能关联到自身")
+    if not _same_owner(db, source, target):
+        raise ApplicationError(404, "目标笔记不存在")
     relation = NotebookRelation(
         source_notebook_id=source.id, target_notebook_id=target.id,
         relation_type=relation_type.strip(), description=description,
@@ -139,6 +141,10 @@ def delete_notebook_relation(db: Session, relation_id: str, *, notebook_id: str 
         relation.source_notebook_id, relation.target_notebook_id,
     )):
         raise ApplicationError(404, "笔记关系不存在" if notebook_id else "关系不存在")
+    source = require_notebook(db, relation.source_notebook_id)
+    target = require_notebook(db, relation.target_notebook_id)
+    if not _same_owner(db, source, target):
+        raise ApplicationError(404, "笔记关系不存在")
     from app.forest.suppressions import suppress
 
     suppress(db, relation)

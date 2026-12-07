@@ -40,9 +40,7 @@ from app.services.user_usage import assert_notebook_storage_quota
 
 
 def restore_notebook_asset(db: Session, notebook_id: str, asset_id: str) -> tuple[Asset, str]:
-    notebook = db.get(Notebook, notebook_id)
-    if notebook is None or notebook.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     owner = db.scalar(select(NotebookAsset).where(
         NotebookAsset.notebook_id == notebook_id,
         NotebookAsset.asset_id == asset_id,
@@ -91,9 +89,7 @@ def list_notebook_assets(db: Session, notebook_id: str, *, detached: bool = Fals
 
 
 def mark_notebook_asset_inline(db: Session, notebook_id: str, asset_id: str) -> tuple[Asset, str]:
-    notebook = db.get(Notebook, notebook_id)
-    if notebook is None or notebook.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     try:
         asset = assert_notebook_asset(db, asset_id, notebook_id)
     except AssetUnavailable as exc:
@@ -150,8 +146,7 @@ def mark_notebook_asset_inline(db: Session, notebook_id: str, asset_id: str) -> 
 
 
 def delete_notebook_asset(db: Session, notebook_id: str, asset_id: str) -> str:
-    if db.get(Notebook, notebook_id) is None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     try:
         return remove_notebook_asset(db, notebook_id, asset_id)
     except AssetUnavailable as exc:

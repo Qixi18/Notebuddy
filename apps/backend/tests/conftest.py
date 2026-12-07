@@ -60,6 +60,7 @@ _isolated_run_url = make_url(_TEST_DATABASE_URL).set(
     query={"options": f"-csearch_path={_RUN_SCHEMA}"},
 ).render_as_string(hide_password=False)
 os.environ["DATABASE_URL"] = _isolated_run_url
+os.environ["NOTEBOOK_TEST_DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_REQUIRE_IDENTITY"] = "false"
 os.environ.setdefault("NOTEBOOK_GENERATOR", "offline-extractive")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PARSER", "native")

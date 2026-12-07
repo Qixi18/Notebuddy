@@ -56,8 +56,9 @@ pytest_plugins = ["tests.notebook_fixtures"]
 
 @pytest.fixture
 def checkpoint_ready(tmp_path, monkeypatch):
-    """让删除流程的 PostgreSQL checkpoint 只操作隔离的临时文件目录。"""
+    """删除路径使用临时文件，并跳过此纯 schema 测试不覆盖的物理备份。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
     return tmp_path
 
 
@@ -354,6 +355,24 @@ def test_suggestion_route_adapters_preserve_service_contract(session):
         course.id, NotebookEditSuggestionBatchReview(suggestion_ids=[first, second]), session,
     )
     assert batch["updated"] == 2
+
+
+def test_suggestion_service_rejects_foreign_notebook_before_review(session, monkeypatch):
+    from app.services import notebook_suggestions, resource_scopes
+    from app.services.errors import ApplicationError
+
+    _course, book = _setup(session)
+    suggestion_id = _propose(session, _course, book, "私人建议")
+    before = _body(session, book)
+    monkeypatch.setattr(resource_scopes, "current_owner_id", lambda: "other-owner")
+    with pytest.raises(ApplicationError) as error:
+        notebook_suggestions.review_edit_suggestion(
+            session, book.id, suggestion_id,
+            notebook_suggestions.SuggestionReview("accept", before[1]),
+        )
+    assert error.value.status_code == 404
+    assert _body(session, book) == before
+    assert session.get(NotebookEditSuggestion, suggestion_id).status == "pending"
 
 
 def _other_course_with_body(session, name: str = "另一门课"):

@@ -364,6 +364,43 @@ def test_explicit_notebook_relations_share_validation_and_suppression(client, se
     assert session.get(NotebookRelationSuppression, key) is not None
 
 
+def test_notebook_relations_reject_cross_owner_and_hide_legacy_links(client, session, monkeypatch):
+    import time
+
+    from app.core.identity import Principal, sign_principal
+    from app.db.models import NotebookRelation
+
+    course_a, book_a = _ready_book(session, title="主体 A", course_name="A")
+    course_b, book_b = _ready_book(session, title="主体 B", course_name="B")
+    course_a.owner_id, book_a.owner_id = "owner-a", "owner-a"
+    course_b.owner_id, book_b.owner_id = "owner-b", "owner-b"
+    session.commit()
+    secret = "test-secret-0123456789"
+    timestamp = str(int(time.time()))
+    headers = {
+        "x-nb-internal-principal": "owner-a", "x-nb-internal-kind": "user",
+        "x-nb-internal-timestamp": timestamp,
+        "x-nb-internal-signature": sign_principal(secret, Principal("owner-a", "user"), timestamp),
+    }
+    monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", secret)
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
+    monkeypatch.setattr("app.core.identity.IdentityMiddleware._principal_status",
+                        staticmethod(lambda principal: ("active", True)))
+    from app.services.principal_registry import ensure_principal
+    ensure_principal(session, principal_id="owner-a", kind="user")
+    ensure_principal(session, principal_id="owner-b", kind="user")
+    url = f"/api/v1/notebooks/{book_a.id}/relations"
+    payload = {"target_notebook_id": book_b.id, "relation_type": "related"}
+    assert client.post(url, json=payload, headers=headers).status_code == 404
+    relation = NotebookRelation(source_notebook_id=book_a.id, target_notebook_id=book_b.id,
+                                relation_type="related", origin="manual")
+    session.add(relation)
+    session.commit()
+    assert client.get(url, headers=headers).json() == []
+    assert client.delete(f"{url}/{relation.id}", headers=headers).status_code == 404
+    assert session.get(NotebookRelation, relation.id) is not None
+
+
 def test_forest_search_finds_body_text(client, session):
     _course, book = _ready_book(session, title="极限笔记")
     search = client.get("/api/v1/forest/search", params={"q": "正文内容"})

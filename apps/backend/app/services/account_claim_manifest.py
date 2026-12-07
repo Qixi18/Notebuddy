@@ -40,6 +40,30 @@ _SIDECAR_TABLES = {
 }
 
 
+def asset_has_foreign_recoverable_references(
+    db: Session, asset_id: str, notebook_id: str,
+) -> bool:
+    """Whether another owner's detached notebook may still restore this asset."""
+    from app.core.ownership import notebook_owner_id
+    from app.db.models import NotebookAsset
+
+    requested = db.get(Notebook, notebook_id)
+    if requested is None:
+        return False
+    requested_owner = notebook_owner_id(db, requested)
+    links = db.scalars(select(NotebookAsset).where(
+        NotebookAsset.asset_id == asset_id,
+        NotebookAsset.is_owner.is_(True),
+        NotebookAsset.detached_at.is_not(None),
+        NotebookAsset.notebook_id != notebook_id,
+    )).all()
+    for link in links:
+        candidate = db.get(Notebook, link.notebook_id)
+        if candidate is not None and notebook_owner_id(db, candidate) != requested_owner:
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class AccountClaimManifest:
     manifest_version: int
@@ -205,7 +229,12 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
             parent_course = course_by_id.get(row.course_id)
             if parent_course is not None and parent_course.owner_id not in {None, source_owner_id}:
                 conflicts.add("cross_owner_relation")
-
+    owned_course_ids = {row.id for row in all_courses if row.owner_id == source_owner_id}
+    for row in notebooks:
+        if row.course_id in owned_course_ids and _notebook_owner(db, row) not in {
+            None, source_owner_id,
+        }:
+            conflicts.add("cross_owner_relation")
     # Assets are referenced from NotebookAsset join rows, so FK traversal from
     # notebook roots cannot discover them in the child-to-parent direction.
     notebook_by_id = {row.id: row for row in notebooks}
@@ -224,7 +253,10 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
     for link in db.execute(select(notebook_asset_table)).mappings():
         linked_asset_id = str(link["asset_id"])
         linked_notebook = notebook_by_id.get(str(link["notebook_id"]))
-        register_asset_reference(linked_asset_id, _notebook_owner_paths(db, linked_notebook))
+        reference_owners = _notebook_owner_paths(db, linked_notebook)
+        register_asset_reference(linked_asset_id, reference_owners)
+        if link["detached_at"] is not None and source_owner_id in reference_owners:
+            conflicts.add("shared_asset_across_owners")
 
     for row in attachment_rows:
         attachment_notebook = notebook_by_id.get(str(row["notebook_id"]))
@@ -379,6 +411,14 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
             owners.add(course.owner_id if course is not None else None)
         if material.notebook_id is None and material.course_id is None:
             owners.add(None)
+    # Detached owner links remain recoverable and still define asset ownership.
+    for row in db.execute(select(Base.metadata.tables["notebook_assets"]).where(
+        Base.metadata.tables["notebook_assets"].c.detached_at.is_not(None),
+    )).mappings():
+        notebook = notebook_by_id.get(str(row["notebook_id"]))
+        owners = _notebook_owner_paths(db, notebook)
+        if source_owner_id in owners:
+            asset_owners.setdefault(str(row["asset_id"]), set()).update(owners)
     asset_ids = selected_ids.get("assets", set())
     existing_asset_ids = {row.id for row in assets}
     if asset_ids - existing_asset_ids:

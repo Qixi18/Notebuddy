@@ -17,6 +17,7 @@ from app.notes.edits import EditRejected, apply_edits
 from app.notes.store import DocumentConflict, write_document
 from app.services.errors import ApplicationError
 from app.services.notebook_document import validate_document_image_ownership
+from app.services.resource_scopes import require_notebook
 from app.services.selection_revision_sources import require_current_revision_sources
 
 
@@ -30,9 +31,7 @@ class SuggestionReview:
 def list_notebook_edit_suggestions(
     db: Session, notebook_id: str, status: str | None = "pending",
 ) -> list[dict]:
-    book = db.get(Notebook, notebook_id)
-    if book is None or book.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     query = select(NotebookEditSuggestion).where(
         NotebookEditSuggestion.notebook_id == notebook_id,
     )
@@ -86,9 +85,7 @@ def review_edit_suggestion(
     db: Session, notebook_id: str, suggestion_id: str,
     payload: SuggestionReview,
 ) -> dict:
-    book = db.get(Notebook, notebook_id)
-    if book is None or book.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    book = require_notebook(db, notebook_id)
     suggestion = db.get(NotebookEditSuggestion, suggestion_id)
     if suggestion is None or suggestion.notebook_id != notebook_id:
         raise ApplicationError(404, "修改建议不存在")
