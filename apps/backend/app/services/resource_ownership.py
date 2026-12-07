@@ -2,7 +2,7 @@
 
 附件与资产不是"根对象"：它们的归属由链接行推导。
 - NotebookAttachment → Notebook → （自身 owner 或所属课程 owner）
-- Asset → NotebookAsset 链接 → Notebook；或 → Material → Course
+- Asset → 活动 NotebookAsset / NotebookAttachment → Notebook；或 → Material → owner
 未归属（找不到任何 owner）的资产在多用户模式下**拒绝访问**。
 """
 
@@ -21,33 +21,55 @@ def attachment_notebook_id(db: Session, attachment_id: str) -> str | None:
     return row.notebook_id if row is not None else None
 
 
-def asset_owner_ids(db: Session, asset_id: str) -> set[str]:
-    """汇总该资产在各归属路径上的 owner id 集合。"""
-    owners: set[str] = set()
+def _notebook_owner_paths(db: Session, notebook: Notebook | None) -> set[str | None]:
+    if notebook is None:
+        return {None}
+    owners = {notebook_owner_id(db, notebook)}
+    if notebook.course_id is not None:
+        course = db.get(Course, notebook.course_id)
+        owners.add(course.owner_id if course is not None else None)
+    return owners
+
+
+def asset_owner_ids(db: Session, asset_id: str) -> set[str | None]:
+    """汇总资产各活动归属路径；None 表示存在无法判定的路径。"""
+    owners: set[str | None] = set()
     linked_notebooks = db.scalars(
         select(Notebook)
         .join(NotebookAsset, NotebookAsset.notebook_id == Notebook.id)
-        .where(NotebookAsset.asset_id == asset_id)
+        .where(
+            NotebookAsset.asset_id == asset_id,
+            NotebookAsset.detached_at.is_(None),
+        )
     ).all()
     for notebook in linked_notebooks:
-        owner_id = notebook_owner_id(db, notebook)
-        if owner_id:
-            owners.add(owner_id)
+        owners.update(_notebook_owner_paths(db, notebook))
+    attachments = db.scalars(
+        select(NotebookAttachment).where(NotebookAttachment.asset_id == asset_id)
+    ).all()
+    for attachment in attachments:
+        notebook = db.get(Notebook, attachment.notebook_id)
+        owners.update(_notebook_owner_paths(db, notebook))
+        if attachment.course_id is not None:
+            course = db.get(Course, attachment.course_id)
+            owners.add(course.owner_id if course is not None else None)
     materials = db.scalars(select(Material).where(Material.asset_id == asset_id)).all()
     for material in materials:
-        if material.course_id is None:
-            continue
-        course = db.get(Course, material.course_id)
-        if course is not None and course.owner_id:
-            owners.add(course.owner_id)
+        if material.notebook_id is not None:
+            owners.update(_notebook_owner_paths(db, db.get(Notebook, material.notebook_id)))
+        if material.course_id is not None:
+            course = db.get(Course, material.course_id)
+            owners.add(course.owner_id if course is not None else None)
+        if material.notebook_id is None and material.course_id is None:
+            owners.add(None)
     return owners
 
 
 def asset_visible_to(db: Session, asset_id: str, owner_id: str | None) -> bool:
-    """owner_id 为 None（单机模式）时不限制；多用户模式下必须命中归属。"""
+    """单机模式不限制；多用户模式下所有活动归属路径必须唯一且一致。"""
     if owner_id is None:
         return True
-    return owner_id in asset_owner_ids(db, asset_id)
+    return asset_owner_ids(db, asset_id) == {owner_id}
 
 
 def require_visible_assets(

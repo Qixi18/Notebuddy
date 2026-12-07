@@ -106,7 +106,7 @@ def create_selection_revision(db: Session, notebook_id: str, command: SelectionR
     record, started = begin_call(db, provider="deepseek", operation="notebook_selection_revision",
                                  course_id=book.course_id, model=client.settings.deepseek_model,
                                  metadata={"notebook_id": notebook_id})
-    db.commit()  # Release the SQLite write transaction before waiting on DeepSeek.
+    db.commit()  # Release the database transaction before waiting on DeepSeek.
     try:
         response = client.complete_json([
             {"role": "system", "content": _SYSTEM},

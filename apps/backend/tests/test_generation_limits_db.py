@@ -1,4 +1,4 @@
-"""Real worker/SQLite regressions for multi-request generation."""
+"""PostgreSQL-backed worker regressions for multi-request generation."""
 
 from __future__ import annotations
 

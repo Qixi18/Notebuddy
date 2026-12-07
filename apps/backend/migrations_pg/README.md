@@ -17,10 +17,15 @@ reviewed with this revision. Runtime migrations never derive schema from current
 metadata. Any metadata change requires a new revision and schema-diff review;
 do not edit the baseline after it is accepted.
 
-The application startup migration path remains SQLite-only. Production startup
-must use `NOTEBOOK_AUTO_MIGRATE=false` and validate the expected PostgreSQL
-revision before serving requests. A separate check-only PG command is required
-before enabling shared deployments.
+The local `scripts/dev.ps1` launcher calls `app.db.migrate:migrate_database`
+before starting services. By default that local helper upgrades PostgreSQL;
+setting `NOTEBOOK_AUTO_MIGRATE=false` makes it check the expected revision
+without applying migrations. The API lifespan and Worker independently fail
+closed if the PostgreSQL business schema is not at head.
+
+Shared deployments must run `python -m app.db.pg_migrate upgrade head` and
+`python -m app.db.pg_check` explicitly before starting services. Do not rely on
+application startup to upgrade a shared database.
 
 Tests must use a dedicated `notebuddy_business_test` database and a restricted
 test role. Never point migration tests at ShenZhi databases or user data.

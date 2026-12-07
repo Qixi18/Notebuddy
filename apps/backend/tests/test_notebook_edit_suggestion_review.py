@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 
 import pytest
 from sqlalchemy import select
@@ -57,15 +56,8 @@ pytest_plugins = ["tests.notebook_fixtures"]
 
 @pytest.fixture
 def checkpoint_ready(tmp_path, monkeypatch):
-    """删除路径会先做一次数据库检查点（备份），需要一个真实存在的 SQLite 文件。
-
-    session fixture 用内存库，与 ``settings.data_dir`` 下的文件库无关，所以这里
-    造一个临时 data_dir，让真实删除流程（含 checkpoint）跑完整，而不是把
-    ``_checkpoint`` 打桩绕过安全网。
-    """
+    """让删除流程的 PostgreSQL checkpoint 只操作隔离的临时文件目录。"""
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    with sqlite3.connect(tmp_path / "notebook.sqlite3") as connection:
-        connection.execute("CREATE TABLE IF NOT EXISTS _checkpoint_probe (id INTEGER PRIMARY KEY)")
     return tmp_path
 
 

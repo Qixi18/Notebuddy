@@ -208,7 +208,7 @@ def test_generate_quiz_tool_creates_quiz_and_suggestion(tmp_path, monkeypatch: p
         assert "未通过校验" in failed.summary
 
 
-def _sqlite_session():
+def _database_session():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
     from sqlalchemy.pool import StaticPool
@@ -230,7 +230,7 @@ def test_list_course_mistakes_uses_latest_attempt() -> None:
     from app.db.models import Course, Material, QuizAttempt, utc_now
     from app.services.quiz import list_course_mistakes
 
-    with _sqlite_session() as db:
+    with _database_session() as db:
         course = Course(name="线性代数")
         db.add(course)
         db.flush()
@@ -267,7 +267,7 @@ def test_short_answer_returns_point_breakdown(monkeypatch: pytest.MonkeyPatch) -
     from app.db.models import Course
     from app.services.quiz import grade_answers
 
-    with _sqlite_session() as db:
+    with _database_session() as db:
         course = Course(name="线性代数")
         db.add(course)
         db.flush()

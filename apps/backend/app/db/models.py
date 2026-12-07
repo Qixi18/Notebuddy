@@ -72,9 +72,7 @@ class Course(Base):
     notebooks: Mapped[list[Notebook]] = relationship(passive_deletes=True)
     materials: Mapped[list[Material]] = relationship(back_populates="course", passive_deletes=True)
 
-    # 课程数据显式声明 ORM 级联，
-    # 这样即使引擎未开启 SQLite 外键（tests / 迁移脚本 / 换库），
-    # 删课程也不会留下孤儿知识点、笔记或检索块。
+    # 课程数据显式声明 ORM 级联，删除课程时同步清理这些已关联的依赖记录。
     conversations: Mapped[list[Conversation]] = relationship(
         back_populates="course", cascade="all, delete-orphan"
     )

@@ -74,7 +74,7 @@ def maintain_task_lease(model: Any) -> Callable[[F], F]:
                     or task.status not in {"processing", "cancel_requested"}
                     or not task.lease_token
                 ):
-                    return process(task_id, *args, **kwargs)
+                    return None
                 attempt, token = task.attempt_count, task.lease_token
             heartbeat = TaskLeaseHeartbeat(model, task_id, attempt, token)
             heartbeat.start()

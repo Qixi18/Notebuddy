@@ -80,7 +80,7 @@ def revert_import(db, record):
         ).values(status='reverted'))
         if changed.rowcount != 1:
             raise CurriculumOperationError(409, '培养方案状态已变化，请刷新')
-        # The write transaction now excludes concurrent SQLite writers; recheck after the backup.
+        # Recheck after the backup; concurrent profile edits are guarded by their revision CAS below.
         _impact(db, receipt)
         for item in receipt['courses']:
             changed = db.execute(update(ForestCourseProfile).where(

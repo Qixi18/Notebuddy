@@ -3,8 +3,7 @@
 - 带 request_key：同一次作答动作（含重试）严格 exactly-once；换键即新作答，
   即使选了同一个选项也如实记成一次新作答。
 - 不带 request_key：沿用「最近一次答案相同即视为重试」的旧兜底，保证重试安全。
-- 并发：同一键并发提交最终只落一行（SQLite 用写锁串行，PostgreSQL 用唯一索引兜底，
-  后者由 IntegrityError 回放分支覆盖）。
+- 并发：同一键并发提交最终只落一行，由 PostgreSQL 唯一约束和 IntegrityError 回放分支保证。
 """
 
 from __future__ import annotations

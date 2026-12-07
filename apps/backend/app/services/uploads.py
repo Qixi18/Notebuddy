@@ -138,7 +138,7 @@ def _fsync_directory(path: Path) -> None:
 
 
 def reconcile_staged_document_assets(db: Session, *, limit: int = 50) -> int:
-    """Finish or quarantine document uploads left between SQLite and rename."""
+    """Finish or quarantine document uploads interrupted between database and file rename."""
     assets = db.scalars(select(Asset).where(
         Asset.state == "staging", Asset.media_type == "document",
     ).order_by(Asset.created_at).limit(limit)).all()
@@ -271,7 +271,7 @@ def ingest_document(
             raise UploadRejected("文件为空或无法读取", 415)
         _validate_container(temporary, extension, direct_file=True)
         content_hash = digest.hexdigest()
-        # Recheck after taking the SQLite write lock: concurrent retries may
+        # Recheck after locking the notebook row: concurrent retries may
         # both have passed the early lookup while streaming their files.
         db.execute(update(Notebook).where(Notebook.id == notebook_id).values(
             order_revision=Notebook.order_revision))
@@ -342,7 +342,7 @@ def ingest_document(
             db.rollback()
             logger.exception("Could not finalize staged document Asset %s", material_id)
         except Exception:
-            # The final rename may have succeeded while SQLite commit failed;
+            # The final rename may have succeeded while the database commit failed;
             # the reconciler checks both paths and the stored SHA-256.
             db.rollback()
             logger.exception("Could not mark document Asset %s ready", material_id)

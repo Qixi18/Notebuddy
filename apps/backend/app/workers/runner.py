@@ -1,4 +1,4 @@
-"""Single local database-backed worker; the API never executes material jobs."""
+"""PostgreSQL database-backed worker; the API never executes material jobs."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select, update
 
-from app.core.config import settings
+from app.core.identity import enforce_identity_configuration
 from app.core.settings_store import DeepSeekWorkerSettings, SettingsWriteError
 from app.db.database import SessionLocal
 from app.db.models import (
@@ -69,7 +69,8 @@ def _stop(*_: object) -> None:
 
 
 def prepare_worker_database() -> None:
-    """Fail closed when the PostgreSQL business schema is not at its migration head."""
+    """Enforce deployment identity and fail closed on a stale PostgreSQL schema."""
+    enforce_identity_configuration()
     check_postgresql_database()
 
 

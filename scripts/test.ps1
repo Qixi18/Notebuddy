@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch] $RealOcr, [switch] $Check, [switch] $Ci)
+param([switch] $RealOcr, [switch] $Check, [switch] $Ci, [switch] $SkipBackendTests)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -45,9 +45,11 @@ try {
     if ($Check) { Write-Host 'Test dependencies are ready; no tests or builds were started.'; exit 0 }
     Invoke-CheckStep 'Backend lint' $python @('-m', 'ruff', 'check', 'app', 'tests') $backend
     if ($Ci) {
-        Invoke-CheckStep 'Backend critical-path tests' $python @('-m', 'pytest', 'tests/test_health.py', 'tests/test_notebook_document_v2.py', 'tests/test_notebook_lifecycle.py', 'tests/test_asset_upload_service.py') $backend
+        if (-not $SkipBackendTests) {
+            Invoke-CheckStep 'Backend critical-path tests' $python @('-m', 'pytest', 'tests/test_health.py', 'tests/test_notebook_document_v2.py', 'tests/test_notebook_lifecycle.py', 'tests/test_asset_upload_service.py') $backend
+        }
         Invoke-CheckStep 'Web navigation contracts' $node @($npmCli, 'run', 'test:navigation') (Join-Path $repo 'apps\web')
-        Invoke-CheckStep 'Web critical-path tests' $node @($npmCli, 'exec', 'vitest', 'run', 'tests/multi-book-dirty-navigation.test.tsx', 'tests/notebook-document.test.tsx', 'tests/processing-route-upload.test.tsx') (Join-Path $repo 'apps\web')
+        Invoke-CheckStep 'Web critical-path tests' $node @($npmCli, 'exec', 'vitest', 'run', 'tests/multi-book-dirty-navigation.test.tsx', 'tests/notebook-document.test.tsx', 'tests/processing-route-upload.test.tsx', 'tests/auth-page.test.tsx') (Join-Path $repo 'apps\web')
     } else {
         Invoke-CheckStep 'Backend tests' $python @('-m', 'pytest') $backend
         Invoke-CheckStep 'Web behavior tests' $node @($npmCli, 'test') (Join-Path $repo 'apps\web')

@@ -18,7 +18,7 @@ python -m app.db.pg_migrate upgrade head
 python -m app.db.pg_check
 ```
 
-Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口；不要把 Backend Alembic 版本写入 Gateway 数据库。任何 schema 变更先备份认证库、业务库与文件，再在隔离副本验证迁移和恢复。发布窗口中先阻止旧版本写入，升级 schema，再滚动 Gateway/Backend/Worker，并观测健康和任务队列。失败时停止写流量并恢复经过演练的数据库与文件备份，按兼容窗口回滚应用版本；不通过 `stamp`、手工删除版本表或自动反向迁移来伪造恢复。
+Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口；不要把 Backend Alembic 版本写入 Gateway 数据库。默认 `alembic.ini` 也指向 PostgreSQL 迁移线。旧 `apps/backend/migrations/` SQLite revisions 仅保留历史记录，执行入口已关闭。任何 schema 变更先备份认证库、业务库与文件，再在隔离副本验证迁移和恢复。发布窗口中先阻止旧版本写入，升级 schema，再滚动 Gateway/Backend/Worker，并观测健康和任务队列。失败时停止写流量并恢复经过演练的数据库与文件备份，按兼容窗口回滚应用版本；不通过 `stamp`、手工删除版本表或自动反向迁移来伪造恢复。
 
 当前项目不读取、不导入历史 SQLite 文件；本轮确认没有需要保留的数据。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
 
@@ -29,6 +29,8 @@ Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口；不要把
 已有本项目服务占用端口时，可在仓库根目录运行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Restart`。重启前只结束由本仓库路径和 API/Worker/Vite 启动命令确认归属的进程及其子进程；其他程序占用的端口继续报错，不会被按端口强行清理。`-Check` 始终只检查依赖，即使同时传入 `-Restart` 也不停止服务。根目录批处理启动器已移除。
 
 Windows 使用 PowerShell 7，从仓库根目录执行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Check` 检查，再用 `pwsh -NoProfile -File .\scripts\dev.ps1` 启动。启动脚本会准备仓库 `.runtime/postgres` 中的项目 PostgreSQL 集群，并分别迁移业务库和认证库，再启动 API、Worker、Gateway 和 Vite。PG 监听 `127.0.0.1:5433`；服务端口为 `8000`、`8080` 和 `5173`。业务/认证 DSN 和本地随机凭据仅写入被 Git 忽略的 `.env`。机器上的其他 PostgreSQL 实例不会被复用或重启。环境准备和完整命令见 [README](../README.md)。
+
+单独执行 `pwsh -NoProfile -File .\scripts\postgres-local.ps1 -Check` 会只读检查本地集群、角色和四个隔离数据库；不会初始化集群、创建数据库或改写 `.env`。不带 `-Check` 才会准备实例并按需更新脚本管理的配置项。
 
 配置诊断页和 `GET /api/v1/config/provider-calls` 会显示脱敏的外部服务调用记录，包括状态、耗时、用量和可选的费用估算。费用估算只有在 `.env` 配置 `DEEPSEEK_*_COST_PER_MILLION` 后才会出现；记录不保存请求正文、密钥或完整课件。
 
@@ -64,5 +66,5 @@ pwsh -NoProfile -File .\scripts\restore.ps1 -Package -Checkpoint <包路径> -De
 
 ## GitHub 分支保护（需仓库管理员执行）
 
-本地文档与 `.githooks/pre-commit` 不构成服务端保护。仓库现有 `.github/workflows/ci.yml`，其 job check 名称配置为 `CI / quality`；需先等待 GitHub Actions 实际运行成功，并确认 GitHub 显示的状态检查名称，再由管理员对 `main` 和 `fix/overall-debug-integration` 配置 Ruleset/branch protection。建议要求 PR review 和该 CI 检查、禁止 force push 与分支删除，并按团队决定限制直接 push；应检查可绕过保护的主体并尽量收窄。当前未核实或更改远端设置，也未确认该检查已在 GitHub 成功。提交签名、线性历史是可选项；启用线性历史前需调整本手册普通 merge 冲突整合协议，避免策略相互矛盾。
+本地文档与 `.githooks/pre-commit` 不构成服务端保护。仓库现有 `.github/workflows/ci.yml`，包含 `CI / quality`、`backend-postgresql` 与 `gateway-postgresql` jobs；需先等待 GitHub Actions 实际运行成功，并确认 GitHub 显示的状态检查名称，再由管理员对 `main` 和 `fix/overall-debug-integration` 配置 Ruleset/branch protection。建议要求 PR review 和所有实际必需检查、禁止 force push 与分支删除，并按团队决定限制直接 push；应检查可绕过保护的主体并尽量收窄。当前未核实或更改远端设置，也未确认这些 checks 已在 GitHub 成功。提交签名、线性历史是可选项；启用线性历史前需调整本手册普通 merge 冲突整合协议，避免策略相互矛盾。
 

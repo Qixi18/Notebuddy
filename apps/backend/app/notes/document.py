@@ -17,7 +17,7 @@ from typing import Any
 
 SCHEMA_VERSION = 2
 # Limits are sized for real migrated vaults: a course notebook with ~70 legacy
-# sections is ~3.2k nodes and ~230KB, still small for SQLite/Tiptap.
+# sections is ~3.2k nodes and ~230KB, still small for Tiptap.
 MAX_NODES = 8_000
 MAX_DEPTH = 12
 MAX_BLOCK_TEXT = 20_000

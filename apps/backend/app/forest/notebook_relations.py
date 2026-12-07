@@ -187,7 +187,7 @@ def process_notebook_relation_job(job_id: str) -> None:
             client = provider_client(snapshot.get("provider", {})) if full_route else DeepSeekClient()
             if not client.configured:
                 raise DeepSeekError("模型未配置，请配置后重试")
-            # Release the SQLite read transaction before contacting the model.
+            # Release the database transaction before contacting the model.
             db.commit()
             file_usage = snapshot.get("file_usage")
             scope = processing_budget_scope(**file_usage, stage="relations", job_id=job_id) if file_usage else nullcontext()

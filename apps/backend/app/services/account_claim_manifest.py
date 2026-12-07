@@ -20,6 +20,7 @@ from app.db.models import (
     Asset,
     Course,
     FileProcessingBudget,
+    Material,
     Notebook,
     NotebookRelation,
     ProcessingStep,
@@ -76,6 +77,16 @@ def _notebook_owner(db: Session, notebook: Notebook) -> str | None:
         return None
     course = db.get(Course, notebook.course_id)
     return course.owner_id if course is not None else None
+
+
+def _notebook_owner_paths(db: Session, notebook: Notebook | None) -> set[str | None]:
+    if notebook is None:
+        return {None}
+    owners = {_notebook_owner(db, notebook)}
+    if notebook.course_id is not None:
+        course = db.get(Course, notebook.course_id)
+        owners.add(course.owner_id if course is not None else None)
+    return owners
 
 
 def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> AccountClaimManifest:
@@ -199,16 +210,45 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
     # notebook roots cannot discover them in the child-to-parent direction.
     notebook_by_id = {row.id: row for row in notebooks}
     notebook_asset_table = metadata.tables["notebook_assets"]
+    notebook_attachment_table = metadata.tables["notebook_attachments"]
+    attachment_rows = list(db.execute(select(notebook_attachment_table)).mappings())
+    materials = list(db.scalars(select(Material)))
+
+    def register_asset_reference(asset_id: str, owners: set[str | None]) -> None:
+        for owner in owners - {None}:
+            all_owners.setdefault("assets", {}).setdefault(owner, set()).add(asset_id)
+        if source_owner_id in owners:
+            owned.setdefault("assets", {}).setdefault(source_owner_id, set()).add(asset_id)
+            selected_ids.setdefault("assets", set()).add(asset_id)
+
     for link in db.execute(select(notebook_asset_table)).mappings():
-        linked_notebook_id = str(link["notebook_id"])
         linked_asset_id = str(link["asset_id"])
-        linked_notebook = notebook_by_id.get(linked_notebook_id)
-        owner = _notebook_owner(db, linked_notebook) if linked_notebook else None
-        if owner:
-            all_owners.setdefault("assets", {}).setdefault(owner, set()).add(linked_asset_id)
-        if owner == source_owner_id:
-            owned.setdefault("assets", {}).setdefault(source_owner_id, set()).add(linked_asset_id)
-            selected_ids.setdefault("assets", set()).add(linked_asset_id)
+        linked_notebook = notebook_by_id.get(str(link["notebook_id"]))
+        register_asset_reference(linked_asset_id, _notebook_owner_paths(db, linked_notebook))
+
+    for row in attachment_rows:
+        attachment_notebook = notebook_by_id.get(str(row["notebook_id"]))
+        owners = _notebook_owner_paths(db, attachment_notebook)
+        if row["course_id"]:
+            course = course_by_id.get(str(row["course_id"]))
+            owners.add(course.owner_id if course is not None else None)
+        if row["asset_id"]:
+            register_asset_reference(str(row["asset_id"]), owners)
+        if source_owner_id in owners:
+            selected_ids.setdefault("notebook_attachments", set()).add(str(row["id"]))
+
+    for material in materials:
+        if material.asset_id is None:
+            continue
+        owners: set[str | None] = set()
+        if material.notebook_id is not None:
+            owners.update(_notebook_owner_paths(db, notebook_by_id.get(material.notebook_id)))
+        if material.course_id is not None:
+            course = course_by_id.get(material.course_id)
+            owners.add(course.owner_id if course is not None else None)
+        if not owners:
+            owners.add(None)
+        register_asset_reference(material.asset_id, owners)
 
     deferred_rows: set[tuple[str, str]] = set()
     changed = True
@@ -310,31 +350,44 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
 
     # These legacy tables intentionally lack FK constraints; resolve through IDs.
     assets = list(db.scalars(select(Asset)))
-    asset_ids = selected_ids.get("assets", set())
     notebook_ids = selected_ids.get("notebooks", set())
+    asset_owners: dict[str, set[str | None]] = {}
+    for row in db.execute(select(Base.metadata.tables["notebook_assets"])).mappings():
+        if row["detached_at"] is not None:
+            continue
+        notebook = notebook_by_id.get(str(row["notebook_id"]))
+        asset_owners.setdefault(str(row["asset_id"]), set()).update(
+            _notebook_owner_paths(db, notebook)
+        )
+    for row in attachment_rows:
+        attachment_notebook = notebook_by_id.get(str(row["notebook_id"]))
+        if row["asset_id"]:
+            owners = asset_owners.setdefault(str(row["asset_id"]), set())
+            owners.update(_notebook_owner_paths(db, attachment_notebook))
+            if row["course_id"]:
+                course = course_by_id.get(str(row["course_id"]))
+                owners.add(course.owner_id if course is not None else None)
+    for material in materials:
+        if material.asset_id is None:
+            continue
+        owners = asset_owners.setdefault(material.asset_id, set())
+        if material.notebook_id is not None:
+            notebook = notebook_by_id.get(material.notebook_id)
+            owners.update(_notebook_owner_paths(db, notebook))
+        if material.course_id is not None:
+            course = course_by_id.get(material.course_id)
+            owners.add(course.owner_id if course is not None else None)
+        if material.notebook_id is None and material.course_id is None:
+            owners.add(None)
+    asset_ids = selected_ids.get("assets", set())
     existing_asset_ids = {row.id for row in assets}
     if asset_ids - existing_asset_ids:
         conflicts.add("dangling_asset_reference")
-    asset_owner: dict[str, set[str]] = {}
-    for row in db.execute(select(Base.metadata.tables["notebook_assets"])).mappings():
-        if row["detached_at"] is None:
-            asset_owner.setdefault(str(row["asset_id"]), set()).add(str(row["notebook_id"]))
-    notebook_attachment_table = Base.metadata.tables["notebook_attachments"]
-    for row in db.execute(select(notebook_attachment_table)).mappings():
-        attachment_notebook = next((item for item in notebooks if item.id == row["notebook_id"]), None)
-        attachment_owner = _notebook_owner(db, attachment_notebook) if attachment_notebook else None
-        if attachment_owner == source_owner_id:
-            selected_ids.setdefault("notebook_attachments", set()).add(str(row["id"]))
-            if row["asset_id"]:
-                selected_ids.setdefault("assets", set()).add(str(row["asset_id"]))
-                asset_owner.setdefault(str(row["asset_id"]), set()).add(str(row["notebook_id"]))
     for asset in assets:
-        linked_notebooks = asset_owner.get(asset.id, set())
-        owners_for_asset = {
-            _notebook_owner(db, notebook) for notebook in notebooks if notebook.id in linked_notebooks
-        }
-        owners_for_asset.discard(None)
-        if asset.id in asset_ids and len(owners_for_asset) > 1:
+        owners_for_asset = asset_owners.get(asset.id, set())
+        if asset.id in asset_ids and (
+            None in owners_for_asset or any(owner != source_owner_id for owner in owners_for_asset)
+        ):
             conflicts.add("shared_asset_across_owners")
 
     budgets = list(db.scalars(select(FileProcessingBudget)))

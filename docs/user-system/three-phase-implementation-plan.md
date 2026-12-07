@@ -4,14 +4,25 @@
 
 本文把《Notebuddy 用户系统最终建设计划》映射到当前源码。规划附件是产品目标资料；仓库 `AGENTS.md`、协作规则和经维护者接受的 ADR 才决定代码边界。实现代码不等于已验收，阶段门须保留独立证据。
 
-## 本轮实现状态
+**范围更新（2026-12-07）**：本计划早于 PostgreSQL-only 运行时提案 [ADR-0027](../architecture-decisions/ADR-0027-postgresql-only-runtime.md)。当前分支代码已配置为仅使用 PostgreSQL：旧 SQLite Alembic 入口失败关闭，历史 revisions 仅作档案，项目不导入旧 SQLite 数据。ADR-0027 仍标记为 **Proposed**，因此上述内容描述的是当前分支实现状态，不表示架构提案已获技术把关者接受，也不构成生产验收结论。以下阶段与验收门仍用于追踪用户系统功能。
 
-本轮按三阶段目标补写了身份、任务栅栏、生命周期、迁移和 Web/Electron 代码，并补了管理界面与运维/迁移手册。以下是代码交付范围，不代表验收通过；只做了 Python AST 语法解析和 Git 差异空白检查，没有运行测试/构建、真实 PostgreSQL、真实浏览器或 Electron 安装包验证。用户列出的阶段验收门仍全部待复核。
+## 2026-12-07 后续删减状态
 
-- 阶段一：增加任务 owner/version 快照、PostgreSQL 队列跳锁、lease token、心跳超时回收、任务 checkpoint 主体版本检查；新增跨队列并发 admission，以策略单例行锁和活动任务计数限制全局 Worker 并发及每主体并发，跳过已达主体额度的候选任务；PostgreSQL Worker 可多进程运行，SQLite 保持单 Worker 锁。严格跨队列 FIFO/优先级调度仍未实现。账号生命周期资源清单按直接 owner、FK 闭包和显式 legacy sidecar 分类。shared Backend 启动现在要求身份强制、内部密钥与 PostgreSQL。新租约/调度迁移需要在空库/升级库和真实多 Worker 环境核对。
+- Backend 默认 Alembic 入口现指向 `migrations_pg`；旧 `migrations/env.py` 明确失败关闭。历史 SQLite revisions 保留，但不再由常规命令执行。
+- 从常规 pytest 收集移除了 7 个只验证已退役 SQLite schema 升降级的数据迁移用例；当前 PostgreSQL 迁移契约由 `tests/test_pg_migrations.py` 保留。没有删除历史 migration 文件或应用层 legacy Note 数据整理服务。
+- `scripts/postgres-local.ps1 -Check` 已改为只读：校验脚本管理的 DSN 与本地目标一致，并分别连接业务、认证及两个测试库；检查前后本地 `.env` 内容未变。
+- CI 已拆分 PostgreSQL 依赖：Windows job 继续运行 lint、Web 和 Electron 构建；Ubuntu PostgreSQL 16 jobs 分别配置专用 `notebuddy_business_test` 与 `notebuddy_auth_test`，运行 Backend 关键测试/迁移契约、Gateway build/认证集成和 Web 认证页面测试。目前只做了 workflow YAML 解析，尚未等待 GitHub Actions 执行结果。
+- 本轮静态证据：Gateway TypeScript build、Web production build、改动 Python 的语法/Ruff、PowerShell parser、默认 Alembic head、`git diff --check` 均通过；本地 `postgres-local.ps1 -Check` 通过。
+- **尚未完成的验证**：未运行 pytest、Gateway/Web 行为测试、实际 PostgreSQL migration upgrade/schema diff、真实阿里云邮件、浏览器旅程或 Electron 安装包。用户系统整体验收门仍未通过。
+
+## 2026-12-06 原计划阶段实现记录（历史快照）
+
+以下记录来自原三阶段开发期间，不代表 2026-12-07 的当前实现或验收状态；如与上方“后续删减状态”冲突，以当前分支代码和明确标注的验收状态为准。此快照只用于保留当时的实现记录，不能作为当前完成证明。
+
+- 阶段一：增加任务 owner/version 快照、PostgreSQL 队列跳锁、lease token、心跳超时回收、任务 checkpoint 主体版本检查；新增跨队列并发 admission，以策略单例行锁和活动任务计数限制全局 Worker 并发及每主体并发，跳过已达主体额度的候选任务；PostgreSQL Worker 可多进程运行，SQLite 保持单 Worker 锁。严格跨队列 FIFO/优先级调度仍未实现。账号生命周期资源清单按直接 owner、FK 闭包和显式 legacy sidecar 分类。shared Backend API 与 Worker 启动均要求身份强制、内部密钥与 PostgreSQL。新租约/调度迁移需要在空库/升级库和真实多 Worker 环境核对。
 - 阶段二：新增匿名策略/额度、每日 AI 用量、存储配额、管理员角色与策略 API 及 Web 管理页（含全局/主体 Worker 并发配置）、认领预览/确认/outbox/inbox、认领 Worker lease/心跳/过期接管、本人进度轮询、Asset owner 文件转移/旧文件账本清理、认领完成后的 Gateway 会话/身份退役回执，注销冻结/资源与文件清理/认证侧会话与身份清理回执。Gateway 给注册、登录、匿名、验证、密码与邮箱更改路径加速率规则。真实认证库、邮件、并发生命周期行为仍未验收。
 - 阶段三：SQLite→PostgreSQL 工具支持显式 owner-map（整表或逐行）、继承 Course/Notebook/Material 的子资源 owner、逐表与主键摘要、逐文件 SHA-256、source snapshot 指纹、执行前只读比对已审 dry-run manifest、幂等续跑和按 owner 隔离的文件输出；见 [迁移手册](sqlite-to-postgresql-runbook.md)。Electron 已接入深链认证回调及受限主进程 IPC 清 Gateway Cookie/HTTP 缓存，登录切换、退出及会话过期会调用；仍使用 defaultSession，尚未实现按账户独立 session partition。仍未证明覆盖所有历史 schema/全部派生数据，应用文件存储也尚未切换到该新目录结构。
-- 本轮补齐用户系统迁移及运维交付文档。随后修复了认领租约丢失/主体版本变化时转人工审核，SQLite 导入在写入前重做只读盘点并比对已审表摘要与文件哈希，以及 Electron 登出/切换时清除 Gateway Cookie 与 HTTP 缓存。本轮新增跨队列 Worker 并发策略、管理员配置、SQLite/PG 双迁移和 Proposed ADR-0025。当前检查覆盖的 Backend Python 文件 AST 解析通过；`git diff --check` 无空白错误（Git 输出 LF/CRLF 转换提示）。没有运行功能测试或 Gateway/Web/Electron 构建，也没有真实 PostgreSQL、历史数据导入、备份恢复、浏览器或打包验收。阶段门及最终 DoD 继续保持未通过状态。
+- 原阶段记录还包含 SQLite/PG 双迁移设计；当前分支实现已改为 PostgreSQL-only，但对应 ADR-0027 仍待审。其余开发与验收描述均需以当前源代码及上方最新核验状态复查。
 
 规划中仍未由本轮实现替代的工作：ADR-0019–0022、0025 维护者审阅/接受；全 API/文件/检索/导出范围逐项审计；数据库级复合 FK/RLS 方案；所有任务写回点 attempt+lease+owner/version 的完整 fencing 审计；跨队列严格 FIFO/优先级与 starvation-free 公平调度；PG schema diff/并发故障注入；匿名治理真实邮件、密码失败策略；注销备份保留与搜索/向量派生索引清除策略；Electron 按账户隔离 session partition、账户切换/深链/清缓存的打包行为验收；生产回滚、备份恢复和容量基准。迁移手册仅定义受控操作过程，不能替代真实历史 schema 覆盖核对。
 
@@ -20,7 +31,7 @@
 ### A. 先完成基础契约和部署闸门
 
 1. 审查/接受 ADR-0019、0020、0021、0022；明确认证 PG 与业务 PG 的库/Schema 部署、shared Backend DSN 强制、仅 Gateway 公网、失败关闭及迁移运行策略。
-2. `apps/backend/app/core/config.py` 与启动校验：shared 模式无 PostgreSQL `DATABASE_URL` 即拒绝启动；Gateway、Backend 数据库的迁移状态独立检查；本地 SQLite 仅维持单机开发/离线导入用途。
+2. `apps/backend/app/core/config.py` 与启动校验：本地和 shared 模式都必须配置 PostgreSQL `DATABASE_URL`；Gateway、Backend 数据库的迁移状态独立检查；SQLite 不作为应用运行时，数据库行为验收使用隔离 PostgreSQL 测试库。
 3. 建立隔离的 PostgreSQL CI 服务，验证空库安装、重复升级、降级、ORM/迁移 schema diff、partial index 谓词与 FK 删除行为；不使用用户数据或 ShenZhi 数据库。
 
 ### B. 资源归属闭包
@@ -34,7 +45,7 @@
 
 1. 对 `UserPrincipal`、`ProcessingJob`、`AssetProcessingJob`、`NotebookGenerationJob`、`ForestJob`、`CurriculumImport` 增加生命周期版本与 owner 快照，历史字段先 nullable。
 2. 由已验证主体/根资源创建任务，构造不可变 `TaskExecutionContext`；覆盖所有创建、重试、恢复入口。任务无 owner 的 legacy 行在 shared Worker 中隔离。
-3. 在统一任务协调层实现 PG `FOR UPDATE SKIP LOCKED` claim、每类/每用户配额、公平调度、lease、heartbeat、超时接管、单调 fencing token 与幂等结果提交；SQLite 留单 Worker 模式。
+3. 在统一任务协调层实现 PG `FOR UPDATE SKIP LOCKED` claim、每类/每用户配额、公平调度、lease、heartbeat、超时接管、单调 fencing token 与幂等结果提交；所有运行 Worker 均使用 PostgreSQL。
 4. claim、每次外部调用/检查点及最终提交校验任务 attempt、lease token、主体 active/version、资源 owner。主体冻结或版本变化时中止后续调用并拒绝迟到写入；保留 Notebook revision/CAS 和既有重试检查点。
 
 ### 阶段一验收门（未执行）
@@ -53,19 +64,19 @@
 
 匿名全功能与关闭策略；验证/密码/会话限流；认领双边身份矩阵、并发确认、幂等冲突、网络故障与部分 item 恢复、hash 冲突人工处理；注销后旧 Session/任务无效且资源清理清单完整；管理员不可跨权限操作。
 
-## 阶段三：历史迁移、Web/Electron 与正式运行
+## 阶段三：运行时隔离、Web/Electron 与正式运行
 
-1. SQLite 离线迁移工具采用预演/执行/校验模式：要求 owner-map 显式映射逐行历史主体；迁移元数据可识别的业务表与文件；生成行数/主键摘要/文件 hash 清单；同快照幂等续跑。未归属、复合主键、未知 schema、冲突和缺失文件都失败关闭。执行边界和回滚步骤见迁移手册。
-2. 完整对账：每表数量、主外键关系、owner 非空率、正文/版本/软删除状态、文件字节/hash、解析与检索可重建状态、任务终态；备份恢复演练只在隔离 PG/文件目录进行。SQLite 运行时路径最终关闭，仅保留导入器。
+1. 当前 rollout 不导入 SQLite 数据；维护者已确认没有需要保留的旧库行。现存离线导入器和手册不属于常规运行路径，也不是本轮发布门；若未来需要导入，须另行明确授权并按迁移手册在隔离库审查、演练。
+2. 完整对账与恢复：验证 PostgreSQL 表/外键、owner、正文/版本/软删除状态、文件字节/hash、解析与检索重建及任务终态；备份恢复演练只在隔离 PostgreSQL 数据库和文件目录进行。SQLite 运行时和旧迁移执行路径已关闭。
 3. Web：注册登录、匿名、验证/密码、会话管理、升级认领、注销、多用户并行及账户切换本地缓存清理。
 4. Electron：安全 Cookie/Session 容器、OAuth/邮箱验证/重置 deep link、冷启动与已运行实例回调、多个账户切换、退出清 Cookie/cache；Renderer 不接触 auth secret/DB。
-5. CI：后端 SQLite 单机回归、PG schema/并发/故障注入、Gateway 认证与限流、Web 用户旅程、Electron 打包与 deep-link smoke、安全依赖和迁移检查；按需进行 20 用户/100 任务基准并记录容量边界。
+5. CI：Backend PostgreSQL schema/并发/故障注入、Gateway PostgreSQL 认证与限流、Web 用户旅程、Electron 打包与 deep-link smoke、安全依赖和迁移检查；按需进行 20 用户/100 任务基准并记录容量边界。
 6. 运维：备份和恢复、连接池/Worker/队列监控、失败/认证告警、用量统计、生命周期审计、迁移发布回滚手册、健康检查和灾难恢复演练。
 
 ### 阶段三验收门（未执行）
 
-工具支持显式多 owner map、相同源快照续跑和内容清单；但尚未覆盖所有历史 schema、外置文件应用路径改造、迁移批次/恢复令牌、独立签署的全量 FK/owner 对账报告。执行前必须完成隔离 PG、文件目录、恢复演练与逐表关系核对。
+旧 SQLite 数据导入不属于当前 rollout 的验收门。仍需完成 PostgreSQL 业务/认证库 schema 与 owner 对账、文件完整性、备份恢复、真实 Web 用户旅程和 Electron 打包/deep-link 验收；如未来要求导入旧库，须单独授权并先在隔离环境审查覆盖范围、恢复令牌和逐表关系。
 
 ### 最终 Definition of Done
 
-阶段一、二、三的验收门均需有当前分支的可复核证据；真实 PG、Web 浏览器、Electron 安装包、迁移恢复与压力证据分别记录。功能代码完成、mock、SQLite、历史报告均不能替代相应验收。合并/推送另需用户明确授权，本开发目标不包含 commit/push。
+阶段一、二、三的验收门均需有当前分支的可复核证据；真实 PG、Web 浏览器、Electron 安装包、PostgreSQL 迁移与备份恢复、压力证据分别记录。功能代码完成、mock、SQLite 测试夹具、历史报告均不能替代相应验收。旧 SQLite 数据导入不在当前 rollout 范围内。合并/推送另需用户明确授权，本开发目标不包含 commit/push。

@@ -148,11 +148,15 @@ def test_retired_route_requires_retry_and_keeps_last_successful_version(session,
     original_path.write_bytes(b'%PDF-test')
     material.stored_filename = original_path.name
     previous = persist_ir(session, book, asset)
-    job = ProcessingJob(material_id=material.id, kind='reparse_material', status='processing')
+    job = ProcessingJob(material_id=material.id, kind='reparse_material', status='pending')
     session.add(job)
     session.commit()
 
-    material_worker.process_material(job.id)
+    from app.workers import runner
+    monkeypatch.setattr(runner, 'SessionLocal', sessionmaker(engine, expire_on_commit=False))
+    claimed_id = runner.claim_next_job()
+    assert claimed_id == job.id
+    material_worker.process_material(claimed_id)
     session.expire_all()
     assert job.status == 'failed'
     assert job.error_code == 'processing_route_retired'

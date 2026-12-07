@@ -98,7 +98,7 @@ def test_original_upload_and_worker_use_cloud_then_cite_file(session, engine, tm
     from app.services.asset_uploads import upload_notebook_asset
     from app.services.document_reads import get_document_page_evidence
     from app.services.generation_jobs import create_generation_job
-    from app.workers import asset_worker, material_worker, notebook_generation_worker
+    from app.workers import asset_worker, material_worker, notebook_generation_worker, runner
     from tests.notebook_fixtures import make_course, make_notebook
 
     for name, value in {
@@ -108,7 +108,8 @@ def test_original_upload_and_worker_use_cloud_then_cite_file(session, engine, tm
     }.items():
         monkeypatch.setattr(settings, name, value)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
-    for module in (material_worker, asset_worker, processing_budget, notebook_generation_worker):
+    for module in (material_worker, asset_worker, processing_budget,
+                   notebook_generation_worker, runner):
         monkeypatch.setattr(module, 'SessionLocal', session_factory)
     monkeypatch.setattr(rendering, 'convert_office', lambda *a, **k: pytest.fail('Local Office conversion'))
     pdf_text_case = failure if failure and failure.startswith('pdf_') else None
@@ -164,9 +165,14 @@ def test_original_upload_and_worker_use_cloud_then_cite_file(session, engine, tm
     elif failure == 'truncated':
         statuses = ('pending', 'failed', 'completed')
     for expected in statuses:
-        job.status = 'processing'
+        job.status = 'pending'
         session.commit()
-        process(job.id)
+        claimed_id = (
+            asset_worker.claim_next_asset_job()
+            if suffix == '.png' else runner.claim_next_job()
+        )
+        assert claimed_id == job.id
+        process(claimed_id)
         session.refresh(job)
         assert job.status == expected, job.error_message
         if expected == 'failed':

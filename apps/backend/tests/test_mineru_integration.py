@@ -453,43 +453,35 @@ def test_pdfium_preview_works_without_pymupdf(monkeypatch, tmp_path):
     assert pdf_text.render_pdf_page(path, 2) is None
 
 
-def test_model_inference_does_not_hold_sqlite_write_lock(monkeypatch, tmp_path):
-    import sqlite3
-
-    from sqlalchemy import create_engine
+def test_model_inference_does_not_hold_database_write_lock(monkeypatch, tmp_path, engine):
+    from sqlalchemy import text
     from sqlalchemy.orm import Session
 
-    from app.db.database import Base
     from app.document_processing import cloud_files, service
     from app.document_processing.config import SOURCE_ROUTE, provider_snapshot
     from tests.notebook_fixtures import simple_ir
 
-    db_path = tmp_path / "isolated.sqlite3"
-    engine = create_engine(f"sqlite:///{db_path.as_posix()}")
-    Base.metadata.create_all(engine)
-    try:
-        with Session(engine, expire_on_commit=False) as db:
-            book = make_notebook(db, None)
-            asset = make_asset(db, book)
-            asset.processing_route = SOURCE_ROUTE
-            asset.processing_config_json = json.dumps(provider_snapshot(for_source=True))
-            run = service.create_parse_run(db, asset=asset)
-            db.commit()
+    with Session(engine, expire_on_commit=False) as db:
+        book = make_notebook(db, None)
+        asset = make_asset(db, book)
+        asset.processing_route = SOURCE_ROUTE
+        asset.processing_config_json = json.dumps(provider_snapshot(for_source=True))
+        run = service.create_parse_run(db, asset=asset)
+        db.commit()
 
-            def slow_reader(_db, run, asset, _path, *, progress):
-                with sqlite3.connect(db_path, timeout=0.2) as other:
-                    status = other.execute(
-                        "SELECT status FROM document_parse_runs WHERE id=?", (run.id,),
-                    ).fetchone()[0]
-                    assert status == "running"
-                    other.execute(
-                        "UPDATE document_parse_runs SET config_version=config_version WHERE id=?",
-                        (run.id,),
-                    )
-                return simple_ir(asset.id, run.id)
+        def slow_reader(_db, run, asset, _path, *, progress):
+            with engine.begin() as other:
+                status = other.execute(
+                    text("SELECT status FROM document_parse_runs WHERE id=:id"),
+                    {"id": run.id},
+                ).scalar_one()
+                assert status == "running"
+                other.execute(
+                    text("UPDATE document_parse_runs SET config_version=config_version WHERE id=:id"),
+                    {"id": run.id},
+                )
+            return simple_ir(asset.id, run.id)
 
-            monkeypatch.setattr(cloud_files, "read_original_file", slow_reader)
-            outcome = service.execute_parse_run(db, run.id, source_path=tmp_path / "source.pdf")
-            assert outcome.run.status == "completed"
-    finally:
-        engine.dispose()
+        monkeypatch.setattr(cloud_files, "read_original_file", slow_reader)
+        outcome = service.execute_parse_run(db, run.id, source_path=tmp_path / "source.pdf")
+        assert outcome.run.status == "completed"

@@ -13,16 +13,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.ai.deepseek import DeepSeekClient
 from app.core.config import settings
 from app.db.database import Base, get_db
+from app.db.migrate import migrate_database
 from app.db.models import (
     Material,
     NotebookGenerationJob,
     ProcessingJob,
 )
-from app.db.migrate import migrate_database
 from app.document_processing import cloud_files
 from app.main import app
 from app.services import processing_budget
-from app.workers import material_worker, notebook_generation_worker
+from app.workers import material_worker, notebook_generation_worker, runner
 
 pymupdf = pytest.importorskip("pymupdf")
 
@@ -41,6 +41,7 @@ def env(tmp_path):
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(material_worker, "SessionLocal", factory)
     monkeypatch.setattr(notebook_generation_worker, "SessionLocal", factory)
+    monkeypatch.setattr(runner, "SessionLocal", factory)
     monkeypatch.setattr(processing_budget, "SessionLocal", factory)
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "deepseek_base_url", "https://api.deepseek.com")
@@ -112,10 +113,10 @@ def _run_until_generation(engine) -> None:
         with Session(engine) as db:
             job = db.scalar(select(ProcessingJob).where(ProcessingJob.status == "pending"))
             assert job is not None
-            job.status = "processing"
             job_id = job.id
-            db.commit()
-        material_worker.process_material(job_id)
+        claimed_id = runner.claim_next_job()
+        assert claimed_id == job_id
+        material_worker.process_material(claimed_id)
     _generate_ready_sources(engine)
 
 

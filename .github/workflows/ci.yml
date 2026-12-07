@@ -76,4 +76,91 @@ jobs:
 
       - name: Run lint, backend and frontend checks, and builds
         shell: pwsh
-        run: ./scripts/test.ps1 -Ci
+        run: ./scripts/test.ps1 -Ci -SkipBackendTests
+
+  backend-postgresql:
+    name: backend-postgresql
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: notebuddy_test
+          POSTGRES_PASSWORD: notebuddy_test
+          POSTGRES_DB: notebuddy_business_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U notebuddy_test -d notebuddy_business_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NOTEBOOK_TEST_DATABASE_URL: postgresql+psycopg://notebuddy_test:notebuddy_test@localhost:5432/notebuddy_business_test
+      NOTEBOOK_RUN_PG_TESTS: "1"
+      DEEPSEEK_API_KEY: ""
+      TAVILY_API_KEY: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.7"
+      - name: Install backend dependencies
+        working-directory: apps/backend
+        run: uv sync --locked --all-groups
+      - name: Run PostgreSQL backend and migration checks
+        working-directory: apps/backend
+        run: >-
+          uv run --no-sync pytest -q
+          tests/test_pg_migrations.py
+          tests/test_health.py
+          tests/test_notebook_document_v2.py
+          tests/test_notebook_lifecycle.py
+          tests/test_asset_upload_service.py
+          tests/test_deepseek_files.py
+          tests/test_processing_routes.py
+          tests/test_notebook_workspace.py
+          tests/test_mineru_integration.py::test_model_inference_does_not_hold_database_write_lock
+
+  gateway-postgresql:
+    name: gateway-postgresql
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: notebuddy_test
+          POSTGRES_PASSWORD: notebuddy_test
+          POSTGRES_DB: notebuddy_auth_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U notebuddy_test -d notebuddy_auth_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      GATEWAY_AUTH_TEST_DATABASE_URL: postgresql://notebuddy_test:notebuddy_test@localhost:5432/notebuddy_auth_test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22.23.4"
+          cache: npm
+          cache-dependency-path: apps/gateway/package-lock.json
+      - name: Install Gateway dependencies
+        working-directory: apps/gateway
+        run: npm ci
+      - name: Run Gateway build and PostgreSQL auth journeys
+        working-directory: apps/gateway
+        run: npm test
