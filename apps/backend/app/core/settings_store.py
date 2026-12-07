@@ -172,7 +172,7 @@ def build_status() -> dict[str, object]:
         "budget": __import__("app.services.processing_budget", fromlist=["pricing_status"]).pricing_status(),
         "storage": {
             "data_dir": str(settings.data_dir),
-            "database": str(settings.data_dir / "notebook.sqlite3"),
+            "database": "PostgreSQL (DATABASE_URL)",
             "max_upload_mb": current_upload_mb(),
             "processing_route": settings.document_processing_route,
         },

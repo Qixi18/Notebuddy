@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import create_engine
+import sqlalchemy
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -32,7 +32,7 @@ from app.document_processing.service import persist_existing_ir
 
 @pytest.fixture()
 def engine():
-    engine = create_engine(
+    engine = sqlalchemy.create_engine(
         "sqlite:///:memory:", connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )

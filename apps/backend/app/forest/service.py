@@ -10,7 +10,7 @@ import hashlib
 import json
 
 from sqlalchemy import case, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
 from app.db.models import (

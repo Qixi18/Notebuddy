@@ -8,6 +8,10 @@ DeepSeek 审读任务的 `prompt_version` 为 `reviewed-markdown-v2`。`error_co
 
 局部识别不确定以 quality issue `content_needs_review`（warning，包含页码）返回，保留有效内容并允许继续生成；不再仅因 `uncertain=true` 返回整份解析失败。完全不可读或没有有效内容仍失败，无请求/响应结构和数据库迁移变化。
 
+## Gateway 账户认证（2026-12-07）
+
+Gateway 认证路由位于 `/api/auth`，由 Better Auth 提供；不属于下方 FastAPI `/api/v1` 路由清单。注册仍使用邮箱、昵称和密码，创建账户后通过 `POST /email-otp/verify-email` 提交邮箱与 6 位验证码。验证码发送使用 `POST /email-otp/send-verification-otp`，请求体为 `{email, type}`；`type` 支持 `email-verification` 与 `sign-in`。OTP 免密登录使用 `POST /sign-in/email-otp`，请求体 `{email, otp}`；密码重置使用 `POST /email-otp/request-password-reset` 和 `POST /email-otp/reset-password`（后者请求 `{email, otp, password}`）。发送和校验由 Gateway 限流，未知邮箱的登录/重置发送响应不泄露账户是否存在。标准邮件验证链接与密码重置链接入口已关闭；邮箱变更仍按 [ADR-0026](architecture-decisions/ADR-0026-email-otp-and-directmail.md) 保留链接确认流程。
+
 2026-11-10 图片输入调整：上传及读取不再以图片能力预检为前置条件。`GET /settings` 的 `vision` 字段保留兼容，其连接身份复用 `deepseek` 主模型；旧 `NOTEBOOK_VISION_BASE_URL/MODEL/API_KEY/TIMEOUT_SECONDS` 写入字段仍接收，但不控制请求路由。`POST /config/test-vision-capability` 仅保留为显式诊断接口，不由设置页或上传自动调用。读图计价复用主模型价格，`NOTEBOOK_VISION_MAX_IMAGE_TOKENS` 继续用于图片预算上界，留空默认 100000；预算失败仍通过既有 `budget_*` 错误报告。无数据库迁移，详见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)。
 
 2026-11-05 标准资料处理升级保持既有路由、请求/响应字段、归属校验与错误语义；默认文档大小/页数改为 **200 MiB / 2,000 页**，已有配置仍优先。客户端应读取 `GET /api/v1/config/capabilities` 的有效限制。重新解析后的 IR 可能有更多实际来源块和矢量图证据，未解读图形继续通过既有 quality/issues 字段报告；正文、引用、revision/CAS 契约不变。详见 [标准处理说明](parsing.md) 与 [ADR-0005](architecture-decisions/ADR-0005-standard-document-completeness.md)。
@@ -38,7 +42,7 @@ DeepSeek 审读任务的 `prompt_version` 为 `reviewed-markdown-v2`。`error_co
 | `POST /api/v1/account/claims/preview` | 当前有效、邮箱已验证的正式 Better Auth Session | 不接收授权 ID 请求体；Gateway 从 HttpOnly Cookie 读取引用，检查目标 Session、持久授权与源 Session 后，从授权记录读取源身份并签名调用 Backend 预览；响应为不含资源 ID/内容的清单统计。缺少引用为 404，无效/过期/已消费授权拒绝 |
 | `POST /api/v1/account/claims/confirm` | 当前有效、邮箱已验证的正式 Better Auth Session | 不接收授权 ID 请求体；Gateway 重新检查 Backend Manifest，只有 `ready=true` 才在认证库事务中消费授权并写入 Outbox，返回 `202 {eventId, status}`，并清除授权 Cookie。事件由 Gateway Outbox Worker 重试投递，Backend Inbox 幂等接收 |
 
-授权 Cookie 限定在 `/api/v1/account/claims` 路径且设置 `HttpOnly`；本地同源 Web 使用 `SameSite=Lax`，shared 部署和 `app://notebuddy` 使用 `Secure; SameSite=None`。Gateway 对写请求执行 Origin 白名单校验。账户页面在已验证目标 Session 下尝试预览 Cookie 对应授权，不把授权引用存入 `localStorage`、URL 或请求体。Backend 身份接口提供认领状态；当前没有独立的认领状态/取消 API。确认接口只表示事件已接收/排队，不能单独证明资源转移已完成。授权记录和 Gateway `auth_outbox` 有 SQLite 开发 schema 与 PostgreSQL 迁移；outbox 投递器支持签名投递、租约、重试与拒绝状态。内部 Backend 路径 `/api/v1/internal/account-claims/events` 与 `/api/v1/internal/account-claims/preview` 仅接受 Gateway 短时请求体签名，不是公网客户端接口。shared PostgreSQL、多实例故障恢复、真实浏览器和打包 Electron Cookie 行为仍需分别验收。
+授权 Cookie 限定在 `/api/v1/account/claims` 路径且设置 `HttpOnly`；本地同源 Web 使用 `SameSite=Lax`，shared 部署和 `app://notebuddy` 使用 `Secure; SameSite=None`。Gateway 对写请求执行 Origin 白名单校验。账户页面在已验证目标 Session 下尝试预览 Cookie 对应授权，不把授权引用存入 `localStorage`、URL 或请求体。Backend 身份接口提供认领状态；当前没有独立的认领状态/取消 API。确认接口只表示事件已接收/排队，不能单独证明资源转移已完成。授权记录和 Gateway `auth_outbox` 均使用 PostgreSQL；outbox 投递器支持签名投递、租约、重试与拒绝状态。内部 Backend 路径 `/api/v1/internal/account-claims/events` 与 `/api/v1/internal/account-claims/preview` 仅接受 Gateway 短时请求体签名，不是公网客户端接口。shared PostgreSQL、多实例故障恢复、真实浏览器和打包 Electron Cookie 行为仍需分别验收。
 
 Backend 已增加 Gateway 专用 `POST /api/v1/internal/account-claims/preview`：请求体需使用 `account-claim-preview-v1` 短时 HMAC 签名，并绑定 Gateway 注入的正式目标主体。响应包括源/目标生命周期版本、manifest 版本/hash、资源计数、总文件字节数、活动任务数及冲突代码，不返回资源 ID、文件名或正文。Manifest hash 覆盖被纳入清单的完整数据库行快照。资源清单按课程/Notebook 所有权根遍历外键后代，并显式处理无外键预算、供应商预留和资产处理 checkpoint；跨主体关系、悬空旁路记录、未分类表/复合键资源、活动任务以及仍存在的无归属 `CurriculumImport` 会使 `ready=false`。Backend 端点只提供预览，不冻结源账号、不转移数据。
 
@@ -147,7 +151,7 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 | 能力 | 接口 | 行为 |
 |---|---|---|
 | 导出完整包 | `POST /backups/export`（可选 `course_id`） | 不传课程时导出工作区；传 `course_id` 时只保留该课程及其关联资料、原文件和哈希清单；两者均不含 `.env` 和派生索引 |
-| 导入预览 | `POST /backups/preview` | 隔离读取并校验版本、路径、数量、哈希、SQLite 完整性、数据库原文件引用，并返回当前同名文件冲突；不修改当前库 |
+| 导入预览 | `POST /backups/preview` | 校验 PostgreSQL custom dump、版本、路径、数量和文件哈希，并返回当前同名文件冲突；不修改当前库 |
 | 隔离恢复 | `POST /backups/restore`（multipart `file` + `confirmed=true`） | 仅在完成预览确认后恢复到本地隔离目录并记录状态，不替换当前数据 |
 | 备份状态 | `GET /backups/{id}`、`GET /courses/{course_id}/backups` | 返回处理状态、清单摘要和脱敏错误 |
 
@@ -193,6 +197,6 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 `GET /api/v1/forest/relations` 返回模型给出的教学重要度 `importance`（1–5，未评估为 `null`）。`POST /api/v1/forest/courses/{course_id}/rank-relations` 接收 `{"target_course_id":"…"}`，为两门课之间未评估的有效关系登记补评任务，返回 `ForestJobRead`。找不到课程时返回 404，无待评估关系时返回 409。用现有森林任务接口轮询与重试。[ADR-0017](architecture-decisions/ADR-0017-vine-importance.md)
 # 用户系统管理 API（2026-12 当前分支）
 
-`/api/v1/admin/user-system/policy` 的 GET/PUT 仅管理员可用。策略响应除匿名开关、保留天数、AI 日配额与存储配额外，还包含 `global_worker_concurrency`（全局用户任务并发，1–1024）和 `per_principal_worker_concurrency`（每主体并发，1–128）。管理员页面会保存完整策略对象。变更需 Backend 对应 SQLite 或 PostgreSQL migration 已升级。
+`/api/v1/admin/user-system/policy` 的 GET/PUT 仅管理员可用。策略响应除匿名开关、保留天数、AI 日配额与存储配额外，还包含 `global_worker_concurrency`（全局用户任务并发，1–1024）和 `per_principal_worker_concurrency`（每主体并发，1–128）。管理员页面会保存完整策略对象。变更需 Backend PostgreSQL migration 已升级。
 
-四类持久用户任务（材料解析、Asset 解析、Notebook 生成、森林任务）在同一 PostgreSQL 策略行锁下计数和认领，达到全局容量时停止认领；达到主体容量时跳过该主体，尝试同队列的其他主体。SQLite 仍以单 Worker 运行，不使用 PostgreSQL 配额逻辑。认领/注销清理队列不占 AI 任务槽。此策略不承诺跨队列 FIFO 或严格无饥饿。
+四类持久用户任务（材料解析、Asset 解析、Notebook 生成、森林任务）在同一 PostgreSQL 策略行锁下计数和认领，达到全局容量时停止认领；达到主体容量时跳过该主体，尝试同队列的其他主体。认领/注销清理队列不占 AI 任务槽。此策略不承诺跨队列 FIFO 或严格无饥饿。

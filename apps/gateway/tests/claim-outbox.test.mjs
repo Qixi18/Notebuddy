@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import test from 'node:test'
+import { Pool } from 'pg'
 
-import Database from 'better-sqlite3'
-
-import { AUTH_SCHEMA_SQL } from '../dist/auth/schema.js'
 import { verifyIdentity } from '../dist/identity/resolve.js'
+import {
+  authTestDatabaseUrl,
+  closeAuthPostgresTestDatabase,
+  prepareAuthPostgresTestDatabase,
+  resetAuthPostgresTestDatabase,
+  withAuthPostgres,
+} from './postgres-test-database.mjs'
 
-const outboxModule = await import('../dist/auth/claim-outbox.js').catch(() => null)
 const SECRET = 'outbox-test-internal-secret-value'
+const pgTest = (name, fn) => withAuthPostgres(test, name, fn)
+test.after(async () => { await closeAuthPostgresTestDatabase() })
 
-function makeDatabase(now) {
-  const db = new Database(':memory:')
-  db.exec(AUTH_SCHEMA_SQL)
+async function makeDatabase(now) {
+  await prepareAuthPostgresTestDatabase()
+  const db = new Pool({ connectionString: authTestDatabaseUrl, max: 1 })
   const payload = {
     event_id: 'event-outbox-1',
     authorization_id: 'authorization-outbox-1',
@@ -25,45 +31,41 @@ function makeDatabase(now) {
     manifest_version: 1,
     manifest_hash: 'b'.repeat(64),
   }
-  const user = db.prepare(`
-    INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, isAnonymous)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `)
-  user.run('source-anonymous-1', 'Source', 'source@example.test', 0, now, now, 1)
-  user.run('target-user-1', 'Target', 'target@example.test', 1, now, now, 0)
-  db.prepare(`
+  await db.query(`
+    INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt", "isAnonymous")
+    VALUES ('source-anonymous-1', 'Source', 'source@example.test', false, $1, $1, true),
+           ('target-user-1', 'Target', 'target@example.test', true, $1, $1, false)
+  `, [new Date(now)])
+  await db.query(`
     INSERT INTO claim_authorizations
       (id, source_user_id, source_session_id, target_user_id, status, expires_at, created_at)
-    VALUES (?, ?, ?, ?, 'consumed', ?, ?)
-  `).run('authorization-outbox-1', 'source-anonymous-1', 'source-session-1', 'target-user-1', now + 60_000, now)
-  db.prepare(`
+    VALUES ($1, $2, 'source-session-1', $3, 'consumed', $4, $5)
+  `, [payload.authorization_id, payload.source_owner_id, payload.target_owner_id,
+    new Date(now + 60_000), new Date(now)])
+  await db.query(`
     INSERT INTO auth_outbox
       (id, authorization_id, event_type, payload, status, attempts, available_at, created_at, updated_at)
-    VALUES (?, ?, 'account_claim_authorized', ?, 'pending', 0, ?, ?, ?)
-  `).run(payload.event_id, payload.authorization_id, JSON.stringify(payload), now, now, now)
+    VALUES ($1, $2, 'account_claim_authorized', $3::jsonb, 'pending', 0, $4, $4, $4)
+  `, [payload.event_id, payload.authorization_id, JSON.stringify(payload), new Date(now)])
   return { db, payload }
 }
 
-test('claim outbox signs the exact event body and sends it with the authenticated target identity', async () => {
-  assert.ok(outboxModule, 'durable claim outbox sender is missing')
+pgTest('claim outbox signs the exact event body and sends it with the authenticated target identity', async () => {
+  const outboxModule = await import('../dist/auth/claim-outbox.js')
   const now = Date.now()
-  const { db, payload } = makeDatabase(now)
+  const { db, payload } = await makeDatabase(now)
   let received
-  const fetcher = async (url, init) => {
-    received = { url, init }
-    return new Response(null, { status: 202 })
-  }
   try {
     const result = await outboxModule.flushClaimOutbox(
       db,
       { backendUrl: 'http://backend.test', internalSecret: SECRET },
-      fetcher,
+      async (url, init) => { received = { url, init }; return new Response(null, { status: 202 }) },
       now,
     )
     assert.deepEqual(result, { delivered: 1, retryable: 0, rejected: 0 })
     assert.equal(received.url, 'http://backend.test/api/v1/internal/account-claims/events')
     const body = received.init.body
-    assert.equal(body, JSON.stringify(payload))
+    assert.deepEqual(JSON.parse(body), payload)
     const timestamp = received.init.headers['x-nb-claim-timestamp']
     assert.equal(received.init.headers['x-nb-claim-signature'], createHmac('sha256', SECRET)
       .update(`account-claim-v1.${timestamp}.${body}`).digest('hex'))
@@ -71,21 +73,17 @@ test('claim outbox signs the exact event body and sends it with the authenticate
       id: payload.target_owner_id,
       kind: 'user',
     })
-    const stored = db.prepare('SELECT status, attempts, delivered_at FROM auth_outbox WHERE id = ?')
-      .get(payload.event_id)
+    const stored = (await db.query('SELECT status, attempts, delivered_at FROM auth_outbox WHERE id = $1', [payload.event_id])).rows[0]
     assert.equal(stored.status, 'delivered')
     assert.equal(stored.attempts, 1)
-    assert.equal(stored.delivered_at, now)
-  } finally {
-    db.close()
-  }
+    assert.equal(stored.delivered_at.getTime(), now)
+  } finally { await db.end() }
 })
 
-test('claim outbox retries transient failures and permanently rejects backend 4xx', async () => {
-  assert.ok(outboxModule, 'durable claim outbox sender is missing')
+pgTest('claim outbox retries transient failures and permanently rejects backend 4xx', async () => {
+  const outboxModule = await import('../dist/auth/claim-outbox.js')
   const now = Date.now()
-  const transient = makeDatabase(now)
-  const permanent = makeDatabase(now)
+  const transient = await makeDatabase(now)
   try {
     const retry = await outboxModule.flushClaimOutbox(
       transient.db,
@@ -94,35 +92,35 @@ test('claim outbox retries transient failures and permanently rejects backend 4x
       now,
     )
     assert.deepEqual(retry, { delivered: 0, retryable: 1, rejected: 0 })
-    const waiting = transient.db.prepare('SELECT status, attempts, last_error_code, available_at FROM auth_outbox')
-      .get()
+    const waiting = (await transient.db.query('SELECT status, attempts, last_error_code, available_at FROM auth_outbox')).rows[0]
     assert.equal(waiting.status, 'pending')
     assert.equal(waiting.attempts, 1)
     assert.equal(waiting.last_error_code, 'backend_unavailable')
-    assert.ok(waiting.available_at > now)
+    assert.ok(waiting.available_at.getTime() > now)
     const recovered = await outboxModule.flushClaimOutbox(
       transient.db,
       { backendUrl: 'http://backend.test', internalSecret: SECRET },
       async () => new Response(null, { status: 202 }),
-      waiting.available_at,
+      waiting.available_at.getTime(),
     )
     assert.deepEqual(recovered, { delivered: 1, retryable: 0, rejected: 0 })
-    const delivered = transient.db.prepare('SELECT status, attempts FROM auth_outbox').get()
+    const delivered = (await transient.db.query('SELECT status, attempts FROM auth_outbox')).rows[0]
     assert.equal(delivered.status, 'delivered')
     assert.equal(delivered.attempts, 2)
 
-    const rejected = await outboxModule.flushClaimOutbox(
-      permanent.db,
-      { backendUrl: 'http://backend.test', internalSecret: SECRET },
-      async () => new Response(null, { status: 409 }),
-      now,
-    )
-    assert.deepEqual(rejected, { delivered: 0, retryable: 0, rejected: 1 })
-    const failed = permanent.db.prepare('SELECT status, last_error_code FROM auth_outbox').get()
-    assert.equal(failed.status, 'rejected')
-    assert.equal(failed.last_error_code, 'backend_rejected_409')
-  } finally {
-    transient.db.close()
-    permanent.db.close()
-  }
+    await resetAuthPostgresTestDatabase()
+    const permanent = await makeDatabase(now)
+    try {
+      const rejected = await outboxModule.flushClaimOutbox(
+        permanent.db,
+        { backendUrl: 'http://backend.test', internalSecret: SECRET },
+        async () => new Response(null, { status: 409 }),
+        now,
+      )
+      assert.deepEqual(rejected, { delivered: 0, retryable: 0, rejected: 1 })
+      const failed = (await permanent.db.query('SELECT status, last_error_code FROM auth_outbox')).rows[0]
+      assert.equal(failed.status, 'rejected')
+      assert.equal(failed.last_error_code, 'backend_rejected_409')
+    } finally { await permanent.db.end() }
+  } finally { await transient.db.end() }
 })

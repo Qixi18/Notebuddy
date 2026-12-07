@@ -18,6 +18,7 @@ from app.db.models import (
     NotebookGenerationJob,
     ProcessingJob,
 )
+from app.db.migrate import migrate_database
 from app.document_processing import cloud_files
 from app.main import app
 from app.services import processing_budget
@@ -30,6 +31,7 @@ pytest_plugins = ["tests.notebook_fixtures"]
 
 @pytest.fixture()
 def env(tmp_path):
+    migrate_database()
     engine = create_engine(
         f"sqlite:///{(tmp_path / 'e2e.db').as_posix()}",
         connect_args={"check_same_thread": False},

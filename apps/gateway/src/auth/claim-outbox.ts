@@ -1,7 +1,6 @@
 import { createHmac } from 'node:crypto'
 
-import Database from 'better-sqlite3'
-import { Pool } from 'pg'
+import type { Pool } from 'pg'
 
 import type { GatewayConfig } from '../config.js'
 import { buildIdentityHeaders } from '../identity/resolve.js'
@@ -27,9 +26,7 @@ export async function flushClaimOutbox(
   now: number = Date.now(),
   batchSize = 10,
 ): Promise<OutboxCounts> {
-  const events = db instanceof Pool
-    ? await leasePostgresEvents(db, now, batchSize)
-    : leaseSqliteEvents(db, now, batchSize)
+  const events = await leasePostgresEvents(db, now, batchSize)
   const counts: OutboxCounts = { delivered: 0, retryable: 0, rejected: 0 }
   await Promise.all(events.map(async (event) => {
     const outcome = await deliverEvent(event, config, fetcher, now)
@@ -72,45 +69,6 @@ export function startClaimOutboxWorker(
   timer.unref()
   void tick()
   return () => clearInterval(timer)
-}
-
-function leaseSqliteEvents(db: Database.Database, now: number, batchSize: number): LeasedOutboxEvent[] {
-  const transaction = db.transaction(() => {
-    const rows = db.prepare(`
-      SELECT id, authorization_id, payload, status, attempts
-      FROM auth_outbox
-      WHERE (status = 'pending' AND available_at <= ?)
-         OR (status = 'delivering' AND lease_until <= ?)
-      ORDER BY created_at, id
-      LIMIT ?
-    `).all(now, now, batchSize) as Array<{
-      id: string
-      authorization_id: string
-      payload: string
-      status: ClaimOutboxEvent['status']
-      attempts: number
-    }>
-    const update = db.prepare(`
-      UPDATE auth_outbox
-      SET status = 'delivering', attempts = attempts + 1, lease_until = ?, updated_at = ?
-      WHERE id = ? AND ((status = 'pending' AND available_at <= ?)
-                     OR (status = 'delivering' AND lease_until <= ?))
-    `)
-    const leased: LeasedOutboxEvent[] = []
-    for (const row of rows) {
-      const result = update.run(now + DELIVERY_LEASE_MS, now, row.id, now, now)
-      if (result.changes !== 1) continue
-      leased.push({
-        id: row.id,
-        authorizationId: row.authorization_id,
-        payload: typeof row.payload === 'string' ? JSON.parse(row.payload) as Record<string, string | number> : row.payload as unknown as Record<string, string | number>,
-        status: 'delivering',
-        attempts: row.attempts + 1,
-      })
-    }
-    return leased
-  })
-  return transaction.immediate()
 }
 
 async function leasePostgresEvents(pool: Pool, now: number, batchSize: number): Promise<LeasedOutboxEvent[]> {
@@ -200,20 +158,11 @@ async function updateEvent(
   availableAt: number,
   errorCode: string | null,
 ): Promise<void> {
-  if (db instanceof Pool) {
-    await db.query(`
+  await db.query(`
       UPDATE "auth_outbox"
-      SET "status" = $1, "last_error_code" = $2, "available_at" = $3,
-          "lease_until" = NULL, "delivered_at" = CASE WHEN $1 = 'delivered' THEN $3 ELSE NULL END,
-          "updated_at" = $3
+      SET "status" = $1, "last_error_code" = $2, "available_at" = $3::timestamptz,
+          "lease_until" = NULL, "delivered_at" = CASE WHEN $1 = 'delivered' THEN $3::timestamptz ELSE NULL END,
+          "updated_at" = $3::timestamptz
       WHERE "id" = $4 AND "status" = 'delivering'
-    `, [status, errorCode, new Date(availableAt), eventId])
-    return
-  }
-  db.prepare(`
-    UPDATE auth_outbox
-    SET status = ?, last_error_code = ?, available_at = ?, lease_until = NULL,
-        delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE NULL END, updated_at = ?
-    WHERE id = ? AND status = 'delivering'
-  `).run(status, errorCode, availableAt, status, availableAt, availableAt, eventId)
+  `, [status, errorCode, new Date(availableAt), eventId])
 }

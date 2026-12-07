@@ -106,7 +106,10 @@ class Notebook(Base):
     __tablename__ = "notebooks"
     __table_args__ = (
         UniqueConstraint("course_id", "tree_slot", name="uq_notebooks_course_slot"),
-        Index("uq_notebooks_default", "course_id", unique=True, sqlite_where=text("is_default = 1")),
+        Index(
+            "uq_notebooks_default", "course_id", unique=True,
+            postgresql_where=text("is_default IS TRUE"),
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), nullable=True)
@@ -119,7 +122,7 @@ class Notebook(Base):
     cover_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     cover_mime: Mapped[str | None] = mapped_column(String(120), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    is_default: Mapped[bool] = mapped_column(default=False, server_default="0")
+    is_default: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     tree_slot: Mapped[int] = mapped_column(nullable=False)
     next_note_slot: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
@@ -472,11 +475,11 @@ class NotebookAsset(Base):
     __table_args__ = (
         Index(
             "uq_notebook_assets_one_active_owner_per_asset", "asset_id", unique=True,
-            sqlite_where=text("is_owner = 1 AND detached_at IS NULL"),
+            postgresql_where=text("is_owner IS TRUE AND detached_at IS NULL"),
         ),
         Index(
             "uq_notebook_assets_active_use", "notebook_id", "asset_id", "role", unique=True,
-            sqlite_where=text("detached_at IS NULL"),
+            postgresql_where=text("detached_at IS NULL"),
         ),
         Index("ix_notebook_assets_notebook", "notebook_id", "created_at"),
         UniqueConstraint("id", "notebook_id", "asset_id", name="uq_notebook_asset_owner_ref"),
@@ -486,7 +489,7 @@ class NotebookAsset(Base):
     notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), nullable=False)
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
     role: Mapped[str] = mapped_column(String(30), nullable=False)
-    is_owner: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    is_owner: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     detached_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
@@ -549,7 +552,7 @@ class AssetProcessingJob(Base):
         Index("ix_asset_processing_jobs_asset", "asset_id", "created_at"),
         Index(
             "uq_asset_processing_jobs_active", "asset_id", unique=True,
-            sqlite_where=text("status IN ('pending', 'processing')"),
+            postgresql_where=text("status IN ('pending', 'processing')"),
         ),
     )
 
@@ -658,7 +661,7 @@ class DocumentParseRun(Base):
     __tablename__ = "document_parse_runs"
     __table_args__ = (
         Index("uq_document_parse_runs_current", "asset_id", unique=True,
-              sqlite_where=text("is_current = 1")),
+              postgresql_where=text("is_current IS TRUE")),
         Index("ix_document_parse_runs_asset", "asset_id", "created_at"),
         Index("ix_document_parse_runs_status", "status", "created_at"),
         CheckConstraint(
@@ -677,7 +680,7 @@ class DocumentParseRun(Base):
     parser_version: Mapped[str] = mapped_column(String(80), default="0", server_default="0", nullable=False)
     config_version: Mapped[str] = mapped_column(String(80), default="v1", server_default="v1", nullable=False)
     config_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}", nullable=False)
-    is_current: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    is_current: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     page_count: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
     text_chars: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
@@ -875,7 +878,7 @@ class ProcessingJob(Base):
             "uq_processing_jobs_active_material",
             "material_id",
             unique=True,
-            sqlite_where=text("status IN ('pending', 'processing')"),
+            postgresql_where=text("status IN ('pending', 'processing')"),
         ),
         Index("uq_processing_jobs_idempotency_key", "idempotency_key", unique=True),
     )
@@ -1395,9 +1398,9 @@ class QuizItem(Base):
     answer: Mapped[str] = mapped_column(Text, nullable=False)
     explanation: Mapped[str] = mapped_column(Text, default="", nullable=False)
     difficulty: Mapped[str | None] = mapped_column(String(30), nullable=True)
-    favorite: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
-    marked: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
-    dismissed: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    favorite: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
+    marked: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
+    dismissed: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     knowledge_node_id: Mapped[str | None] = mapped_column(
         ForeignKey("knowledge_nodes.id", ondelete="SET NULL"), nullable=True
     )
@@ -1435,8 +1438,8 @@ class ReviewArtifact(Base):
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
-    favorite: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
-    dismissed: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    favorite: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
+    dismissed: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
 
 

@@ -1,7 +1,6 @@
 import { createHash, createHmac } from 'node:crypto'
 
-import Database from 'better-sqlite3'
-import { Pool } from 'pg'
+import type { Pool } from 'pg'
 
 import type { GatewayConfig } from '../config.js'
 import type { AuthDatabase } from './claim-authorization.js'
@@ -152,46 +151,33 @@ async function completedDeletions(
 }
 
 async function anonymizeAuthAccount(db: AuthDatabase, principalId: string): Promise<void> {
-  if (db instanceof Pool) {
-    const client = await db.connect()
-    try {
-      await client.query('BEGIN')
-      const result = await client.query<{ email: string }>(
-        'SELECT "email" FROM "user" WHERE "id" = $1 FOR UPDATE',
-        [principalId],
-      )
-      const user = result.rows[0]
-      if (user) {
-        await client.query('DELETE FROM "session" WHERE "userId" = $1', [principalId])
-        await client.query('DELETE FROM "account" WHERE "userId" = $1', [principalId])
-        await client.query('DELETE FROM "verification" WHERE "identifier" = $1', [user.email])
-        await client.query(
-          'UPDATE "user" SET "name" = $2, "email" = $3, "emailVerified" = false, ' +
-          '"image" = NULL, "isAnonymous" = true, "updatedAt" = $4 WHERE "id" = $1',
-          [principalId, '已注销用户', tombstoneEmail(principalId), new Date()],
-        )
-      }
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    const result = await client.query<{ email: string }>(
+      'SELECT "email" FROM "user" WHERE "id" = $1 FOR UPDATE',
+      [principalId],
+    )
+    const user = result.rows[0]
+    if (!user) {
       await client.query('COMMIT')
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => undefined)
-      throw error
-    } finally {
-      client.release()
+      return
     }
-    return
+    await client.query('DELETE FROM "session" WHERE "userId" = $1', [principalId])
+    await client.query('DELETE FROM "account" WHERE "userId" = $1', [principalId])
+    await client.query('DELETE FROM "verification" WHERE "identifier" = $1', [user.email])
+    await client.query(
+      'UPDATE "user" SET "name" = $2, "email" = $3, "emailVerified" = false, ' +
+      '"image" = NULL, "isAnonymous" = true, "updatedAt" = $4 WHERE "id" = $1',
+      [principalId, '已注销用户', tombstoneEmail(principalId), new Date()],
+    )
+    await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
   }
-
-  const transaction = db.transaction(() => {
-    const user = db.prepare('SELECT email FROM user WHERE id = ?').get(principalId) as { email: string } | undefined
-    if (!user) return
-    db.prepare('DELETE FROM session WHERE userId = ?').run(principalId)
-    db.prepare('DELETE FROM account WHERE userId = ?').run(principalId)
-    db.prepare('DELETE FROM verification WHERE identifier = ?').run(user.email)
-    db.prepare(
-      'UPDATE user SET name = ?, email = ?, emailVerified = 0, image = NULL, isAnonymous = 1, updatedAt = ? WHERE id = ?',
-    ).run('已注销用户', tombstoneEmail(principalId), Date.now(), principalId)
-  })
-  transaction.immediate()
 }
 
 function tombstoneEmail(principalId: string): string {

@@ -31,11 +31,25 @@ export const authApi = {
   signIn: (email: string, password: string) => request<AuthSession>('/api/auth/sign-in/email', {
     method: 'POST', body: JSON.stringify({ email, password }), headers: { 'Content-Type': 'application/json' },
   }),
+  requestSignInCode: (email: string) => request<{ success: boolean }>('/api/auth/email-otp/send-verification-otp', {
+    method: 'POST', body: JSON.stringify({ email, type: 'sign-in' }), headers: { 'Content-Type': 'application/json' },
+  }),
+  signInWithCode: async (email: string, otp: string) => {
+    await request<{ token: string; user: AuthUser }>('/api/auth/sign-in/email-otp', {
+      method: 'POST', body: JSON.stringify({ email, otp }), headers: { 'Content-Type': 'application/json' },
+    })
+    const session = await request<AuthSession | null>('/api/auth/get-session')
+    if (!session) throw new Error('登录状态未能建立，请重试')
+    return session
+  },
   signUp: (name: string, email: string, password: string) => request<{ user: AuthUser }>('/api/auth/sign-up/email', {
     method: 'POST', body: JSON.stringify({ name, email, password, callbackURL: callbackUrl('/auth/verify') }), headers: { 'Content-Type': 'application/json' },
   }),
-  sendVerification: (email: string) => request<{ status: boolean }>('/api/auth/send-verification-email', {
-    method: 'POST', body: JSON.stringify({ email, callbackURL: callbackUrl('/auth/verify') }), headers: { 'Content-Type': 'application/json' },
+  sendVerification: (email: string) => request<{ success: boolean }>('/api/auth/email-otp/send-verification-otp', {
+    method: 'POST', body: JSON.stringify({ email, type: 'email-verification' }), headers: { 'Content-Type': 'application/json' },
+  }),
+  verifyEmailCode: (email: string, otp: string) => request<{ status: boolean; user: AuthUser }>('/api/auth/email-otp/verify-email', {
+    method: 'POST', body: JSON.stringify({ email, otp }), headers: { 'Content-Type': 'application/json' },
   }),
   changeEmail: (newEmail: string) => request<{ status: boolean }>('/api/auth/change-email', {
     method: 'POST', body: JSON.stringify({ newEmail, callbackURL: callbackUrl('/account') }), headers: { 'Content-Type': 'application/json' },
@@ -43,9 +57,12 @@ export const authApi = {
   updateName: (name: string) => request<{ user: AuthUser }>('/api/auth/update-user', {
     method: 'POST', body: JSON.stringify({ name }), headers: { 'Content-Type': 'application/json' },
   }),
-  requestPasswordReset: (email: string) => request<{ status: boolean }>('/api/auth/request-password-reset', {
-    method: 'POST', body: JSON.stringify({ email, redirectTo: callbackUrl('/account/reset-password') }),
+  requestPasswordReset: (email: string) => request<{ success: boolean }>('/api/auth/email-otp/request-password-reset', {
+    method: 'POST', body: JSON.stringify({ email }),
     headers: { 'Content-Type': 'application/json' },
+  }),
+  resetPasswordWithCode: (email: string, otp: string, newPassword: string) => request<{ success: boolean }>('/api/auth/email-otp/reset-password', {
+    method: 'POST', body: JSON.stringify({ email, otp, password: newPassword }), headers: { 'Content-Type': 'application/json' },
   }),
   resetPassword: (token: string, newPassword: string) => request<{ status: boolean }>('/api/auth/reset-password', {
     method: 'POST', body: JSON.stringify({ token, newPassword }), headers: { 'Content-Type': 'application/json' },

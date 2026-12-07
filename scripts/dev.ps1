@@ -50,8 +50,8 @@ Write-Host "Using backend Python: $backendPython"
 Write-Host "Using Node.js: $node"
 Push-Location $backendDir
 try {
-    & $backendPython -c 'import fastapi, uvicorn, sqlalchemy, pymupdf, fontTools, rapidocr_onnxruntime'
-    if ($LASTEXITCODE -ne 0) { throw 'Backend document/OCR dependencies are incomplete. Run scripts/setup.ps1 first.' }
+    & $backendPython -c 'import fastapi, uvicorn, sqlalchemy, psycopg, pymupdf, fontTools, rapidocr_onnxruntime'
+    if ($LASTEXITCODE -ne 0) { throw 'Backend PostgreSQL/document/OCR dependencies are incomplete. Run scripts/setup.ps1 first.' }
 } finally { Pop-Location }
 if (-not (Test-Path -LiteralPath (Join-Path $frontendDir 'node_modules\vite\bin\vite.js'))) { throw 'Web dependencies are missing. Run scripts/setup.ps1 first.' }
 if (-not (Test-Path -LiteralPath (Join-Path $gatewayDir 'node_modules\better-auth'))) { throw 'Gateway dependencies are missing. Run scripts/setup.ps1 first.' }
@@ -87,6 +87,15 @@ if ($Restart) {
 Assert-PortFree 8000
 Assert-PortFree 8080
 Assert-PortFree 5173
+
+# All local development uses the project-owned PostgreSQL cluster; never borrow
+# the machine-wide PostgreSQL service or create a SQLite fallback database.
+& (Join-Path $PSScriptRoot 'postgres-local.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Project PostgreSQL could not be prepared.' }
+$env:DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -Last 1).Substring('DATABASE_URL='.Length)
+$env:GATEWAY_AUTH_DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^GATEWAY_AUTH_DATABASE_URL=' } | Select-Object -Last 1).Substring('GATEWAY_AUTH_DATABASE_URL='.Length)
+$env:NOTEBOOK_TEST_DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^NOTEBOOK_TEST_DATABASE_URL=' } | Select-Object -Last 1).Substring('NOTEBOOK_TEST_DATABASE_URL='.Length)
+$env:GATEWAY_AUTH_TEST_DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^GATEWAY_AUTH_TEST_DATABASE_URL=' } | Select-Object -Last 1).Substring('GATEWAY_AUTH_TEST_DATABASE_URL='.Length)
 
 function New-LocalSecret {
     $bytes = New-Object byte[] 32

@@ -62,6 +62,7 @@ def test_postgresql_baseline_migrates_and_matches_metadata() -> None:
 
 def test_postgresql_partial_unique_index_keeps_predicate() -> None:
     url = _pg_url()
+    command.upgrade(_config(url), "head")
     engine = create_engine(url)
     try:
         indexes = inspect(engine).get_indexes("notebooks")

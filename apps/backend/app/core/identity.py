@@ -76,9 +76,6 @@ def enforce_identity_configuration() -> None:
             raise RuntimeError("NOTEBOOK_REQUIRE_IDENTITY=true is required in shared mode")
         if len(internal_secret()) < 16:
             raise RuntimeError("GATEWAY_INTERNAL_SECRET is required in shared mode")
-        from app.core.config import settings
-        if settings.is_sqlite:
-            raise RuntimeError("DATABASE_URL must point to PostgreSQL in shared mode")
 
 
 def sign_principal(secret: str, principal: Principal, timestamp: str) -> str:

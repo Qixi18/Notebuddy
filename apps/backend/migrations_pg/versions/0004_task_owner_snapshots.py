@@ -22,11 +22,17 @@ def upgrade() -> None:
         op.create_index(f"ix_{table}_owner_id", table, ["owner_id"])
         op.create_index(f"ix_{table}_lease_token", table, ["lease_token"])
     op.add_column("curriculum_imports", sa.Column("owner_id", sa.String(64), nullable=True))
+    op.add_column("curriculum_imports", sa.Column("principal_version", sa.Integer(), nullable=True))
+    op.add_column("curriculum_imports", sa.Column("lease_token", sa.String(36), nullable=True))
     op.create_index("ix_curriculum_imports_owner_id", "curriculum_imports", ["owner_id"])
+    op.create_index("ix_curriculum_imports_lease_token", "curriculum_imports", ["lease_token"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_curriculum_imports_lease_token", table_name="curriculum_imports")
     op.drop_index("ix_curriculum_imports_owner_id", table_name="curriculum_imports")
+    op.drop_column("curriculum_imports", "lease_token")
+    op.drop_column("curriculum_imports", "principal_version")
     op.drop_column("curriculum_imports", "owner_id")
     for table in (
         "forest_jobs",

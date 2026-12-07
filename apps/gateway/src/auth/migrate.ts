@@ -15,10 +15,6 @@ const MIGRATION_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const LATEST_MIGRATION = MIGRATIONS.at(-1)!
 
 export async function checkAuthDatabase(config: GatewayConfig): Promise<void> {
-  if (!config.authDatabaseUrl) {
-    if (config.deploymentMode === 'shared') throw new Error('Shared mode requires PostgreSQL auth storage')
-    return
-  }
   const pool = new Pool({ connectionString: config.authDatabaseUrl, max: 1 })
   try {
     const result = await pool.query<{ version: string }>('SELECT version FROM notebuddy_auth_schema')
@@ -35,7 +31,6 @@ export async function checkAuthDatabase(config: GatewayConfig): Promise<void> {
 }
 
 export async function migrateAuthDatabase(config: GatewayConfig): Promise<void> {
-  if (!config.authDatabaseUrl) return
   const pool = new Pool({ connectionString: config.authDatabaseUrl, max: 1 })
   const client = await pool.connect()
   try {

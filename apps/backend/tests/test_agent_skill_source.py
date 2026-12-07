@@ -4,7 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.db.database import Base
-from app.db.models import Notebook
+from app.db.models import Course, Notebook
 from app.notes.document import dump_document
 from app.services.skills import _skill_source
 
@@ -13,6 +13,8 @@ def test_course_skill_source_reads_only_canonical_notebooks(tmp_path) -> None:
     engine = create_engine(f"sqlite:///{(tmp_path / 'skills.sqlite3').as_posix()}")
     Base.metadata.create_all(engine)
     with Session(engine) as db:
+        db.add_all((Course(id="course-a", name="A"), Course(id="course-b", name="B")))
+        db.flush()
         for course, title, body, deleted in (
             ("course-a", "Active", "canonical A", False),
             ("course-b", "Other", "private B", False),

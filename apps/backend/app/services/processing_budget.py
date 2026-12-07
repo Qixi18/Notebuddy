@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import case, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.dialects.postgresql import insert
 
 from app.db.database import SessionLocal
 from app.db.models import FileProcessingBudget, ProviderUsageReservation, new_id, utc_now

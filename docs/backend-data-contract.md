@@ -153,7 +153,7 @@ Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用
 
 确认快照保存新建/已有映射及 profile 修改前后属性与 revision。撤销先备份，再在写事务内重查版本；恢复属性会继续递增 revision。新建课程仅在未改名、描述、无 Notebook/历史内容/会话等引用且未使用时软删除。确认后有后续修改则整批拒绝；旧已确认记录无快照时不提供撤销。该功能无数据库结构迁移，课程附加信息暂不作为跨方案的全局课程字段。
 
-本地默认 SQLite 位于 `<NOTEBOOK_DATA_DIR>/notebook.sqlite3`，原始资源位于数据根目录管理的存储路径。备份应保留 Notebook 正文、revision、来源映射、资产和历史可读性；恢复先预览并恢复到隔离目录。迁移只在隔离库验证升级、重复执行和恢复，不得触碰用户真实库。运行时数据库、原始文件、`.env`、密钥和真实会话不得提交。
+业务数据只存储在 `DATABASE_URL` 指向的 PostgreSQL 数据库；认证与 Session 只存储在 `GATEWAY_AUTH_DATABASE_URL` 指向的独立 PostgreSQL 数据库。`NOTEBOOK_DATA_DIR` 仅保存上传文件、派生文件和备份。备份使用 PostgreSQL custom dump 并保留原始文件、Asset 与哈希清单；预览和解包不会修改活动数据库。迁移只在专用测试库验证升级、重复执行和恢复，不得触碰用户真实库。运行时数据库、原始文件、`.env`、密钥和真实会话不得提交。
 
 详见 [架构说明](architecture.md)、[API](api.md)、[解析说明](parsing.md)、[迁移与恢复](migrations.md) 和 [验收矩阵](acceptance.md)。
 
@@ -166,6 +166,6 @@ Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用
 共享一次调用会把整笔保守费用计到每个相关 Asset，允许保守高估，不允许事后按结果不透明分摊。上传完成后自动触发的收费关系任务暂时关闭；普通对话、单独网页搜索和显式发起的关系任务不属于本文件账本。可通过 `GET /api/v1/assets/{asset_id}/processing-budget?notebook_id=...` 查询金额、状态与预留明细；设置 API 的 `budget` 暴露脱敏价目 readiness 与快照元数据，不含密钥。
 # 用户 Worker 并发策略（2026-12 当前分支）
 
-`UserSystemPolicy` 单例行新增 `global_worker_concurrency`（默认 8）与 `per_principal_worker_concurrency`（默认 2），两者都必须大于 0。管理员 API/Web 表单负责配置。四类用户任务的 claim 在变更任务状态的同一事务中锁定策略行，统计 `processing`/`cancel_requested` 行后决定准入；策略行锁将 PostgreSQL 多 Worker 的准入判定串行化，终态提交后槽位由活动计数释放。SQLite 单 Worker 路径跳过此策略。
+`UserSystemPolicy` 单例行新增 `global_worker_concurrency`（默认 8）与 `per_principal_worker_concurrency`（默认 2），两者都必须大于 0。管理员 API/Web 表单负责配置。四类用户任务的 claim 在变更任务状态的同一事务中锁定策略行，统计 `processing`/`cancel_requested` 行后决定准入；策略行锁将 PostgreSQL 多 Worker 的准入判定串行化，终态提交后槽位由活动计数释放。
 
 任务计数依赖 owner 快照，额度按业务任务 owner，而非认证用户 Cookie 或客户端参数决定。饱和主体被跳过并在同队列尝试下一主体；没有跨队列 FIFO/严格公平保证。此调度护栏不替代每个任务自身的 attempt/lease/主体版本写回栅栏，也不覆盖账户认领与注销清理任务。

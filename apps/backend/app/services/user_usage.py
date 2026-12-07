@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy
@@ -26,9 +25,7 @@ def reserve_ai_request(db: Session, principal: UserPrincipal) -> tuple[bool, int
         )) or 0
         db.rollback()
         return False, current, limit
-    dialect = db.get_bind().dialect.name
-    insert = sqlite_insert if dialect == "sqlite" else pg_insert
-    statement = insert(UserDailyUsage).values(
+    statement = pg_insert(UserDailyUsage).values(
         principal_id=principal.id, usage_day=day, ai_calls=1, updated_at=now,
     ).on_conflict_do_update(
         index_elements=[UserDailyUsage.principal_id, UserDailyUsage.usage_day],

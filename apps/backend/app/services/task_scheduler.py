@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import func, select, union_all
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.identity import require_identity_enabled
 from app.db.identity_models import UserSystemPolicy
 
 ACTIVE_TASK_STATES = ("processing", "cancel_requested")
@@ -19,17 +19,13 @@ def reserve_task_slot(db: Session, owner_id: str | None) -> bool | None:
     same transaction, so another worker cannot observe a free slot after an
     admission has succeeded but before the task becomes active.
     """
-    if settings.is_sqlite:
-        # Local SQLite preserves the documented anonymous/legacy single-user
-        # flow; its process lock already limits execution to one worker.
-        return True
     if not owner_id:
-        return False
+        return False if require_identity_enabled() else True
     policy = db.scalar(select(UserSystemPolicy).where(
         UserSystemPolicy.id == 1,
     ).with_for_update())
     if policy is None:
-        return False
+        return bool(not owner_id and not require_identity_enabled())
 
     from app.db.forest_models import ForestJob
     from app.db.models import AssetProcessingJob, NotebookGenerationJob, ProcessingJob

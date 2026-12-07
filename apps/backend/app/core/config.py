@@ -62,25 +62,17 @@ class Settings:
 
     @property
     def database_url(self) -> str:
-        """业务库 DSN。
-
-        优先读 `DATABASE_URL`（服务端 PostgreSQL，见 ADR-0019）；缺省时回退到本地
-        SQLite，保持单机开发与旧库离线导入行为不变。切换 DSN 需要重启进程，
-        因为 engine 在导入期创建。
-        """
+        """Required PostgreSQL business database DSN."""
         configured = os.getenv("DATABASE_URL", "").strip()
-        if configured:
-            if configured.startswith("postgres://"):
-                return "postgresql+psycopg://" + configured.removeprefix("postgres://")
-            if configured.startswith("postgresql://"):
-                return "postgresql+psycopg://" + configured.removeprefix("postgresql://")
-            return configured
-        return f"sqlite:///{(self.data_dir / 'notebook.sqlite3').as_posix()}"
-
-    @property
-    def is_sqlite(self) -> bool:
-        """当前 DSN 是否为 SQLite；方言相关分支（PRAGMA、connect_args）以此为准。"""
-        return self.database_url.startswith("sqlite")
+        if not configured:
+            raise RuntimeError("DATABASE_URL is required and must point to PostgreSQL")
+        if configured.startswith("postgres://"):
+            return "postgresql+psycopg://" + configured.removeprefix("postgres://")
+        if configured.startswith("postgresql://"):
+            return "postgresql+psycopg://" + configured.removeprefix("postgresql://")
+        if not configured.startswith("postgresql+psycopg://"):
+            raise RuntimeError("DATABASE_URL must use PostgreSQL with the psycopg driver")
+        return configured
 
 
 settings = Settings(

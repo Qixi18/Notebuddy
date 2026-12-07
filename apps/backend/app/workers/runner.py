@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import logging
-import os
 import signal
 import time
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from sqlalchemy import or_, select, update
 
 from app.core.config import settings
 from app.core.settings_store import DeepSeekWorkerSettings, SettingsWriteError
 from app.db.database import SessionLocal
-from app.db.migrate import migrate_database
 from app.db.models import (
     Asset,
     AssetProcessingJob,
@@ -72,11 +69,8 @@ def _stop(*_: object) -> None:
 
 
 def prepare_worker_database() -> None:
-    """Apply local SQLite migrations or fail closed on a stale PostgreSQL schema."""
-    if settings.is_sqlite:
-        migrate_database()
-    else:
-        check_postgresql_database()
+    """Fail closed when the PostgreSQL business schema is not at its migration head."""
+    check_postgresql_database()
 
 
 def mark_interrupted_jobs(*, force: bool = False) -> int:
@@ -251,51 +245,16 @@ def run_once() -> bool:
     return True
 
 
-@contextmanager
-def exclusive_runner_lock(path: Path):
-    """An OS lock prevents a second runner from treating a live job as interrupted."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as handle:
-        if handle.tell() == 0:
-            handle.write(b"1")
-            handle.flush()
-        handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError as exc:
-                raise RuntimeError("Material worker is already running") from exc
-            try:
-                yield
-            finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                raise RuntimeError("Material worker is already running") from exc
-            try:
-                yield
-            finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
-
-
 def main() -> None:
     provider_settings = DeepSeekWorkerSettings()
     prepare_worker_database()
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
-    # SQLite's file-backed worker mode is intentionally single-process. Shared
-    # PostgreSQL workers coordinate through SKIP LOCKED leases in the task tables.
-    runner_guard = exclusive_runner_lock(settings.data_dir / "worker.lock") if settings.is_sqlite else nullcontext()
+    # PostgreSQL task leases and SKIP LOCKED coordinate concurrent workers.
+    runner_guard = nullcontext()
     with runner_guard:
-        mark_interrupted_jobs(force=settings.is_sqlite)
-        mark_interrupted_forest_jobs(force=settings.is_sqlite)
+        mark_interrupted_jobs()
+        mark_interrupted_forest_jobs()
         next_attachment_cleanup = 0.0
         next_anonymous_expiration = 0.0
         next_task_lease_recovery = time.monotonic() + 15.0

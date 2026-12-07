@@ -6,6 +6,10 @@ import { loadConfig } from '../dist/config.js'
 const base = {
   GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
   GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+  GATEWAY_AUTH_DATABASE_URL: 'postgresql://notebuddy_auth:secret@127.0.0.1:5432/notebuddy_auth',
+  ALIBABA_CLOUD_ACCESS_KEY_ID: 'test-access-key-id',
+  ALIBABA_CLOUD_ACCESS_KEY_SECRET: 'test-access-key-secret',
+  AUTH_EMAIL_FROM: 'noreply@example.test',
 }
 
 const shared = {
@@ -18,8 +22,14 @@ const shared = {
   GATEWAY_ALLOWED_ORIGINS: 'https://app.example.test,app://notebuddy',
 }
 
-test('shared deployment rejects SQLite authentication storage', () => {
-  assert.throws(() => loadConfig({ ...base, GATEWAY_DEPLOYMENT_MODE: 'shared', GATEWAY_MAIL_FROM: 'noreply@example.test', GATEWAY_MAIL_API_KEY: 'test-mail-key' }), /GATEWAY_AUTH_DATABASE_URL/)
+test('local deployment requires PostgreSQL authentication storage', () => {
+  const { GATEWAY_AUTH_DATABASE_URL: _authDb, ...withoutAuthDatabase } = base
+  assert.throws(() => loadConfig(withoutAuthDatabase), /GATEWAY_AUTH_DATABASE_URL/)
+  assert.throws(() => loadConfig({ ...base, GATEWAY_AUTH_DATABASE_URL: 'sqlite:///.runtime/auth.sqlite3' }), /PostgreSQL/)
+})
+
+test('all deployments reject SQLite authentication storage', () => {
+  assert.throws(() => loadConfig({ ...base, GATEWAY_AUTH_DATABASE_URL: 'sqlite:///.runtime/auth.sqlite3' }), /PostgreSQL/)
 })
 
 test('single-user identity bypass is rejected', () => {
@@ -46,5 +56,26 @@ test('shared deployment requires an explicit trusted-origin allowlist', () => {
 test('shared deployment rejects insecure web origins and authentication base URLs', () => {
   assert.throws(() => loadConfig({ ...shared, GATEWAY_ALLOWED_ORIGINS: 'http://app.example.test' }), /HTTPS or approved desktop protocols/)
   assert.throws(() => loadConfig({ ...shared, GATEWAY_AUTH_BASE_URL: 'http://auth.example.test' }), /HTTPS/)
+})
+
+test('email configuration requires real Aliyun DirectMail credentials by default', () => {
+  const { ALIBABA_CLOUD_ACCESS_KEY_ID: _id, ALIBABA_CLOUD_ACCESS_KEY_SECRET: _secret, AUTH_EMAIL_FROM: _from, ...withoutMail } = base
+  assert.throws(() => loadConfig(withoutMail), /ALIBABA_CLOUD_ACCESS_KEY_ID/)
+  const config = loadConfig({
+    ...base,
+  })
+  assert.equal(config.mailProvider, 'aliyun-directmail')
+  assert.equal(config.mailFrom, 'noreply@example.test')
+  assert.equal(config.emailRequired, true)
+})
+
+test('shared deployment rejects explicitly optional email delivery', () => {
+  assert.throws(() => loadConfig({
+    ...shared,
+    EMAIL_REQUIRED: 'false',
+    ALIBABA_CLOUD_ACCESS_KEY_ID: 'test-access-key-id',
+    ALIBABA_CLOUD_ACCESS_KEY_SECRET: 'test-access-key-secret',
+    AUTH_EMAIL_FROM: 'noreply@example.test',
+  }), /EMAIL_REQUIRED/)
 })
 

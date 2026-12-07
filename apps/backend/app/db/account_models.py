@@ -43,7 +43,6 @@ class AccountClaim(Base):
         Index("ix_account_claims_status_created", "status", "created_at"),
         Index(
             "uq_account_claims_one_nonterminal_per_source", "source_owner_id", unique=True,
-            sqlite_where=text(NONTERMINAL_CLAIM_SQL),
             postgresql_where=text(NONTERMINAL_CLAIM_SQL),
         ),
     )
@@ -130,7 +129,6 @@ class AccountDeletion(Base):
         Index("ix_account_deletions_status_created", "status", "created_at"),
         Index(
             "uq_account_deletions_one_active", "principal_id", unique=True,
-            sqlite_where=text("status NOT IN ('completed', 'cancelled')"),
             postgresql_where=text("status NOT IN ('completed', 'cancelled')"),
         ),
     )

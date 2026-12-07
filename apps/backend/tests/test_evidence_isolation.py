@@ -18,6 +18,7 @@ from app.db.database import SessionLocal
 from app.db.migrate import migrate_database
 from app.db.model_utils import new_id
 from app.db.models import Asset, Course, Material, Notebook, NotebookAsset
+from app.services.principal_registry import ensure_principal
 from app.main import app
 
 SECRET = "test-secret-0123456789"
@@ -50,6 +51,7 @@ def _seed_notebook_with_material(owner_id: str) -> tuple[str, str, str]:
     """直接建库：课程 + Notebook + 资产 + 资料，返回 (course, notebook, material)。"""
     now = datetime.now(UTC).replace(tzinfo=None)
     with SessionLocal() as db:
+        ensure_principal(db, principal_id=owner_id, kind="user")
         course = Course(id=new_id(), name=f"{owner_id} 课程", owner_id=owner_id)
         book = Notebook(
             id=new_id(), course_id=course.id, title=f"{owner_id} 笔记", tree_slot=0,

@@ -75,7 +75,10 @@ def preview_backup_upload(file: UploadFile = File(...)) -> dict:
     path = _temporary_upload(file)
     try:
         try:
-            return preview_backup(path, current_database=settings.data_dir / "notebook.sqlite3")
+            return preview_backup(
+                path, current_database=settings.database_url,
+                current_files_dir=settings.originals_dir,
+            )
         except Exception as exc:
             return {"valid": False, "errors": [str(exc)], "conflicts": []}
     finally:

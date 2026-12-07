@@ -194,7 +194,7 @@ def get_diagnostics(db: Session = Depends(get_db)) -> dict:
     _require_operator()
     return {
         "data_dir": str(settings.data_dir),
-        "database": str(settings.data_dir / "notebook.sqlite3"),
+        "database": "PostgreSQL (DATABASE_URL)",
         "originals_dir": str(settings.originals_dir),
         "providers": get_config_status(),
         "limits": {

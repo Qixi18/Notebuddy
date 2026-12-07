@@ -103,6 +103,9 @@ def test_new_file_uses_original_file_and_keeps_preview_separate_from_confirmatio
         return {'id': 'file-api-curriculum', 'expires_at': time.time() + 3600}
 
     monkeypatch.setattr(curriculum_reading, 'upload_source', upload)
+    monkeypatch.setattr(curriculum_reading, 'find_uploaded_source', lambda *_args, **_kwargs: {
+        'id': 'file-api-curriculum', 'expires_at': time.time() + 3600,
+    })
 
     class OriginalFileModel(CurriculumModel):
         settings = SimpleNamespace(deepseek_api_key='test-key')

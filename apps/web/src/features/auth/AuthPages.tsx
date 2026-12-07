@@ -77,14 +77,25 @@ export function AuthPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [mode, setMode] = useState<AuthMode>('signin')
+  const [signInMethod, setSignInMethod] = useState<'password' | 'code'>('password')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [otp, setOtp] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [signupCodePending, setSignupCodePending] = useState(false)
+  const [signinCodePending, setSigninCodePending] = useState(false)
+  const [resetCodePending, setResetCodePending] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const from = (location.state as { from?: string } | null)?.from ?? '/'
   const sessionExpired = Boolean((location.state as { expired?: boolean } | null)?.expired)
+
+  function changeMode(next: AuthMode) {
+    setMode(next); setSignupCodePending(false); setSigninCodePending(false); setResetCodePending(false)
+    setSignInMethod('password'); setOtp(''); setPassword(''); setNewPassword(''); setError(''); setNotice('')
+  }
 
   async function establishSession(session: AuthSession) {
     setExpectedUserId(session.user.id)
@@ -94,23 +105,60 @@ export function AuthPage() {
     window.location.reload()
   }
 
+  async function sendCode() {
+    if (mode === 'signup') await authApi.sendVerification(email.trim())
+    else if (mode === 'forgot') await authApi.requestPasswordReset(email.trim())
+    else await authApi.requestSignInCode(email.trim())
+    if (mode === 'signup') setSignupCodePending(true)
+    else if (mode === 'forgot') setResetCodePending(true)
+    else setSigninCodePending(true)
+    setOtp('')
+    setNotice(mode === 'forgot' || mode === 'signin'
+      ? '如果该邮箱已注册，验证码将发送到邮箱。'
+      : '验证码已发送，请查收邮箱。')
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true); setError(''); setNotice('')
     try {
-      if (mode === 'forgot') {
-        await authApi.requestPasswordReset(email)
-        setNotice('如果该邮箱已注册，重置说明将发送到邮箱。')
-      } else if (mode === 'signup') {
-        await authApi.signUp(name.trim(), email.trim(), password)
-        setNotice('注册已提交。请查收验证邮件，验证后再登录。')
-        setMode('signin')
+      if (mode === 'signup') {
+        if (signupCodePending) {
+          await authApi.verifyEmailCode(email.trim(), otp.trim())
+          changeMode('signin')
+          setNotice('邮箱验证成功，现在可以登录。')
+        } else {
+          await authApi.signUp(name.trim(), email.trim(), password)
+          setSignupCodePending(true)
+          setNotice('验证码已发送，请查收邮箱并输入 6 位验证码。')
+        }
+      } else if (mode === 'forgot') {
+        if (resetCodePending) {
+          await authApi.resetPasswordWithCode(email.trim(), otp.trim(), newPassword)
+          changeMode('signin')
+          setNotice('密码已重置，请使用新密码登录。')
+        } else {
+          await sendCode()
+        }
+      } else if (signInMethod === 'code') {
+        if (signinCodePending) {
+          await authApi.clearDesktopSession()
+          await establishSession(await authApi.signInWithCode(email.trim(), otp.trim()))
+        } else {
+          await sendCode()
+        }
       } else {
         await authApi.clearDesktopSession()
-        const session = await authApi.signIn(email.trim(), password)
-        await establishSession(session)
+        await establishSession(await authApi.signIn(email.trim(), password))
       }
     } catch (reason) { setError(messageOf(reason)) }
+    finally { setBusy(false) }
+  }
+
+  async function resendCode() {
+    setBusy(true); setError(''); setNotice('')
+    try { await sendCode() }
+    catch (reason) { setError(messageOf(reason)) }
     finally { setBusy(false) }
   }
 
@@ -121,46 +169,48 @@ export function AuthPage() {
     finally { setBusy(false) }
   }
 
+  const codePending = mode === 'signup' ? signupCodePending : mode === 'forgot' ? resetCodePending : signinCodePending
   return <main className="auth-screen"><section className="auth-card" aria-labelledby="auth-title">
     <Link className="auth-brand" to="/">NoteBuddy</Link>
     <h1 id="auth-title">{mode === 'signin' ? '欢迎回来' : mode === 'signup' ? '创建账户' : '重置密码'}</h1>
-    <p className="auth-subtitle">{mode === 'forgot' ? '输入注册邮箱，我们会发送重置说明。' : '登录后，你的课程和学习资料会安全地保存在个人账户中。'}</p>
+    <p className="auth-subtitle">{mode === 'forgot'
+      ? resetCodePending ? '输入邮件中的验证码并设置新密码。' : '输入注册邮箱，我们会发送密码重置验证码。'
+      : mode === 'signup' ? signupCodePending ? `验证码已发送至 ${email}。` : '注册后使用邮箱验证码完成验证。'
+      : signInMethod === 'code' ? '使用邮箱验证码快速登录。' : '登录后，你的课程和学习资料会安全地保存在个人账户中。'}</p>
     {sessionExpired && <p className="auth-notice" role="status">登录状态已过期，请重新登录。</p>}
     <form className="auth-form" onSubmit={(event) => void submit(event)}>
-      {mode === 'signup' && <label>昵称<input autoComplete="name" required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} /></label>}
-      <label>邮箱<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-      {mode !== 'forgot' && <label>密码<input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>}
+      {mode === 'signup' && !signupCodePending && <label>昵称<input autoComplete="name" required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} /></label>}
+      <label>邮箱<input type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} readOnly={mode === 'signup' && signupCodePending} /></label>
+      {mode === 'signup' && !signupCodePending && <label>密码<input type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>}
+      {mode === 'signin' && signInMethod === 'password' && <label>密码<input type="password" autoComplete="current-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>}
+      {codePending && <label>6 位邮箱验证码<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} /></label>}
+      {mode === 'forgot' && resetCodePending && <label>新密码<input type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>}
       {error && <p className="auth-error" role="alert">{error}</p>}{notice && <p className="auth-notice" role="status">{notice}</p>}
-      <button className="auth-primary" type="submit" disabled={busy}>{busy ? '处理中…' : mode === 'signin' ? '登录' : mode === 'signup' ? '注册并验证邮箱' : '发送重置说明'}</button>
+      <button className="auth-primary" type="submit" disabled={busy}>{busy ? '处理中…' : mode === 'signup'
+        ? signupCodePending ? '验证邮箱' : '注册并发送验证码'
+        : mode === 'forgot' ? resetCodePending ? '重置密码' : '发送重置验证码'
+        : signInMethod === 'code' ? signinCodePending ? '验证码登录' : '发送登录验证码' : '登录'}</button>
     </form>
-    <div className="auth-links">
-      {mode === 'signin' ? <><button onClick={() => setMode('forgot')}>忘记密码</button><button onClick={() => setMode('signup')}>创建账户</button></> : <button onClick={() => setMode('signin')}>返回登录</button>}
-    </div>
-    {mode === 'signin' && <><button className="auth-secondary" onClick={() => void continueAnonymously()} disabled={busy}>先以访客身份使用</button>{error && email && <button className="auth-secondary" onClick={() => { setBusy(true); void authApi.sendVerification(email.trim()).then(() => setNotice('如果邮箱尚未验证，验证链接已发送。')).catch((reason) => setError(messageOf(reason))).finally(() => setBusy(false)) }}>重新发送验证邮件</button>}</>}
+    {codePending && <button className="auth-secondary" onClick={() => void resendCode()} disabled={busy}>重新发送验证码</button>}
+    {mode === 'signin' && <div className="auth-links"><button onClick={() => changeMode('forgot')}>忘记密码</button><button onClick={() => changeMode('signup')}>创建账户</button></div>}
+    {mode !== 'signin' && <div className="auth-links"><button onClick={() => changeMode('signin')}>返回登录</button></div>}
+    {mode === 'signin' && <>
+      <button className="auth-secondary" onClick={() => { setSignInMethod(signInMethod === 'password' ? 'code' : 'password'); setSigninCodePending(false); setOtp(''); setError(''); setNotice('') }} disabled={busy}>
+        {signInMethod === 'password' ? '改用邮箱验证码登录' : '改用密码登录'}
+      </button>
+      <button className="auth-secondary" onClick={() => void continueAnonymously()} disabled={busy}>先以访客身份使用</button>
+    </>}
   </section></main>
 }
-
 export function VerifyEmailPage() {
   const location = useLocation()
   const error = new URLSearchParams(location.search).has('error')
-  const message = error ? '验证链接无效或已过期，请重新发送验证邮件。' : '邮箱验证完成，请返回登录。'
+  const message = error ? '邮箱验证未完成，请回到注册表单重新获取并输入验证码。' : '邮箱验证现已使用 6 位验证码，请返回注册表单继续。'
   return <main className="auth-screen"><section className="auth-card"><h1>邮箱验证</h1><p className={error ? 'auth-error' : 'auth-notice'} role={error ? 'alert' : 'status'}>{message}</p><Link className="auth-primary auth-link-button" to="/auth">前往登录</Link></section></main>
 }
 
 export function ResetPasswordPage() {
-  const location = useLocation()
-  const navigate = useNavigate()
-  const token = new URLSearchParams(location.search).get('token') ?? ''
-  const [password, setPassword] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function submit(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setMessage('')
-    try { await authApi.resetPassword(token, password); setMessage('密码已更新，请使用新密码登录。'); setTimeout(() => navigate('/auth'), 1200) }
-    catch (error) { setMessage(messageOf(error)) }
-    finally { setBusy(false) }
-  }
-  return <main className="auth-screen"><section className="auth-card"><h1>设置新密码</h1>{!token ? <p className="auth-error" role="alert">重置链接缺少有效凭据。</p> : <form className="auth-form" onSubmit={(event) => void submit(event)}><label>新密码<input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={password} onChange={(event) => setPassword(event.target.value)} /></label><button className="auth-primary" disabled={busy}>更新密码</button></form>}{message && <p role="status">{message}</p>}</section></main>
+  return <main className="auth-screen"><section className="auth-card"><h1>重置密码</h1><p className="auth-subtitle">密码重置现使用邮箱验证码。请返回登录页，选择“忘记密码”继续。</p><Link className="auth-primary auth-link-button" to="/auth">前往登录</Link></section></main>
 }
 
 export function AccountPage() {
@@ -249,7 +299,7 @@ export function AccountPage() {
     setError(''); setNotice(''); setVerificationBusy(true)
     try {
       await authApi.sendVerification(session.user.email)
-      setNotice('验证邮件已发送，请检查收件箱和垃圾邮件文件夹。')
+      setNotice('邮箱验证码已发送，请检查收件箱和垃圾邮件文件夹。')
     } catch (reason) { setError(messageOf(reason)) }
     finally { setVerificationBusy(false) }
   }
@@ -289,7 +339,7 @@ export function AccountPage() {
   return <section className="account-page"><header><p className="auth-brand">NoteBuddy / 账户</p><h1>账户与会话</h1></header>
     {error && <p className="auth-error" role="alert">{error}</p>}{notice && <p className="auth-notice" role="status">{notice}</p>}
     {identity?.role === 'admin' && <Link className="user-system-admin-link" to="/admin/user-system">打开用户系统管理</Link>}
-    <section className="auth-card"><h2>个人资料</h2><p>{session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}</p>{identity && <p className="auth-subtitle">今日 AI 使用 {identity.daily_ai_calls_used} / {identity.daily_ai_calls_limit} 次 · 文件占用 {(identity.storage_bytes_used / 1048576).toFixed(1)} / {(identity.storage_bytes_limit / 1048576).toFixed(1)} MB{identity.anonymous_retention_days ? ` · 访客数据保留 ${identity.anonymous_retention_days} 天` : ''}</p>}<form className="auth-form" onSubmit={(event) => void updateName(event)}><label>昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label><button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button></form>{session?.user.email && !session.user.isAnonymous && <p>{session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}</p>}{session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && <button className="auth-secondary" disabled={verificationBusy} onClick={() => void resendVerification()}>{verificationBusy ? '正在发送…' : '重新发送验证邮件'}</button>}{session?.user.isAnonymous ? <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p> : <form className="auth-form" onSubmit={(event) => void changeEmail(event)}><label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label><button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button><p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p></form>}<button className="auth-danger" onClick={() => void signOut()}>退出登录</button></section>
+    <section className="auth-card"><h2>个人资料</h2><p>{session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}</p>{identity && <p className="auth-subtitle">今日 AI 使用 {identity.daily_ai_calls_used} / {identity.daily_ai_calls_limit} 次 · 文件占用 {(identity.storage_bytes_used / 1048576).toFixed(1)} / {(identity.storage_bytes_limit / 1048576).toFixed(1)} MB{identity.anonymous_retention_days ? ` · 访客数据保留 ${identity.anonymous_retention_days} 天` : ''}</p>}<form className="auth-form" onSubmit={(event) => void updateName(event)}><label>昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label><button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button></form>{session?.user.email && !session.user.isAnonymous && <p>{session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}</p>}{session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && <button className="auth-secondary" disabled={verificationBusy} onClick={() => void resendVerification()}>{verificationBusy ? '正在发送…' : '重新发送验证验证码'}</button>}{session?.user.isAnonymous ? <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p> : <form className="auth-form" onSubmit={(event) => void changeEmail(event)}><label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label><button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button><p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p></form>}<button className="auth-danger" onClick={() => void signOut()}>退出登录</button></section>
     <section className="auth-card"><h2>登录会话</h2><ul className="auth-session-list">{sessions.map((item) => <li key={item.id}><span>{item.id === session?.session.id ? '当前设备 · ' : ''}创建于 {new Date(item.createdAt).toLocaleString()}<br />到期于 {new Date(item.expiresAt).toLocaleString()}</span><button onClick={() => void revoke(item.id)}>撤销</button></li>)}</ul>{sessions.length === 0 && <p>暂无会话信息</p>}<button className="auth-secondary" onClick={() => void revokeOtherSessions()}>退出其他设备</button><button className="auth-danger" onClick={() => void revokeAllSessions()}>退出所有设备</button></section>
     <section className="auth-card"><h2>修改密码</h2>{session?.user.isAnonymous ? <p className="auth-subtitle">访客账户尚未设置密码。完成安全的账户认领后可设置密码。</p> : <form className="auth-form" onSubmit={(event) => void changePassword(event)}><label>当前密码<input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label>新密码<input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label><button className="auth-primary">更新密码并退出其他设备</button></form>}</section>
     <section className="auth-card"><h2>账户安全</h2>{identity?.account_claim_status && <p className={identity.account_claim_status === 'completed' ? 'auth-notice' : identity.account_claim_status === 'manual_review' ? 'auth-error' : 'auth-subtitle'} role="status">账户迁移状态：{({ pending: '已提交，等待处理', frozen: '访客账户已冻结', transferring: '正在转移资源', reconciled: '正在核对迁移结果', completed: '迁移完成', failed_retryable: '迁移遇到暂时问题，系统将自动重试', manual_review: '需要管理员处理' } as Record<string, string>)[identity.account_claim_status] ?? identity.account_claim_status}{identity.account_claim_error_code ? `（${identity.account_claim_error_code}）` : ''}</p>}{session?.user.isAnonymous ? <><p className="auth-subtitle">这是一个独立的访客账户。课程、笔记和文件保存在此账户下；会话过期不会立即清除账户数据。</p><button className="auth-primary" disabled={claimBusy} onClick={() => void beginClaim()}>{claimBusy ? '正在创建授权…' : '升级并保留学习数据'}</button></> : claimAuthorizationActive ? <><p className="auth-subtitle">确认后，系统会冻结访客账户并将预览中的资源转移到当前已验证账户。</p>{claimPreview && <><p>{claimPreview.ready ? '资源已核对，可以迁移。' : '当前资源需要处理后才能迁移。'} · 共 {claimPreview.total_bytes.toLocaleString()} 字节</p><ul>{Object.entries(claimPreview.resource_counts).map(([name, count]) => <li key={name}>{name}：{count}</li>)}</ul>{claimPreview.conflict_codes.length > 0 && <p className="auth-error">待处理事项：{claimPreview.conflict_codes.join('、')}</p>}<button className="auth-primary" disabled={claimBusy || !claimPreview.ready} onClick={() => void confirmClaim()}>{claimBusy ? '正在确认…' : '确认迁移资源'}</button></>}</> : <p className="auth-subtitle">账户注销将冻结当前身份、撤销登录会话并清理归属资源。无法安全归属的数据会进入管理员复核。</p>}{session && <><label className="auth-delete-confirm"><input type="checkbox" checked={deletionConfirmed} onChange={(event) => setDeletionConfirmed(event.target.checked)} />我已了解账户数据将被清理，且无法撤销。</label><button className="auth-danger" disabled={claimBusy || !deletionConfirmed} onClick={() => void deleteAccount()}>{claimBusy ? '正在提交注销…' : '注销并删除账户数据'}</button></>}</section>

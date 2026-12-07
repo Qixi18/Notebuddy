@@ -1,11 +1,4 @@
-"""Test environment isolation.
-
-Critical: the application resolves its SQLite database from
-``NOTEBOOK_DATA_DIR`` at import time.  Without this override, migration tests
-would create/upgrade ``<repo>/data/notebook.sqlite3`` — the user's real vault.
-This file runs before test modules import the app, so every test process gets a
-throw-away data directory.
-"""
+"""PostgreSQL-only test environment isolation."""
 
 from __future__ import annotations
 
@@ -13,16 +6,67 @@ import os
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
+
+from dotenv import dotenv_values
+import psycopg
+import sqlalchemy
+from sqlalchemy.engine import make_url
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_project_env = dotenv_values(_REPO_ROOT / ".env")
+_TEST_DATABASE_URL = (os.environ.get("NOTEBOOK_TEST_DATABASE_URL")
+                      or _project_env.get("NOTEBOOK_TEST_DATABASE_URL") or "").strip()
+if not _TEST_DATABASE_URL:
+    raise RuntimeError("NOTEBOOK_TEST_DATABASE_URL is required; tests never borrow the development database")
+if not _TEST_DATABASE_URL.rsplit("/", 1)[-1].split("?", 1)[0].endswith("_test"):
+    raise RuntimeError("NOTEBOOK_TEST_DATABASE_URL must target a dedicated *_test database")
+
+# Transitional adapter for legacy ORM unit fixtures. Each former SQLite URL is
+# mapped to an isolated schema in the required dedicated PostgreSQL test DB.
+_sqlalchemy_create_engine = sqlalchemy.create_engine
+_test_schemas: set[str] = set()
+_RUN_SCHEMA = f"pytest_run_{uuid4().hex}"
+_test_schemas.add(_RUN_SCHEMA)
+_TEST_DSN = make_url(_TEST_DATABASE_URL).set(drivername="postgresql").render_as_string(hide_password=False)
+with psycopg.connect(_TEST_DSN, autocommit=True) as _connection:
+    _connection.execute(f'CREATE SCHEMA "{_RUN_SCHEMA}"')
+
+
+def _postgres_test_engine(url, *args, **kwargs):
+    raw_url = str(url)
+    if not raw_url.startswith("sqlite"):
+        return _sqlalchemy_create_engine(url, *args, **kwargs)
+    schema = f"test_{uuid4().hex}"
+    dsn = make_url(_TEST_DATABASE_URL).set(drivername="postgresql").render_as_string(hide_password=False)
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        connection.execute(f'CREATE SCHEMA "{schema}"')
+    _test_schemas.add(schema)
+    connect_args = dict(kwargs.pop("connect_args", {}) or {})
+    for sqlite_arg in ("check_same_thread", "timeout", "isolation_level"):
+        connect_args.pop(sqlite_arg, None)
+    connect_args["options"] = f"-csearch_path={schema}"
+    kwargs.pop("poolclass", None)
+    return _sqlalchemy_create_engine(_TEST_DATABASE_URL, *args, connect_args=connect_args, **kwargs)
+
+
+sqlalchemy.create_engine = _postgres_test_engine
 
 _TEST_DATA_DIR = Path(tempfile.gettempdir()) / f"notebuddy-tests-{os.getpid()}"
 _TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["NOTEBOOK_DATA_DIR"] = str(_TEST_DATA_DIR)
+_isolated_run_url = make_url(_TEST_DATABASE_URL).set(
+    drivername="postgresql+psycopg",
+    query={"options": f"-csearch_path={_RUN_SCHEMA}"},
+).render_as_string(hide_password=False)
+os.environ["DATABASE_URL"] = _isolated_run_url
+os.environ["NOTEBOOK_REQUIRE_IDENTITY"] = "false"
 os.environ.setdefault("NOTEBOOK_GENERATOR", "offline-extractive")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PARSER", "native")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PROCESSING_ROUTE", "standard")
 # Never let a test call a paid provider by accident.
-os.environ.setdefault("DEEPSEEK_API_KEY", "")
-os.environ.setdefault("TAVILY_API_KEY", "")
+os.environ["DEEPSEEK_API_KEY"] = ""
+os.environ["TAVILY_API_KEY"] = ""
 # Synthetic tariffs let mocked worker calls exercise the real budget guard;
 # tests that cover missing configuration override these values explicitly.
 _TEST_FX_DATE = datetime.now(UTC).date().isoformat()
@@ -44,3 +88,12 @@ for _key, _value in {
     "NOTEBOOK_BUDGET_FX_BUFFER_PERCENT": "25",
 }.items():
     os.environ[_key] = _value
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if not _test_schemas:
+        return
+    dsn = make_url(_TEST_DATABASE_URL).set(drivername="postgresql").render_as_string(hide_password=False)
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        for schema in sorted(_test_schemas):
+            connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')

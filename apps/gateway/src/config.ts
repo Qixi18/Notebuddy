@@ -1,3 +1,7 @@
+import { config as loadDotEnv } from 'dotenv'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 /**
  * Gateway 配置（ADR-0020）。
  *
@@ -12,18 +16,22 @@ export interface GatewayConfig {
   allowedOrigins: string[]
   /** Better Auth 密钥；必填，避免以弱/缺省密钥启动。 */
   authSecret: string
-  /** 认证库路径（开发 SQLite；生产由 PG 迁移线接管）。 */
-  authDbPath: string
-  authDatabaseUrl: string | null
+  /** Required PostgreSQL authentication database; kept separate from business data. */
+  authDatabaseUrl: string
   /** Better Auth 自身 baseURL，用于回调与 Origin 校验。 */
   authBaseUrl: string
   /** 是否允许缺少 Origin 的写请求（默认拒绝，用于补 CSRF 缺口）。 */
   allowMissingOrigin: boolean
   deploymentMode: 'local' | 'shared'
+  emailRequired: boolean
+  mailProvider: 'aliyun-directmail'
   mailFrom: string | null
-  mailApiKey: string | null
+  mailFromAlias: string
+  mailAccessKeyId: string | null
+  mailAccessKeySecret: string | null
+  mailRegionId: string
+  mailEndpoint: string
 }
-
 function positiveInt(raw: string | undefined, fallback: number, name: string): number {
   if (!raw) return fallback
   const value = Number.parseInt(raw, 10)
@@ -50,6 +58,9 @@ function isSecureTrustedOrigin(origin: string): boolean {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig {
+  if (env === process.env) {
+    loadDotEnv({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env') })
+  }
   const internalSecret = (env.GATEWAY_INTERNAL_SECRET ?? '').trim()
   if (internalSecret.length < 16) {
     throw new Error(
@@ -69,14 +80,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if ((env.GATEWAY_SINGLE_USER ?? 'false').trim().toLowerCase() === 'true') {
     throw new Error('GATEWAY_SINGLE_USER is no longer supported; requests must use Better Auth sessions')
   }
-  const mailFrom = (env.GATEWAY_MAIL_FROM ?? '').trim() || null
-  const mailApiKey = (env.GATEWAY_MAIL_API_KEY ?? '').trim() || null
-  if (deploymentMode === 'shared' && (!mailFrom || !mailApiKey)) {
-    throw new Error('GATEWAY_MAIL_FROM and GATEWAY_MAIL_API_KEY are required in shared mode')
+  const rawEmailRequired = (env.EMAIL_REQUIRED ?? 'true').trim().toLowerCase()
+  if (!['true', 'false'].includes(rawEmailRequired)) throw new Error('EMAIL_REQUIRED must be true or false')
+  const emailRequired = rawEmailRequired === 'true'
+  if (deploymentMode === 'shared' && !emailRequired) throw new Error('EMAIL_REQUIRED must be true in shared mode')
+  const mailProvider = (env.EMAIL_PROVIDER ?? 'aliyun-directmail').trim().toLowerCase()
+  if (mailProvider !== 'aliyun-directmail') throw new Error('EMAIL_PROVIDER must be aliyun-directmail')
+  const mailFrom = (env.AUTH_EMAIL_FROM ?? '').trim() || null
+  const mailFromAlias = (env.AUTH_EMAIL_FROM_ALIAS ?? 'NoteBuddy').trim()
+  const mailAccessKeyId = (env.ALIBABA_CLOUD_ACCESS_KEY_ID ?? '').trim() || null
+  const mailAccessKeySecret = (env.ALIBABA_CLOUD_ACCESS_KEY_SECRET ?? '').trim() || null
+  if (emailRequired && (!mailFrom || !mailAccessKeyId || !mailAccessKeySecret)) {
+    throw new Error('AUTH_EMAIL_FROM, ALIBABA_CLOUD_ACCESS_KEY_ID, and ALIBABA_CLOUD_ACCESS_KEY_SECRET are required when EMAIL_REQUIRED=true')
   }
-  const authDatabaseUrl = (env.GATEWAY_AUTH_DATABASE_URL ?? '').trim() || null
-  if (deploymentMode === 'shared' && !authDatabaseUrl?.match(/^postgres(?:ql)?:\/\//)) {
-    throw new Error('GATEWAY_AUTH_DATABASE_URL must point to PostgreSQL in shared mode')
+  if (deploymentMode === 'shared' && (!mailFrom || !mailAccessKeyId || !mailAccessKeySecret)) {
+    throw new Error('Aliyun DirectMail credentials and AUTH_EMAIL_FROM are required in shared mode')
+  }
+  const authDatabaseUrl = (env.GATEWAY_AUTH_DATABASE_URL ?? '').trim()
+  if (!authDatabaseUrl.match(/^postgres(?:ql)?:\/\//)) {
+    throw new Error('GATEWAY_AUTH_DATABASE_URL is required and must point to PostgreSQL')
   }
   const allowMissingOrigin = (env.GATEWAY_ALLOW_MISSING_ORIGIN ?? 'false').trim().toLowerCase() === 'true'
   if (deploymentMode === 'shared' && allowMissingOrigin) {
@@ -107,12 +129,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     internalSecret,
     allowedOrigins: allowedOrigins.concat('notebuddy://auth'),
     authSecret,
-    authDbPath: (env.GATEWAY_AUTH_DB ?? '.runtime/gateway-auth.sqlite3').trim(),
     authDatabaseUrl,
     authBaseUrl,
     allowMissingOrigin,
     deploymentMode,
+    emailRequired,
+    mailProvider: 'aliyun-directmail',
     mailFrom,
-    mailApiKey,
+    mailFromAlias,
+    mailAccessKeyId,
+    mailAccessKeySecret,
+    mailRegionId: (env.ALIYUN_DIRECTMAIL_REGION_ID ?? 'cn-hangzhou').trim(),
+    mailEndpoint: (env.ALIYUN_DIRECTMAIL_ENDPOINT ?? 'dm.aliyuncs.com').trim(),
   }
 }

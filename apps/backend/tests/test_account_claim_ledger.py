@@ -183,7 +183,7 @@ def test_ledger_schema_has_a_partial_unique_index_for_nonterminal_claims() -> No
         item for item in inspector.get_indexes("account_claims")
         if item["name"] == "uq_account_claims_one_nonterminal_per_source"
     )
-    predicate = index.get("dialect_options", {}).get("sqlite_where")
+    predicate = index.get("dialect_options", {}).get("postgresql_where")
     assert predicate is not None
     assert "completed" in str(predicate)
     assert "cancelled" in str(predicate)

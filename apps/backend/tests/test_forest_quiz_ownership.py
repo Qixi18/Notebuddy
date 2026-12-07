@@ -26,6 +26,7 @@ from app.db.models import (
     QuizItem,
     ReviewArtifact,
 )
+from app.services.principal_registry import ensure_principal
 from app.main import app
 
 SECRET = "test-secret-0123456789"
@@ -57,6 +58,7 @@ def _headers(principal_id: str) -> dict[str, str]:
 def _seed(owner_id: str) -> dict[str, str]:
     now = datetime.now(UTC).replace(tzinfo=None)
     with SessionLocal() as db:
+        ensure_principal(db, principal_id=owner_id, kind="user")
         course = Course(id=new_id(), name=f"{owner_id} 课程", owner_id=owner_id)
         db.add(course)
         db.commit()
@@ -81,9 +83,12 @@ def _seed(owner_id: str) -> dict[str, str]:
         )
         db.add(artifact)
         db.commit()
-        course_job = ForestJob(id=new_id(), kind="notebook_relations", course_id=course.id)
-        orphan_job = ForestJob(id=new_id(), kind="curriculum_import", course_id=None)
-        imported = CurriculumImport(id=new_id(), status="pending")
+        course_job = ForestJob(id=new_id(), owner_id=owner_id, principal_version=1,
+                               kind="notebook_relations", course_id=course.id)
+        orphan_job = ForestJob(id=new_id(), owner_id=owner_id, principal_version=1,
+                               kind="curriculum_import", course_id=None)
+        imported = CurriculumImport(id=new_id(), owner_id=owner_id, principal_version=1,
+                                    status="pending")
         db.add_all([course_job, orphan_job, imported])
         db.commit()
         return {

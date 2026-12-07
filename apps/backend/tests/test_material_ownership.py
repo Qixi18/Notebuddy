@@ -14,6 +14,7 @@ from app.db.database import SessionLocal
 from app.db.migrate import migrate_database
 from app.db.model_utils import new_id
 from app.db.models import Asset, Course, Material, Notebook, NotebookAsset
+from app.services.principal_registry import ensure_principal
 from app.main import app
 
 SECRET = "test-secret-0123456789"
@@ -50,6 +51,7 @@ def _seed(owner_id: str) -> dict[str, str]:
     settings.originals_dir.mkdir(parents=True, exist_ok=True)
     (settings.originals_dir / file_name).write_bytes(payload)
     with SessionLocal() as db:
+        ensure_principal(db, principal_id=owner_id, kind="user")
         course = Course(id=new_id(), name=f"{owner_id} 课程", owner_id=owner_id)
         db.add(course)
         db.commit()

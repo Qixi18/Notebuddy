@@ -6,6 +6,8 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 **用户系统四阶段改造（2026-12-06，持续开发中）**：`feat/auth-database` 已加入 Gateway/Better Auth 认证骨架、Backend 签名主体校验及部分业务 owner 隔离、Web 账户/会话页面，以及独立 PostgreSQL 迁移线。它们尚不构成完整用户系统：匿名账户认领、注销清理、任务/文件/检索完整隔离、额度与真实 PostgreSQL/Electron 验收仍未完成。详细开发依据与门禁记录在工作区交流文档目录；架构决策索引见 [ADR 索引](docs/architecture-decisions/README.md)，其中 [ADR-0018](docs/architecture-decisions/ADR-0018-desktop-origin-packaging.md) 至 [ADR-0022](docs/architecture-decisions/ADR-0022-worker-task-identity-and-fencing.md) 仍为 Proposed。不要把代码落地或 SQLite 自动测试通过表述为 PostgreSQL、打包桌面端或生产验收通过。
 
+**认证邮件（2026-12-07）**：Gateway 使用阿里云 DirectMail 投递注册验证码、免密登录验证码和密码重置验证码。验证码为 6 位，默认 5 分钟有效、最多尝试 3 次，并仅以哈希保存；邮件服务配置见 [.env.example](.env.example)。本地与共享模式默认都要求真实邮件配置，缺失或投递失败时不输出验证码或重置链接到日志。真实阿里云投递尚待配置有效 RAM 凭证后验收；邮箱变更仍使用原有邮件链接流程。
+
 **学习笔记生成（2026-11-30）**　新 DeepSeek 任务按课程线索分批写讲解，逐批对照资料审读并用编辑器的 KaTeX 验收行内和独立公式。每批最多修正一次，验收合格后再合并保存。生成仍使用 Markdown 和本地批次来源。独立部署后端时，包含公式的新版任务也需要安装 Node.js 和 Web 依赖。见 [ADR-0013](docs/architecture-decisions/ADR-0013-reviewed-notebook-generation.md)（Proposed）。
 
 **移除文件消费上限（2026-11-10）**：文件处理不再受固定 10 元额度或预估金额限制，保留历史用量和费用记录；旧耗尽/超额任务可继续重试。无数据库迁移，见 [ADR-0008](docs/architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)（Proposed）。
@@ -22,7 +24,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 **DeepSeek 原文件直读（2026-11-24）**。Notebook 的 PDF、PPTX、DOCX 和源图片统一交给 DeepSeek 读取。上传前可检查配置。点击笔记工具栏的「查看此段来源」可核对原件。新 PDF 中能在本地文字层唯一核实的引用可直达原页，其他引用可打开整份资料。历史页级引用继续定位旧解析页。[解析说明](docs/parsing.md)
 
-- 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。默认本地开发使用 SQLite；用户系统开发线正在增加共享 PostgreSQL 部署能力，尚未通过真实数据库验收。
+- 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。Backend 业务数据与 Gateway 认证数据均使用独立 PostgreSQL 数据库，本地开发由 `scripts/postgres-local.ps1` 管理项目专属 PostgreSQL 16 实例。
 - 资料上传后进入持久任务队列，由独立执行器解析。解析结果保留原件来源与告警，识别失败可用原件重试。
 - Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文。Notebook 编辑器支持基于选区的 AI 局部修订；建议须经审核 API，并以 revision/CAS 写入正文。AI 不直接改写正式正文。[选区修订](docs/architecture-decisions/ADR-0012-notebook-selection-revision.md)
 - 课程答疑支持持久会话、资料检索、来源展示与可选的网络搜索。未配置外部模型时存在本地降级路径；降级结果不代表真实模型质量。
@@ -35,7 +37,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 | 路径 | 内容 |
 | --- | --- |
 | `apps/web` | React、TypeScript、Vite 前端 |
-| `apps/backend` | FastAPI、SQLite、Alembic、解析与任务执行器 |
+| `apps/backend` | FastAPI、PostgreSQL、Alembic、解析与任务执行器 |
 | `apps/desktop` | Electron 桌面包装 |
 | `scripts` | 本地启动、检查和辅助脚本 |
 | `docs` | 架构、接口、专项设计与验收记录 |

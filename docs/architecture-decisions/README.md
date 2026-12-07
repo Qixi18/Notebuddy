@@ -43,6 +43,8 @@
 - [ADR-0023：匿名账户认领与业务数据转移](ADR-0023-anonymous-account-claim.md) — Accepted（2026-12-06，维护者确认按提案继续实施）；定义源/目标双边证明、认证 outbox/业务 inbox、owner manifest、冻结与逐项对账。
 - [ADR-0024：SQLite 历史数据按显式主体映射导入 PostgreSQL](ADR-0024-explicit-owner-postgresql-import.md) — Proposed，迁移工具要求逐主体映射、FK 归属解析、owner 隔离文件路径、源快照 dry-run 和幂等续跑；需数据库/运维审查及隔离演练。
 - [ADR-0025：跨队列 Worker 并发与主体配额](ADR-0025-worker-concurrency-policy.md) — Proposed，四类用户任务共享 PostgreSQL 策略行锁及全局/主体并发上限；公平 FIFO 与真实多 Worker 竞争仍待后续决策和隔离验收。
+- [ADR-0026：邮箱 OTP 与阿里云 DirectMail](ADR-0026-email-otp-and-directmail.md) — Proposed，沿用 Better Auth 认证存储，以 6 位邮箱验证码支持注册验证、免密登录和密码重置；更改邮箱保留原邮件链接流程，真实 DirectMail 与 PostgreSQL 验收待完成。
+- [ADR-0027：仅 PostgreSQL 应用运行时](ADR-0027-postgresql-only-runtime.md) — Proposed，Backend 与 Gateway 都必须配置 PostgreSQL，退役 SQLite 运行时及回退路径，改造备份和测试。
 
 ## 状态含义
 

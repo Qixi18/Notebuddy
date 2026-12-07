@@ -75,7 +75,7 @@ CREATE_STATEMENTS = (
     'CREATE UNIQUE INDEX uq_forest_jobs_idempotency_key ON forest_jobs (idempotency_key)',
     'CREATE INDEX ix_knowledge_nodes_course_id ON knowledge_nodes (course_id)',
     'CREATE INDEX ix_notebooks_owner_id ON notebooks (owner_id)',
-    'CREATE UNIQUE INDEX uq_notebooks_default ON notebooks (course_id)',
+    'CREATE UNIQUE INDEX uq_notebooks_default ON notebooks (course_id) WHERE is_default IS TRUE',
     'CREATE INDEX ix_conversations_course_id ON conversations (course_id)',
     'CREATE INDEX ix_conversations_notebook_id ON conversations (notebook_id)',
     'CREATE INDEX ix_knowledge_edges_course_id ON knowledge_edges (course_id)',

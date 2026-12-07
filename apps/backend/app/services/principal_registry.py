@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, timedelta
 
-from sqlalchemy import and_, exists, or_, select, update
+from sqlalchemy import and_, exists, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -91,19 +91,30 @@ def principal_execution_snapshot(db: Session) -> tuple[str | None, int | None]:
 def eligible_task_owner(task_model):
     """SQL predicate fencing queued work to a currently active principal version.
 
-    Local SQLite remains compatible with its single-user legacy queue. Shared
-    PostgreSQL workers require an explicit owner/version pair and a live registry row.
+    Shared/identity-enforced deployments require an explicit owner/version pair and
+    a live registry row. Local single-user development keeps its ownerless operator
+    queue, matching the request identity policy.
     """
-    from app.core.config import settings
+    from app.core.identity import require_identity_enabled
 
-    anonymous_legacy = and_(task_model.owner_id.is_(None), task_model.principal_version.is_(None))
+    if not require_identity_enabled():
+        return and_(
+            (task_model.owner_id.is_(None) & task_model.principal_version.is_(None))
+            | (
+                task_model.owner_id.is_not(None)
+                & task_model.principal_version.is_not(None)
+                & exists(select(UserPrincipal.id).where(
+                    UserPrincipal.id == task_model.owner_id,
+                    UserPrincipal.status == "active",
+                    UserPrincipal.status_version == task_model.principal_version,
+                ))
+            )
+        )
     registered_live = exists(select(UserPrincipal.id).where(
         UserPrincipal.id == task_model.owner_id,
         UserPrincipal.status == "active",
         UserPrincipal.status_version == task_model.principal_version,
     ))
-    if settings.is_sqlite:
-        return or_(anonymous_legacy, and_(task_model.owner_id.is_not(None), registered_live))
     return and_(task_model.owner_id.is_not(None), task_model.principal_version.is_not(None), registered_live)
 
 
@@ -118,10 +129,10 @@ def require_admin(db: Session, principal_id: str | None) -> UserPrincipal:
 
 
 def principal_snapshot_is_current(db: Session, owner_id: str | None, version: int | None) -> bool:
-    from app.core.config import settings
-
     if owner_id is None and version is None:
-        return settings.is_sqlite
+        from app.core.identity import require_identity_enabled
+
+        return not require_identity_enabled()
     if owner_id is None or version is None:
         return False
     row = db.get(UserPrincipal, owner_id)

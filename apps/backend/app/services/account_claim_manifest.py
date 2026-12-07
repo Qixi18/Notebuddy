@@ -368,7 +368,9 @@ def build_account_claim_manifest(db: Session, *, source_owner_id: str) -> Accoun
             selected_ids.setdefault("processing_steps", set()).add(checkpoint.id)
             owned.setdefault("processing_steps", {}).setdefault(source_owner_id, set()).add(checkpoint.id)
             all_owners.setdefault("processing_steps", {}).setdefault(source_owner_id, set()).add(checkpoint.id)
-    for attachment in db.scalars(select(Base.metadata.tables["notebook_attachments"])):
+    for attachment in db.execute(
+        select(Base.metadata.tables["notebook_attachments"])
+    ).mappings():
         if attachment["notebook_id"] in notebook_ids:
             selected_ids.setdefault("notebook_attachments", set()).add(str(attachment["id"]))
             owned.setdefault("notebook_attachments", {}).setdefault(source_owner_id, set()).add(str(attachment["id"]))

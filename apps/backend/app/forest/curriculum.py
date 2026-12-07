@@ -134,6 +134,7 @@ def create_import(
     owner_id, principal_version = principal_execution_snapshot(db)
     record = CurriculumImport(
         id=new_id(), input_text=(text or "").strip(), owner_id=owner_id,
+        principal_version=principal_version,
     )
     destination = temporary = None
     try:

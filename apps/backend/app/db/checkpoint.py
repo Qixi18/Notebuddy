@@ -1,4 +1,4 @@
-"""Small, verifiable local data checkpoints used before migrations and deletion."""
+"""Verifiable PostgreSQL checkpoints used before migrations and destructive actions."""
 
 from __future__ import annotations
 
@@ -6,10 +6,13 @@ import argparse
 import hashlib
 import json
 import shutil
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+
+import psycopg
+
+from app.core.config import settings
+from app.db.postgres_tools import pg_dump_custom, pg_restore_listing, pg_restore_validate, psycopg_dsn
 
 
 def _sha256(path: Path) -> str:
@@ -20,20 +23,28 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def referenced_original_names(connection: sqlite3.Connection, *, include_removed: bool = True) -> set[str]:
-    """Read only stored originals; old databases need no forest tables."""
-    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    names = set()
-    if "materials" in tables:
-        suffix = "" if include_removed else " WHERE deleted_at IS NULL"
-        names.update(row[0] for row in connection.execute("SELECT stored_filename FROM materials" + suffix))
-    if "curriculum_imports" in tables:
-        names.update(row[0] for row in connection.execute("SELECT stored_filename FROM curriculum_imports WHERE stored_filename IS NOT NULL"))
+def referenced_original_names(connection: psycopg.Connection, *, include_removed: bool = True) -> set[str]:
+    """Read source files referenced by business records in the connected PG database."""
+    names: set[str] = set()
+    suffix = "" if include_removed else " WHERE deleted_at IS NULL"
+    names.update(row[0] for row in connection.execute("SELECT stored_filename FROM materials" + suffix)
+                 if isinstance(row[0], str) and row[0])
+    names.update(row[0] for row in connection.execute(
+        "SELECT stored_filename FROM curriculum_imports WHERE stored_filename IS NOT NULL"
+    ) if isinstance(row[0], str) and row[0])
     return names
 
 
+def referenced_asset_keys(connection: psycopg.Connection) -> set[str]:
+    return {row[0] for row in connection.execute(
+        "SELECT storage_key FROM assets WHERE state NOT IN ('deleted','missing')"
+    ) if isinstance(row[0], str) and row[0]}
+
+
 def validate_original_name(name: str) -> None:
-    if not isinstance(name, str) or not name or name in {".", ".."} or any(character in name for character in ("/", "\\", ":")) or Path(name).name != name:
+    if not isinstance(name, str) or not name or name in {".", ".."} or any(
+        character in name for character in ("/", "\\", ":")
+    ) or Path(name).name != name:
         raise ValueError("Unsafe stored filename in database")
 
 
@@ -64,70 +75,50 @@ def _copy_asset_key(data_dir: Path, destination: Path, key: str) -> dict:
     return {"key": key, "bytes": target.stat().st_size, "sha256": _sha256(target)}
 
 
-def create_checkpoint(data_dir: Path, destination: Path) -> Path:
-    """Snapshot SQLite online, then copy immutable originals into a new directory."""
-    database = data_dir / "notebook.sqlite3"
-    if not database.is_file():
-        raise FileNotFoundError(database)
+def create_checkpoint(data_dir: Path, destination: Path, *, database_url: str | None = None) -> Path:
+    """Dump PostgreSQL in custom format and copy referenced originals/assets."""
+    dsn = database_url or settings.database_url
     if destination.exists():
         raise FileExistsError(destination)
     destination.mkdir(parents=True)
     try:
-        with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(
-            destination / "notebook.sqlite3"
-        )) as target:
-            source.backup(target)
+        dump = destination / "database.dump"
+        pg_dump_custom(dsn, dump)
+        with psycopg.connect(psycopg_dsn(dsn)) as connection:
+            names = sorted(referenced_original_names(connection))
+            asset_keys = sorted(referenced_asset_keys(connection))
         originals = destination / "originals"
         originals.mkdir()
-        asset_files = []
-        unavailable_assets = []
         files = []
-        unavailable_originals = []
-        with closing(sqlite3.connect(destination / "notebook.sqlite3")) as snapshot:
-            raw_names = referenced_original_names(snapshot)
-            filenames = sorted(name for name in raw_names
-                               if isinstance(name, str) and not Path(name).is_absolute()
-                               and "/" not in name and "\\" not in name)
-            if raw_names - set(filenames):
-                raise ValueError("Unsafe stored filename in database")
-            tables = {row[0] for row in snapshot.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            asset_keys = sorted(row[0] for row in snapshot.execute(
-                "SELECT storage_key FROM assets WHERE state NOT IN ('deleted','missing')"
-            )) if "assets" in tables else []
-        for name in filenames:
+        missing_originals = []
+        for name in names:
             validate_original_name(name)
             source = data_dir / "originals" / name
             if source.is_symlink() or source.parent.is_symlink():
                 raise ValueError(f"Original path is unsafe: {name}")
-            if not source.exists():
-                unavailable_originals.append({"name": name, "status": "missing"})
-                continue
             if not source.is_file():
-                unavailable_originals.append({"name": name, "status": "unreadable"})
+                missing_originals.append({"name": name, "status": "missing"})
                 continue
             target = originals / name
-            try:
-                shutil.copy2(source, target)
-            except OSError:
-                unavailable_originals.append({"name": name, "status": "unreadable"})
-                target.unlink(missing_ok=True)
-                continue
+            shutil.copy2(source, target)
             files.append({"name": name, "bytes": target.stat().st_size, "sha256": _sha256(target)})
+        assets = []
+        missing_assets = []
         for key in asset_keys:
             try:
-                asset_files.append(_copy_asset_key(data_dir, destination, key))
+                assets.append(_copy_asset_key(data_dir, destination, key))
             except FileNotFoundError:
-                unavailable_assets.append({"key": key, "status": "missing"})
-            except OSError:
-                unavailable_assets.append({"key": key, "status": "unreadable"})
+                missing_assets.append({"key": key, "status": "missing"})
         manifest = {
-            "format": 1,
+            "format": 2,
+            "database_format": "postgresql-custom-v1",
             "created_at": datetime.now(UTC).isoformat(),
-            "database_sha256": _sha256(destination / "notebook.sqlite3"),
+            "database_sha256": _sha256(dump),
+            "database_listing_sha256": hashlib.sha256(pg_restore_listing(dump).encode()).hexdigest(),
             "originals": files,
-            "assets": asset_files,
-            "unavailable_originals": unavailable_originals,
-            "unavailable_assets": unavailable_assets,
+            "assets": assets,
+            "unavailable_originals": missing_originals,
+            "unavailable_assets": missing_assets,
         }
         (destination / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -141,38 +132,22 @@ def create_checkpoint(data_dir: Path, destination: Path) -> Path:
 
 def verify_checkpoint(checkpoint: Path) -> dict:
     manifest = json.loads((checkpoint / "manifest.json").read_text(encoding="utf-8"))
-    database = checkpoint / "notebook.sqlite3"
-    if manifest["format"] != 1 or _sha256(database) != manifest["database_sha256"]:
-        raise ValueError("Checkpoint database hash mismatch")
-    with closing(sqlite3.connect(database)) as connection:
-        if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise ValueError("Checkpoint database integrity check failed")
-        expected_originals = referenced_original_names(connection)
-        recorded_originals = {entry["name"] for entry in manifest["originals"]}
-        recorded_originals.update(entry["name"] for entry in manifest.get("unavailable_originals", []))
-        if expected_originals != recorded_originals:
-            raise ValueError("Checkpoint database references an unlisted original")
-        tables = {row[0] for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        )}
-        db_asset_keys = {row[0] for row in connection.execute(
-            "SELECT storage_key FROM assets WHERE state NOT IN ('deleted','missing')"
-        )} if "assets" in tables else set()
-    manifest_asset_keys = {entry["key"] for entry in manifest.get("assets", [])}
-    manifest_asset_keys.update(entry["key"] for entry in manifest.get("unavailable_assets", []))
-    if db_asset_keys != manifest_asset_keys:
-        raise ValueError("Checkpoint database Asset references do not match the manifest")
-    for entry in manifest["originals"]:
-        name = entry["name"]
+    dump = checkpoint / "database.dump"
+    if (manifest.get("format") != 2 or manifest.get("database_format") != "postgresql-custom-v1"
+            or _sha256(dump) != manifest.get("database_sha256")):
+        raise ValueError("Checkpoint PostgreSQL dump hash mismatch")
+    listing = pg_restore_listing(dump)
+    pg_restore_validate(dump)
+    if hashlib.sha256(listing.encode()).hexdigest() != manifest.get("database_listing_sha256"):
+        raise ValueError("Checkpoint PostgreSQL dump listing mismatch")
+    recorded_names = {entry["name"] for entry in manifest.get("originals", [])}
+    recorded_names.update(entry["name"] for entry in manifest.get("unavailable_originals", []))
+    for name in recorded_names:
         validate_original_name(name)
-        path = checkpoint / "originals" / name
-        if path.stat().st_size != entry["bytes"] or _sha256(path) != entry["sha256"]:
-            raise ValueError(f"Checkpoint original hash mismatch: {name}")
-    for entry in manifest.get("unavailable_originals", []):
-        name = entry["name"]
-        validate_original_name(name)
-        if (checkpoint / "originals" / name).exists():
-            raise ValueError(f"Unavailable original unexpectedly exists: {name}")
+    for entry in manifest.get("originals", []):
+        path = checkpoint / "originals" / entry["name"]
+        if not path.is_file() or path.stat().st_size != entry["bytes"] or _sha256(path) != entry["sha256"]:
+            raise ValueError(f"Checkpoint original hash mismatch: {entry['name']}")
     for entry in manifest.get("assets", []):
         key = entry["key"]
         if (not isinstance(key, str) or not key or Path(key).is_absolute()
@@ -182,25 +157,18 @@ def verify_checkpoint(checkpoint: Path) -> dict:
         if (not path.is_relative_to(checkpoint.resolve()) or not path.is_file()
                 or path.stat().st_size != entry["bytes"] or _sha256(path) != entry["sha256"]):
             raise ValueError(f"Checkpoint asset hash mismatch: {key}")
-    for entry in manifest.get("unavailable_assets", []):
-        key = entry["key"]
-        if (not isinstance(key, str) or not key or Path(key).is_absolute()
-                or "\\" in key or ":" in key or ".." in Path(key).parts):
-            raise ValueError("Unsafe unavailable asset key in checkpoint manifest")
-        if (checkpoint / key).exists():
-            raise ValueError(f"Unavailable Asset unexpectedly exists: {key}")
     return manifest
 
 
 def restore_checkpoint(checkpoint: Path, destination: Path) -> None:
-    """Restore only into an empty directory; never replace a live data directory."""
-    verify_checkpoint(checkpoint)
+    """Extract a validated DB dump and files; restoring into PG is always explicit."""
+    manifest = verify_checkpoint(checkpoint)
     if destination.exists() and any(destination.iterdir()):
         raise FileExistsError(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(checkpoint / "notebook.sqlite3", destination / "notebook.sqlite3")
+    shutil.copy2(checkpoint / "database.dump", destination / "database.dump")
     shutil.copytree(checkpoint / "originals", destination / "originals", dirs_exist_ok=True)
-    for entry in verify_checkpoint(checkpoint).get("assets", []):
+    for entry in manifest.get("assets", []):
         key = entry["key"]
         target = destination / key
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +176,7 @@ def restore_checkpoint(checkpoint: Path, destination: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Create, verify or restore a NoteBuddy checkpoint")
+    parser = argparse.ArgumentParser(description="Create, verify or restore a NoteBuddy PostgreSQL checkpoint")
     parser.add_argument("action", choices=("create", "verify", "restore"))
     parser.add_argument("path", type=Path, help="Checkpoint directory")
     parser.add_argument("--data-dir", type=Path)

@@ -8,9 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.routes import router
-from app.core.config import settings
 from app.core.identity import IdentityMiddleware, enforce_identity_configuration
-from app.db.migrate import migrate_database
 from app.db.pg_check import check_postgresql_database
 from app.services.errors import ApplicationError
 
@@ -31,10 +29,7 @@ def _cors_origins() -> list[str]:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     enforce_identity_configuration()
-    if settings.is_sqlite:
-        migrate_database()
-    else:
-        check_postgresql_database()
+    check_postgresql_database()
     yield
 
 

@@ -5,7 +5,7 @@ import hashlib
 import json
 
 from sqlalchemy import select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import ProcessingStep, new_id, utc_now
 
