@@ -5,7 +5,8 @@ Gateway 是唯一签发主体的组件；Backend 只验证签名，不接受客�
 默认 60 秒时间窗。
 
 启用方式：``NOTEBOOK_REQUIRE_IDENTITY=true`` 时，除公开路径外所有请求必须携带
-有效内部凭据，否则 401。默认关闭以保持本地单机开发行为；服务端部署必须开启。
+有效内部凭据，否则 401。仅 local 模式、未配置内部密钥且未强制身份时，才使用固定
+的本地单用户主体；shared 部署始终要求有效内部凭据。
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ SIGNATURE_HEADER: Final = "x-nb-internal-signature"
 
 _MAX_SKEW_SECONDS: Final = 60
 _VALID_KINDS: Final = frozenset({"user", "anonymous"})
+LOCAL_PRINCIPAL_ID: Final = "notebuddy-local-single-user"
 
 # 公开路径：健康检查与文档。其余一律需要主体（开启强制模式时）。
 PUBLIC_PATHS: Final = frozenset({
@@ -65,6 +67,12 @@ def internal_secret() -> str:
 def require_identity_enabled() -> bool:
     value = os.getenv("NOTEBOOK_REQUIRE_IDENTITY", "false").strip().lower()
     return value in {"1", "true", "yes", "on"}
+
+
+def local_single_user_fallback_enabled() -> bool:
+    """Allow a fixed local principal only when no Gateway trust is configured."""
+    mode = os.getenv("NOTEBOOK_DEPLOYMENT_MODE", "local").strip().lower()
+    return mode == "local" and not require_identity_enabled() and not internal_secret()
 
 
 def enforce_identity_configuration() -> None:
@@ -150,12 +158,17 @@ class IdentityMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         principal = principal_from_request(request)
+        if principal is None and local_single_user_fallback_enabled():
+            principal = Principal(id=LOCAL_PRINCIPAL_ID, kind="user")
         request.state.principal = principal
         token = _CURRENT_PRINCIPAL.set(principal)
         try:
             if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
                 return await call_next(request)
-            if require_identity_enabled() and principal is None:
+            if principal is None and (
+                require_identity_enabled() or internal_secret()
+                or os.getenv("NOTEBOOK_DEPLOYMENT_MODE", "local").strip().lower() != "local"
+            ):
                 return JSONResponse(status_code=401, content={"detail": "authentication required"})
             if principal is not None:
                 try:

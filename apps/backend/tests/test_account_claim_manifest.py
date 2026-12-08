@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db.database import Base
 from app.db.forest_models import CurriculumImport
+from app.db.identity_models import UserPrincipal
 from app.db.model_utils import new_id
 from app.db.models import Course, Notebook, NotebookGenerationJob, NotebookRelation
 from app.services.account_claim_manifest import build_account_claim_manifest
@@ -18,10 +19,19 @@ def _session() -> tuple[object, Session]:
     return engine, Session(engine)
 
 
+def _register_owners(db: Session, *owner_ids: str) -> None:
+    db.add_all([
+        UserPrincipal(id=owner_id, kind="user", status="active", status_version=1)
+        for owner_id in owner_ids
+    ])
+    db.flush()
+
+
 def test_manifest_counts_owned_resource_closure_and_is_stable() -> None:
     engine, db = _session()
     try:
         owner_id = new_id()
+        _register_owners(db, owner_id)
         course = Course(id=new_id(), name="private course", owner_id=owner_id)
         notebook = Notebook(
             id=new_id(), course_id=course.id, owner_id=owner_id,
@@ -53,6 +63,7 @@ def test_manifest_blocks_cross_owner_notebook_relations() -> None:
     engine, db = _session()
     try:
         owner_id, other_owner_id = new_id(), new_id()
+        _register_owners(db, owner_id, other_owner_id)
         source, target = new_id(), new_id()
         db.add_all([
             Notebook(id=source, owner_id=owner_id, title="source", tree_slot=0),
@@ -75,18 +86,21 @@ def test_manifest_blocks_cross_owner_notebook_relations() -> None:
         engine.dispose()
 
 
-def test_manifest_blocks_unattributable_curriculum_imports() -> None:
+def test_manifest_excludes_curriculum_imports_owned_by_another_principal() -> None:
     engine, db = _session()
     try:
-        owner_id = new_id()
-        db.add(Course(id=new_id(), name="private course", owner_id=owner_id))
-        db.add(CurriculumImport(id=new_id(), input_text="must not be exposed"))
+        owner_id, other_owner_id = new_id(), new_id()
+        _register_owners(db, owner_id, other_owner_id)
+        db.add(CurriculumImport(
+            id=new_id(), owner_id=other_owner_id, principal_version=1,
+            input_text="must not be exposed",
+        ))
         db.commit()
 
         manifest = build_account_claim_manifest(db, source_owner_id=owner_id)
 
-        assert manifest.ready is False
-        assert "unattributable_curriculum_import" in manifest.conflict_codes
+        assert manifest.ready is True
+        assert "curriculum_imports" not in manifest.resource_counts
         assert "must not be exposed" not in str(manifest.to_public_dict())
     finally:
         db.close()
@@ -98,6 +112,7 @@ def test_manifest_requires_active_jobs_to_quiesce_before_claim() -> None:
     engine, db = _session()
     try:
         owner_id = new_id()
+        _register_owners(db, owner_id)
         notebook = Notebook(
             id=new_id(), owner_id=owner_id, title="source", tree_slot=0,
         )
@@ -107,6 +122,7 @@ def test_manifest_requires_active_jobs_to_quiesce_before_claim() -> None:
             id=new_id(), notebook_id=notebook.id, idempotency_key="job-1",
             request_fingerprint="a" * 64, status="processing", base_document_revision=0,
             input_snapshot_json="{}", model="test-model", prompt_version="v1",
+            owner_id=owner_id, principal_version=1,
         ))
         db.commit()
 
@@ -133,6 +149,7 @@ def test_manifest_blocks_shared_asset_with_foreign_detached_reference() -> None:
     settings.data_dir = Path(__import__("tempfile").mkdtemp())
     try:
         owner_id, other_owner_id = new_id(), new_id()
+        _register_owners(db, owner_id, other_owner_id)
         source = Notebook(id=new_id(), owner_id=owner_id, title="source", tree_slot=0)
         other = Notebook(id=new_id(), owner_id=other_owner_id, title="other", tree_slot=0)
         asset = Asset(id=new_id(), source_type="user_upload", media_type="document",
@@ -164,6 +181,7 @@ def test_manifest_blocks_course_with_foreign_owned_notebook() -> None:
     engine, db = _session()
     try:
         owner_id, other_owner_id = new_id(), new_id()
+        _register_owners(db, owner_id, other_owner_id)
         course = Course(id=new_id(), name="owner course", owner_id=owner_id)
         notebook = Notebook(id=new_id(), course_id=course.id, owner_id=other_owner_id,
                             title="foreign notebook", tree_slot=0)

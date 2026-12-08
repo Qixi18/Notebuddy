@@ -220,6 +220,10 @@ def _check_uploaded_pdf_revision(session, book, asset_id, formula, monkeypatch):
     from app.main import app
     from app.notes.document import load_document
 
+    monkeypatch.setenv("NOTEBOOK_DEPLOYMENT_MODE", "local")
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "false")
+    monkeypatch.delenv("GATEWAY_INTERNAL_SECRET", raising=False)
+
     def revise(self, messages, **kwargs):
         data = json.loads(messages[1]["content"])
         assert "V=IR" in data["selection"]

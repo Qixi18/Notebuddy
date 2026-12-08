@@ -59,11 +59,11 @@ def deletion_factory():
             db.commit()
 
 
-def _claim_deletion(deletion_id: str) -> None:
+def _claim_deletion(deletion_id: str):
     with SessionLocal() as db:
         claimed = claim_next_account_deletion(db)
-        db.rollback()
-    assert claimed == deletion_id, "the test deletion must be the leased candidate"
+    assert claimed is not None and claimed.deletion_id == deletion_id, "the test deletion must be the leased candidate"
+    return claimed
 
 
 def test_requesting_deletion_freezes_the_principal_and_is_idempotent(
@@ -88,9 +88,9 @@ def test_requesting_deletion_freezes_the_principal_and_is_idempotent(
 def test_worker_completes_the_deletion_and_retires_the_principal(deletion_factory) -> None:
     principal_id = _seed()
     deletion = deletion_factory(principal_id)
-    _claim_deletion(deletion.id)
+    lease = _claim_deletion(deletion.id)
 
-    process_account_deletion(deletion.id)
+    process_account_deletion(lease.deletion_id, lease.lease_token)
 
     with SessionLocal() as db:
         principal = db.get(UserPrincipal, principal_id)
@@ -107,11 +107,11 @@ def test_worker_completes_the_deletion_and_retires_the_principal(deletion_factor
 def test_deletion_is_not_reprocessed_after_completion(deletion_factory) -> None:
     principal_id = _seed()
     deletion = deletion_factory(principal_id)
-    _claim_deletion(deletion.id)
-    process_account_deletion(deletion.id)
+    lease = _claim_deletion(deletion.id)
+    process_account_deletion(lease.deletion_id, lease.lease_token)
 
     # A duplicate worker pickup must be a no-op, not a second retirement.
-    process_account_deletion(deletion.id)
+    process_account_deletion(lease.deletion_id, lease.lease_token)
     with SessionLocal() as db:
         row = db.get(AccountDeletion, deletion.id)
         principal = db.get(UserPrincipal, principal_id)
@@ -123,7 +123,7 @@ def test_deletion_is_not_reprocessed_after_completion(deletion_factory) -> None:
 def test_interrupted_deletion_is_reclaimed_after_its_lease_expires(deletion_factory) -> None:
     principal_id = _seed()
     deletion = deletion_factory(principal_id)
-    _claim_deletion(deletion.id)
+    lease = _claim_deletion(deletion.id)
 
     # Simulate a worker crash after claiming: the lease is stale and no one
     # refreshed it.
@@ -137,8 +137,8 @@ def test_interrupted_deletion_is_reclaimed_after_its_lease_expires(deletion_fact
         ))
         db.commit()
 
-    _claim_deletion(deletion.id)
-    process_account_deletion(deletion.id)
+    lease = _claim_deletion(deletion.id)
+    process_account_deletion(lease.deletion_id, lease.lease_token)
 
     with SessionLocal() as db:
         row = db.get(AccountDeletion, deletion.id)
@@ -150,20 +150,40 @@ def test_interrupted_deletion_is_reclaimed_after_its_lease_expires(deletion_fact
 def test_a_second_worker_cannot_claim_a_live_deletion(deletion_factory) -> None:
     principal_id = _seed()
     deletion = deletion_factory(principal_id)
-    _claim_deletion(deletion.id)
+    lease = _claim_deletion(deletion.id)
 
     # The first worker still holds an unexpired lease.
     with SessionLocal() as db:
         stolen = claim_next_account_deletion(db)
-        db.rollback()
     assert stolen is None
 
-    process_account_deletion(deletion.id)
+    process_account_deletion(lease.deletion_id, lease.lease_token)
     with SessionLocal() as db:
         row = db.get(AccountDeletion, deletion.id)
         principal = db.get(UserPrincipal, principal_id)
     assert row is not None and row.status == "completed"
     assert principal is not None and principal.status == "retired"
+
+
+def test_stale_deletion_token_cannot_run_after_reclaim(deletion_factory) -> None:
+    principal_id = _seed()
+    deletion = deletion_factory(principal_id)
+    first = _claim_deletion(deletion.id)
+    with SessionLocal() as db:
+        db.execute(update(AccountDeletion).where(
+            AccountDeletion.id == deletion.id,
+        ).values(lease_until=utc_now() - timedelta(seconds=1)))
+        db.commit()
+    second = _claim_deletion(deletion.id)
+    assert second.lease_token != first.lease_token
+    process_account_deletion(first.deletion_id, first.lease_token)
+    with SessionLocal() as db:
+        row = db.get(AccountDeletion, deletion.id)
+        principal = db.get(UserPrincipal, principal_id)
+    assert row is not None and row.status == "processing"
+    assert row.lease_token == second.lease_token
+    assert principal is not None and principal.status == "frozen"
+    process_account_deletion(second.deletion_id, second.lease_token)
 
 
 def test_an_active_claim_blocks_the_deletion_for_manual_review(deletion_factory) -> None:
@@ -188,8 +208,8 @@ def test_an_active_claim_blocks_the_deletion_for_manual_review(deletion_factory)
         db.commit()
 
     deletion = deletion_factory(target_id)
-    _claim_deletion(deletion.id)
-    process_account_deletion(deletion.id)
+    lease = _claim_deletion(deletion.id)
+    process_account_deletion(lease.deletion_id, lease.lease_token)
 
     with SessionLocal() as db:
         row = db.get(AccountDeletion, deletion.id)

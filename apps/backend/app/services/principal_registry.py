@@ -70,18 +70,20 @@ def ensure_principal(
     return row
 
 
-def principal_execution_snapshot(db: Session) -> tuple[str | None, int | None]:
+def principal_execution_snapshot(db: Session) -> tuple[str, int]:
     """Return the active trusted request principal and its lifecycle version.
 
     The version is captured while the request is creating a durable task; workers
     later compare this immutable snapshot before external work and result commits.
-    Local single-user calls without an authenticated principal retain NULL fields.
+    Direct local requests receive the fixed, database-registered local principal
+    from IdentityMiddleware. Shared and Gateway-enforced requests must carry a
+    valid signed principal. Every durable task therefore has an owner snapshot.
     """
     from app.core.identity import current_principal
 
     principal = current_principal()
     if principal is None:
-        return None, None
+        raise ApplicationError(401, "authenticated principal required for background work")
     row = db.get(UserPrincipal, principal.id)
     if row is None or row.kind != principal.kind or row.status != "active":
         raise ApplicationError(403, "principal is unavailable for new work")
@@ -91,25 +93,9 @@ def principal_execution_snapshot(db: Session) -> tuple[str | None, int | None]:
 def eligible_task_owner(task_model):
     """SQL predicate fencing queued work to a currently active principal version.
 
-    Shared/identity-enforced deployments require an explicit owner/version pair and
-    a live registry row. Local single-user development keeps its ownerless operator
-    queue, matching the request identity policy.
+    Every deployment requires an explicit owner/version pair and a live registry
+    row. Direct local requests use the fixed registered local principal.
     """
-    from app.core.identity import require_identity_enabled
-
-    if not require_identity_enabled():
-        return and_(
-            (task_model.owner_id.is_(None) & task_model.principal_version.is_(None))
-            | (
-                task_model.owner_id.is_not(None)
-                & task_model.principal_version.is_not(None)
-                & exists(select(UserPrincipal.id).where(
-                    UserPrincipal.id == task_model.owner_id,
-                    UserPrincipal.status == "active",
-                    UserPrincipal.status_version == task_model.principal_version,
-                ))
-            )
-        )
     registered_live = exists(select(UserPrincipal.id).where(
         UserPrincipal.id == task_model.owner_id,
         UserPrincipal.status == "active",
@@ -134,10 +120,6 @@ def require_admin(db: Session, principal_id: str | None) -> UserPrincipal:
 
 
 def principal_snapshot_is_current(db: Session, owner_id: str | None, version: int | None) -> bool:
-    if owner_id is None and version is None:
-        from app.core.identity import require_identity_enabled
-
-        return not require_identity_enabled()
     if owner_id is None or version is None:
         return False
     row = db.get(UserPrincipal, owner_id)

@@ -4,7 +4,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 当前架构基线 / 重大变更
 
-**用户系统四阶段改造（2026-12-06，持续开发中）**：`feat/auth-database` 已加入 Gateway/Better Auth 认证骨架、Backend 签名主体校验及部分业务 owner 隔离、Web 账户/会话页面，以及独立 PostgreSQL 迁移线。它们尚不构成完整用户系统：匿名账户认领、注销清理、任务/文件/检索完整隔离、额度与真实 PostgreSQL/Electron 验收仍未完成。详细开发依据与门禁记录在工作区交流文档目录；架构决策索引见 [ADR 索引](docs/architecture-decisions/README.md)，其中 [ADR-0018](docs/architecture-decisions/ADR-0018-desktop-origin-packaging.md) 至 [ADR-0022](docs/architecture-decisions/ADR-0022-worker-task-identity-and-fencing.md) 仍为 Proposed。不要把代码落地或 SQLite 自动测试通过表述为 PostgreSQL、打包桌面端或生产验收通过。
+**用户系统四阶段改造（2026-12-06 起，持续开发中）**：`feat/auth-database` 已加入 Gateway/Better Auth 认证骨架、Backend 签名主体校验、业务 owner 隔离、Web 账户/会话页面，以及独立 PostgreSQL 迁移线。用户系统收尾正在加固账户认领/注销 worker 租约、前端事件恢复和 ORM 归属约束；本地 Backend 直连仅在无 Gateway 密钥和身份强制时使用已登记固定主体。系统验收仍需结合当前分支测试、备份恢复和 Desktop 检查判断，不能将代码落地或单项自动测试表述为生产验收通过。架构决策索引见 [ADR 索引](docs/architecture-decisions/README.md)。
 
 **认证邮件（2026-12-07）**：Gateway 使用阿里云 DirectMail 投递注册验证码、免密登录验证码和密码重置验证码。验证码为 6 位，默认 5 分钟有效、最多尝试 3 次，并仅以哈希保存；邮件服务配置见 [.env.example](.env.example)。本地与共享模式默认都要求真实邮件配置，缺失或投递失败时不输出验证码或重置链接到日志。真实阿里云投递尚待配置有效 RAM 凭证后验收；邮箱变更仍使用原有邮件链接流程。
 

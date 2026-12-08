@@ -45,6 +45,7 @@
 - [ADR-0025：跨队列 Worker 并发与主体配额](ADR-0025-worker-concurrency-policy.md) — Proposed，四类用户任务共享 PostgreSQL 策略行锁及全局/主体并发上限；公平 FIFO 与真实多 Worker 竞争仍待后续决策和隔离验收。
 - [ADR-0026：邮箱 OTP 与阿里云 DirectMail](ADR-0026-email-otp-and-directmail.md) — Proposed，沿用 Better Auth 认证存储，以 6 位邮箱验证码支持注册验证、免密登录和密码重置；更改邮箱保留原邮件链接流程，真实 DirectMail 与 PostgreSQL 验收待完成。
 - [ADR-0027：仅 PostgreSQL 应用运行时](ADR-0027-postgresql-only-runtime.md) — Proposed，Backend 与 Gateway 都必须配置 PostgreSQL，退役 SQLite 运行时及回退路径，改造备份和测试。
+- [ADR-0028：本地单机固定业务主体](ADR-0028-local-single-user-principal.md) — Proposed，仅无 Gateway 信任配置的 local 直连模式使用已登记固定主体；签名失败、强制身份与 shared 模式均失败关闭，无数据库迁移。
 
 ## 状态含义
 

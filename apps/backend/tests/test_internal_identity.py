@@ -9,12 +9,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.identity import (
+    LOCAL_PRINCIPAL_ID,
     IdentityMiddleware,
     Principal,
+    current_principal,
     enforce_identity_configuration,
     sign_principal,
     verify_principal,
 )
+from app.db.database import SessionLocal
+from app.db.identity_models import UserPrincipal
 from app.main import app as backend_app
 
 SECRET = "test-secret-0123456789"
@@ -49,6 +53,11 @@ def _app() -> FastAPI:
     @app.get("/api/v1/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/v1/principal")
+    def principal() -> dict[str, str | None]:
+        value = current_principal()
+        return {"id": value.id if value else None, "kind": value.kind if value else None}
 
     return app
 
@@ -139,11 +148,27 @@ def test_preflight_is_not_blocked(monkeypatch) -> None:
     assert response.status_code != 401
 
 
-def test_disabled_by_default_preserves_local_development(monkeypatch) -> None:
+def test_local_direct_mode_registers_fixed_single_user_principal(monkeypatch) -> None:
+    monkeypatch.setenv("NOTEBOOK_DEPLOYMENT_MODE", "local")
+    monkeypatch.delenv("GATEWAY_INTERNAL_SECRET", raising=False)
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "false")
+    client = TestClient(_app())
+    response = client.get("/api/v1/principal")
+    assert response.status_code == 200
+    assert response.json() == {"id": LOCAL_PRINCIPAL_ID, "kind": "user"}
+    with SessionLocal() as db:
+        principal = db.get(UserPrincipal, LOCAL_PRINCIPAL_ID)
+    assert principal is not None and principal.kind == "user" and principal.status == "active"
+
+
+def test_configured_internal_secret_disables_local_fallback(monkeypatch) -> None:
+    monkeypatch.setenv("NOTEBOOK_DEPLOYMENT_MODE", "local")
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
     client = TestClient(_app())
-    assert client.get("/api/v1/private").status_code == 200
+    assert client.get("/api/v1/private").status_code == 401
+    forged = _headers(signature="0" * 64)
+    assert client.get("/api/v1/private", headers=forged).status_code == 401
 
 
 def test_regular_principal_cannot_read_operator_settings(monkeypatch) -> None:

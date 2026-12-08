@@ -61,7 +61,9 @@ _isolated_run_url = make_url(_TEST_DATABASE_URL).set(
 ).render_as_string(hide_password=False)
 os.environ["DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_TEST_DATABASE_URL"] = _isolated_run_url
+os.environ["NOTEBOOK_DEPLOYMENT_MODE"] = "local"
 os.environ["NOTEBOOK_REQUIRE_IDENTITY"] = "false"
+os.environ["GATEWAY_INTERNAL_SECRET"] = ""
 # Backup/restore tests read the pg_dump admin DSN directly from the environment.
 if _project_env.get("NOTEBUDDY_PG_ADMIN_URL"):
     os.environ.setdefault("NOTEBUDDY_PG_ADMIN_URL", str(_project_env["NOTEBUDDY_PG_ADMIN_URL"]))

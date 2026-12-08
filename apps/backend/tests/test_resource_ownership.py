@@ -123,8 +123,10 @@ def test_asset_visibility_helper() -> None:
 
 def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
-    monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
+    monkeypatch.delenv("GATEWAY_INTERNAL_SECRET", raising=False)
     client = TestClient(app)
     notebook_id = _new_unbound(client, "legacy-res", "单机附件笔记")
     attachment_id = _upload(client, notebook_id, "legacy-res")
+    # Client-supplied identity headers are ignored without a secret; local access
+    # uses the fixed principal and never becomes an ownerless global bypass.
     assert client.get(f"/api/v1/notebook-attachments/{attachment_id}").status_code == 200

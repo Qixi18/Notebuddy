@@ -105,8 +105,9 @@ def test_owner_can_still_operate(client: TestClient) -> None:
 
 def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
+    monkeypatch.delenv("GATEWAY_INTERNAL_SECRET", raising=False)
     client = TestClient(app)
     response = client.get("/api/v1/courses")
     assert response.status_code == 200
-    # 未启用身份：不做 owner 过滤，与改造前一致。
+    # Local direct mode is scoped to the fixed, database-registered local principal.
     assert isinstance(response.json(), list)

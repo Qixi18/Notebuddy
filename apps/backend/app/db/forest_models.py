@@ -27,8 +27,8 @@ class CurriculumImport(Base):
     __tablename__ = "curriculum_imports"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    principal_version: Mapped[int | None] = mapped_column(nullable=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
+    principal_version: Mapped[int] = mapped_column(nullable=False)
     lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     stored_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -50,8 +50,8 @@ class ForestJob(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    principal_version: Mapped[int | None] = mapped_column(nullable=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
+    principal_version: Mapped[int] = mapped_column(nullable=False)
     kind: Mapped[str] = mapped_column(String(50), nullable=False)
     course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=True)
     curriculum_import_id: Mapped[str | None] = mapped_column(ForeignKey("curriculum_imports.id", ondelete="CASCADE"), nullable=True)

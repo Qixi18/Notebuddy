@@ -185,15 +185,14 @@ def run_once() -> bool:
     global _last_generation_coordination
     now = time.monotonic()
     with SessionLocal() as db:
-        deletion_id = claim_next_account_deletion(db)
-    if deletion_id is not None:
-        process_account_deletion(deletion_id)
+        deletion_lease = claim_next_account_deletion(db)
+    if deletion_lease is not None:
+        process_account_deletion(deletion_lease.deletion_id, deletion_lease.lease_token)
         return True
     with SessionLocal() as db:
-        claim_id = claim_next_account_claim(db)
-        db.rollback()
-    if claim_id is not None:
-        reconcile_account_claim(claim_id)
+        claim_lease = claim_next_account_claim(db)
+    if claim_lease is not None:
+        reconcile_account_claim(claim_lease.claim_id, claim_lease.lease_token)
         return True
     if now - _last_generation_coordination >= GENERATION_COORDINATION_INTERVAL:
         try:

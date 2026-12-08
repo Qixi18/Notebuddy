@@ -3,7 +3,7 @@
 统一入口：所有私人资源的 owner 校验都从这里走，避免各路由各写一套。
 规则：
 - 主体存在时必须匹配归属，否则与"不存在"同样返回 404（不泄露存在性）。
-- 主体不存在（单机开发、未启用身份）时不做过滤，保持改造前行为。
+- local 单机直连请求由身份中间件绑定到固定本地主体；shared 请求必须由 Gateway 签名。
 - Notebook 的归属：自身 `owner_id` 优先；缺失时继承所属课程的 `owner_id`。
 """
 
@@ -30,7 +30,7 @@ NOT_FOUND_DETAIL = "resource not found"
 
 
 def current_owner_id() -> str | None:
-    """当前主体 id；未启用身份时返回 None。"""
+    """当前已验证或本地单机主体 id；纯内部调用可能没有请求主体。"""
     principal = current_principal()
     return principal.id if principal else None
 

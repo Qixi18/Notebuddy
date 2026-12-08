@@ -154,6 +154,7 @@ def test_bulk_manage_cannot_touch_other_principal_notebooks(client: TestClient) 
 
 def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
+    monkeypatch.delenv("GATEWAY_INTERNAL_SECRET", raising=False)
     client = TestClient(app)
     response = client.get("/api/v1/notebooks/unbound")
     assert response.status_code == 200

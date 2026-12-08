@@ -17,12 +17,14 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.db.account_models import AccountClaim, AccountClaimItem
 from app.db.database import SessionLocal
 from app.db.identity_models import UserPrincipal
 from app.db.migrate import migrate_database
 from app.db.model_utils import new_id, utc_now
 from app.db.models import Course
+from app.services import account_claim as account_claim_service
 from app.services.account_claim import (
     claim_next_account_claim,
     execute_frozen_account_claim,
@@ -31,6 +33,7 @@ from app.services.account_claim import (
     record_verified_claim_event,
 )
 from app.services.account_claim_manifest import build_account_claim_manifest
+from app.services.errors import ApplicationError
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -82,9 +85,8 @@ def _lease_and_run(claim_id: str) -> None:
     """Mimic the worker loop: lease the claim, then run the Saga."""
     with SessionLocal() as db:
         leased = claim_next_account_claim(db)
-        db.rollback()
-    assert leased == claim_id, "the test claim must be the leased candidate"
-    reconcile_account_claim(claim_id)
+    assert leased is not None and leased.claim_id == claim_id, "the test claim must be the leased candidate"
+    reconcile_account_claim(leased.claim_id, leased.lease_token)
 
 
 def test_worker_persists_the_ledger_and_moves_resources() -> None:
@@ -172,7 +174,7 @@ def test_resuming_a_claim_reuses_the_existing_ledger() -> None:
         db.commit()
 
     # Simulate an interrupted batch: the ledger exists and one transfer is
-    # still pending, with the claim already leased by this worker.
+    # still pending. The next worker must receive a fresh fencing token.
     with SessionLocal() as db:
         db.add(AccountClaimItem(
             claim_id=claim.id,
@@ -188,14 +190,15 @@ def test_resuming_a_claim_reuses_the_existing_ledger() -> None:
         row = db.get(AccountClaim, claim.id)
         assert row is not None
         row.status = "transferring"
-        row.lease_token = "resume-lease"
-        row.lease_until = utc_now() + timedelta(seconds=120)
+        row.lease_token = "expired-lease"
+        row.lease_until = utc_now() - timedelta(seconds=1)
         db.commit()
 
     with SessionLocal() as db:
-        resumed = execute_frozen_account_claim(
-            db, claim_id=claim.id, lease_token="resume-lease",
-        )
+        leased = claim_next_account_claim(db)
+    assert leased is not None and leased.claim_id == claim.id
+    with SessionLocal() as db:
+        resumed = execute_frozen_account_claim(db, claim_id=claim.id, lease_token=leased.lease_token)
         resumed_status = resumed.status
         resumed_error = resumed.error_code
         db.rollback()
@@ -219,9 +222,71 @@ def test_a_completed_claim_is_not_executed_twice() -> None:
     _lease_and_run(claim.id)
 
     with SessionLocal() as db:
-        replay = execute_frozen_account_claim(
-            db, claim_id=claim.id, lease_token="stale-lease-token",
+        from app.services.errors import ApplicationError
+        with pytest.raises(ApplicationError):
+            execute_frozen_account_claim(db, claim_id=claim.id, lease_token="stale-lease-token")
+
+
+def test_stale_worker_token_cannot_run_after_claim_is_released() -> None:
+    source_id, target_id = _seed_principals()
+    claim = _record_claim(source_id, target_id)
+    with SessionLocal() as db:
+        freeze_account_claim(db, claim_id=claim.id)
+        first = claim_next_account_claim(db)
+    assert first is not None and first.claim_id == claim.id
+    with SessionLocal() as db:
+        row = db.get(AccountClaim, claim.id)
+        assert row is not None
+        row.lease_until = utc_now() - timedelta(seconds=1)
+        db.commit()
+    with SessionLocal() as db:
+        second = claim_next_account_claim(db)
+    assert second is not None and second.claim_id == claim.id
+    assert second.lease_token != first.lease_token
+    with SessionLocal() as db:
+        from app.services.errors import ApplicationError
+        with pytest.raises(ApplicationError):
+            execute_frozen_account_claim(db, claim_id=claim.id, lease_token=first.lease_token)
+
+
+def test_stale_worker_token_cannot_delete_claim_source_files() -> None:
+    source_id, target_id = _seed_principals()
+    claim = _record_claim(source_id, target_id)
+    with SessionLocal() as db:
+        freeze_account_claim(db, claim_id=claim.id)
+        first = claim_next_account_claim(db)
+    assert first is not None and first.claim_id == claim.id
+
+    with SessionLocal() as db:
+        row = db.get(AccountClaim, claim.id)
+        assert row is not None
+        row.lease_until = utc_now() - timedelta(seconds=1)
+        db.commit()
+        second = claim_next_account_claim(db)
+    assert second is not None and second.claim_id == claim.id
+    assert second.lease_token != first.lease_token
+
+    before_ref = f"owners/{source_id}/assets/stale-test/original.bin"
+    after_ref = f"owners/{target_id}/assets/stale-test/original.bin"
+    source_path = settings.data_dir / before_ref
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_bytes(b"source asset")
+    with SessionLocal() as db:
+        db.add(AccountClaimItem(
+            claim_id=claim.id,
+            resource_type="assets",
+            resource_id=new_id(),
+            source_owner_id=source_id,
+            target_owner_id=target_id,
+            status="transferred",
+            before_ref=before_ref,
+            after_ref=after_ref,
+        ))
+        db.commit()
+
+    with SessionLocal() as db, pytest.raises(ApplicationError):
+        account_claim_service._cleanup_claim_asset_files(
+            db, claim.id, first.lease_token,
         )
-        replay_status = replay.status
-        db.rollback()
-    assert replay_status == "completed"
+
+    assert source_path.read_bytes() == b"source asset"

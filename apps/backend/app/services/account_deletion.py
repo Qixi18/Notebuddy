@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
@@ -27,6 +28,12 @@ _SYSTEM_TABLES = {
     "account_claims", "account_claim_items", "auth_inbox", "account_deletions",
     "asset_migration_issues",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class AccountDeletionLease:
+    deletion_id: str
+    lease_token: str
 
 
 def request_account_deletion(db: Session, principal_id: str) -> AccountDeletion:
@@ -90,7 +97,7 @@ def expire_old_anonymous_accounts(db: Session, *, now: datetime | None = None, l
     return started
 
 
-def claim_next_account_deletion(db: Session) -> str | None:
+def claim_next_account_deletion(db: Session) -> AccountDeletionLease | None:
     now = utc_now()
     deletion_id = db.scalar(select(AccountDeletion.id).where(
         (AccountDeletion.status.in_(("pending", "files_pending")))
@@ -107,6 +114,7 @@ def claim_next_account_deletion(db: Session) -> str | None:
         return None
     # The lease makes a long deletion exclusive: a second worker only reclaims it
     # after the lease expires, never while the first worker still holds it.
+    lease_token = str(uuid.uuid4())
     changed = db.execute(update(AccountDeletion).where(
         AccountDeletion.id == deletion_id,
         AccountDeletion.status.in_(("pending", "retryable", "files_pending", "processing")),
@@ -116,11 +124,14 @@ def claim_next_account_deletion(db: Session) -> str | None:
             AccountDeletion.lease_until < now,
         ),
     ).values(
-        status="processing", lease_token=str(uuid.uuid4()),
+        status="processing", lease_token=lease_token,
         lease_until=now + timedelta(seconds=120), updated_at=now,
     ))
+    if changed.rowcount != 1:
+        db.rollback()
+        return None
     db.commit()
-    return deletion_id if changed.rowcount == 1 else None
+    return AccountDeletionLease(deletion_id, lease_token)
 
 
 def _heartbeat_deletion(deletion_id: str, lease_token: str, stop: Event, lost: Event) -> None:
@@ -131,7 +142,8 @@ def _heartbeat_deletion(deletion_id: str, lease_token: str, stop: Event, lost: E
                     AccountDeletion.id == deletion_id,
                     AccountDeletion.status == "processing",
                     AccountDeletion.lease_token == lease_token,
-                ).values(lease_until=utc_now() + timedelta(seconds=120)))
+                    AccountDeletion.lease_until > utc_now(),
+                ).values(lease_until=utc_now() + timedelta(seconds=120), updated_at=utc_now()))
                 db.commit()
             if refreshed.rowcount != 1:
                 lost.set()
@@ -155,6 +167,7 @@ def _finish_deletion(
         AccountDeletion.id == deletion_id,
         AccountDeletion.status == "processing",
         AccountDeletion.lease_token == lease_token,
+        AccountDeletion.lease_until > now,
     ).values(
         status=status,
         error_code=error_code,
@@ -167,12 +180,7 @@ def _finish_deletion(
     return changed.rowcount == 1
 
 
-def process_account_deletion(deletion_id: str) -> None:
-    with SessionLocal() as db:
-        deletion = db.get(AccountDeletion, deletion_id)
-        if deletion is None or deletion.status != "processing" or not deletion.lease_token:
-            return
-        lease_token = deletion.lease_token
+def process_account_deletion(deletion_id: str, lease_token: str) -> None:
     stop = Event()
     lost = Event()
     heartbeat = Thread(
@@ -183,14 +191,27 @@ def process_account_deletion(deletion_id: str) -> None:
     )
     heartbeat.start()
     try:
-        _run_deletion(deletion_id, lease_token)
+        _run_deletion(deletion_id, lease_token, lost)
     finally:
         stop.set()
         heartbeat.join(timeout=1)
 
 
-def _run_deletion(deletion_id: str, lease_token: str) -> None:
+def _run_deletion(deletion_id: str, lease_token: str, lease_lost: Event) -> None:
     with SessionLocal() as db:
+        if lease_lost.is_set():
+            return
+        now = utc_now()
+        claimed = db.execute(update(AccountDeletion).where(
+            AccountDeletion.id == deletion_id,
+            AccountDeletion.status == "processing",
+            AccountDeletion.lease_token == lease_token,
+            AccountDeletion.lease_until > now,
+        ).values(lease_until=now + timedelta(seconds=120), updated_at=now))
+        if claimed.rowcount != 1:
+            db.rollback()
+            lease_lost.set()
+            return
         deletion = db.get(AccountDeletion, deletion_id)
         if (
             deletion is None
@@ -200,7 +221,7 @@ def _run_deletion(deletion_id: str, lease_token: str) -> None:
             return
         try:
             if deletion.pending_files_json:
-                _finish_files(db, deletion, lease_token)
+                _finish_files(db, deletion, lease_token, lease_lost)
                 return
             active_claim = db.scalar(select(AccountClaim.id).where(
                 AccountClaim.status.notin_(("completed", "cancelled")),
@@ -208,28 +229,36 @@ def _run_deletion(deletion_id: str, lease_token: str) -> None:
                 | (AccountClaim.target_owner_id == deletion.principal_id),
             ).limit(1))
             if active_claim:
-                _finish_deletion(
+                finished = _finish_deletion(
                     db, deletion_id, lease_token,
                     status="manual_review", error_code="active_account_claim",
                 )
+                if not finished:
+                    lease_lost.set()
                 return
             manifest = build_account_claim_manifest(db, source_owner_id=deletion.principal_id)
             if not manifest.ready:
                 only_running_jobs = set(manifest.conflict_codes) == {"active_jobs_require_quiescence"}
-                _finish_deletion(
+                finished = _finish_deletion(
                     db, deletion_id, lease_token,
                     status="retryable" if only_running_jobs else "manual_review",
                     error_code=",".join(manifest.conflict_codes)[:80],
                 )
+                if not finished:
+                    lease_lost.set()
                 return
             file_keys = _referenced_files(db, manifest.resource_ids)
             deletion.pending_files_json = json.dumps(file_keys, separators=(",", ":"))
             deletion.status = "processing"
             # Hold the lease across the destructive batch.
-            db.execute(update(AccountDeletion).where(
+            lease_refresh = db.execute(update(AccountDeletion).where(
                 AccountDeletion.id == deletion_id,
+                AccountDeletion.status == "processing",
                 AccountDeletion.lease_token == lease_token,
-            ).values(lease_until=utc_now() + timedelta(seconds=120)))
+                AccountDeletion.lease_until > utc_now(),
+            ).values(lease_until=utc_now() + timedelta(seconds=120), updated_at=utc_now()))
+            if lease_refresh.rowcount != 1 or lease_lost.is_set():
+                raise ApplicationError(409, "account deletion lease was lost")
             db.flush()
             for table in reversed(Base.metadata.sorted_tables):
                 if table.name in _SYSTEM_TABLES:
@@ -237,9 +266,22 @@ def _run_deletion(deletion_id: str, lease_token: str) -> None:
                 ids = manifest.resource_ids.get(table.name, ())
                 if not ids or len(table.primary_key.columns) != 1:
                     continue
+                if lease_lost.is_set():
+                    raise ApplicationError(409, "account deletion lease was lost")
                 key = next(iter(table.primary_key.columns))
                 db.execute(delete(table).where(key.in_(ids)))
             db.execute(delete(UserDailyUsage).where(UserDailyUsage.principal_id == deletion.principal_id))
+            if lease_lost.is_set():
+                raise ApplicationError(409, "account deletion lease was lost")
+            live_lease = db.execute(update(AccountDeletion).where(
+                AccountDeletion.id == deletion_id,
+                AccountDeletion.status == "processing",
+                AccountDeletion.lease_token == lease_token,
+                AccountDeletion.lease_until > utc_now(),
+            ).values(updated_at=utc_now()))
+            if live_lease.rowcount != 1:
+                lease_lost.set()
+                raise ApplicationError(409, "account deletion lease was lost")
             principal = db.get(UserPrincipal, deletion.principal_id)
             if principal is None or principal.status != "frozen" or principal.status_version != deletion.principal_version:
                 raise ApplicationError(409, "account lifecycle changed during deletion")
@@ -248,13 +290,16 @@ def _run_deletion(deletion_id: str, lease_token: str) -> None:
             db.commit()
             deletion = db.get(AccountDeletion, deletion_id)
             if deletion is not None:
-                _finish_files(db, deletion, lease_token)
+                _finish_files(db, deletion, lease_token, lease_lost)
         except Exception:
             db.rollback()
-            _finish_deletion(
-                db, deletion_id, lease_token,
-                status="retryable", error_code="deletion_retryable",
-            )
+            if not lease_lost.is_set():
+                finished = _finish_deletion(
+                    db, deletion_id, lease_token,
+                    status="retryable", error_code="deletion_retryable",
+                )
+                if not finished:
+                    lease_lost.set()
 
 
 def _referenced_files(db: Session, resource_ids: dict[str, tuple[str, ...]]) -> list[str]:
@@ -300,12 +345,28 @@ def _relative_path(path: Path) -> str:
     return resolved.relative_to(root).as_posix()
 
 
-def _finish_files(db: Session, deletion: AccountDeletion, lease_token: str) -> None:
+def _finish_files(db: Session, deletion: AccountDeletion, lease_token: str, lease_lost: Event) -> None:
     paths = json.loads(deletion.pending_files_json or "[]")
     root = settings.data_dir.resolve()
     for relative in paths:
+        if lease_lost.is_set():
+            raise ApplicationError(409, "account deletion lease was lost")
         target = (root / relative).resolve()
         if not target.is_relative_to(root):
             raise ApplicationError(409, "account deletion file ledger contains an unsafe path")
+        valid = db.execute(update(AccountDeletion).where(
+            AccountDeletion.id == deletion.id,
+            AccountDeletion.status == "processing",
+            AccountDeletion.lease_token == lease_token,
+            AccountDeletion.lease_until > utc_now(),
+        ).values(lease_until=utc_now() + timedelta(seconds=120), updated_at=utc_now()))
+        if valid.rowcount != 1:
+            db.rollback()
+            lease_lost.set()
+            raise ApplicationError(409, "account deletion lease was lost")
+        db.commit()
+        if lease_lost.is_set():
+            raise ApplicationError(409, "account deletion lease was lost")
         target.unlink(missing_ok=True)
-    _finish_deletion(db, deletion.id, lease_token, status="completed")
+    if not _finish_deletion(db, deletion.id, lease_token, status="completed"):
+        lease_lost.set()

@@ -73,7 +73,7 @@ def test_postgresql_partial_unique_index_keeps_predicate() -> None:
         engine.dispose()
 
 
-def test_postgresql_owner_constraints_are_stricter_than_legacy_orm_fixtures() -> None:
+def test_postgresql_owner_constraints_match_orm_metadata() -> None:
     url = _pg_url()
     command.upgrade(_config(url), "head")
     engine = create_engine(url)
@@ -92,12 +92,12 @@ def test_postgresql_owner_constraints_are_stricter_than_legacy_orm_fixtures() ->
                 and fk["referred_table"] == "user_principals"
                 for fk in foreign_keys
             ), table
-            # Local single-user ORM fixtures may create ownerless work. The
-            # PostgreSQL migration remains stricter for persisted shared data.
-            assert Base.metadata.tables[table].c.owner_id.nullable is True
+            owner_column = Base.metadata.tables[table].c.owner_id
+            assert owner_column.nullable is False
+            assert any(fk.target_fullname == "user_principals.id" for fk in owner_column.foreign_keys)
         for table in owner_tables[2:]:
             columns = {column["name"]: column for column in inspector.get_columns(table)}
             assert columns["principal_version"]["nullable"] is False, table
-            assert Base.metadata.tables[table].c.principal_version.nullable is True
+            assert Base.metadata.tables[table].c.principal_version.nullable is False
     finally:
         engine.dispose()

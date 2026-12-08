@@ -40,6 +40,12 @@ Notebook 上传登记 Asset/资源归属和持久任务；批次完成后由后�
 
 课程资料接口接收 PDF、PPTX、DOCX；Notebook 图片资源使用独立上传接口接收 PNG、JPEG、WebP、GIF。这些资料经原文件直读生成 DocumentIR。笔记生成使用其质量报告和来源映射。
 
+## 身份、资源归属与用户生命周期
+
+Backend 仅接受共享密钥签名并带有效时间戳的 Gateway 主体。local 模式只有在未强制身份且未配置 `GATEWAY_INTERNAL_SECRET` 时，才把直连请求绑定到已登记的 `notebuddy-local-single-user`；配置密钥后缺失或错误签名、强制身份模式及 shared 模式都失败关闭。此本地主体不是 Better Auth 用户，也不继承 Gateway 用户的数据。
+
+课程、Notebook、五类持久任务和 Forest/培养方案任务都必须记录 `owner_id`；任务还固定 `principal_version`。ORM 非空约束与外键对应 PostgreSQL 迁移线，Worker 在任务执行与提交时校验主体仍 active 且版本一致。认领及注销分别使用带 token 的租约、CAS 和可恢复台账；失去租约的旧 Worker 不得接管新 token 或继续破坏性工作。认领事件由 Gateway outbox 与 Backend inbox 对账，Web 将 eventId 按目标用户保存在 sessionStorage，超时后保留事件并允许手动查询。详见 [ADR-0020](architecture-decisions/ADR-0020-gateway-auth-boundary.md)、[ADR-0021](architecture-decisions/ADR-0021-ownership-isolation.md)、[ADR-0022](architecture-decisions/ADR-0022-worker-task-identity-and-fencing.md)、[ADR-0023](architecture-decisions/ADR-0023-anonymous-account-claim.md)、[ADR-0027](architecture-decisions/ADR-0027-postgresql-only-runtime.md) 与本轮 [ADR-0028](architecture-decisions/ADR-0028-local-single-user-principal.md)（Proposed）。
+
 ## Web 与知识森林
 
 生成 Worker 保存正文与来源时登记独立藤蔓任务。首页和知识森林按课程对统计有效知识联系，同一对小节只绘一片藤叶。每对课程树关联 1–4 对知识点时绘一根，5 对起平均分配到两根。关联记录完整列在藤茎面板，详情使用稳定块 ID 导航到两端小节。显式定位连接关系对应的笔记本枝干，普通选择只更新强调样式。风摆在叶片图层执行。小节预览复用 KaTeX。[ADR-0016](architecture-decisions/ADR-0016-notebook-vines.md)

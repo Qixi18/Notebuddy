@@ -6,6 +6,7 @@ import hashlib
 import re
 import shutil
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from threading import Event, Thread
@@ -25,6 +26,12 @@ from app.services.account_claim_manifest import build_account_claim_manifest
 from app.services.errors import ApplicationError
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True, slots=True)
+class AccountClaimLease:
+    claim_id: str
+    lease_token: str
 
 
 def freeze_account_claim(db: Session, *, claim_id: str) -> AccountClaim:
@@ -98,39 +105,34 @@ def execute_frozen_account_claim(
     db: Session, *, claim_id: str, lease_token: str, lease_lost: Event | None = None,
 ) -> AccountClaim:
     """Run a resumable item-ledger Saga for a frozen account claim."""
+    if lease_lost is not None and lease_lost.is_set():
+        raise ApplicationError(409, "claim worker lease was lost")
     claim = db.scalar(select(AccountClaim).where(AccountClaim.id == claim_id).with_for_update())
     if claim is None:
         raise ApplicationError(404, "account claim not found")
     if claim.status == "completed":
-        return claim
+        raise ApplicationError(409, "claim transfer is already completed")
     if claim.status not in {"frozen", "failed_retryable", "reconciled", "transferring"}:
         raise ApplicationError(409, "claim is not ready for transfer")
-    if claim.status == "transferring" and claim.lease_token != lease_token:
+    if claim.status != "transferring" or claim.lease_token != lease_token:
         raise ApplicationError(409, "claim lease was taken by another worker")
-    if claim.lease_until is not None and claim.lease_until <= utc_now():
+    if claim.lease_until is None or claim.lease_until <= utc_now():
         raise ApplicationError(409, "claim worker lease expired")
     source = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.source_owner_id).with_for_update())
     target = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.target_owner_id).with_for_update())
     if source is None or target is None or source.status != "frozen" or target.status != "active":
-        if claim.status == "transferring":
-            claim.status = "manual_review"
-            claim.error_code = "principal_lifecycle_changed"
-            claim.lease_token = None
-            claim.lease_until = None
-            claim.updated_at = utc_now()
-            db.commit()
-            return claim
         raise ApplicationError(409, "claim principals are not in a transferable state")
     if source.status_version != claim.source_version or target.status_version != claim.target_version:
-        if claim.status == "transferring":
-            claim.status = "manual_review"
-            claim.error_code = "principal_lifecycle_changed"
-            claim.lease_token = None
-            claim.lease_until = None
-            claim.updated_at = utc_now()
-            db.commit()
-            return claim
         raise ApplicationError(409, "claim principal version changed")
+    valid_lease = db.execute(update(AccountClaim).where(
+        AccountClaim.id == claim_id,
+        AccountClaim.status == "transferring",
+        AccountClaim.lease_token == lease_token,
+        AccountClaim.lease_until > utc_now(),
+    ).values(updated_at=utc_now()))
+    if valid_lease.rowcount != 1:
+        db.rollback()
+        raise ApplicationError(409, "claim worker lease expired")
     db.commit()
 
     # A worker leases the claim before calling into this Saga, so ``claim.status``
@@ -145,22 +147,38 @@ def execute_frozen_account_claim(
     if not ledger_initialized:
         manifest = build_account_claim_manifest(db, source_owner_id=source.id)
         if not manifest.ready:
-            claim.status = (
+            now = utc_now()
+            next_status = (
                 "failed_retryable"
                 if manifest.conflict_codes and set(manifest.conflict_codes) == {"active_jobs_require_quiescence"}
                 else "manual_review"
             )
-            claim.error_code = ",".join(manifest.conflict_codes)[:80]
-            claim.lease_token = None
-            claim.lease_until = None
-            claim.updated_at = utc_now()
+            changed = db.execute(update(AccountClaim).where(
+                AccountClaim.id == claim.id,
+                AccountClaim.status == "transferring",
+                AccountClaim.lease_token == lease_token,
+                AccountClaim.lease_until > now,
+            ).values(status=next_status, error_code=",".join(manifest.conflict_codes)[:80],
+                     lease_token=None, lease_until=None, updated_at=now))
+            if changed.rowcount != 1:
+                db.rollback()
+                raise ApplicationError(409, "claim worker lease was lost")
             db.commit()
+            db.refresh(claim)
             return claim
         if manifest.manifest_version != claim.manifest_version or manifest.manifest_hash != claim.manifest_hash:
-            claim.status = "manual_review"
-            claim.error_code = "manifest_changed"
-            claim.updated_at = utc_now()
+            changed = db.execute(update(AccountClaim).where(
+                AccountClaim.id == claim.id,
+                AccountClaim.status == "transferring",
+                AccountClaim.lease_token == lease_token,
+                AccountClaim.lease_until > utc_now(),
+            ).values(status="manual_review", error_code="manifest_changed",
+                     lease_token=None, lease_until=None, updated_at=utc_now()))
+            if changed.rowcount != 1:
+                db.rollback()
+                raise ApplicationError(409, "claim worker lease was lost")
             db.commit()
+            db.refresh(claim)
             return claim
         now = utc_now()
         for resource_type, resource_ids in sorted(manifest.resource_ids.items()):
@@ -177,11 +195,16 @@ def execute_frozen_account_claim(
                     created_at=now, updated_at=now,
                 ))
         ledger_initialized = True
-        claim.status = "transferring"
-        claim.lease_token = lease_token
-        claim.lease_until = utc_now() + timedelta(seconds=120)
-        claim.error_code = None
-        claim.updated_at = utc_now()
+        now = utc_now()
+        lease_update = db.execute(update(AccountClaim).where(
+            AccountClaim.id == claim.id,
+            AccountClaim.status == "transferring",
+            AccountClaim.lease_token == lease_token,
+            AccountClaim.lease_until > now,
+        ).values(lease_until=now + timedelta(seconds=120), error_code=None, updated_at=now))
+        if lease_update.rowcount != 1 or (lease_lost is not None and lease_lost.is_set()):
+            db.rollback()
+            raise ApplicationError(409, "claim worker lease was lost")
         db.commit()
     while True:
         if lease_lost is not None and lease_lost.is_set():
@@ -196,6 +219,9 @@ def execute_frozen_account_claim(
         if lease_update.rowcount != 1:
             db.rollback()
             raise ApplicationError(409, "claim worker lease was lost")
+        if lease_lost is not None and lease_lost.is_set():
+            db.rollback()
+            raise ApplicationError(409, "claim worker lease was lost")
         # A long-running Saga must not continue writing into an account that
         # was frozen or retired after a previous batch committed.
         principals = db.execute(select(UserPrincipal.id, UserPrincipal.status, UserPrincipal.status_version).where(
@@ -203,14 +229,18 @@ def execute_frozen_account_claim(
         ).with_for_update()).all()
         states = {row.id: (row.status, row.status_version) for row in principals}
         if states.get(source.id) != ("frozen", claim.source_version) or states.get(target.id) != ("active", claim.target_version):
-            db.execute(update(AccountClaim).where(
+            changed = db.execute(update(AccountClaim).where(
                 AccountClaim.id == claim.id,
                 AccountClaim.status == "transferring",
                 AccountClaim.lease_token == lease_token,
+                AccountClaim.lease_until > utc_now(),
             ).values(
                 status="manual_review", error_code="principal_lifecycle_changed",
                 lease_token=None, lease_until=None, updated_at=utc_now(),
             ))
+            if changed.rowcount != 1:
+                db.rollback()
+                raise ApplicationError(409, "claim worker lease was lost")
             db.commit()
             db.refresh(claim)
             return claim
@@ -279,13 +309,21 @@ def execute_frozen_account_claim(
                 AccountClaim.id == claim.id,
                 AccountClaim.status == "transferring",
                 AccountClaim.lease_token == lease_token,
+                AccountClaim.lease_until > utc_now(),
             ).with_for_update())
             if live_claim is None:
                 raise ApplicationError(409, "claim transfer is already being processed")
-            live_claim.lease_until = utc_now() + timedelta(seconds=120)
-            live_claim.updated_at = utc_now()
+            now = utc_now()
+            renewed = db.execute(update(AccountClaim).where(
+                AccountClaim.id == claim.id,
+                AccountClaim.status == "transferring",
+                AccountClaim.lease_token == lease_token,
+                AccountClaim.lease_until > now,
+            ).values(lease_until=now + timedelta(seconds=120), updated_at=now))
+            if renewed.rowcount != 1 or (lease_lost is not None and lease_lost.is_set()):
+                raise ApplicationError(409, "claim worker lease was lost")
             db.commit()
-            _cleanup_claim_asset_files(db, claim.id)
+            _cleanup_claim_asset_files(db, claim.id, lease_token, lease_lost)
         except Exception:
             db.rollback()
             raise
@@ -296,13 +334,17 @@ def execute_frozen_account_claim(
     ).limit(1))
     if pending_count is not None:
         raise ApplicationError(409, "claim ledger still has unresolved resources")
-    _cleanup_claim_asset_files(db, claim.id)
+    _cleanup_claim_asset_files(db, claim.id, lease_token, lease_lost)
     claim = db.scalar(select(AccountClaim).where(
         AccountClaim.id == claim_id,
         AccountClaim.status == "transferring",
         AccountClaim.lease_token == lease_token,
+        AccountClaim.lease_until > utc_now(),
     ).with_for_update())
     if claim is None:
+        raise ApplicationError(409, "claim worker lease was lost before completion")
+    if lease_lost is not None and lease_lost.is_set():
+        db.rollback()
         raise ApplicationError(409, "claim worker lease was lost before completion")
     source = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.source_owner_id).with_for_update())
     target = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.target_owner_id).with_for_update())
@@ -311,12 +353,19 @@ def execute_frozen_account_claim(
         or target.status != "active" or source.status_version != claim.source_version
         or target.status_version != claim.target_version
     ):
-        claim.status = "manual_review"
-        claim.error_code = "principal_lifecycle_changed"
-        claim.lease_token = None
-        claim.lease_until = None
-        claim.updated_at = utc_now()
+        now = utc_now()
+        changed = db.execute(update(AccountClaim).where(
+            AccountClaim.id == claim.id,
+            AccountClaim.status == "transferring",
+            AccountClaim.lease_token == lease_token,
+            AccountClaim.lease_until > now,
+        ).values(status="manual_review", error_code="principal_lifecycle_changed",
+                 lease_token=None, lease_until=None, updated_at=now))
+        if changed.rowcount != 1:
+            db.rollback()
+            raise ApplicationError(409, "claim worker lease was lost before manual review")
         db.commit()
+        db.refresh(claim)
         return claim
     pending_count = db.scalar(select(AccountClaimItem.id).where(
         AccountClaimItem.claim_id == claim.id,
@@ -326,11 +375,25 @@ def execute_frozen_account_claim(
         raise ApplicationError(409, "claim ledger still has unresolved resources")
     if not ledger_initialized:
         raise ApplicationError(409, "claim ledger was never initialised")
+    if lease_lost is not None and lease_lost.is_set():
+        db.rollback()
+        raise ApplicationError(409, "claim worker lease was lost before completion")
+    now = utc_now()
+    completed = db.execute(update(AccountClaim).where(
+        AccountClaim.id == claim.id,
+        AccountClaim.status == "transferring",
+        AccountClaim.lease_token == lease_token,
+        AccountClaim.lease_until > now,
+    ).values(status="completed", lease_token=None, lease_until=None,
+             error_code=None, completed_at=now, updated_at=now))
+    if completed.rowcount != 1:
+        db.rollback()
+        raise ApplicationError(409, "claim worker lease was lost before completion")
     claim.status = "completed"
     claim.lease_token = None
     claim.lease_until = None
     claim.error_code = None
-    claim.completed_at = claim.updated_at = utc_now()
+    claim.completed_at = claim.updated_at = now
     source.status = "retired"
     source.status_version += 1
     db.commit()
@@ -385,7 +448,9 @@ def _transfer_claim_asset(
     asset.storage_key = target_key
 
 
-def _cleanup_claim_asset_files(db: Session, claim_id: str) -> None:
+def _cleanup_claim_asset_files(
+    db: Session, claim_id: str, lease_token: str, lease_lost: Event | None = None,
+) -> None:
     items = db.scalars(select(AccountClaimItem).where(
         AccountClaimItem.claim_id == claim_id,
         AccountClaimItem.resource_type == "assets",
@@ -395,7 +460,16 @@ def _cleanup_claim_asset_files(db: Session, claim_id: str) -> None:
     )).all()
     root = settings.data_dir.resolve()
     changed = False
+    claim = db.get(AccountClaim, claim_id)
     for item in items:
+        if lease_lost is not None and lease_lost.is_set():
+            raise ApplicationError(409, "claim worker lease was lost during file cleanup")
+        if (
+            claim is None or claim.status != "transferring"
+            or claim.lease_token != lease_token or claim.lease_until is None
+            or claim.lease_until <= utc_now()
+        ):
+            raise ApplicationError(409, "claim worker lease was lost during file cleanup")
         if item.before_ref == item.after_ref:
             item.before_ref = None
             changed = True
@@ -403,6 +477,18 @@ def _cleanup_claim_asset_files(db: Session, claim_id: str) -> None:
         old_path = (root / item.before_ref).resolve()
         if not old_path.is_relative_to(root):
             raise ApplicationError(409, "claim ledger contains an unsafe source path")
+        valid = db.execute(update(AccountClaim).where(
+            AccountClaim.id == claim_id,
+            AccountClaim.status == "transferring",
+            AccountClaim.lease_token == lease_token,
+            AccountClaim.lease_until > utc_now(),
+        ).values(updated_at=utc_now()))
+        if valid.rowcount != 1:
+            db.rollback()
+            raise ApplicationError(409, "claim worker lease was lost during file cleanup")
+        db.commit()
+        if lease_lost is not None and lease_lost.is_set():
+            raise ApplicationError(409, "claim worker lease was lost during file cleanup")
         old_path.unlink(missing_ok=True)
         item.before_ref = None
         changed = True
@@ -410,7 +496,7 @@ def _cleanup_claim_asset_files(db: Session, claim_id: str) -> None:
         db.commit()
 
 
-def claim_next_account_claim(db: Session) -> str | None:
+def claim_next_account_claim(db: Session) -> AccountClaimLease | None:
     now = utc_now()
     claim = db.scalar(select(AccountClaim.id).where(
         (AccountClaim.status.in_(("frozen", "reconciled")))
@@ -425,12 +511,21 @@ def claim_next_account_claim(db: Session) -> str | None:
     if claim_row is None:
         db.rollback()
         return None
-    claim_row.status = "transferring"
-    claim_row.lease_token = str(uuid.uuid4())
-    claim_row.lease_until = now + timedelta(seconds=120)
-    claim_row.updated_at = now
+    if claim_row.status not in {"frozen", "reconciled", "failed_retryable", "transferring"}:
+        db.rollback()
+        return None
+    lease_token = str(uuid.uuid4())
+    result = db.execute(update(AccountClaim).where(
+        AccountClaim.id == claim_row.id,
+        AccountClaim.status == claim_row.status,
+        ((AccountClaim.status != "transferring") | AccountClaim.lease_until.is_(None) | (AccountClaim.lease_until < now)),
+    ).values(status="transferring", lease_token=lease_token,
+             lease_until=now + timedelta(seconds=120), updated_at=now))
+    if result.rowcount != 1:
+        db.rollback()
+        return None
     db.commit()
-    return claim
+    return AccountClaimLease(claim, lease_token)
 
 
 def _heartbeat_account_claim(claim_id: str, lease_token: str, stop: Event, lost: Event) -> None:
@@ -455,14 +550,18 @@ def _heartbeat_account_claim(claim_id: str, lease_token: str, stop: Event, lost:
             return
 
 
-def reconcile_account_claim(claim_id: str) -> None:
+def reconcile_account_claim(claim_id: str, lease_token: str) -> None:
     from app.db.database import SessionLocal
 
     with SessionLocal() as db:
-        claim = db.get(AccountClaim, claim_id)
-        if claim is None or claim.status != "transferring" or not claim.lease_token:
+        claim = db.scalar(select(AccountClaim).where(
+            AccountClaim.id == claim_id,
+            AccountClaim.status == "transferring",
+            AccountClaim.lease_token == lease_token,
+            AccountClaim.lease_until > utc_now(),
+        ))
+        if claim is None:
             return
-        lease_token = claim.lease_token
         stop = Event()
         lost = Event()
         heartbeat = Thread(
@@ -477,26 +576,29 @@ def reconcile_account_claim(claim_id: str) -> None:
         except ApplicationError:
             db.rollback()
             claim = db.get(AccountClaim, claim_id)
-            if claim is not None and claim.status == "transferring" and claim.lease_token == lease_token:
-                claim.status = "failed_retryable"
-                claim.error_code = "transfer_retryable"
-                claim.lease_token = None
-                claim.lease_until = None
-                claim.updated_at = utc_now()
-                db.commit()
+            _mark_claim_retryable(db, claim_id, lease_token)
         except Exception:
             db.rollback()
             claim = db.get(AccountClaim, claim_id)
-            if claim is not None and claim.status == "transferring" and claim.lease_token == lease_token:
-                claim.status = "failed_retryable"
-                claim.error_code = "transfer_retryable"
-                claim.lease_token = None
-                claim.lease_until = None
-                claim.updated_at = utc_now()
-                db.commit()
+            _mark_claim_retryable(db, claim_id, lease_token)
         finally:
             stop.set()
             heartbeat.join(timeout=1)
+
+
+def _mark_claim_retryable(db: Session, claim_id: str, lease_token: str) -> None:
+    now = utc_now()
+    result = db.execute(update(AccountClaim).where(
+        AccountClaim.id == claim_id,
+        AccountClaim.status == "transferring",
+        AccountClaim.lease_token == lease_token,
+        AccountClaim.lease_until > now,
+    ).values(status="failed_retryable", error_code="transfer_retryable",
+             lease_token=None, lease_until=None, updated_at=now))
+    if result.rowcount == 1:
+        db.commit()
+    else:
+        db.rollback()
 
 
 def _validate_hash(name: str, value: str) -> None:
