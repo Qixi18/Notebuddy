@@ -6,7 +6,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
+from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import Base, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.models import Conversation, ConversationMessage, Course, MessageEvidence
 from app.main import app
 from app.services import assistant_execution
@@ -23,7 +25,8 @@ def _setup(tmp_path):
 
     app.dependency_overrides[get_db] = test_db
     with factory() as db:
-        course = Course(name="测试课程")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        course = Course(name="测试课程", owner_id=LOCAL_PRINCIPAL_ID)
         db.add(course)
         db.flush()
         conversation = Conversation(course_id=course.id, title="新对话")
@@ -87,7 +90,7 @@ def test_search_course_messages_returns_hits_with_snippet(tmp_path) -> None:
     client, factory, (course_id, conversation_id) = _setup(tmp_path)
     try:
         with factory() as db:
-            other_course = Course(name="别的课程")
+            other_course = Course(name="别的课程", owner_id=LOCAL_PRINCIPAL_ID)
             db.add(other_course)
             db.flush()
             other_conversation = Conversation(course_id=other_course.id, title="别课会话")

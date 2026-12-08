@@ -9,7 +9,9 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.deepseek import DeepSeekError
+from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal
 from app.db.database import Base
+from app.db.identity_models import UserPrincipal, UserSystemPolicy
 from app.db.models import Notebook, NotebookBlockSource, NotebookGenerationJob, ProcessingStep
 from app.document_processing.checkpoints import fingerprint, put_step
 from app.generation.composer import Composition, CompositionError, compose
@@ -29,8 +31,15 @@ def file_db(tmp_path):
 
 @pytest.fixture()
 def db(file_db):
-    with Session(file_db, autoflush=False, expire_on_commit=False) as session:
-        yield session
+    token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
+    try:
+        with Session(file_db, autoflush=False, expire_on_commit=False) as session:
+            session.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+            session.add(UserSystemPolicy(id=1))
+            session.flush()
+            yield session
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
 
 
 class TextClient:

@@ -19,7 +19,8 @@ pytest_plugins = ["tests.notebook_fixtures"]
 
 def _job(session, notebook, status: str):
     job = NotebookGenerationJob(
-        notebook_id=notebook.id, idempotency_key=f"job-{status}",
+        notebook_id=notebook.id, owner_id=notebook.owner_id, principal_version=1,
+        idempotency_key=f"job-{status}",
         request_fingerprint="f" * 64, status=status, base_document_revision=0,
         input_snapshot_json=json.dumps({
             "base_document_revision": 0,

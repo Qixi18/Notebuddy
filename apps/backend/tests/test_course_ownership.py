@@ -92,7 +92,9 @@ def test_cross_principal_access_returns_404(client: TestClient) -> None:
         assert response.status_code == 404, f"{method} {url} -> {response.status_code}"
 
 
-def test_owner_can_still_operate(client: TestClient) -> None:
+def test_owner_can_still_operate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Deletion checkpoint/backup behavior has separate coverage.
+    monkeypatch.setattr("app.services.deletion._checkpoint", lambda: None)
     course_id = _create_course(client, "operate-a", "A 可操作课程")
     owner = _headers("operate-a")
     renamed = client.patch(

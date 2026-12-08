@@ -9,7 +9,9 @@ from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import Base, get_db
+from app.db.identity_models import UserPrincipal, UserSystemPolicy
 from app.db.models import (
     Course,
     Notebook,
@@ -39,7 +41,9 @@ def setup():
     )
     Base.metadata.create_all(engine)
     with Session(engine, autoflush=False, expire_on_commit=False) as db:
-        course = Course(name="课程")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        db.add(UserSystemPolicy(id=1))
+        course = Course(name="课程", owner_id=LOCAL_PRINCIPAL_ID)
         db.add(course)
         db.commit()
         app.dependency_overrides[get_db] = lambda: db

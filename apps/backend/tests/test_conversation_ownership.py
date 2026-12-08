@@ -135,5 +135,6 @@ def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     client = TestClient(app)
     course_id, conversation_id = _course_with_conversation(client, "legacy-conv")
-    assert client.get(f"/api/v1/courses/{course_id}/conversations").status_code == 200
-    assert client.get(f"/api/v1/conversations/{conversation_id}/messages").status_code == 200
+    # A configured Gateway secret still requires a signed principal.
+    assert client.get(f"/api/v1/courses/{course_id}/conversations").status_code == 401
+    assert client.get(f"/api/v1/conversations/{conversation_id}/messages").status_code == 401

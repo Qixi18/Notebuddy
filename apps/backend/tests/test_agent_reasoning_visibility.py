@@ -21,7 +21,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import Base, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.models import Conversation, ConversationMessage, Course
 from app.main import app
 from app.services import agent_execution
@@ -75,7 +77,8 @@ def test_stream_shows_process_and_persists_verified_answer(tmp_path, monkeypatch
     app.dependency_overrides[get_db] = test_db
     try:
         with factory() as db:
-            course = Course(name="课程")
+            db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+            course = Course(name="课程", owner_id=LOCAL_PRINCIPAL_ID)
             db.add(course)
             db.flush()
             conversation = Conversation(

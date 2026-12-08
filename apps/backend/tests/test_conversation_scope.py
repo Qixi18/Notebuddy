@@ -6,7 +6,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import Base, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.models import Course, Notebook
 from app.main import app
 
@@ -22,11 +24,12 @@ def _client(tmp_path):
 
     app.dependency_overrides[get_db] = test_db
     with factory() as db:
-        course = Course(name="软件")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        course = Course(name="软件", owner_id=LOCAL_PRINCIPAL_ID)
         db.add(course)
         db.commit()
         course_id = course.id
-        notebook = Notebook(course_id=course_id, title="红黑树", tree_slot=0)
+        notebook = Notebook(course_id=course_id, owner_id=LOCAL_PRINCIPAL_ID, title="红黑树", tree_slot=0)
         db.add(notebook)
         db.commit()
         notebook_id = notebook.id

@@ -12,7 +12,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import Base, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.models import Conversation, Course
 from app.main import app
 from app.services import agent_execution, assistant_execution
@@ -30,7 +32,8 @@ def _setup(tmp_path, title: str = DEFAULT_CONVERSATION_TITLE):
 
     app.dependency_overrides[get_db] = test_db
     with factory() as db:
-        course = Course(name="测试课程")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        course = Course(name="测试课程", owner_id=LOCAL_PRINCIPAL_ID)
         db.add(course)
         db.flush()
         conversation = Conversation(course_id=course.id, title=title)

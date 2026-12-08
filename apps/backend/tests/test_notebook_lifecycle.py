@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal
 from app.db.database import get_db
 from app.db.models import (
     AssetProcessingJob,
@@ -141,18 +142,25 @@ def test_concurrent_create_requests_cannot_overbook_the_last_branch(tmp_path):
     try:
         with Session(engine) as db:
             course_id = make_course(db, "同一门课").id
-            create_course_notebook(db, course_id, "第一本")
-            create_course_notebook(db, course_id, "第二本")
+            token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
+            try:
+                create_course_notebook(db, course_id, "第一本")
+                create_course_notebook(db, course_id, "第二本")
+            finally:
+                _CURRENT_PRINCIPAL.reset(token)
         gate = Barrier(2, timeout=5)
 
         def compete(title):
             with Session(engine) as db:
                 gate.wait()
+                token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
                 try:
                     create_course_notebook(db, course_id, title)
                     return 201
                 except ApplicationError as exc:
                     return exc.status_code
+                finally:
+                    _CURRENT_PRINCIPAL.reset(token)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             assert sorted(pool.map(compete, ["尝试 A", "尝试 B"])) == [201, 409]
@@ -167,8 +175,8 @@ def test_delete_default_notebook_selects_stable_replacement(session):
 
     course = make_course(session, "课程")
     first = make_notebook(session, course, "默认")
-    second = Notebook(course_id=course.id, title="第二", tree_slot=1, display_order=2, is_default=False)
-    third = Notebook(course_id=course.id, title="第三", tree_slot=2, display_order=1, is_default=False)
+    second = Notebook(course_id=course.id, owner_id=course.owner_id, title="第二", tree_slot=1, display_order=2, is_default=False)
+    third = Notebook(course_id=course.id, owner_id=course.owner_id, title="第三", tree_slot=2, display_order=1, is_default=False)
     session.add_all([second, third])
     session.commit()
 
@@ -190,7 +198,7 @@ def test_delete_non_default_keeps_existing_default(session):
     session.flush()
     default.is_default = True
     session.flush()
-    other = Notebook(course_id=course.id, title="其他", tree_slot=1, display_order=1, is_default=False)
+    other = Notebook(course_id=course.id, owner_id=course.owner_id, title="其他", tree_slot=1, display_order=1, is_default=False)
     session.add(other)
     session.commit()
     with pytest.MonkeyPatch.context() as monkeypatch:
@@ -252,7 +260,7 @@ def test_each_active_job_kind_blocks_course_notebook_delete(session, monkeypatch
     session.flush()
 
     if job_kind == "material":
-        job = ProcessingJob(material_id=material.id, kind="parse_material", status=status)
+        job = ProcessingJob(material_id=material.id, owner_id=book.owner_id, principal_version=1, kind="parse_material", status=status)
     elif job_kind == "image":
         owner = session.scalar(select(NotebookAsset).where(
             NotebookAsset.asset_id == asset.id,
@@ -260,11 +268,11 @@ def test_each_active_job_kind_blocks_course_notebook_delete(session, monkeypatch
         ))
         job = AssetProcessingJob(
             asset_id=asset.id, notebook_id=book.id, owner_link_id=owner.id,
-            kind="image_parse", status=status,
+            owner_id=book.owner_id, principal_version=1, kind="image_parse", status=status,
         )
     else:
         job = NotebookGenerationJob(
-            notebook_id=book.id, idempotency_key=f"active-{status}",
+            notebook_id=book.id, owner_id=book.owner_id, principal_version=1, idempotency_key=f"active-{status}",
             request_fingerprint="f" * 64, status=status, base_document_revision=0,
             input_snapshot_json="{}", model="test", prompt_version="test",
         )
@@ -289,14 +297,14 @@ def test_bulk_delete_is_atomic_when_one_notebook_has_an_active_job(session, monk
     course = make_course(session, "课程")
     first = make_notebook(session, course, "默认笔记")
     second = Notebook(
-        course_id=course.id, title="第二本", tree_slot=1, display_order=1,
+        course_id=course.id, owner_id=course.owner_id, title="第二本", tree_slot=1, display_order=1,
         is_default=False,
     )
     session.add(second)
     session.flush()
     asset = make_asset(session, second)
     material = make_material(session, second, asset)
-    session.add(ProcessingJob(material_id=material.id, kind="parse_material", status="processing"))
+    session.add(ProcessingJob(material_id=material.id, owner_id=second.owner_id, principal_version=1, kind="parse_material", status="processing"))
     session.commit()
     monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
 
@@ -318,11 +326,11 @@ def test_bulk_delete_promotes_first_remaining_notebook_deterministically(session
     course = make_course(session, "课程")
     first = make_notebook(session, course, "默认笔记")
     second = Notebook(
-        course_id=course.id, title="第二本", tree_slot=1, display_order=3,
+        course_id=course.id, owner_id=course.owner_id, title="第二本", tree_slot=1, display_order=3,
         is_default=False,
     )
     third = Notebook(
-        course_id=course.id, title="第三本", tree_slot=2, display_order=1,
+        course_id=course.id, owner_id=course.owner_id, title="第三本", tree_slot=2, display_order=1,
         is_default=False,
     )
     session.add_all([second, third])
@@ -346,7 +354,7 @@ def test_moving_or_unbinding_default_promotes_source_replacement(session, monkey
     target = make_course(session, "目标课程")
     moving = make_notebook(session, source, "待移动")
     replacement = Notebook(
-        course_id=source.id, title="留在来源课程", tree_slot=1,
+        course_id=source.id, owner_id=source.owner_id, title="留在来源课程", tree_slot=1,
         display_order=2, is_default=False,
     )
     session.add(replacement)
@@ -379,7 +387,7 @@ def test_permanent_notebook_delete_rejects_cancel_requested_jobs_before_cleanup(
     session.flush()
 
     if job_kind == "material":
-        job = ProcessingJob(material_id=material.id, kind="parse_material", status="cancel_requested")
+        job = ProcessingJob(material_id=material.id, owner_id=book.owner_id, principal_version=1, kind="parse_material", status="cancel_requested")
     elif job_kind == "image":
         owner = session.scalar(select(NotebookAsset).where(
             NotebookAsset.asset_id == asset.id,
@@ -387,11 +395,11 @@ def test_permanent_notebook_delete_rejects_cancel_requested_jobs_before_cleanup(
         ))
         job = AssetProcessingJob(
             asset_id=asset.id, notebook_id=book.id, owner_link_id=owner.id,
-            kind="image_parse", status="cancel_requested",
+            owner_id=book.owner_id, principal_version=1, kind="image_parse", status="cancel_requested",
         )
     else:
         job = NotebookGenerationJob(
-            notebook_id=book.id, idempotency_key="cancel-purge",
+            notebook_id=book.id, owner_id=book.owner_id, principal_version=1, idempotency_key="cancel-purge",
             request_fingerprint="f" * 64, status="cancel_requested",
             base_document_revision=0, input_snapshot_json="{}", model="test",
             prompt_version="test",
