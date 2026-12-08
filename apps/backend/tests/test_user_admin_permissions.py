@@ -42,6 +42,7 @@ def _seed(principal_id: str, *, kind: str, role: str) -> None:
 
 @pytest.fixture()
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("NOTEBOOK_ENABLE_USER_ADMIN", "true")
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
     _seed(ADMIN_ID, kind="user", role="admin")

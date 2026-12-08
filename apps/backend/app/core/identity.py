@@ -187,7 +187,9 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                 ai_request = request.method == "POST" and any(token in path for token in (
                     "/assistant", "/agent", "/generation", "/suggest-relations", "/curriculum-import",
                 ))
-                if ai_request:
+                from app.core.feature_flags import daily_ai_limit_enabled
+
+                if ai_request and daily_ai_limit_enabled():
                     try:
                         allowed, used, limit = await run_in_threadpool(self._reserve_ai_request, principal)
                     except Exception:

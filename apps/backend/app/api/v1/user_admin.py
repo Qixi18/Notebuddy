@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.core.feature_flags import user_admin_enabled
 from app.core.identity import current_principal, internal_secret
 from app.db.account_models import AccountClaim, AccountDeletion
 from app.db.database import get_db
@@ -82,6 +83,8 @@ class ClaimDTO(BaseModel):
 
 
 def _admin(request: Request, db: Session) -> UserPrincipal:
+    if not user_admin_enabled():
+        raise HTTPException(404, "administrator features are disabled")
     principal = current_principal(request)
     return require_admin(db, principal.id if principal else None)
 
@@ -153,7 +156,7 @@ def retry_deletion(deletion_id: str, request: Request, db: Session = Depends(get
     row = db.get(AccountDeletion, deletion_id)
     if row is None:
         raise HTTPException(404, "deletion request not found")
-    if row.status not in {"manual_review", "retryable"}:
+    if row.status not in {"blocked", "retryable"}:
         raise HTTPException(409, "deletion request is not awaiting administrator retry")
     row.status = "files_pending" if row.pending_files_json is not None else "retryable"
     row.error_code = None
@@ -178,7 +181,7 @@ def retry_claim(claim_id: str, request: Request, db: Session = Depends(get_db)) 
     row = db.get(AccountClaim, claim_id)
     if row is None:
         raise HTTPException(404, "account claim not found")
-    if row.status != "manual_review":
+    if row.status != "blocked":
         raise HTTPException(409, "claim is not awaiting administrator review")
     source = db.get(UserPrincipal, row.source_owner_id)
     target = db.get(UserPrincipal, row.target_owner_id)
@@ -200,7 +203,7 @@ def restore_deleted_account(deletion_id: str, request: Request, db: Session = De
     row = db.get(AccountDeletion, deletion_id)
     if row is None:
         raise HTTPException(404, "deletion request not found")
-    if row.status not in {"pending", "retryable", "manual_review"} or row.pending_files_json is not None:
+    if row.status not in {"pending", "retryable", "blocked"} or row.pending_files_json is not None:
         raise HTTPException(409, "deletion has progressed beyond the reversible stage")
     principal = db.get(UserPrincipal, row.principal_id)
     if principal is None or principal.status != "frozen" or principal.status_version != row.principal_version:

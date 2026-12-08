@@ -120,10 +120,22 @@ def execute_frozen_account_claim(
         raise ApplicationError(409, "claim worker lease expired")
     source = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.source_owner_id).with_for_update())
     target = db.scalar(select(UserPrincipal).where(UserPrincipal.id == claim.target_owner_id).with_for_update())
-    if source is None or target is None or source.status != "frozen" or target.status != "active":
-        raise ApplicationError(409, "claim principals are not in a transferable state")
-    if source.status_version != claim.source_version or target.status_version != claim.target_version:
-        raise ApplicationError(409, "claim principal version changed")
+    if (source is None or target is None or source.status != "frozen" or target.status != "active"
+            or source.status_version != claim.source_version or target.status_version != claim.target_version):
+        now = utc_now()
+        changed = db.execute(update(AccountClaim).where(
+            AccountClaim.id == claim_id,
+            AccountClaim.status == "transferring",
+            AccountClaim.lease_token == lease_token,
+            AccountClaim.lease_until > now,
+        ).values(status="blocked", error_code="principal_lifecycle_changed",
+                 lease_token=None, lease_until=None, updated_at=now))
+        if changed.rowcount != 1:
+            db.rollback()
+            raise ApplicationError(409, "claim worker lease was lost")
+        db.commit()
+        db.refresh(claim)
+        return claim
     valid_lease = db.execute(update(AccountClaim).where(
         AccountClaim.id == claim_id,
         AccountClaim.status == "transferring",
@@ -151,7 +163,7 @@ def execute_frozen_account_claim(
             next_status = (
                 "failed_retryable"
                 if manifest.conflict_codes and set(manifest.conflict_codes) == {"active_jobs_require_quiescence"}
-                else "manual_review"
+                else "blocked"
             )
             changed = db.execute(update(AccountClaim).where(
                 AccountClaim.id == claim.id,
@@ -172,7 +184,7 @@ def execute_frozen_account_claim(
                 AccountClaim.status == "transferring",
                 AccountClaim.lease_token == lease_token,
                 AccountClaim.lease_until > utc_now(),
-            ).values(status="manual_review", error_code="manifest_changed",
+            ).values(status="blocked", error_code="manifest_changed",
                      lease_token=None, lease_until=None, updated_at=utc_now()))
             if changed.rowcount != 1:
                 db.rollback()
@@ -235,7 +247,7 @@ def execute_frozen_account_claim(
                 AccountClaim.lease_token == lease_token,
                 AccountClaim.lease_until > utc_now(),
             ).values(
-                status="manual_review", error_code="principal_lifecycle_changed",
+                status="blocked", error_code="principal_lifecycle_changed",
                 lease_token=None, lease_until=None, updated_at=utc_now(),
             ))
             if changed.rowcount != 1:
@@ -359,11 +371,11 @@ def execute_frozen_account_claim(
             AccountClaim.status == "transferring",
             AccountClaim.lease_token == lease_token,
             AccountClaim.lease_until > now,
-        ).values(status="manual_review", error_code="principal_lifecycle_changed",
+        ).values(status="blocked", error_code="principal_lifecycle_changed",
                  lease_token=None, lease_until=None, updated_at=now))
         if changed.rowcount != 1:
             db.rollback()
-            raise ApplicationError(409, "claim worker lease was lost before manual review")
+            raise ApplicationError(409, "claim worker lease was lost before blocking")
         db.commit()
         db.refresh(claim)
         return claim

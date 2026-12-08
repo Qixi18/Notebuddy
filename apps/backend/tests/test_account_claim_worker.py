@@ -155,7 +155,7 @@ def test_resuming_a_claim_reuses_the_existing_ledger() -> None:
 
     Resources that appeared after the manifest was frozen are not part of the
     claim; rebuilding the manifest here would report ``manifest_changed`` and
-    strand the migration in manual review.
+    leave the migration blocked.
     """
     source_id, target_id = _seed_principals()
     course_id = new_id()

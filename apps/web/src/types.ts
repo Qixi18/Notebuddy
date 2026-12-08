@@ -602,7 +602,7 @@ export type SettingsStatus = {
   deepseek: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null }
   embedding: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null }
   vision: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null; image_capability: { status: string; supports_image_input: boolean; model?: string | null; checked_at?: string | null } }
-  budget?: { limit_cny: string | null; limit_enforced?: boolean; currency: string; text: Record<string, string | number | boolean | null>; vision: Record<string, string | number | boolean | null>; fx_usd_cny: string; fx_source: string; fx_as_of: string; fx_buffer_percent: string }
+  budget?: { enabled?: boolean; limit_cny: string | null; limit_enforced?: boolean; currency: string; text?: Record<string, string | number | boolean | null>; vision?: Record<string, string | number | boolean | null>; fx_usd_cny?: string; fx_source?: string; fx_as_of?: string; fx_buffer_percent?: string }
   storage: { data_dir: string; database: string; max_upload_mb: number; processing_route?: 'standard' | 'llm' }
   limits: { allowed_extensions: string[]; editable_keys: string[]; secret_write_enabled: boolean; token_required: boolean }
   source: { env_path: string; env_exists: boolean; override_keys: string[] }

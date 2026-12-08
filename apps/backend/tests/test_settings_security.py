@@ -70,11 +70,11 @@ def test_authenticated_user_cannot_access_settings_or_diagnostics(monkeypatch) -
     assert client.get("/api/v1/config/provider-calls", headers=headers).status_code == 403
 
 
-def test_secret_write_allowed_without_token_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    """本地单用户默认允许写入密钥，无需先编辑 .env。"""
+def test_secret_write_allowed_without_token_when_enabled(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """显式开启后，本地无设置口令时允许写入密钥。"""
     from app.core import settings_store
 
-    monkeypatch.delenv("NOTEBOOK_ALLOW_SECRET_WRITE", raising=False)
+    monkeypatch.setenv("NOTEBOOK_ALLOW_SECRET_WRITE", "true")
     monkeypatch.delenv("NOTEBOOK_SETTINGS_TOKEN", raising=False)
     monkeypatch.setenv("NOTEBOOK_SKIP_KEY_VERIFY", "true")
     monkeypatch.setattr(settings_store, "ENV_PATH", tmp_path / ".env")
@@ -90,6 +90,14 @@ def test_secret_write_blocked_when_explicitly_disabled(monkeypatch: pytest.Monke
 
     monkeypatch.setenv("NOTEBOOK_ALLOW_SECRET_WRITE", "false")
     monkeypatch.delenv("NOTEBOOK_SETTINGS_TOKEN", raising=False)
+    with pytest.raises(SettingsWriteError):
+        settings_store.apply_updates({"DEEPSEEK_API_KEY": "sk-attacker-value"}, None)
+
+
+def test_secret_write_blocked_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import settings_store
+
+    monkeypatch.delenv("NOTEBOOK_ALLOW_SECRET_WRITE", raising=False)
     with pytest.raises(SettingsWriteError):
         settings_store.apply_updates({"DEEPSEEK_API_KEY": "sk-attacker-value"}, None)
 

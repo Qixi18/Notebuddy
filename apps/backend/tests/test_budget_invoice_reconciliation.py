@@ -19,6 +19,7 @@ from app.services import processing_budget as budget
 
 @pytest.fixture()
 def ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
     engine = create_engine(f"sqlite:///{tmp_path / 'ledger.sqlite3'}", connect_args={'timeout': 15})
     Base.metadata.create_all(engine)
     from sqlalchemy.orm import sessionmaker

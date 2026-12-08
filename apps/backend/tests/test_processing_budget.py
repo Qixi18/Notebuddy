@@ -12,8 +12,16 @@ from app.db.models import FileProcessingBudget, ProviderUsageReservation
 from app.services import processing_budget as budget
 
 
+def test_cost_estimates_are_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("NOTEBOOK_ENABLE_COST_ESTIMATES", raising=False)
+    with budget.processing_budget_scope(asset_ids=["asset"], notebook_id="book", stage="test"):
+        assert budget.active_budget_guard() is None
+    assert budget.pricing_status()["enabled"] is False
+
+
 @pytest.fixture()
 def ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
     engine = create_engine(f"sqlite:///{tmp_path / 'budget.sqlite3'}", connect_args={'timeout': 15})
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)

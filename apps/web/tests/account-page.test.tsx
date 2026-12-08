@@ -177,18 +177,18 @@ test('timeout preserves eventId and manual lookup displays completed status', as
   expect(JSON.parse(window.sessionStorage.getItem(CLAIM_PENDING_KEY) ?? 'null')).toEqual(pending)
 })
 
-test('manual lookup displays a terminal manual review state', async () => {
+test('manual lookup displays a terminal blocked state', async () => {
   prepareRegisteredAccount()
   const pending = { eventId: 'review-event', userId: 'user-1', startedAt: Date.now() - 16 * 60 * 1000 }
   window.sessionStorage.setItem(CLAIM_PENDING_KEY, JSON.stringify(pending))
   authMocks.claimEventStatus.mockResolvedValue({
     eventId: pending.eventId, outboxStatus: 'delivered',
-    claim: { claim_status: 'manual_review', error_code: 'ownership_conflict' },
+    claim: { claim_status: 'blocked', error_code: 'ownership_conflict' },
   })
 
   renderAccountPage()
   fireEvent.click(await screen.findByRole('button', { name: '重新查询迁移状态' }))
-  expect(await screen.findByText(/需要管理员处理/)).toBeTruthy()
+  expect(await screen.findByText(/迁移失败，账户已冻结/)).toBeTruthy()
   expect(screen.getByText(/ownership_conflict/)).toBeTruthy()
   expect(JSON.parse(window.sessionStorage.getItem(CLAIM_PENDING_KEY) ?? 'null')).toEqual(pending)
 })

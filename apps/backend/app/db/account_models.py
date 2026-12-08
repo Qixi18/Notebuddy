@@ -21,7 +21,7 @@ from app.db.model_utils import UTCDateTime, new_id, utc_now
 
 CLAIM_STATUSES = (
     "pending", "frozen", "transferring", "reconciled", "completed", "cancelled",
-    "failed_retryable", "manual_review",
+    "failed_retryable", "blocked",
 )
 NONTERMINAL_CLAIM_SQL = "status NOT IN ('completed', 'cancelled')"
 
@@ -32,7 +32,7 @@ class AccountClaim(Base):
         CheckConstraint("source_owner_id <> target_owner_id", name="ck_account_claims_distinct_owners"),
         CheckConstraint(
             "status IN ('pending', 'frozen', 'transferring', 'reconciled', 'completed', "
-            "'cancelled', 'failed_retryable', 'manual_review')",
+            "'cancelled', 'failed_retryable', 'blocked')",
             name="ck_account_claims_status",
         ),
         CheckConstraint("source_version > 0", name="ck_account_claims_source_version"),
@@ -123,7 +123,7 @@ class AccountDeletion(Base):
     __tablename__ = "account_deletions"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'processing', 'files_pending', 'retryable', 'manual_review', 'completed', 'cancelled')",
+            "status IN ('pending', 'processing', 'files_pending', 'retryable', 'blocked', 'completed', 'cancelled')",
             name="ck_account_deletions_status",
         ),
         Index("ix_account_deletions_status_created", "status", "created_at"),

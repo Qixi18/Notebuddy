@@ -169,7 +169,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           {status && draft && (
             <details className="settings-details">
               <summary>高级设置</summary>
-              <section className="settings-section">
+              {status.budget?.enabled === true && <section className="settings-section">
                 <div className="settings-section-heading"><span>费用估算（可选）</span><small>不影响资料处理</small></div>
                 <p className="field-hint">未填写价格、汇率过期或供应商未返回用量时，仍正常读取和生成笔记；无法确定的费用只保留为未知记录。</p>
                 <p className="field-hint">图片与文本共用主模型价格。请按供应商公开价格填写 USD / 百万 Token，并设置每张图片的计价 Token 上界；未填写时采用保守上界 100000。共享请求会为每个相关文件分别预留整次费用。</p>
@@ -189,7 +189,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   <input value={draft[key]} onChange={event => update(key, event.target.value)} disabled={saving}
                     inputMode={key.includes('COST') || key.includes('RATE') || key.includes('TOKENS') || key.includes('BUFFER') ? 'decimal' : undefined} />
                 </label>)}
-              </section>
+              </section>}
 
               <section className="settings-section">
                 <div className="settings-section-heading">

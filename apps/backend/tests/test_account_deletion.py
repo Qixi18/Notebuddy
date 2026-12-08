@@ -186,7 +186,13 @@ def test_stale_deletion_token_cannot_run_after_reclaim(deletion_factory) -> None
     process_account_deletion(second.deletion_id, second.lease_token)
 
 
-def test_an_active_claim_blocks_the_deletion_for_manual_review(deletion_factory) -> None:
+@pytest.mark.parametrize(("claim_status", "expected_status", "expected_error"), [
+    ("pending", "retryable", "active_account_claim"),
+    ("blocked", "blocked", "blocked_account_claim"),
+])
+def test_an_active_claim_blocks_deletion_without_retiring_account(
+    deletion_factory, claim_status: str, expected_status: str, expected_error: str,
+) -> None:
     target_id = _seed()
     source_id = _seed(kind="anonymous")
     with SessionLocal() as db:
@@ -196,7 +202,7 @@ def test_an_active_claim_blocks_the_deletion_for_manual_review(deletion_factory)
             target_owner_id=target_id,
             source_version=1,
             target_version=1,
-            status="pending",
+            status=claim_status,
             authorization_id=new_id(),
             idempotency_key=new_id(),
             request_hash="a" * 64,
@@ -215,8 +221,8 @@ def test_an_active_claim_blocks_the_deletion_for_manual_review(deletion_factory)
         row = db.get(AccountDeletion, deletion.id)
         principal = db.get(UserPrincipal, target_id)
     assert row is not None
-    assert row.status == "manual_review"
-    assert row.error_code == "active_account_claim"
+    assert row.status == expected_status
+    assert row.error_code == expected_error
     # The account must not be retired while a claim can still touch it.
     assert principal is not None and principal.status == "frozen"
 

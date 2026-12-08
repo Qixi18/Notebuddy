@@ -4,7 +4,7 @@ DeepSeek 审读任务的 `prompt_version` 为 `reviewed-markdown-v2`。`error_co
 
 2026-11-10 简化 AI 流程：页面读取和正文生成采用文本/Markdown，接口仍返回既有 DocumentIR 和编辑器文档结构。模型正文来源关联由本地按实际输入批次建立，`generator_version=markdown-batch-v1`，来源置信度为 null，不声称逐句精确核验。价格/FX 缺失或过期、usage 不完整只影响计价记录，不使有效回答失败；实际 Token、可用的部分 usage 和未知费用状态保留。重试复用有效检查点，同时重新核对已完成来源，避免重复追加。见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
 
-2026-11-10 消费上限移除：`GET /settings` 的 `budget.limit_cny=null`、`limit_enforced=false`；`GET /assets/{asset_id}/processing-budget` 的 `limit_fen`、`remaining_fen` 为 null，新增 `limit_enforced=false`。历史费用与状态记录保留，但 exhausted/overrun 不再阻止新请求。前端不再展示剩余额度。详见 [ADR-0008](architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)。
+2026-11-10 消费上限移除：`GET /settings` 的 `budget.limit_cny=null`、`limit_enforced=false`；费用估算开启时，`GET /assets/{asset_id}/processing-budget` 的 `limit_fen`、`remaining_fen` 为 null，新增 `limit_enforced=false`。`NOTEBOOK_ENABLE_COST_ESTIMATES` 默认关闭；关闭时不创建新费用预留/结算记录，费用查询返回 404，但模型调用和独立的 Token 用量审计继续运行。历史费用与状态记录保留，前端不展示费用配置。详见 [ADR-0008](architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)。
 
 局部识别不确定以 quality issue `content_needs_review`（warning，包含页码）返回，保留有效内容并允许继续生成；不再仅因 `uncertain=true` 返回整份解析失败。完全不可读或没有有效内容仍失败，无请求/响应结构和数据库迁移变化。
 
@@ -197,6 +197,6 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 `GET /api/v1/forest/relations` 返回模型给出的教学重要度 `importance`（1–5，未评估为 `null`）。`POST /api/v1/forest/courses/{course_id}/rank-relations` 接收 `{"target_course_id":"…"}`，为两门课之间未评估的有效关系登记补评任务，返回 `ForestJobRead`。找不到课程时返回 404，无待评估关系时返回 409。用现有森林任务接口轮询与重试。[ADR-0017](architecture-decisions/ADR-0017-vine-importance.md)
 # 用户系统管理 API（2026-12 当前分支）
 
-`/api/v1/admin/user-system/policy` 的 GET/PUT 仅管理员可用。策略响应除匿名开关、保留天数、AI 日配额与存储配额外，还包含 `global_worker_concurrency`（全局用户任务并发，1–1024）和 `per_principal_worker_concurrency`（每主体并发，1–128）。管理员页面会保存完整策略对象。变更需 Backend PostgreSQL migration 已升级。
+`/api/v1/admin/user-system/policy` 的 GET/PUT 仅管理员可用，且须显式设置 `NOTEBOOK_ENABLE_USER_ADMIN=true`；默认关闭时所有公开用户系统管理 API 返回 404，内部账户生命周期接口仍运行。策略响应除匿名开关、保留天数、AI 日配额与存储配额外，还包含 `global_worker_concurrency`（全局用户任务并发，1–1024）和 `per_principal_worker_concurrency`（每主体并发，1–128）。管理员页面会保存完整策略对象。AI 日次数限制默认关闭，须设置 `NOTEBOOK_ENABLE_DAILY_AI_LIMIT=true` 才执行。变更需 Backend PostgreSQL migration 已升级。
 
 四类持久用户任务（材料解析、Asset 解析、Notebook 生成、森林任务）在同一 PostgreSQL 策略行锁下计数和认领，达到全局容量时停止认领；达到主体容量时跳过该主体，尝试同队列的其他主体。认领/注销清理队列不占 AI 任务槽。此策略不承诺跨队列 FIFO 或严格无饥饿。

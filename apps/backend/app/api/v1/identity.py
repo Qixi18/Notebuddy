@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.feature_flags import daily_ai_limit_enabled, user_admin_enabled
 from app.core.identity import current_principal
 from app.db.account_models import AccountClaim, AccountDeletion, AuthInbox
 from app.db.database import get_db
@@ -28,6 +29,8 @@ class IdentityRead(BaseModel):
     kind: str
     status: str
     role: str
+    daily_ai_limit_enabled: bool = False
+    user_admin_enabled: bool = False
     display_name: str | None = None
     daily_ai_calls_used: int = 0
     daily_ai_calls_limit: int = 0
@@ -64,6 +67,8 @@ def read_identity(request: Request, db: Session = Depends(get_db)) -> IdentityRe
         kind=row.kind,
         status=row.status,
         role=row.role,
+        daily_ai_limit_enabled=daily_ai_limit_enabled(),
+        user_admin_enabled=user_admin_enabled(),
         display_name=row.display_name,
         daily_ai_calls_used=usage.ai_calls if usage else 0,
         daily_ai_calls_limit=ai_limit,

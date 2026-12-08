@@ -50,6 +50,10 @@ def read_asset_processing_budget(
     db: Session, asset_id: str, notebook_id: str | None = None,
 ) -> dict:
     ensure_asset_access(db, asset_id, notebook_id)
+    from app.core.feature_flags import pricing_enabled
+
+    if not pricing_enabled():
+        raise ApplicationError(404, "processing cost estimates are disabled")
     return budget_read(asset_id) or {
         "asset_id": asset_id, "currency": "CNY", "limit_fen": None, "limit_enforced": False,
         "settled_fen": 0, "reserved_fen": 0, "remaining_fen": None,

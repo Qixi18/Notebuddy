@@ -79,7 +79,7 @@ $env:NOTEBOOK_DESKTOP_DEV_URL = 'http://127.0.0.1:5173'
 
 ## 可选配置
 
-使用 Notebook 课件读取时，可在设置中填入 DeepSeek 官方地址、`deepseek-flash` 和 API Key。也可从根目录的 `.env.example` 配置。模型价格与汇率用于可选的费用估算。Embedding 与 Tavily 只在使用对应能力时需要配置。本地手写笔记无需模型配置。
+使用 Notebook 课件读取时，在根目录 `.env` 填入 DeepSeek API Key；默认关闭应用内密钥写入，设 `NOTEBOOK_ALLOW_SECRET_WRITE=true` 才允许在设置中修改密钥。默认模型为 `deepseek-flash`。费用估算、每日 AI 次数限制和管理员页面/API 也默认关闭，分别由 `NOTEBOOK_ENABLE_COST_ESTIMATES`、`NOTEBOOK_ENABLE_DAILY_AI_LIMIT`、`NOTEBOOK_ENABLE_USER_ADMIN` 显式设为 `true` 开启；用户身份及数据隔离不受这些开关影响。Embedding 与 Tavily 只在使用对应能力时需要配置。本地手写笔记无需模型配置。
 
 本地单用户设置面板可写入部分密钥；共享或远程部署前应关闭此能力或启用口令，并单独完成身份、数据隔离和密钥管理设计。不要提交 `.env`、`data/` 或真实课件。配置和安全边界见 [安全说明](docs/security.md)。
 

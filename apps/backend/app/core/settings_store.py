@@ -4,8 +4,8 @@
 
 1. 只允许写入 `EDITABLE_KEYS` 白名单内的键，其余配置（数据目录、数据库地址等）
    永远不可通过 API 修改。
-2. 本地单用户默认允许通过设置面板写入 API Key；显式设置
-   `NOTEBOOK_ALLOW_SECRET_WRITE=false` 可关闭。若配置了 `NOTEBOOK_SETTINGS_TOKEN`，
+2. 默认禁止通过设置面板写入 API Key；显式设置
+   `NOTEBOOK_ALLOW_SECRET_WRITE=true` 可开启。若配置了 `NOTEBOOK_SETTINGS_TOKEN`，
    写入必须携带匹配的 `X-Notebook-Settings-Token`。共享部署须另行配置访问控制。
 3. 写入采用「先备份、后原子替换」：`.env` 会先复制一份到 `data/backups/`，
    再通过临时文件 `os.replace` 原子落盘，失败不会破坏原文件。
@@ -89,12 +89,10 @@ def skip_key_verification() -> bool:
 
 
 def allow_secret_write() -> bool:
-    """本地单用户场景默认允许密钥写入，显式设置为 0/false/no/off 才关闭。
+    """Only an explicit opt-in permits API key writes from the settings panel."""
+    from app.core.feature_flags import enabled
 
-    远端共享场景应显式关闭密钥写入，或在独立访问控制之后启用并配置口令。
-    """
-    value = os.getenv("NOTEBOOK_ALLOW_SECRET_WRITE", "true").strip().lower()
-    return value not in {"0", "false", "no", "off"}
+    return enabled("NOTEBOOK_ALLOW_SECRET_WRITE")
 
 
 def settings_token() -> str | None:

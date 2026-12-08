@@ -11,6 +11,7 @@ export type AuthUser = {
 export type AuthSession = { user: AuthUser; session: { id: string; expiresAt: string } }
 export type PrincipalIdentity = {
   id: string; kind: 'user' | 'anonymous'; status: 'active' | 'frozen' | 'retired'; role: 'user' | 'admin'
+  daily_ai_limit_enabled?: boolean; user_admin_enabled?: boolean
   display_name?: string | null; daily_ai_calls_used: number; daily_ai_calls_limit: number
   storage_bytes_used: number; storage_bytes_limit: number; anonymous_retention_days?: number | null
   account_claim_status?: string | null; account_claim_error_code?: string | null; account_deletion_status?: string | null

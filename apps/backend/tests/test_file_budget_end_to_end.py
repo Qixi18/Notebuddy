@@ -21,6 +21,7 @@ from app.services import processing_budget as budget
 
 @pytest.fixture()
 def ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
     engine = create_engine(f"sqlite:///{tmp_path / 'budget.sqlite3'}", connect_args={'timeout': 15})
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)

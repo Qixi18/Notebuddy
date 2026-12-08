@@ -4,7 +4,9 @@
 
 Shared 模式必须通过 Gateway 作为唯一公网入口；Gateway Auth 数据库与 Backend 业务库使用独立 PostgreSQL DSN。部署环境要求 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true`、强随机 `GATEWAY_INTERNAL_SECRET`、Backend `DATABASE_URL`、Gateway `GATEWAY_AUTH_DATABASE_URL`、明确 HTTPS `GATEWAY_ALLOWED_ORIGINS` 和已配置的邮件供应商。Gateway 与 Backend 的迁移命令分开执行；Backend 启动/Worker 在 shared 模式只检查当前 PG migration head，不自动升级 schema。
 
-PostgreSQL Worker 可按部署平台横向运行多个相同版本进程；四类用户任务使用 PostgreSQL 行锁 `SKIP LOCKED`，并在同一 `UserSystemPolicy` 行锁下共享全局并发上限和每主体并发上限。管理员策略默认全局 8 个、每主体 2 个，并可在 `/admin/user-system` 调整。达到主体上限时，认领器会跳过该主体并尝试同队列的其他主体；当前没有跨队列严格 FIFO/优先级保证。策略修改只限制后续认领，不会中断已运行任务。升级 Worker 前先停止旧版本进程并确认 schema 已升级；旧版本不会执行新准入检查。部署需监控队列积压、任务中断恢复和不同 Worker 版本；全局/主体上限是容量护栏，不是生产容量基准。
+PostgreSQL Worker 可按部署平台横向运行多个相同版本进程；四类用户任务使用 PostgreSQL 行锁 `SKIP LOCKED`，并在同一 `UserSystemPolicy` 行锁下共享全局并发上限和每主体并发上限。策略默认全局 8 个、每主体 2 个；显式开启管理员功能后可在 `/admin/user-system` 调整。达到主体上限时，认领器会跳过该主体并尝试同队列的其他主体；当前没有跨队列严格 FIFO/优先级保证。策略修改只限制后续认领，不会中断已运行任务。升级 Worker 前先停止旧版本进程并确认 schema 已升级；旧版本不会执行新准入检查。部署需监控队列积压、任务中断恢复和不同 Worker 版本；全局/主体上限是容量护栏，不是生产容量基准。
+
+账户认领和注销遇到可恢复的活动任务冲突时自动重试；遇到资源清单冲突、主体生命周期变化等不能安全继续的情况时进入 `blocked`，停止自动重试，保留数据和冻结状态。`0014_blocked_account_state` 迁移会把历史 `manual_review` 记录转换为 `blocked`。该状态不会自动解冻或删除数据，需在修复冲突后通过明确的恢复流程处理；默认关闭的管理员页面不参与自动处理。
 
 生产发布前在隔离环境依次做 schema upgrade、API/Worker/Gateway health、跨账户读写拒绝、会话失效、认领/注销可恢复性、备份与恢复。单个 `/healthz` 仅证明 Gateway 进程响应，不能证明认证数据库、Backend、队列或 Worker 健康。部署端需分别监控数据库连接池、任务积压与租约、失败重试、邮件与认证异常、每日用量和生命周期 Saga；当前仓库未配置生产监控后端或告警目的地。
 
@@ -32,7 +34,7 @@ Windows 使用 PowerShell 7，从仓库根目录执行 `pwsh -NoProfile -File .\
 
 单独执行 `pwsh -NoProfile -File .\scripts\postgres-local.ps1 -Check` 会只读检查本地集群、角色和四个隔离数据库；不会初始化集群、创建数据库或改写 `.env`。不带 `-Check` 才会准备实例并按需更新脚本管理的配置项。
 
-配置诊断页和 `GET /api/v1/config/provider-calls` 会显示脱敏的外部服务调用记录，包括状态、耗时、用量和可选的费用估算。费用估算只有在 `.env` 配置 `DEEPSEEK_*_COST_PER_MILLION` 后才会出现；记录不保存请求正文、密钥或完整课件。
+配置诊断页和 `GET /api/v1/config/provider-calls` 会显示脱敏的外部服务调用记录，包括状态、耗时和用量。费用估算默认关闭；设 `NOTEBOOK_ENABLE_COST_ESTIMATES=true` 并配置有效的模型价格与汇率后才会计算和展示金额。记录不保存请求正文、密钥或完整课件。
 
 ## 备份
 

@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import case, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.core.feature_flags import pricing_enabled
 from app.db.database import SessionLocal
 from app.db.models import FileProcessingBudget, ProviderUsageReservation, new_id, utc_now
 
@@ -118,7 +119,10 @@ def _load_tariff(kind: str, model: str) -> Tariff:
 
 
 def pricing_status() -> dict[str, Any]:
+    if not pricing_enabled():
+        return {"enabled": False, "limit_cny": None, "limit_enforced": False, "currency": "CNY"}
     result: dict[str, Any] = {"limit_cny": None, "limit_enforced": False, "currency": "CNY", "fx_max_age_days": FX_MAX_AGE_DAYS}
+    result["enabled"] = True
     for kind, model, prefix in (
         ("text", os.getenv("DEEPSEEK_MODEL", ""), "DEEPSEEK"),
         ("vision", os.getenv("DEEPSEEK_MODEL", ""), "DEEPSEEK"),
@@ -403,11 +407,15 @@ class ActiveBudgetGuard:
 
 
 def active_budget_guard() -> ActiveBudgetGuard | None:
+    if not pricing_enabled():
+        return None
     context = _active_budget.get()
     return ActiveBudgetGuard(context) if context else None
 
 
 def budget_read(asset_id: str) -> dict[str, Any] | None:
+    if not pricing_enabled():
+        return None
     with SessionLocal() as db:
         budget = db.get(FileProcessingBudget, asset_id)
         if budget is None:

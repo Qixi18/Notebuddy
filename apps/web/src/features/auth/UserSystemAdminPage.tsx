@@ -38,6 +38,7 @@ export function UserSystemAdminPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [available, setAvailable] = useState(true)
 
   const refresh = useCallback(async () => {
     setError('')
@@ -49,7 +50,10 @@ export function UserSystemAdminPage() {
         request<Claim[]>(`${endpoint}/claims`),
       ])
       setPolicy(nextPolicy); setPrincipals(nextPrincipals); setDeletions(nextDeletions); setClaims(nextClaims)
-    } catch (reason) { setError(errorText(reason)) }
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 404) setAvailable(false)
+      else setError(errorText(reason))
+    }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
 
@@ -95,6 +99,8 @@ export function UserSystemAdminPage() {
 
   const setNumber = (key: NumericPolicyKey, value: string) => setPolicy((current) => ({ ...current, [key]: Number(value) }))
 
+  if (!available) return <main className="account-page"><section className="auth-card"><h1>管理功能未启用</h1><p>当前环境未开放用户系统管理页面。</p></section></main>
+
   return <main className="account-page user-system-admin">
     <header><p className="auth-brand">NoteBuddy / 管理</p><h1>用户系统管理</h1><p className="auth-subtitle">管理账户策略、主体角色和待处理生命周期请求。所有变更由 Backend 管理员权限再次校验。</p></header>
     {error && <p className="auth-error" role="alert">{error}</p>}{notice && <p className="auth-notice" role="status">{notice}</p>}
@@ -113,10 +119,10 @@ export function UserSystemAdminPage() {
       {principals.map((principal) => <tr key={principal.id}><td><strong>{principal.display_name || principal.id}</strong><small>{principal.id}</small></td><td>{principal.kind} / {principal.status}</td><td>{principal.status_version}</td><td>{new Date(principal.last_seen_at).toLocaleString()}</td><td><select aria-label={`${principal.id} 的角色`} disabled={busy || principal.status !== 'active' || principal.kind !== 'user'} value={principal.role} onChange={(event) => void changeRole(principal, event.target.value as 'user' | 'admin')}><option value="user">普通用户</option><option value="admin">管理员</option></select></td></tr>)}
     </tbody></table>{principals.length === 0 && !error && <p>暂无账户主体。</p>}</div></section>
     <section className="auth-card"><h2>账户认领队列</h2><p className="auth-subtitle">重新处理前，请先确认冲突原因已解决。重试会重新核对资源归属和主体状态。</p><div className="user-system-table-wrap"><table className="user-system-table"><thead><tr><th>源主体</th><th>目标主体</th><th>状态</th><th>错误码</th><th>更新时间</th><th>操作</th></tr></thead><tbody>
-      {claims.map((row) => <tr key={row.id}><td><small>{row.source_owner_id}</small><small>认领 {row.id}</small></td><td><small>{row.target_owner_id}</small></td><td>{row.status}</td><td>{row.error_code || '—'}</td><td>{new Date(row.updated_at).toLocaleString()}</td><td>{row.status === 'manual_review' && <button className="auth-secondary" disabled={busy} onClick={() => void retryClaim(row)}>重新核对</button>}</td></tr>)}
+      {claims.map((row) => <tr key={row.id}><td><small>{row.source_owner_id}</small><small>认领 {row.id}</small></td><td><small>{row.target_owner_id}</small></td><td>{row.status}</td><td>{row.error_code || '—'}</td><td>{new Date(row.updated_at).toLocaleString()}</td><td>{row.status === 'blocked' && <button className="auth-secondary" disabled={busy} onClick={() => void retryClaim(row)}>重新核对</button>}</td></tr>)}
     </tbody></table>{claims.length === 0 && !error && <p>暂无认领记录。</p>}</div></section>
     <section className="auth-card"><h2>账户注销队列</h2><div className="user-system-table-wrap"><table className="user-system-table"><thead><tr><th>主体 ID</th><th>状态</th><th>错误码</th><th>更新时间</th><th>操作</th></tr></thead><tbody>
-      {deletions.map((row) => <tr key={row.id}><td><small>{row.principal_id}</small><small>请求 {row.id}</small></td><td>{row.status}</td><td>{row.error_code || '—'}</td><td>{new Date(row.updated_at).toLocaleString()}</td><td>{['manual_review', 'retryable'].includes(row.status) && <button className="auth-secondary" disabled={busy} onClick={() => void deletionAction(row, 'retry')}>重新处理</button>}{['pending', 'retryable', 'manual_review'].includes(row.status) && <button className="auth-secondary" disabled={busy} onClick={() => void deletionAction(row, 'restore')}>恢复账户</button>}</td></tr>)}
+      {deletions.map((row) => <tr key={row.id}><td><small>{row.principal_id}</small><small>请求 {row.id}</small></td><td>{row.status}</td><td>{row.error_code || '—'}</td><td>{new Date(row.updated_at).toLocaleString()}</td><td>{['blocked', 'retryable'].includes(row.status) && <button className="auth-secondary" disabled={busy} onClick={() => void deletionAction(row, 'retry')}>重新处理</button>}{['pending', 'retryable', 'blocked'].includes(row.status) && <button className="auth-secondary" disabled={busy} onClick={() => void deletionAction(row, 'restore')}>恢复账户</button>}</td></tr>)}
     </tbody></table>{deletions.length === 0 && !error && <p>暂无注销请求。</p>}</div></section>
   </main>
 }

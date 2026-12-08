@@ -223,15 +223,17 @@ def _run_deletion(deletion_id: str, lease_token: str, lease_lost: Event) -> None
             if deletion.pending_files_json:
                 _finish_files(db, deletion, lease_token, lease_lost)
                 return
-            active_claim = db.scalar(select(AccountClaim.id).where(
+            active_claims = db.scalars(select(AccountClaim.status).where(
                 AccountClaim.status.notin_(("completed", "cancelled")),
                 (AccountClaim.source_owner_id == deletion.principal_id)
                 | (AccountClaim.target_owner_id == deletion.principal_id),
-            ).limit(1))
-            if active_claim:
+            )).all()
+            if active_claims:
+                blocked_claim = "blocked" in active_claims
                 finished = _finish_deletion(
                     db, deletion_id, lease_token,
-                    status="manual_review", error_code="active_account_claim",
+                    status="blocked" if blocked_claim else "retryable",
+                    error_code="blocked_account_claim" if blocked_claim else "active_account_claim",
                 )
                 if not finished:
                     lease_lost.set()
@@ -241,7 +243,7 @@ def _run_deletion(deletion_id: str, lease_token: str, lease_lost: Event) -> None
                 only_running_jobs = set(manifest.conflict_codes) == {"active_jobs_require_quiescence"}
                 finished = _finish_deletion(
                     db, deletion_id, lease_token,
-                    status="retryable" if only_running_jobs else "manual_review",
+                    status="retryable" if only_running_jobs else "blocked",
                     error_code=",".join(manifest.conflict_codes)[:80],
                 )
                 if not finished:
