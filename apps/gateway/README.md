@@ -1,6 +1,6 @@
 # NoteBuddy Gateway
 
-Gateway 是 Better Auth 认证入口和 Backend 的唯一代理。所有运行模式都必须使用独立 PostgreSQL 认证库；SQLite 认证存储已退役。认证邮件使用阿里云 DirectMail；本地与共享模式均默认强制邮件配置和实际投递。PostgreSQL 16 本地实例由仓库根目录 `scripts/postgres-local.ps1` 管理。
+Gateway 是 Better Auth 认证入口和 Backend 的唯一代理。所有运行模式都必须使用独立 PostgreSQL 认证库；SQLite 认证存储已退役。认证邮件使用阿里云 DirectMail；本地与共享模式均默认强制邮件配置和实际投递。开发者需自行准备 PostgreSQL，并在仓库根目录 `.env` 配置认证库连接串。
 
 ## 环境变量
 

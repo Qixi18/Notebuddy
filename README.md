@@ -24,7 +24,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 **DeepSeek 原文件直读（2026-11-24）**。Notebook 的 PDF、PPTX、DOCX 和源图片统一交给 DeepSeek 读取。上传前可检查配置。点击笔记工具栏的「查看此段来源」可核对原件。新 PDF 中能在本地文字层唯一核实的引用可直达原页，其他引用可打开整份资料。历史页级引用继续定位旧解析页。[解析说明](docs/parsing.md)
 
-- 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。Backend 业务数据与 Gateway 认证数据均使用独立 PostgreSQL 数据库，本地开发由 `scripts/postgres-local.ps1` 管理项目专属 PostgreSQL 16 实例。
+- 一门课程可有多本笔记本；笔记按讲次、章节和小节组织，知识树叶子定位到具体笔记小节。Backend 业务数据与 Gateway 认证数据使用独立 PostgreSQL 数据库；开发者在本机配置数据库和 `.env`，启动脚本不会创建角色或数据库。
 - 资料上传后进入持久任务队列，由独立执行器解析。解析结果保留原件来源与告警，识别失败可用原件重试。
 - Notebook 上传后的初始/增量生成通过质量门禁后可写入正式正文。Notebook 编辑器支持基于选区的 AI 局部修订；建议须经审核 API，并以 revision/CAS 写入正文。AI 不直接改写正式正文。[选区修订](docs/architecture-decisions/ADR-0012-notebook-selection-revision.md)
 - 课程答疑支持持久会话、资料检索、来源展示与可选的网络搜索。未配置外部模型时存在本地降级路径；降级结果不代表真实模型质量。
@@ -45,7 +45,7 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 本地启动
 
-Windows 下在仓库根目录使用 PowerShell 7 执行以下命令。先运行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Check` 检查依赖，再运行 `pwsh -NoProfile -File .\scripts\dev.ps1` 启动后端、Web 和后台任务执行器；访问 `http://localhost:5173`，按 `Ctrl+C` 停止。首次准备需要本机已有 `uv`、Node.js 22.22.2+（含 npm；锁定的 Web 测试依赖最低要求），或已经放好项目内的 `.runtime/bin/uv.exe` 和 `.runtime/node`。Python 会安装在项目内，不要求预先安装到系统。
+Windows 下在仓库根目录使用 PowerShell 7 执行以下命令。先创建独立的 PostgreSQL 业务库和认证库，把连接串及 Gateway 密钥填入根目录 `.env`（参考 `.env.example`）；运行自动化测试时还需各自的专用测试库。`dev.ps1` 不会创建 PostgreSQL 实例、角色或数据库，但会对已配置的数据库执行迁移。先运行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Check` 检查依赖，再运行 `pwsh -NoProfile -File .\scripts\dev.ps1` 启动后端、Web 和后台任务执行器；访问 `http://localhost:5173`，按 `Ctrl+C` 停止。首次准备需要本机已有 `uv`、Node.js 22.22.2+（含 npm；锁定的 Web 测试依赖最低要求），或已经放好项目内的 `.runtime/bin/uv.exe` 和 `.runtime/node`。Python 会安装在项目内，不要求预先安装到系统。
 
 端口被本项目遗留进程占用时，可运行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Restart`。脚本只停止经项目路径与启动命令确认属于本仓库的 API、Worker、Vite 及其子进程。根目录批处理启动器已移除。
 
@@ -81,7 +81,7 @@ $env:NOTEBOOK_DESKTOP_DEV_URL = 'http://127.0.0.1:5173'
 
 使用 Notebook 课件读取时，在根目录 `.env` 填入 DeepSeek API Key；默认关闭应用内密钥写入，设 `NOTEBOOK_ALLOW_SECRET_WRITE=true` 才允许在设置中修改密钥。默认模型为 `deepseek-flash`。费用估算、每日 AI 次数限制和管理员页面/API 也默认关闭，分别由 `NOTEBOOK_ENABLE_COST_ESTIMATES`、`NOTEBOOK_ENABLE_DAILY_AI_LIMIT`、`NOTEBOOK_ENABLE_USER_ADMIN` 显式设为 `true` 开启；用户身份及数据隔离不受这些开关影响。Embedding 与 Tavily 只在使用对应能力时需要配置。本地手写笔记无需模型配置。
 
-本地单用户设置面板可写入部分密钥；共享或远程部署前应关闭此能力或启用口令，并单独完成身份、数据隔离和密钥管理设计。不要提交 `.env`、`data/` 或真实课件。配置和安全边界见 [安全说明](docs/security.md)。
+应用内密钥写入默认关闭；需要时可显式开启并配置设置口令。不要提交 `.env`、`data/` 或真实课件。配置和安全边界见 [安全说明](docs/security.md)。
 
 ## 检查
 

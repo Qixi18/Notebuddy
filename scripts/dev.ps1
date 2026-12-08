@@ -88,33 +88,35 @@ Assert-PortFree 8000
 Assert-PortFree 8080
 Assert-PortFree 5173
 
-# All local development uses the project-owned PostgreSQL cluster; never borrow
-# the machine-wide PostgreSQL service or create a SQLite fallback database.
-& (Join-Path $PSScriptRoot 'postgres-local.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Project PostgreSQL could not be prepared.' }
-$env:DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -Last 1).Substring('DATABASE_URL='.Length)
-$env:GATEWAY_AUTH_DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^GATEWAY_AUTH_DATABASE_URL=' } | Select-Object -Last 1).Substring('GATEWAY_AUTH_DATABASE_URL='.Length)
-$env:NOTEBOOK_TEST_DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^NOTEBOOK_TEST_DATABASE_URL=' } | Select-Object -Last 1).Substring('NOTEBOOK_TEST_DATABASE_URL='.Length)
-$env:GATEWAY_AUTH_TEST_DATABASE_URL = (Get-Content (Join-Path $repo '.env') | Where-Object { $_ -match '^GATEWAY_AUTH_TEST_DATABASE_URL=' } | Select-Object -Last 1).Substring('GATEWAY_AUTH_TEST_DATABASE_URL='.Length)
-
-function New-LocalSecret {
-    $bytes = New-Object byte[] 32
-    [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-    return [Convert]::ToHexString($bytes)
+# Local services use the explicitly configured PostgreSQL databases and secrets.
+# Never create roles, alter an existing cluster, or substitute a SQLite database.
+$envFile = Join-Path $repo '.env'
+if (-not (Test-Path -LiteralPath $envFile)) { throw 'Create .env from .env.example and configure PostgreSQL before starting NoteBuddy.' }
+$envLines = Get-Content -LiteralPath $envFile
+function Read-RequiredEnv([string] $key) {
+    $entries = @($envLines | Where-Object { $_ -match ('^' + [regex]::Escape($key) + '=') })
+    if ($entries.Count -ne 1) { throw ".env must contain exactly one $key entry." }
+    $value = $entries[0].Substring($key.Length + 1).Trim()
+    if (-not $value -or $value -match 'CHANGE_ME') { throw ".env must contain a real value for $key." }
+    return $value
 }
-if (-not $env:GATEWAY_INTERNAL_SECRET) { $env:GATEWAY_INTERNAL_SECRET = New-LocalSecret }
-if (-not $env:GATEWAY_AUTH_SECRET) { $env:GATEWAY_AUTH_SECRET = New-LocalSecret }
+$env:DATABASE_URL = Read-RequiredEnv 'DATABASE_URL'
+$env:GATEWAY_AUTH_DATABASE_URL = Read-RequiredEnv 'GATEWAY_AUTH_DATABASE_URL'
+$env:GATEWAY_INTERNAL_SECRET = Read-RequiredEnv 'GATEWAY_INTERNAL_SECRET'
+$env:GATEWAY_AUTH_SECRET = Read-RequiredEnv 'GATEWAY_AUTH_SECRET'
+if ($env:GATEWAY_INTERNAL_SECRET.Length -lt 16) { throw 'GATEWAY_INTERNAL_SECRET must contain at least 16 characters.' }
+if ($env:GATEWAY_AUTH_SECRET.Length -lt 32) { throw 'GATEWAY_AUTH_SECRET must contain at least 32 characters.' }
+if ($env:DATABASE_URL -notmatch '^postgres(?:ql)?(?:\+psycopg)?://' -or $env:GATEWAY_AUTH_DATABASE_URL -notmatch '^postgres(?:ql)?://') {
+    throw 'Both DATABASE_URL and GATEWAY_AUTH_DATABASE_URL must point to PostgreSQL.'
+}
+if ($env:DATABASE_URL -ceq $env:GATEWAY_AUTH_DATABASE_URL) { throw 'Business and authentication databases must be separate.' }
 $env:NOTEBOOK_DEPLOYMENT_MODE = 'local'
 $env:NOTEBOOK_REQUIRE_IDENTITY = 'true'
 $gatewayRepoMarker = '--notebuddy-repo=' + [Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($repo))
 if (-not $env:GATEWAY_DEPLOYMENT_MODE) { $env:GATEWAY_DEPLOYMENT_MODE = 'local' }
 if (-not $env:NOTEBOOK_BACKEND_URL) { $env:NOTEBOOK_BACKEND_URL = 'http://127.0.0.1:8000' }
 
-if (Test-Path (Join-Path $repo '.env')) {
-    Write-Host 'Found local .env configuration.'
-} else {
-    Write-Host 'No .env found. The backend will use safe local defaults; copy .env.example to enable DeepSeek or Embedding.'
-}
+Write-Host 'Found local .env configuration.'
 
 $logDir = Join-Path $repo ('data\logs\dev-{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID)
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null

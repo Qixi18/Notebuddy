@@ -21,10 +21,12 @@ def _utility(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
-    windows_path = Path(r"D:\postgresql\bin") / f"{name}.exe"
-    if windows_path.is_file():
-        return str(windows_path)
-    raise RuntimeError(f"PostgreSQL utility {name} is required for database backup operations")
+    configured_bin = os.getenv("NOTEBOOK_PG_BIN", "").strip()
+    if configured_bin:
+        configured_path = Path(configured_bin) / (f"{name}.exe" if os.name == "nt" else name)
+        if configured_path.is_file():
+            return str(configured_path)
+    raise RuntimeError(f"PostgreSQL utility {name} is required on PATH or in NOTEBOOK_PG_BIN for database backup operations")
 
 
 def _libpq_args(dsn: str) -> tuple[list[str], dict[str, str]]:
