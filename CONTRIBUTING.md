@@ -84,7 +84,7 @@ pwsh -NoProfile -File .\scripts\dev.ps1
 pwsh -NoProfile -File .\scripts\test.ps1
 ```
 
-README 是官方一键准备/启动说明。浏览器访问 `http://localhost:5173`，API 健康检查为 `http://localhost:8000/api/v1/health`；服务进程实际绑定 `127.0.0.1`。`dev.ps1` 会先迁移所选 PostgreSQL 数据库，再启动 API、Vite 和 Worker。退出脚本会结束自身子进程。手动启动仅用于调试，必须同时运行 Worker；缺少 Worker 时持久任务会滞留。
+README 是官方一键准备/启动说明。浏览器访问 `http://localhost:5173`，Backend 健康检查为 `http://127.0.0.1:18000/api/v1/health`；Gateway 监听 `http://127.0.0.1:8080`。服务进程实际绑定 `127.0.0.1`。`dev.ps1` 会先迁移所选 PostgreSQL 数据库，再启动 API、Vite 和 Worker。退出脚本会结束自身子进程。手动启动仅用于调试，必须同时运行 Worker；缺少 Worker 时持久任务会滞留。
 
 完整脚本负责 Ruff、pytest、Web 测试/构建与 Desktop 主进程构建；实际步骤以 `scripts/test.ps1` 为准。测试必须使用独立 `*_test` PostgreSQL 数据库和临时文件目录，禁止将开发库或真实用户库用作测试或迁移对象。真实资料/OCR/模型联调需明确材料、保密和费用授权；自动测试通过不代表真实材料验收。
 

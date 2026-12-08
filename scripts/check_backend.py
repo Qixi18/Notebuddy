@@ -13,28 +13,22 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ENV_FILE = ROOT / ".env"
 BACKEND = ROOT / "apps" / "backend"
 
 
 def resolve_port() -> int:
-    if not ENV_FILE.exists():
-        return 8000
-    text = ENV_FILE.read_text(encoding="utf-8")
-    match = re.search(r"^\s*NOTEBOOK_PORT\s*=\s*(\d+)", text, re.MULTILINE)
-    return int(match.group(1)) if match else 8000
+    return 18000
 
 
-# 前端 Vite 代理只会转发到 NOTEBOOK_PORT 指定的端口。若后端跑在别的端口上，
-# 浏览器每个请求都会 502/500，看起来像「项目崩了」，但前后端其实都活着。
-CANDIDATE_PORTS = (8000, 8001, 8020, 8021, 8080)
+# Gateway 只会转发到 NOTEBOOK_BACKEND_URL 指定的端口。若后端跑在别的端口上，
+# 浏览器请求会失败，看起来像「项目崩了」，但前后端其实都活着。
+CANDIDATE_PORTS = (18000, 8000, 8001, 8020, 8021, 8080)
 
 
 def fetch_json(url: str, timeout: float = 5.0) -> dict | None:
@@ -87,11 +81,11 @@ def main() -> int:
                 print(f"    http://127.0.0.1:{alt}  (≠ 配置的 {port_configured})")
             print()
             print("=> 这就是「请求失败 / 项目崩了」的典型原因：端口错位。")
-            print("   前端 Vite 代理只转发到 NOTEBOOK_PORT 指定的端口，")
+            print("   Gateway 只会转发到 NOTEBOOK_BACKEND_URL 指定的端口，")
             print("   后端却跑在别的端口上，于是浏览器每个请求都 502。")
             print()
             print("   修复（二选一）：")
-            print(f"     A. 把根目录 .env 的 NOTEBOOK_PORT 改成 {elsewhere[0]}，然后重启前端")
+            print(f"     A. 把 scripts/dev.ps1 中的 Backend 端口改成 {elsewhere[0]}，然后重启 NoteBuddy")
             print(f"     B. 停掉 {elsewhere[0]} 上的后端，改在 {port_configured} 上重启")
         else:
             print("    启动：cd apps/backend && uv run uvicorn app.main:app --reload --port " + str(port))

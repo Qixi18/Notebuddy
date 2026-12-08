@@ -9,7 +9,7 @@ Gateway 是 Better Auth 认证入口和 Backend 的唯一代理。所有运行�
 | `GATEWAY_INTERNAL_SECRET` | 是（至少 16 字符） | — | 与 Backend 共享的内部签名密钥；缺少时拒绝启动 |
 | `GATEWAY_AUTH_SECRET` | 是（至少 32 字符） | — | Better Auth 会话签名密钥 |
 | `GATEWAY_DEPLOYMENT_MODE` | 否 | `local` | `local` 使用开发配置；`shared` 强制 PostgreSQL、邮件和共享限流 |
-| `NOTEBOOK_BACKEND_URL` | 否 | `http://127.0.0.1:8000` | FastAPI 地址 |
+| `NOTEBOOK_BACKEND_URL` | 否 | `http://127.0.0.1:18000` | FastAPI 地址 |
 | `GATEWAY_HOST` | 否 | local: `127.0.0.1`；shared: `0.0.0.0` | Gateway 监听地址；共享部署还须由部署网络限制 Backend 暴露面 |
 | `GATEWAY_PORT` | 否 | `8080` | Gateway 监听端口 |
 | `GATEWAY_ALLOWED_ORIGINS` | shared 必填 | local: `http://localhost:5173,http://127.0.0.1:5173,app://notebuddy` | 浏览器/Electron Origin 白名单；共享模式仅允许 HTTPS、`app:` 或 `notebuddy:`；固定加入 `notebuddy://auth` 回调来源 |

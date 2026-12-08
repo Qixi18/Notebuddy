@@ -30,7 +30,7 @@ Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口；不要把
 
 已有本项目服务占用端口时，可在仓库根目录运行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Restart`。重启前只结束由本仓库路径和 API/Worker/Vite 启动命令确认归属的进程及其子进程；其他程序占用的端口继续报错，不会被按端口强行清理。`-Check` 始终只检查依赖，即使同时传入 `-Restart` 也不停止服务。根目录批处理启动器已移除。
 
-Windows 使用 PowerShell 7，先自行创建独立的 PostgreSQL 业务库和认证库，在被 Git 忽略的 `.env` 中填写两个 DSN、两个 Gateway 密钥和邮件配置。从仓库根目录执行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Check` 检查依赖，再用 `pwsh -NoProfile -File .\scripts\dev.ps1` 启动。启动脚本不会创建数据库或角色；它会分别迁移已配置的业务库和认证库，再启动 API、Worker、Gateway 和 Vite。服务端口为 `8000`、`8080` 和 `5173`。环境准备和完整命令见 [README](../README.md)。
+Windows 使用 PowerShell 7，先自行创建独立的 PostgreSQL 业务库和认证库，在被 Git 忽略的 `.env` 中填写两个 DSN、两个 Gateway 密钥和邮件配置。从仓库根目录执行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Check` 检查依赖，再用 `pwsh -NoProfile -File .\scripts\dev.ps1` 启动。启动脚本不会创建数据库或角色；它会分别迁移已配置的业务库和认证库，再启动 API、Worker、Gateway 和 Vite。默认服务端口为 Backend `18000`、Gateway `8080` 和 Vite `5173`。环境准备和完整命令见 [README](../README.md)。
 
 自动化测试须在 `.env` 中另外配置两个独立的 `*_test` 数据库；`dev.ps1` 不会创建或迁移测试库。备份工具通过系统 `PATH` 或 `NOTEBOOK_PG_BIN` 查找 `pg_dump` 和 `pg_restore`。
 

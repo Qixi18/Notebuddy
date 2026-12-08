@@ -8,7 +8,8 @@ if (-not $env:MINERU_HOME) { $env:MINERU_HOME = Join-Path $runtime 'mineru' }
 $backendDir = Join-Path $repo 'apps\backend'
 $frontendDir = Join-Path $repo 'apps\web'
 $gatewayDir = Join-Path $repo 'apps\gateway'
-$backendUrl = 'http://localhost:8000'
+$backendPort = 18000
+$backendUrl = "http://localhost:$backendPort"
 $gatewayUrl = 'http://127.0.0.1:8080'
 $frontendUrl = 'http://localhost:5173'
 $startupTimeoutSeconds = 45
@@ -84,7 +85,7 @@ if ($Restart) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not stop the existing NoteBuddy services.' }
 }
 
-Assert-PortFree 8000
+Assert-PortFree $backendPort
 Assert-PortFree 8080
 Assert-PortFree 5173
 
@@ -114,7 +115,7 @@ $env:NOTEBOOK_DEPLOYMENT_MODE = 'local'
 $env:NOTEBOOK_REQUIRE_IDENTITY = 'true'
 $gatewayRepoMarker = '--notebuddy-repo=' + [Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($repo))
 if (-not $env:GATEWAY_DEPLOYMENT_MODE) { $env:GATEWAY_DEPLOYMENT_MODE = 'local' }
-if (-not $env:NOTEBOOK_BACKEND_URL) { $env:NOTEBOOK_BACKEND_URL = 'http://127.0.0.1:8000' }
+$env:NOTEBOOK_BACKEND_URL = "http://127.0.0.1:$backendPort"
 
 Write-Host 'Found local .env configuration.'
 
@@ -169,7 +170,7 @@ try {
     Write-Host "Starting NoteBuddy backend on $backendUrl ..."
     $backendProcess = Start-Process `
         -FilePath $backendPython `
-        -ArgumentList (@('-u', '-m', 'uvicorn', 'app.main:app') + $backendReloadArgs + @('--host', '127.0.0.1', '--port', '8000')) `
+        -ArgumentList (@('-u', '-m', 'uvicorn', 'app.main:app') + $backendReloadArgs + @('--host', '127.0.0.1', '--port', [string] $backendPort)) `
         -WorkingDirectory $backendDir `
         -RedirectStandardOutput $backendStdout `
         -RedirectStandardError $backendStderr `
@@ -178,7 +179,7 @@ try {
 
     $healthUrls = @(
         "$backendUrl/api/v1/health",
-        'http://127.0.0.1:8000/api/v1/health'
+        "http://127.0.0.1:$backendPort/api/v1/health"
     )
     $healthTimeout = (Get-Date).AddSeconds($startupTimeoutSeconds)
     $healthy = $false

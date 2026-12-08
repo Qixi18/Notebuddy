@@ -67,7 +67,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       'GATEWAY_INTERNAL_SECRET is required (>=16 chars); refusing to start without an internal credential',
     )
   }
-  const backendUrl = (env.NOTEBOOK_BACKEND_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '')
+  const backendUrl = (env.NOTEBOOK_BACKEND_URL ?? 'http://127.0.0.1:18000').replace(/\/+$/, '')
   const port = positiveInt(env.GATEWAY_PORT, 8080, 'GATEWAY_PORT')
   const authSecret = (env.GATEWAY_AUTH_SECRET ?? '').trim()
   if (authSecret.length < 32) {
