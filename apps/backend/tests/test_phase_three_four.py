@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import zipfile
+from datetime import date
 from uuid import uuid4
 
 import pytest
@@ -12,13 +14,16 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.v1 import backup as backup_api
 from app.api.v1 import config as config_api
-from app.core.identity import Principal
+from app.core.identity import LOCAL_PRINCIPAL_ID, Principal
+from app.db.account_models import AccountDeletion
 from app.db.database import Base, SessionLocal, get_db
-from app.db.identity_models import UserPrincipal
+from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy
 from app.db.migrate import migrate_database
-from app.db.models import Course, Material
+from app.db.models import BackupRecord, Course, Material, ProcessingStep
+from app.db.postgres_tools import _utility
 from app.main import app
 from app.services.backup import create_backup_archive, preview_backup, restore_backup_to_empty
+from app.services.principal_registry import ensure_principal
 from app.services.restore import stage_backup
 
 
@@ -56,7 +61,7 @@ def test_provider_diagnostics_reject_authenticated_user_principal(monkeypatch, e
     assert error.value.status_code == 403
 
 
-def test_persistent_conversation_feedback_and_proposal(tmp_path):
+def test_persistent_conversation_feedback_and_proposal(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{(tmp_path / 'phase34.sqlite3').as_posix()}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
@@ -67,11 +72,17 @@ def test_persistent_conversation_feedback_and_proposal(tmp_path):
 
     app.dependency_overrides[get_db] = override_db
     try:
+        with factory() as db:
+            ensure_principal(db, principal_id=LOCAL_PRINCIPAL_ID, kind="user")
         client = TestClient(app)
-        course = client.post("/api/v1/courses", json={"name": "阶段三四测试"}).json()
-        conversation = client.post(
+        created = client.post("/api/v1/courses", json={"name": "阶段三四测试"})
+        assert created.status_code == 201, created.text
+        course = created.json()
+        created = client.post(
             f"/api/v1/courses/{course['id']}/conversations", json={"title": "连续追问"}
-        ).json()
+        )
+        assert created.status_code == 201, created.text
+        conversation = created.json()
         answer = client.post(
             f"/api/v1/conversations/{conversation['id']}/messages",
             json={"question": "课程里现在有什么内容？", "allow_web": False, "idempotency_key": "q-1"},
@@ -95,10 +106,12 @@ def test_persistent_conversation_feedback_and_proposal(tmp_path):
         )
         assert term.status_code == 200
         assert term.json()["uncertain"] is True
-        restore_without_confirmation = client.post(
-            "/api/v1/backups/restore", files={"file": ("notebook.zip", b"not a backup")}
-        )
-        assert restore_without_confirmation.status_code == 400
+        with monkeypatch.context() as operator:
+            operator.setattr(backup_api, "current_principal", lambda: None)
+            restore_without_confirmation = client.post(
+                "/api/v1/backups/restore", files={"file": ("notebook.zip", b"not a backup")}
+            )
+            assert restore_without_confirmation.status_code == 400
         assert client.post(
             f"/api/v1/courses/{course['id']}/feedback",
             json={"target_type": "assistant_message", "target_id": answer.json()["id"], "category": "helpful"},
@@ -159,8 +172,10 @@ def _backup_fixture(tmp_path, course_names):
 
 
 def _cleanup_backup_fixture(courses, owner_ids):
+    course_ids = [item[0] for item in courses]
     with SessionLocal() as db:
-        db.query(Course).filter(Course.id.in_([item[0] for item in courses])).delete(synchronize_session=False)
+        db.query(Material).filter(Material.course_id.in_(course_ids)).delete(synchronize_session=False)
+        db.query(Course).filter(Course.id.in_(course_ids)).delete(synchronize_session=False)
         db.query(UserPrincipal).filter(UserPrincipal.id.in_(owner_ids)).delete(synchronize_session=False)
         db.commit()
 
@@ -185,22 +200,62 @@ def test_backup_package_round_trip(tmp_path):
         _cleanup_backup_fixture(courses, owner_ids)
 
 
-def test_course_backup_contains_only_requested_course(tmp_path):
-    data_dir, courses, owner_ids = _backup_fixture(tmp_path, ["PG 课程一", "PG 课程二"])
+def test_course_backup_contains_only_requested_course(tmp_path, course_backup_admin):
+    data_dir, courses, owner_ids = _backup_fixture(
+        tmp_path, ["requested course", "foreign owner course", "same owner other course"],
+    )
     first_id, first_file, first_payload = courses[0]
-    _second_id, second_file, _second_payload = courses[1]
+    second_id, second_file, _ = courses[1]
+    third_id, third_file, _ = courses[2]
     archive = tmp_path / "course-one.notebuddy.zip"
+    backup_id, step_id, deletion_id = (str(uuid4()) for _ in range(3))
+    usage_day = date(2000, 1, 1)
+    old_quota = None
     try:
+        with SessionLocal.begin() as db:
+            db.get(Course, third_id).owner_id = owner_ids[0]
+            policy = db.get(UserSystemPolicy, 1)
+            old_quota = policy.registered_daily_ai_calls
+            policy.registered_daily_ai_calls = 918273645
+            db.add_all([
+                BackupRecord(id=backup_id, action="export", course_id=first_id),
+                ProcessingStep(id=step_id, scope=first_id, stage="test", step_key="test", fingerprint="test", result_json="{}"),
+                AccountDeletion(id=deletion_id, principal_id=owner_ids[0], principal_version=1),
+                UserDailyUsage(principal_id=owner_ids[0], usage_day=usage_day, ai_calls=845723619),
+            ])
+
         manifest = create_backup_archive(data_dir, archive, course_id=first_id)
         assert manifest["course_count"] == 1
         assert manifest["material_count"] == 1
         assert manifest["original_refs"] == [first_file]
         restored = tmp_path / "course-one-restored"
         restore_backup_to_empty(archive, restored)
-        assert (restored / "database.dump").is_file()
+        dump = restored / "database.dump"
+        assert dump.is_file()
         assert (restored / "originals" / first_file).read_bytes() == first_payload
         assert not (restored / "originals" / second_file).exists()
+        assert not (restored / "originals" / third_file).exists()
+        dump_sql = subprocess.run(
+            [_utility("pg_restore"), "--data-only", "--file=-", str(dump)],
+            check=True, capture_output=True, text=True, encoding="utf-8",
+        ).stdout
+        assert first_id in dump_sql
+        for excluded in (
+            second_id, third_id, owner_ids[1], owner_ids[2], backup_id, step_id, deletion_id,
+            "918273645", "845723619",
+        ):
+            assert excluded not in dump_sql
     finally:
+        with SessionLocal.begin() as db:
+            if old_quota is not None:
+                db.get(UserSystemPolicy, 1).registered_daily_ai_calls = old_quota
+            for model, key in (
+                (BackupRecord, backup_id), (ProcessingStep, step_id), (AccountDeletion, deletion_id),
+                (UserDailyUsage, (owner_ids[0], usage_day)),
+            ):
+                row = db.get(model, key)
+                if row is not None:
+                    db.delete(row)
         _cleanup_backup_fixture(courses, owner_ids)
 
 

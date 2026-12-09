@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -17,11 +17,12 @@ from app.db.account_models import AccountClaim, AccountDeletion
 from app.db.database import Base, SessionLocal
 from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy
 from app.db.model_utils import new_id, utc_now
-from app.db.models import Asset, NotebookAttachment
+from app.db.models import Asset, CurriculumImport, Material, NotebookAttachment
 from app.notes.assets import AssetUnavailable, storage_path
 from app.notes.attachments import AttachmentRejected, attachment_path
 from app.services.account_claim_manifest import build_account_claim_manifest
 from app.services.errors import ApplicationError
+from app.services.user_usage import original_file_path
 
 _SYSTEM_TABLES = {
     "user_principals", "user_system_policies", "user_daily_usage",
@@ -37,11 +38,16 @@ class AccountDeletionLease:
 
 
 def request_account_deletion(db: Session, principal_id: str) -> AccountDeletion:
-    principal = db.scalar(select(UserPrincipal).where(UserPrincipal.id == principal_id).with_for_update())
+    principal = db.scalar(select(UserPrincipal).where(UserPrincipal.id == principal_id)
+                          .with_for_update().execution_options(populate_existing=True))
     if principal is None or principal.status == "retired":
         raise ApplicationError(404, "account not found")
+    return _request_locked_account_deletion(db, principal)
+
+
+def _request_locked_account_deletion(db: Session, principal: UserPrincipal) -> AccountDeletion:
     current = db.scalar(select(AccountDeletion).where(
-        AccountDeletion.principal_id == principal_id,
+        AccountDeletion.principal_id == principal.id,
         AccountDeletion.status.notin_(("completed", "cancelled")),
     ))
     if current is not None:
@@ -64,7 +70,7 @@ def request_account_deletion(db: Session, principal_id: str) -> AccountDeletion:
         if "updated_at" in table.c:
             values["updated_at"] = now
         db.execute(update(table).where(
-            table.c.owner_id == principal_id, table.c.status == "pending",
+            table.c.owner_id == principal.id, table.c.status == "pending",
         ).values(**values))
     deletion = AccountDeletion(
         id=new_id(), principal_id=principal.id, principal_version=principal.status_version,
@@ -81,16 +87,25 @@ def expire_old_anonymous_accounts(db: Session, *, now: datetime | None = None, l
     if policy is None:
         return 0
     current_time = now or datetime.now(UTC)
+    if current_time.tzinfo is not None:
+        current_time = current_time.astimezone(UTC).replace(tzinfo=None)
     cutoff = current_time - timedelta(days=policy.anonymous_retention_days)
-    candidates = db.scalars(select(UserPrincipal.id).where(
+    inactive_anonymous = (
         UserPrincipal.kind == "anonymous",
         UserPrincipal.status == "active",
         UserPrincipal.last_seen_at < cutoff,
-    ).order_by(UserPrincipal.last_seen_at, UserPrincipal.id).limit(limit)).all()
+    )
+    candidates = db.scalars(select(UserPrincipal.id).where(*inactive_anonymous)
+                            .order_by(UserPrincipal.last_seen_at, UserPrincipal.id).limit(limit)).all()
     started = 0
     for principal_id in candidates:
+        principal = db.scalar(select(UserPrincipal).where(
+            UserPrincipal.id == principal_id, *inactive_anonymous,
+        ).with_for_update(skip_locked=True).execution_options(populate_existing=True))
+        if principal is None:
+            continue
         try:
-            request_account_deletion(db, principal_id)
+            _request_locked_account_deletion(db, principal)
             started += 1
         except ApplicationError:
             db.rollback()
@@ -336,6 +351,33 @@ def _referenced_files(db: Session, resource_ids: dict[str, tuple[str, ...]]) -> 
             continue
         if path.is_file():
             files.add(_relative_path(path))
+    material_ids = resource_ids.get("materials", ())
+    curriculum_ids = resource_ids.get("curriculum_imports", ())
+    original_names = db.scalars(select(Material.stored_filename).where(
+        Material.id.in_(material_ids), Material.asset_id.is_(None),
+    ).union(select(CurriculumImport.stored_filename).where(CurriculumImport.id.in_(curriculum_ids))))
+    for name in original_names:
+        path = original_file_path(name)
+        if path is not None:
+            files.add(_relative_path(path))
+
+    # Historic data can contain more than one row referencing the same original.
+    # Compare normalized names on Windows as well as exact legacy keys.
+    original_keys = {key for key in files if Path(key).parent == Path("originals")}
+    if original_keys:
+        names = {Path(key).name.lower() for key in original_keys}
+        asset_keys = db.scalars(select(func.lower(Asset.storage_key)).where(
+            Asset.id.not_in(resource_ids.get("assets", ())),
+            func.lower(Asset.storage_key).in_(key.lower() for key in original_keys),
+        ))
+        materials = select(func.lower(Material.stored_filename)).where(
+            Material.id.not_in(material_ids), func.lower(Material.stored_filename).in_(names),
+        )
+        imports = select(func.lower(CurriculumImport.stored_filename)).where(
+            CurriculumImport.id.not_in(curriculum_ids), func.lower(CurriculumImport.stored_filename).in_(names),
+        )
+        shared = set(asset_keys) | {f"originals/{name}" for name in db.scalars(materials.union(imports))}
+        files.difference_update(key for key in original_keys if key.lower() in shared)
     return sorted(files)
 
 
@@ -353,8 +395,8 @@ def _finish_files(db: Session, deletion: AccountDeletion, lease_token: str, leas
     for relative in paths:
         if lease_lost.is_set():
             raise ApplicationError(409, "account deletion lease was lost")
-        target = (root / relative).resolve()
-        if not target.is_relative_to(root):
+        target = root / relative
+        if target == root or not target.is_relative_to(root) or target.resolve() != target:
             raise ApplicationError(409, "account deletion file ledger contains an unsafe path")
         valid = db.execute(update(AccountDeletion).where(
             AccountDeletion.id == deletion.id,

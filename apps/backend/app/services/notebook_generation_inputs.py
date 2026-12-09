@@ -14,6 +14,7 @@ from app.db.models import (
     Asset,
     AssetProcessingJob,
     Material,
+    Notebook,
     NotebookAsset,
     NotebookGenerationInput,
     NotebookGenerationJob,
@@ -302,7 +303,7 @@ def coordinate_generation_inputs(db: Session) -> int:
                 row.error_message = message
         row.updated_at = now
 
-    db.flush()
+    db.commit()
     batches = db.scalars(select(NotebookUploadBatch).where(
         NotebookUploadBatch.closed_at.is_not(None),
         select(NotebookGenerationInput.id).where(
@@ -341,13 +342,33 @@ def _enqueue_ready_group(db, batch, ready, now) -> int:
         f'{row.asset_id}:{row.parse_result_fingerprint}' for row in ready
     ).encode()).hexdigest()
     key = f'batch-{batch.id[:20]}-{fingerprint[:48]}'
+    input_ids = [row.id for row in ready]
     try:
         from app.services.generation_jobs import create_generation_job
-        response = create_generation_job(db, batch.notebook_id,
-            asset_ids, key)
-        task_id = response['id']
-        task = db.get(NotebookGenerationJob, task_id)
+        notebook = db.get(Notebook, batch.notebook_id, populate_existing=True)
+        snapshots = set()
         for row in ready:
+            model = ProcessingJob if row.parse_kind == "material" else AssetProcessingJob
+            parse_job = db.get(model, row.parse_job_id, populate_existing=True) if row.parse_job_id else None
+            if model is ProcessingJob and parse_job is not None:
+                material = db.get(Material, parse_job.material_id, populate_existing=True)
+                matches = material is not None and material.asset_id == row.asset_id and material.notebook_id == batch.notebook_id
+            else:
+                matches = parse_job is not None and parse_job.asset_id == row.asset_id and parse_job.notebook_id == batch.notebook_id
+            if (not matches or notebook is None or parse_job.owner_id != notebook.owner_id
+                    or parse_job.status not in {"completed", "completed_with_warnings"}):
+                raise ApplicationError(409, "解析任务的归属已变化，无法启动生成")
+            snapshots.add((parse_job.owner_id, parse_job.principal_version))
+        if len(snapshots) != 1:
+            raise ApplicationError(409, "解析任务的账户版本不一致，无法启动生成")
+        response = create_generation_job(db, batch.notebook_id, asset_ids, key,
+                                         execution_principal=snapshots.pop())
+        task_id = response['id']
+        task = db.get(NotebookGenerationJob, task_id, populate_existing=True, with_for_update=True)
+        claimed_inputs = db.scalars(select(NotebookGenerationInput).where(
+            NotebookGenerationInput.id.in_(input_ids), NotebookGenerationInput.status == "ready",
+        ).with_for_update().execution_options(populate_existing=True)).all()
+        for row in claimed_inputs:
             if task and task.status in {'failed', 'conflict', 'cancelled', 'cancel_requested'}:
                 row.status = 'generation_failed'
                 row.error_code = task.error_code or task.status
@@ -365,9 +386,10 @@ def _enqueue_ready_group(db, batch, ready, now) -> int:
     except ApplicationError as exc:
         db.rollback()
         failed = db.scalars(select(NotebookGenerationInput).where(
-            NotebookGenerationInput.asset_id.in_(asset_ids), NotebookGenerationInput.status == 'ready')).all()
+            NotebookGenerationInput.id.in_(input_ids), NotebookGenerationInput.status == 'ready',
+        ).with_for_update()).all()
         for row in failed:
-            row.status = 'parse_failed'
+            row.status = 'generation_failed'
             row.error_code = 'generation_input_rejected'
             row.error_message = str(exc.detail)[:1000]
             row.updated_at = now

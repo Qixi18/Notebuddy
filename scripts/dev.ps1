@@ -110,7 +110,18 @@ if ($env:GATEWAY_AUTH_SECRET.Length -lt 32) { throw 'GATEWAY_AUTH_SECRET must co
 if ($env:DATABASE_URL -notmatch '^postgres(?:ql)?(?:\+psycopg)?://' -or $env:GATEWAY_AUTH_DATABASE_URL -notmatch '^postgres(?:ql)?://') {
     throw 'Both DATABASE_URL and GATEWAY_AUTH_DATABASE_URL must point to PostgreSQL.'
 }
-if ($env:DATABASE_URL -ceq $env:GATEWAY_AUTH_DATABASE_URL) { throw 'Business and authentication databases must be separate.' }
+function Get-NormalizedPostgresTarget([string] $dsn) {
+    $normalized = $dsn -replace '^postgres(?:ql)?(?:\+psycopg)?://', 'postgresql://'
+    $uri = [System.Uri]::new($normalized)
+    $hostName = $uri.Host.ToLowerInvariant()
+    if ($hostName -eq 'localhost' -or $hostName -eq '::1') { $hostName = '127.0.0.1' }
+    $port = if ($uri.Port -gt 0) { $uri.Port } else { 5432 }
+    $dbName = $uri.AbsolutePath.TrimStart('/').ToLowerInvariant()
+    return "$hostName`:$port/$dbName"
+}
+if ((Get-NormalizedPostgresTarget $env:DATABASE_URL) -eq (Get-NormalizedPostgresTarget $env:GATEWAY_AUTH_DATABASE_URL)) {
+    throw 'Business and authentication databases must be separate.'
+}
 $env:NOTEBOOK_DEPLOYMENT_MODE = 'local'
 $env:NOTEBOOK_REQUIRE_IDENTITY = 'true'
 $gatewayRepoMarker = '--notebuddy-repo=' + [Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($repo))

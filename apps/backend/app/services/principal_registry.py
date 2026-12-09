@@ -70,7 +70,7 @@ def ensure_principal(
     return row
 
 
-def principal_execution_snapshot(db: Session) -> tuple[str, int]:
+def principal_execution_snapshot(db: Session, *, lock: bool = False) -> tuple[str, int]:
     """Return the active trusted request principal and its lifecycle version.
 
     The version is captured while the request is creating a durable task; workers
@@ -84,7 +84,7 @@ def principal_execution_snapshot(db: Session) -> tuple[str, int]:
     principal = current_principal()
     if principal is None:
         raise ApplicationError(401, "authenticated principal required for background work")
-    row = db.get(UserPrincipal, principal.id)
+    row = db.get(UserPrincipal, principal.id, populate_existing=True, with_for_update=True if lock else None)
     if row is None or row.kind != principal.kind or row.status != "active":
         raise ApplicationError(403, "principal is unavailable for new work")
     return row.id, row.status_version
@@ -119,11 +119,15 @@ def require_admin(db: Session, principal_id: str | None) -> UserPrincipal:
     return row
 
 
-def principal_snapshot_is_current(db: Session, owner_id: str | None, version: int | None) -> bool:
+def active_principal(db: Session, owner_id: str | None, version: int | None, *, lock: bool = False) -> UserPrincipal | None:
     if owner_id is None or version is None:
-        return False
-    row = db.get(UserPrincipal, owner_id)
-    return bool(row and row.status == "active" and row.status_version == version)
+        return None
+    row = db.get(UserPrincipal, owner_id, populate_existing=True, with_for_update=True if lock else None)
+    return row if row and row.status == "active" and row.status_version == version else None
+
+
+def principal_snapshot_is_current(db: Session, owner_id: str | None, version: int | None) -> bool:
+    return active_principal(db, owner_id, version) is not None
 
 
 def transition_principal_status(

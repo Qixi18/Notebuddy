@@ -20,13 +20,14 @@ def test_settings_switch_persists_and_survives_reload(tmp_path, monkeypatch):
     monkeypatch.delenv('NOTEBOOK_SETTINGS_TOKEN', raising=False)
     with TestClient(app) as client:
         response = client.patch('/api/v1/settings', json={'NOTEBOOK_DOCUMENT_PROCESSING_ROUTE': 'llm'})
-        assert response.status_code == 200, response.text
-        assert response.json()['status']['storage']['processing_route'] == 'llm'
+        assert response.status_code == 403, response.text
+        assert env.read_text(encoding='utf-8') == '# local settings\n'
+
+        settings_store.apply_updates({'NOTEBOOK_DOCUMENT_PROCESSING_ROUTE': 'llm'}, None)
         assert 'NOTEBOOK_DOCUMENT_PROCESSING_ROUTE=llm' in env.read_text(encoding='utf-8')
         assert client.get('/api/v1/config/capabilities').json()['default_processing_route'] == 'llm'
-        response = client.patch('/api/v1/settings', json={'NOTEBOOK_DOCUMENT_PROCESSING_ROUTE': 'standard'})
-        assert response.status_code == 200
-        assert response.json()['status']['storage']['processing_route'] == 'standard'
+        settings_store.apply_updates({'NOTEBOOK_DOCUMENT_PROCESSING_ROUTE': 'standard'}, None)
+        assert client.get('/api/v1/config/capabilities').json()['default_processing_route'] == 'standard'
 
 
 def test_invalid_route_is_rejected_before_settings_write():
@@ -148,7 +149,8 @@ def test_retired_route_requires_retry_and_keeps_last_successful_version(session,
     original_path.write_bytes(b'%PDF-test')
     material.stored_filename = original_path.name
     previous = persist_ir(session, book, asset)
-    job = ProcessingJob(material_id=material.id, kind='reparse_material', status='pending')
+    job = ProcessingJob(material_id=material.id, kind='reparse_material', status='pending',
+                        owner_id=book.owner_id, principal_version=1)
     session.add(job)
     session.commit()
 
@@ -187,7 +189,8 @@ def test_upload_replay_prefers_current_route_when_both_legacy_keys_exist(session
         material = make_material(session, book, make_asset(session, book))
         material.processing_route = route
         key = hashlib.sha256(f'{book.id}:{route}:same-request'.encode()).hexdigest()
-        session.add(ProcessingJob(material_id=material.id, kind='parse_material', idempotency_key=key))
+        session.add(ProcessingJob(material_id=material.id, kind='parse_material', idempotency_key=key,
+                                  owner_id=book.owner_id, principal_version=1))
     session.flush()
     material, _ = ingest_document(session, course_id=None, notebook_id=book.id, source=io.BytesIO(),
         filename='lesson.pdf', lecture_title='', topic_title='', media_type=None,
@@ -213,7 +216,8 @@ def test_image_retry_replaces_invalid_provider_even_after_legacy_attempts(sessio
     owner = session.scalar(select(NotebookAsset).where(NotebookAsset.asset_id == asset.id))
     for _ in range(5):
         session.add(AssetProcessingJob(asset_id=asset.id, notebook_id=book.id,
-            owner_link_id=owner.id, kind='image_parse', status='failed'))
+            owner_link_id=owner.id, kind='image_parse', status='failed',
+            owner_id=book.owner_id, principal_version=1))
     session.commit()
     assert retry_asset_parse(session, asset.id).status == 'pending'
     assert uses_official_flash(json.loads(asset.processing_config_json))

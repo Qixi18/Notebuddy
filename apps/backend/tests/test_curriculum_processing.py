@@ -15,6 +15,7 @@ from sqlalchemy import select
 from app.ai.deepseek import DeepSeekError
 from app.core.config import settings
 from app.db.database import get_db
+from app.db.identity_models import UserSystemPolicy
 from app.db.models import Course, CurriculumImport, ForestJob
 from app.document_processing.checkpoints import WorkPending
 from app.forest import curriculum_reading
@@ -71,6 +72,32 @@ def test_llm_route_without_model_configuration_is_rejected_before_enqueue(client
                            data={"text": "Course | 1", "processing_route": "llm"})
     assert response.status_code == 422
     assert session.scalar(select(ForestJob)) is None
+
+
+def test_curriculum_upload_enforces_account_storage_quota(client, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    document = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(300, 400)
+    writer.write(document)
+    contents = document.getvalue()
+    session.get(UserSystemPolicy, 1).registered_storage_bytes = len(contents)
+    session.commit()
+
+    def upload():
+        return client.post("/api/v1/forest/curriculum-imports", data={"processing_route": "standard"},
+                           files={"file": ("curriculum.pdf", contents)})
+
+    accepted = upload()
+    assert accepted.status_code == 201, accepted.text
+    rejected = upload()
+    assert rejected.status_code == 413, rejected.text
+    [record] = session.scalars(select(CurriculumImport)).all()
+    [job] = session.scalars(select(ForestJob)).all()
+    assert record.id == accepted.json()["id"] == job.curriculum_import_id
+    [original] = settings.originals_dir.iterdir()
+    assert original.name == record.stored_filename
+    assert original.read_bytes() == contents
 
 
 @pytest.mark.parametrize('extension', ['pdf', 'docx'])
@@ -282,8 +309,9 @@ def test_worker_yields_and_resumes_to_preview_without_decreasing_progress(sessio
     progress = job.progress
     assert progress > 55
     assert record.status == 'pending'
-    assert jobs.claim_next_forest_job() == job_id
-    jobs.process_forest_job(job_id)
+    resumed = jobs.claim_next_forest_job()
+    assert resumed == job_id
+    jobs.process_forest_job(resumed)
     session.expire_all()
     assert job.status == 'completed' and job.progress == 100
     assert record.status == 'preview'

@@ -12,10 +12,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.deepseek import DeepSeekClient
 from app.core.config import settings
+from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import Base, get_db
+from app.db.identity_models import UserPrincipal, UserSystemPolicy
 from app.db.migrate import migrate_database
 from app.db.models import (
     Material,
+    NotebookGenerationInput,
     NotebookGenerationJob,
     ProcessingJob,
 )
@@ -38,6 +41,8 @@ def env(tmp_path):
     )
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with factory.begin() as db:
+        db.add_all([UserPrincipal(id=LOCAL_PRINCIPAL_ID), UserSystemPolicy(id=1)])
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(material_worker, "SessionLocal", factory)
     monkeypatch.setattr(notebook_generation_worker, "SessionLocal", factory)
@@ -93,10 +98,12 @@ def _pdf(tmp_path: Path) -> bytes:
 
 
 def _create_course_and_book(client: TestClient) -> tuple[str, str]:
-    course = client.post("/api/v1/courses", json={"name": "数学分析"}).json()
-    book = client.post(f"/api/v1/courses/{course['id']}/notebooks",
-                       json={"title": "极限笔记"}).json()
-    return course["id"], book["id"]
+    course = client.post("/api/v1/courses", json={"name": "数学分析"})
+    assert course.status_code == 201, course.text
+    course_id = course.json()["id"]
+    book = client.post(f"/api/v1/courses/{course_id}/notebooks", json={"title": "极限笔记"})
+    assert book.status_code == 201, book.text
+    return course_id, book.json()["id"]
 
 
 def _upload(client: TestClient, notebook_id: str, content: bytes, name: str = "limits.pdf"):
@@ -108,7 +115,7 @@ def _upload(client: TestClient, notebook_id: str, content: bytes, name: str = "l
     return response.json()
 
 
-def _run_until_generation(engine) -> None:
+def _parse_uploaded_material(engine) -> None:
     for _ in range(2):  # Keep upload and file reading on separate worker turns.
         with Session(engine) as db:
             job = db.scalar(select(ProcessingJob).where(ProcessingJob.status == "pending"))
@@ -117,6 +124,10 @@ def _run_until_generation(engine) -> None:
         claimed_id = runner.claim_next_job()
         assert claimed_id == job_id
         material_worker.process_material(claimed_id)
+
+
+def _run_until_generation(engine) -> None:
+    _parse_uploaded_material(engine)
     _generate_ready_sources(engine)
 
 
@@ -131,6 +142,25 @@ def _generate_ready_sources(engine) -> None:
     claimed = notebook_generation_worker.claim_next_generation_job()
     assert claimed == generation_id
     notebook_generation_worker.process_generation_job(claimed)
+
+
+def test_worker_preserves_successful_parse_when_account_version_changes(env):
+    from app.services.notebook_generation_inputs import coordinate_generation_inputs
+
+    engine, factory, tmp_path = env
+    with TestClient(app) as client:
+        _, notebook_id = _create_course_and_book(client)
+        _upload(client, notebook_id, _pdf(tmp_path))
+        _parse_uploaded_material(engine)
+        with factory.begin() as db:
+            db.get(UserPrincipal, LOCAL_PRINCIPAL_ID).status_version += 1
+        with factory() as db:
+            assert coordinate_generation_inputs(db) == 0
+            row = db.scalar(select(NotebookGenerationInput))
+            assert row.status == "generation_failed"
+            assert row.parse_result_fingerprint
+            assert db.get(ProcessingJob, row.parse_job_id).status == "completed"
+            assert db.scalar(select(NotebookGenerationJob)) is None
 
 
 def test_upload_parse_generate_edit_restore_search_and_agent(env):

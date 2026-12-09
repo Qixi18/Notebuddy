@@ -95,6 +95,8 @@ def test_anonymous_can_use_base_api_but_ai_is_denied_before_provider(client, mon
 
     with SessionLocal() as db:
         db.merge(UserSystemPolicy(id=1, allow_anonymous=True))
+        db.add(UserPrincipal(id="anon-base-user", kind="anonymous"))
+        db.flush()
         db.add(Course(id="anon-base-course", owner_id="anon-base-user", name="临时课程"))
         db.commit()
     monkeypatch.setenv("NOTEBOOK_ENABLE_DAILY_AI_LIMIT", "false")

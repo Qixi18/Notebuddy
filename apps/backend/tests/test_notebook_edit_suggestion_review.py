@@ -55,10 +55,8 @@ pytest_plugins = ["tests.notebook_fixtures"]
 
 
 @pytest.fixture
-def checkpoint_ready(tmp_path, monkeypatch):
-    """删除路径使用临时文件，并跳过此纯 schema 测试不覆盖的物理备份。"""
+def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
     return tmp_path
 
 
@@ -264,7 +262,7 @@ def test_batch_apply_refuses_already_reviewed_suggestion(session):
     assert _body(session, book) == before
 
 
-def test_batch_apply_ignores_suggestions_of_deleted_notebook(session, checkpoint_ready):
+def test_batch_apply_ignores_suggestions_of_deleted_notebook(session, isolated_data_dir):
     course, book = _setup(session)
     suggestion_id = _propose(session, course, book, "笔记已删除。")
     delete_course_notebook(course.id, book.id, session)
@@ -281,7 +279,7 @@ def test_batch_apply_ignores_suggestions_of_deleted_notebook(session, checkpoint
     assert session.get(NotebookEditSuggestion, suggestion_id).status == "pending"
 
 
-def test_deleted_notebook_keeps_body_and_restores_into_course(session, checkpoint_ready):
+def test_deleted_notebook_keeps_body_and_restores_into_course(session, isolated_data_dir):
     course, book = _setup(session)
     document_json, revision = _body(session, book)
 
@@ -318,7 +316,7 @@ def test_deleted_notebook_keeps_body_and_restores_into_course(session, checkpoin
     assert _body(session, book) == (document_json, revision)
 
 
-def test_restored_notebook_can_still_reject_its_pending_suggestion(session, checkpoint_ready):
+def test_restored_notebook_can_still_reject_its_pending_suggestion(session, isolated_data_dir):
     course, book = _setup(session)
     suggestion_id = _propose(session, course, book, "删除再恢复后仍然可选。")
     delete_course_notebook(course.id, book.id, session)

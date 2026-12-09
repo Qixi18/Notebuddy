@@ -1,4 +1,4 @@
-"""Protected, checkpointed undo; never deletes later user content."""
+"""Undo a curriculum import using its scoped confirmation receipt."""
 from __future__ import annotations
 
 import json
@@ -6,18 +6,11 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 
-from app.core.config import settings
-from app.db.checkpoint import create_checkpoint
 from app.db.database import Base
 from app.db.models import Course, CurriculumImport, ForestCourseProfile
 from app.forest.curriculum_confirmation import profile_values
 from app.forest.curriculum_processing import job_snapshot, latest_job
 from app.forest.errors import CurriculumOperationError
-
-
-def checkpoint_before_revert():
-    suffix = datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')
-    create_checkpoint(settings.data_dir, settings.backups_dir / f'pre-curriculum-revert-{suffix}')
 
 
 def _receipt(db, record):
@@ -68,19 +61,12 @@ def revert_import(db, record):
     import_id = record.id
     try:
         receipt = _receipt(db, record)
-        _impact(db, receipt)
-        # Backup uses its own online connection. Release the read transaction first.
-        db.rollback()
-        try:
-            checkpoint_before_revert()
-        except (OSError, ValueError, RuntimeError) as exc:
-            raise CurriculumOperationError(503, '撤销前检查点创建失败，未修改课程，请检查备份目录后重试') from exc
         changed = db.execute(update(CurriculumImport).where(
             CurriculumImport.id == import_id, CurriculumImport.status == 'confirmed'
         ).values(status='reverted'))
         if changed.rowcount != 1:
             raise CurriculumOperationError(409, '培养方案状态已变化，请刷新')
-        # Recheck after the backup; concurrent profile edits are guarded by their revision CAS below.
+        # Revalidate the receipt after reserving the import state.
         _impact(db, receipt)
         for item in receipt['courses']:
             changed = db.execute(update(ForestCourseProfile).where(

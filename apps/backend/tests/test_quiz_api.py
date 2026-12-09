@@ -3,8 +3,9 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.database import Base, get_db
-from app.db.models import Course, Quiz, QuizAttempt, QuizItem
+from app.db.models import Quiz, QuizAttempt, QuizItem
 from app.main import app
+from tests.notebook_fixtures import make_course
 
 
 def test_quiz_api_scores_on_server_deduplicates_retries_and_scopes_courses(tmp_path) -> None:
@@ -19,9 +20,8 @@ def test_quiz_api_scores_on_server_deduplicates_retries_and_scopes_courses(tmp_p
     app.dependency_overrides[get_db] = test_db
     try:
         with factory() as db:
-            first_course, other_course = Course(name="First"), Course(name="Other")
-            db.add_all([first_course, other_course])
-            db.flush()
+            first_course = make_course(db, "First")
+            other_course = make_course(db, "Other")
             first_quiz = Quiz(course_id=first_course.id, title="First quiz")
             first_quiz.items.append(QuizItem(
                 seq=1, item_type="choice", stem="Choose A", options_json='["A","B"]',

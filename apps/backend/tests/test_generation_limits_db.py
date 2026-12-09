@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.database import Base
+from app.db.identity_models import UserSystemPolicy
 from app.db.models import DocumentBlock, Notebook, NotebookBlockSource, NotebookGenerationJob
 from app.notes.document import load_document, normalize_document
 from app.notes.store import write_document
@@ -26,7 +27,7 @@ def _markdown_result(payload):
 
 
 @pytest.fixture()
-def generation_db(tmp_path, monkeypatch):
+def generation_db(tmp_path, monkeypatch, local_request_principal):
     engine = create_engine(f"sqlite:///{(tmp_path / 'generation.db').as_posix()}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -34,6 +35,8 @@ def generation_db(tmp_path, monkeypatch):
     from app.services import processing_budget
     monkeypatch.setattr(processing_budget, "SessionLocal", factory)
     with Session(engine, autoflush=False, expire_on_commit=False) as db:
+        db.add(UserSystemPolicy(id=1))
+        db.commit()
         yield db
     engine.dispose()
 
@@ -220,6 +223,7 @@ def test_cancel_during_markdown_response_prevents_append(generation_db, monkeypa
     from app.document_processing import config
     from app.generation.planner import build_plan
 
+    monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
     db = generation_db
     book, job = _job(db)
     snapshot = json.loads(job.input_snapshot_json)

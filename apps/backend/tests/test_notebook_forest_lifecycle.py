@@ -111,7 +111,7 @@ def test_bulk_move_hides_relations_with_same_course_and_restores_them(client, se
     assert visible[0]["stale"] is False
 
 
-def test_course_forest_and_deletion_ignore_misowned_child_resources(session, monkeypatch):
+def test_course_forest_and_deletion_ignore_misowned_child_resources(session):
     from app.db.identity_models import UserPrincipal
     from app.db.models import Material
     from app.notes.notebook import list_course_notebooks
@@ -140,7 +140,6 @@ def test_course_forest_and_deletion_ignore_misowned_child_resources(session, mon
     assert _material_ids(session, course.id) == []
     assert course_tree(session, course.id)["notebooks"] == []
 
-    monkeypatch.setattr("app.services.deletion._checkpoint", lambda: None)
     soft_delete_course(session, course)
     session.refresh(foreign_book)
     assert foreign_book.course_id == course.id

@@ -159,7 +159,8 @@ def test_curriculum_imports_are_scoped_in_multiuser(client: TestClient) -> None:
     assert client.get(f"/api/v1/forest/curriculum-imports/{foreign_id}", headers=owner).status_code == 404
     assert client.post(
         f"/api/v1/forest/curriculum-imports/{foreign_id}/confirm",
-        json={"rows": []}, headers=owner,
+        json={"rows": [{"key": "row-1", "name": "Synthetic course",
+                        "source_label": "fixture", "source_excerpt": "fixture"}]}, headers=owner,
     ).status_code == 404
 
 
@@ -177,10 +178,10 @@ def test_cross_principal_forest_course_and_jobs(client: TestClient) -> None:
     assert client.get(
         f"/api/v1/forest/jobs/{b['course_job_id']}", headers=hostile
     ).status_code == 404
-    # 无课程挂载的任务（培养方案导入）无法归属 → 403
+    # An unbound job has its own principal and hides foreign IDs.
     assert client.get(
         f"/api/v1/forest/jobs/{b['orphan_job_id']}", headers=hostile
-    ).status_code == 403
+    ).status_code == 404
 
 
 def test_relation_endpoints_require_both_notebooks(client: TestClient) -> None:
@@ -201,10 +202,10 @@ def test_relation_endpoints_require_both_notebooks(client: TestClient) -> None:
     assert response.status_code == 404, response.text
 
 
-def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configured_gateway_requires_identity_even_with_flag_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     client = TestClient(app)
     a = _seed("quiz-legacy")
-    assert client.get(f"/api/v1/courses/{a['course_id']}/quizzes").status_code == 200
-    assert client.get("/api/v1/forest/curriculum-imports").status_code == 200
+    assert client.get(f"/api/v1/courses/{a['course_id']}/quizzes").status_code == 401
+    assert client.get("/api/v1/forest/curriculum-imports").status_code == 401

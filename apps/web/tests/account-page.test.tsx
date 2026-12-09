@@ -146,6 +146,20 @@ test('a verified account can preview and confirm a cookie-backed claim', async (
   expect(await screen.findByText(/账户迁移状态：/)).toBeTruthy()
 })
 
+test('claim confirmation passes displayed manifest_hash to bind confirmation to the reviewed preview', async () => {
+  prepareRegisteredAccount()
+  authMocks.previewAccountClaim.mockResolvedValue({
+    ready: true, resource_counts: { courses: 2 }, total_bytes: 456, active_job_count: 0, conflict_codes: [],
+    manifest_hash: 'c'.repeat(64), manifest_version: 1,
+  })
+  authMocks.confirmAccountClaim.mockResolvedValue({ eventId: 'event-hash-1', status: 'pending' })
+  authMocks.claimEventStatus.mockResolvedValue({ eventId: 'event-hash-1', outboxStatus: 'pending', claim: null })
+
+  renderAccountPage()
+  fireEvent.click(await screen.findByRole('button', { name: '确认迁移资源' }))
+  await waitFor(() => expect(authMocks.confirmAccountClaim).toHaveBeenCalledWith('c'.repeat(64)))
+})
+
 test('a saved event resumes status lookup after the account page is reopened', async () => {
   prepareRegisteredAccount()
   window.sessionStorage.setItem(CLAIM_PENDING_KEY, JSON.stringify({

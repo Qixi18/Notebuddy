@@ -7,6 +7,55 @@ import { Pool } from 'pg'
 import type { GatewayConfig } from '../config.js'
 import { createAuthMailSender, type AuthMailMessage, type AuthMailSender } from './mail.js'
 
+const RECIPIENT_OTP_WINDOW_MS = 10 * 60 * 1000
+const RECIPIENT_OTP_MAX_PER_WINDOW = 6
+
+export function createRecipientOtpLimiter(
+  windowMs = RECIPIENT_OTP_WINDOW_MS,
+  maxPerWindow = RECIPIENT_OTP_MAX_PER_WINDOW,
+) {
+  const buckets = new Map<string, number[]>()
+  return (email: string, now = Date.now()): boolean => {
+    const key = email.trim().toLowerCase()
+    const cutoff = now - windowMs
+    const recent = (buckets.get(key) ?? []).filter((ts) => ts > cutoff)
+    if (recent.length >= maxPerWindow) {
+      buckets.set(key, recent)
+      return false
+    }
+    recent.push(now)
+    buckets.set(key, recent)
+    // Bound memory growth for long-running processes.
+    if (buckets.size > 10_000) {
+      for (const [k, timestamps] of buckets) {
+        if (timestamps.every((ts) => ts <= cutoff)) buckets.delete(k)
+      }
+    }
+    return true
+  }
+}
+
+export function createMemoryRateLimitStorage() {
+  const store = new Map<string, { count: number; lastRequest: number }>()
+  return {
+    consume: async (key: string, rule: { window: number; max: number }) => {
+      const now = Date.now()
+      const windowMs = rule.window * 1000
+      const entry = store.get(key)
+      if (!entry || now - entry.lastRequest >= windowMs) {
+        store.set(key, { count: 1, lastRequest: now })
+        return { allowed: true, retryAfter: null }
+      }
+      if (entry.count >= rule.max) {
+        const retryAfter = Math.max(1, Math.ceil((entry.lastRequest + windowMs - now) / 1000))
+        return { allowed: false, retryAfter }
+      }
+      entry.count += 1
+      return { allowed: true, retryAfter: null }
+    },
+  }
+}
+
 export function createAuth(config: GatewayConfig, dependencies: { sendMail?: AuthMailSender } = {}) {
   const db = new Pool({ connectionString: config.authDatabaseUrl, max: 10, idleTimeoutMillis: 30_000 })
 
@@ -20,6 +69,9 @@ export function createAuth(config: GatewayConfig, dependencies: { sendMail?: Aut
     advanced: {
       useSecureCookies: true,
       defaultCookieAttributes: { sameSite: 'none' },
+      ipAddress: {
+        ipAddressHeaders: ['x-nb-client-ip'],
+      },
     },
     user: {
       deleteUser: { enabled: false },
@@ -39,6 +91,7 @@ export function createAuth(config: GatewayConfig, dependencies: { sendMail?: Aut
     rateLimit: {
       enabled: true,
       storage: config.deploymentMode === 'shared' ? 'database' : 'memory',
+      ...(config.deploymentMode === 'shared' ? {} : { customStorage: createMemoryRateLimitStorage() }),
       window: 60,
       max: 30,
       customRules: {
@@ -99,7 +152,16 @@ export function createAuth(config: GatewayConfig, dependencies: { sendMail?: Aut
             action,
             otp,
           }
-          await sendMail(message)
+          try {
+            await sendMail(message)
+          } catch (error) {
+            console.error('[gateway] OTP mail delivery failed:', type, error instanceof Error ? error.name : 'unknown error')
+            if (type === 'sign-in' || type === 'forget-password') {
+              // Keep outward responses uniform so provider errors cannot distinguish existing emails.
+              return
+            }
+            throw error
+          }
         },
       }),
     ],

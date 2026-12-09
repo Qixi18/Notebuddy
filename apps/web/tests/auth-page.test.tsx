@@ -10,6 +10,7 @@ const authMocks = vi.hoisted(() => ({
 
 vi.mock('../src/features/auth/authApi', () => ({ authApi: authMocks }))
 
+import { ApiError } from '../src/api/http'
 import { AuthPage } from '../src/features/auth/AuthPages'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
@@ -67,4 +68,36 @@ test('password reset verifies the email OTP before replacing the password', asyn
     'learner@example.test', '123456', 'NewPassw0rd!example',
   ))
   expect(await screen.findByText('密码已重置，请使用新密码登录。')).toBeTruthy()
+})
+
+test('pending OTP pins email, shows resend cooldown, allows changing email, and localizes OTP errors', async () => {
+  authMocks.requestSignInCode.mockResolvedValue({ success: true })
+  authMocks.signInWithCode.mockRejectedValue(new ApiError('Invalid OTP', 400, 'INVALID_OTP'))
+  render(<MemoryRouter><AuthPage /></MemoryRouter>)
+
+  fireEvent.click(screen.getByRole('button', { name: '改用邮箱验证码登录' }))
+  const emailInput = screen.getByLabelText('邮箱') as HTMLInputElement
+  fireEvent.change(emailInput, { target: { value: 'learner@example.test' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送登录验证码' }))
+  await screen.findByLabelText('6 位邮箱验证码')
+
+  expect(emailInput.readOnly).toBe(true)
+  const resendBtn = screen.getByRole('button', { name: /重新发送验证码（\d+s）/ }) as HTMLButtonElement
+  expect(resendBtn.disabled).toBe(true)
+
+  fireEvent.change(screen.getByLabelText('6 位邮箱验证码'), { target: { value: '999999' } })
+  fireEvent.click(screen.getByRole('button', { name: '验证码登录' }))
+  expect(await screen.findByText('验证码不正确，请核对邮件中的 6 位数字。')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: '更换邮箱' }))
+  expect(screen.queryByLabelText('6 位邮箱验证码')).toBeNull()
+  expect((screen.getByLabelText('邮箱') as HTMLInputElement).readOnly).toBe(false)
+})
+
+test('localizes policy-disabled anonymous sign-in errors into Chinese', async () => {
+  authMocks.anonymous.mockRejectedValue(new ApiError('anonymous accounts are currently disabled', 403))
+  render(<MemoryRouter><AuthPage /></MemoryRouter>)
+
+  fireEvent.click(screen.getByRole('button', { name: '先以访客身份使用' }))
+  expect(await screen.findByText('当前暂未开放访客试用，请使用邮箱注册或登录。')).toBeTruthy()
 })

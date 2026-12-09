@@ -75,6 +75,6 @@ class ForestJobRead(BaseModel):
 
     id: str
     kind: Literal["curriculum_import", "notebook_relations", "cross_course_relations", "validate_legacy_relations"]
-    status: Literal["pending", "processing", "completed", "failed"]
+    status: Literal["pending", "processing", "completed", "failed", "cancelled"]
     progress: int
     error_message: str | None

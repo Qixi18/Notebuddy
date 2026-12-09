@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { config as loadDotEnv } from 'dotenv'
 import { Pool } from 'pg'
 
-import { migrateAuthDatabase } from '../dist/auth/migrate.js'
+import { assertAuthDatabaseTarget, migrateAuthDatabase } from '../dist/auth/migrate.js'
 import { loadConfig } from '../dist/config.js'
 
 const rootEnvPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env')
@@ -41,6 +41,11 @@ export async function prepareAuthPostgresTestDatabase() {
     })
     await migrateAuthDatabase(config)
     resetPool = new Pool({ connectionString: authTestDatabaseUrl, max: 1 })
+    const dbCheck = await resetPool.query('SELECT current_database() AS name')
+    if (dbCheck.rows[0]?.name !== 'notebuddy_auth_test') {
+      throw new Error(`Refusing to run Gateway tests against database "${dbCheck.rows[0]?.name ?? 'unknown'}"`)
+    }
+    await assertAuthDatabaseTarget(resetPool)
   })()
   await migrationPromise
 }

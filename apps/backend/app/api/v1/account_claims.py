@@ -13,9 +13,11 @@ from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal, internal_secret
 from app.db.database import get_db
-from app.db.identity_models import UserPrincipal
+from app.db.identity_models import UserPrincipal, UserSystemPolicy
 from app.services.account_claim import freeze_account_claim, record_verified_claim_event
 from app.services.account_claim_manifest import build_account_claim_manifest
+from app.services.errors import ApplicationError
+from app.services.user_usage import assert_storage_quota, storage_usage_bytes
 
 router = APIRouter(tags=["internal-account-claims"])
 _MAX_EVENT_BYTES = 16 * 1024
@@ -120,6 +122,17 @@ async def preview_account_claim(
 
     manifest = build_account_claim_manifest(db, source_owner_id=source.id)
     result = manifest.to_public_dict()
+    try:
+        assert_storage_quota(db, target.id, manifest.total_bytes)
+    except ApplicationError as exc:
+        if exc.status_code == 413:
+            conflict_codes = sorted({*result["conflict_codes"], "storage_quota_exceeded"})
+            result["conflict_codes"] = conflict_codes
+            result["ready"] = False
+        elif exc.status_code != 503:
+            raise
+    finally:
+        db.rollback()
     return ClaimPreviewResponse(
         source_owner_id=source.id,
         target_owner_id=target.id,
@@ -165,6 +178,13 @@ async def ingest_claim_event(
         raise HTTPException(status_code=422, detail="invalid claim event payload") from exc
     if payload.target_owner_id != principal.id:
         raise HTTPException(status_code=403, detail="claim target does not match authenticated account")
+
+    # Reject claims whose source files cannot fit in the target account's entire
+    # registered storage limit before freezing the guest account.
+    policy = db.get(UserSystemPolicy, 1)
+    if policy is not None and storage_usage_bytes(db, payload.source_owner_id) > policy.registered_storage_bytes:
+        raise HTTPException(status_code=413, detail="source account files exceed target storage limit")
+    db.rollback()
 
     claim = record_verified_claim_event(
         db,

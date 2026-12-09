@@ -76,7 +76,7 @@ def _clear_step(db, asset_id, stage, identity):
     db.commit()
 
 
-def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
+def read_original_file(db, run, asset, path, *, progress=None, before_publish=None) -> DocumentIR:
     config = json.loads(run.config_json or '{}').get('provider', {})
     if not direct_file_available(config):
         raise DeepSeekError('原文件直读需要有效的 DeepSeek 官方连接及 deepseek-flash',
@@ -121,6 +121,8 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
                 if not uploaded:
                     raise DeepSeekError('上次 DeepSeek 上传的结果仍未确认，暂缓重新上传以避免重复计费',
                                         code='deepseek_file_upload_unconfirmed')
+                if before_publish:
+                    before_publish()
                 put_step(db, asset.id, _UPLOAD_STAGE, _STEP, handle_identity, uploaded)
                 _clear_step(db, asset.id, _UPLOAD_INTENT_STAGE, handle_identity)
                 check()
@@ -129,6 +131,8 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
                 _clear_step(db, asset.id, _UPLOAD_INTENT_STAGE, handle_identity)
             remote_name = f'notebuddy-{uuid4().hex}{path.suffix.lower()}'
             # Persist an opaque name before sending bytes so a retry can check for a lost response.
+            if before_publish:
+                before_publish()
             if not put_step(db, asset.id, _UPLOAD_INTENT_STAGE, _STEP, handle_identity,
                             {'filename': remote_name, 'check_until': time.time() + FILE_TTL_SECONDS + 600}):
                 raise ReadingPending()
@@ -158,11 +162,12 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
                     if guard is not None and receipt is not None:
                         guard.request_failed(receipt, exc)
                     raise
-                put_step(db, asset.id, _UPLOAD_STAGE, _STEP, handle_identity, uploaded)
-                _clear_step(db, asset.id, _UPLOAD_INTENT_STAGE, handle_identity)
-                # Files replies omit a billed page count. Keep the charge as unknown.
                 if guard is not None and receipt is not None:
                     guard.after_response(receipt, None)
+                if before_publish:
+                    before_publish()
+                put_step(db, asset.id, _UPLOAD_STAGE, _STEP, handle_identity, uploaded)
+                _clear_step(db, asset.id, _UPLOAD_INTENT_STAGE, handle_identity)
             check()
             raise ReadingPending()
 
@@ -172,6 +177,8 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
                 system_prompt=READ_TEXT_PROMPT + '\n读取整个附件，按原顺序保留各部分。若无法读取全部内容，单独回答“无法读取”。',
                 instruction='请逐段读取整个原文件。保留可见文字、表格、公式和图示信息。', after_read=check)
         parsed = file_text_result(text)
+        if before_publish:
+            before_publish()
         put_step(db, asset.id, _READ_STAGE, _STEP, identity, parsed.model_dump(), provider.last_usage)
     else:
         parsed = ReadPage.model_validate(cached)

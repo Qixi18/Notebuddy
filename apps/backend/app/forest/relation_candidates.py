@@ -26,9 +26,10 @@ def _tokens(value: str) -> set[str]:
     return words
 
 
-def body_sections(db, *, full: bool = False) -> list[dict]:
+def body_sections(db, *, owner_id: str, full: bool = False) -> list[dict]:
     rows = db.execute(select(Notebook, Course.name).join(Course, Course.id == Notebook.course_id)
-                      .where(Notebook.deleted_at.is_(None), Course.deleted_at.is_(None))
+                      .where(Notebook.deleted_at.is_(None), Course.deleted_at.is_(None),
+                             Notebook.owner_id == owner_id, Course.owner_id == owner_id)
                       .order_by(Notebook.id)).all()
     result = []
     for book, course_name in rows:
@@ -80,9 +81,9 @@ def _select_sections(rows: list[dict], reference: set[str], preferred_blocks: Co
     return selected
 
 
-def candidate_snapshots(db, course_id: str, *, notebook_id: str | None = None,
+def candidate_snapshots(db, course_id: str, *, owner_id: str, notebook_id: str | None = None,
                         processing_route: str = 'standard', preferred_source_blocks: Collection[str] = ()) -> dict:
-    rows = body_sections(db, full=processing_route == 'llm')
+    rows = body_sections(db, owner_id=owner_id, full=processing_route == 'llm')
     source = [row for row in rows if row["course_id"] == course_id
               and (notebook_id is None or row["notebook_id"] == notebook_id)]
     target = [row for row in rows if row["course_id"] != course_id]

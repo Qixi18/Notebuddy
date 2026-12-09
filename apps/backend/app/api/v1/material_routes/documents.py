@@ -93,7 +93,7 @@ def get_document_page_render(asset_id: str, page_number: int, notebook_id: str |
         db, asset_id, page_number, notebook_id=notebook_id, run_id=run_id,
     )
     return FileResponse(path, media_type=media_type,
-                        headers={"Cache-Control": "private, max-age=86400",
+                        headers={"Cache-Control": "private, no-store",
                                  "Content-Disposition": "inline"})
 
 
@@ -107,7 +107,7 @@ def get_document_figure_image(
         db, asset_id, image_token, notebook_id=notebook_id, run_id=run_id,
     )
     return FileResponse(path, media_type=media_type,
-                        headers={"Cache-Control": "private, max-age=86400"})
+                        headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/assets/{asset_id}/document/coverage")

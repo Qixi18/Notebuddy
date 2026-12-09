@@ -24,6 +24,7 @@ from app.db.models import Asset
 from app.notes.assets import AssetUnavailable, storage_path
 from app.services.account_claim_manifest import build_account_claim_manifest
 from app.services.errors import ApplicationError
+from app.services.user_usage import assert_storage_quota
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -256,6 +257,8 @@ def execute_frozen_account_claim(
             db.commit()
             db.refresh(claim)
             return claim
+        if not _claim_has_storage_capacity(db, claim, lease_token):
+            return claim
         items = db.scalars(select(AccountClaimItem).where(
             AccountClaimItem.claim_id == claim.id,
             AccountClaimItem.status == "pending",
@@ -331,7 +334,7 @@ def execute_frozen_account_claim(
                 AccountClaim.status == "transferring",
                 AccountClaim.lease_token == lease_token,
                 AccountClaim.lease_until > now,
-            ).values(lease_until=now + timedelta(seconds=120), updated_at=now))
+            ).values(lease_until=now + timedelta(seconds=120), error_code=None, updated_at=now))
             if renewed.rowcount != 1 or (lease_lost is not None and lease_lost.is_set()):
                 raise ApplicationError(409, "claim worker lease was lost")
             db.commit()
@@ -387,6 +390,8 @@ def execute_frozen_account_claim(
         raise ApplicationError(409, "claim ledger still has unresolved resources")
     if not ledger_initialized:
         raise ApplicationError(409, "claim ledger was never initialised")
+    if not _claim_has_storage_capacity(db, claim, lease_token):
+        return claim
     if lease_lost is not None and lease_lost.is_set():
         db.rollback()
         raise ApplicationError(409, "claim worker lease was lost before completion")
@@ -411,6 +416,19 @@ def execute_frozen_account_claim(
     db.commit()
     db.refresh(claim)
     return claim
+
+
+def _claim_has_storage_capacity(db: Session, claim: AccountClaim, lease_token: str) -> bool:
+    try:
+        assert_storage_quota(db, claim.target_owner_id, 0, claim_id=claim.id)
+    except ApplicationError as exc:
+        if exc.status_code != 413:
+            raise
+        if not _mark_claim_retryable(db, claim.id, lease_token, error_code="storage_quota_exceeded"):
+            raise ApplicationError(409, "claim worker lease expired") from exc
+        db.refresh(claim)
+        return False
+    return True
 
 
 def _transfer_claim_asset(
@@ -598,19 +616,22 @@ def reconcile_account_claim(claim_id: str, lease_token: str) -> None:
             heartbeat.join(timeout=1)
 
 
-def _mark_claim_retryable(db: Session, claim_id: str, lease_token: str) -> None:
+def _mark_claim_retryable(
+    db: Session, claim_id: str, lease_token: str, *, error_code: str = "transfer_retryable",
+) -> bool:
     now = utc_now()
     result = db.execute(update(AccountClaim).where(
         AccountClaim.id == claim_id,
         AccountClaim.status == "transferring",
         AccountClaim.lease_token == lease_token,
         AccountClaim.lease_until > now,
-    ).values(status="failed_retryable", error_code="transfer_retryable",
+    ).values(status="failed_retryable", error_code=error_code,
              lease_token=None, lease_until=None, updated_at=now))
     if result.rowcount == 1:
         db.commit()
-    else:
-        db.rollback()
+        return True
+    db.rollback()
+    return False
 
 
 def _validate_hash(name: str, value: str) -> None:

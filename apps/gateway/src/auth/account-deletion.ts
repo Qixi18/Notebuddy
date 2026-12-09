@@ -6,6 +6,24 @@ import type { GatewayConfig } from '../config.js'
 import type { AuthDatabase } from './claim-authorization.js'
 
 const POLL_INTERVAL_MS = 30_000
+const DEFAULT_ANONYMOUS_RETENTION_DAYS = 90
+const OTP_IDENTIFIER_PREFIXES = [
+  'email-verification-otp-',
+  'sign-in-otp-',
+  'forget-password-otp-',
+  'change-email-otp-',
+] as const
+
+export function verificationIdentifiersForEmail(email: string): string[] {
+  const trimmed = email.trim()
+  const lower = trimmed.toLowerCase()
+  const identifiers = new Set<string>([trimmed, lower])
+  for (const prefix of OTP_IDENTIFIER_PREFIXES) {
+    identifiers.add(`${prefix}${lower}`)
+    if (trimmed !== lower) identifiers.add(`${prefix}${trimmed}`)
+  }
+  return [...identifiers]
+}
 
 export function startAccountDeletionWorker(
   db: AuthDatabase,
@@ -45,6 +63,10 @@ export function startAccountDeletionWorker(
         const acknowledged = await acknowledgeCompletedClaims(config, cleanedClaims)
         console.info('[gateway] completed account claim cleanup:', acknowledged)
       }
+      // Note: Do not blindly sweep guests from the auth DB alone; the backend owns
+      // anonymous retention policy and reports retired business-backed guests via
+      // completed-deletions / completed-claims. Call sweepExpiredAuthOnlyGuests
+      // only with an explicit isAuthOnly predicate confirmed against the backend.
     } catch (error) {
       console.error('[gateway] account lifecycle sync is unavailable:', error instanceof Error ? error.name : 'unknown error')
     } finally {
@@ -150,7 +172,7 @@ async function completedDeletions(
   return payload.principal_ids as string[]
 }
 
-async function anonymizeAuthAccount(db: AuthDatabase, principalId: string): Promise<void> {
+export async function anonymizeAuthAccount(db: AuthDatabase, principalId: string): Promise<void> {
   const client = await db.connect()
   try {
     await client.query('BEGIN')
@@ -163,9 +185,13 @@ async function anonymizeAuthAccount(db: AuthDatabase, principalId: string): Prom
       await client.query('COMMIT')
       return
     }
+    const identifiers = verificationIdentifiersForEmail(user.email)
     await client.query('DELETE FROM "session" WHERE "userId" = $1', [principalId])
     await client.query('DELETE FROM "account" WHERE "userId" = $1', [principalId])
-    await client.query('DELETE FROM "verification" WHERE "identifier" = $1', [user.email])
+    await client.query(
+      'DELETE FROM "verification" WHERE lower("identifier") = ANY($1::text[])',
+      [identifiers.map((item) => item.toLowerCase())],
+    )
     await client.query(
       'UPDATE "user" SET "name" = $2, "email" = $3, "emailVerified" = false, ' +
       '"image" = NULL, "isAnonymous" = true, "updatedAt" = $4 WHERE "id" = $1',
@@ -178,6 +204,107 @@ async function anonymizeAuthAccount(db: AuthDatabase, principalId: string): Prom
   } finally {
     client.release()
   }
+}
+
+/**
+ * Retire anonymous auth-only accounts whose sessions all expired past the
+ * retention cutoff and that have no pending claim authorization.
+ */
+export async function sweepExpiredAuthOnlyGuests(
+  db: AuthDatabase,
+  retentionDays = DEFAULT_ANONYMOUS_RETENTION_DAYS,
+  now: Date = new Date(),
+  limit = 100,
+  isAuthOnly?: (principalId: string) => Promise<boolean>,
+): Promise<number> {
+  const safeDays = Math.max(1, Math.floor(retentionDays))
+  const cutoff = new Date(now.getTime() - safeDays * 24 * 60 * 60 * 1000)
+  const candidates = await db.query<{ id: string }>(
+    `SELECT u."id"
+     FROM "user" u
+     WHERE COALESCE(u."isAnonymous", false) = true
+       AND u."email" NOT LIKE 'deleted+%@deleted.notebuddy.invalid'
+       AND u."updatedAt" < $1
+       AND NOT EXISTS (
+         SELECT 1 FROM "session" s
+         WHERE s."userId" = u."id"
+           AND (s."expiresAt" > $2 OR s."updatedAt" >= $1)
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM "claim_authorizations" c
+         WHERE c."source_user_id" = u."id"
+           AND c."status" = 'pending'
+           AND c."expires_at" > $2
+       )
+     ORDER BY u."updatedAt" ASC
+     LIMIT $3`,
+    [cutoff, now, limit],
+  )
+  let retired = 0
+  for (const row of candidates.rows) {
+    if (isAuthOnly && !(await isAuthOnly(row.id))) {
+      continue
+    }
+    const client = await db.connect()
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{ id: string; email: string; updated_at: Date; is_anonymous: boolean | null }>(
+        `SELECT "id", "email", "updatedAt" AS updated_at, "isAnonymous" AS is_anonymous
+         FROM "user"
+         WHERE "id" = $1
+         FOR UPDATE`,
+        [row.id],
+      )
+      const user = locked.rows[0]
+      if (
+        !user
+        || user.is_anonymous !== true
+        || user.email.endsWith('@deleted.notebuddy.invalid')
+        || user.updated_at.getTime() >= cutoff.getTime()
+      ) {
+        await client.query('COMMIT')
+        continue
+      }
+      const activeSession = await client.query<{ exists: boolean }>(
+        `SELECT EXISTS(
+           SELECT 1 FROM "session"
+           WHERE "userId" = $1 AND ("expiresAt" > $2 OR "updatedAt" >= $3)
+         ) AS exists`,
+        [row.id, now, cutoff],
+      )
+      const pendingClaim = await client.query<{ exists: boolean }>(
+        `SELECT EXISTS(
+           SELECT 1 FROM "claim_authorizations"
+           WHERE "source_user_id" = $1 AND "status" = 'pending' AND "expires_at" > $2
+         ) AS exists`,
+        [row.id, now],
+      )
+      if (activeSession.rows[0]?.exists || pendingClaim.rows[0]?.exists) {
+        await client.query('COMMIT')
+        continue
+      }
+      const identifiers = verificationIdentifiersForEmail(user.email)
+      await client.query('DELETE FROM "session" WHERE "userId" = $1', [row.id])
+      await client.query('DELETE FROM "account" WHERE "userId" = $1', [row.id])
+      await client.query(
+        'DELETE FROM "verification" WHERE lower("identifier") = ANY($1::text[])',
+        [identifiers.map((item) => item.toLowerCase())],
+      )
+      await client.query(
+        'UPDATE "user" SET "name" = $2, "email" = $3, "emailVerified" = false, ' +
+        '"image" = NULL, "isAnonymous" = true, "updatedAt" = $4 WHERE "id" = $1',
+        [row.id, '已注销用户', tombstoneEmail(row.id), now],
+      )
+      await client.query('COMMIT')
+      retired += 1
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+  return retired
 }
 
 function tombstoneEmail(principalId: string): string {

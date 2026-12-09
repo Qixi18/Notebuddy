@@ -161,10 +161,10 @@ def test_upload_requires_notebook_ownership(client: TestClient) -> None:
     assert response.status_code in (404, 405)
 
 
-def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configured_gateway_requires_identity_even_with_flag_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     client = TestClient(app)
     a = _seed("mat-legacy")
-    assert client.get(f"/api/v1/courses/{a['course_id']}/materials").status_code == 200
-    assert client.get(f"/api/v1/materials/{a['material_id']}/pages").status_code == 200
+    assert client.get(f"/api/v1/courses/{a['course_id']}/materials").status_code == 401
+    assert client.get(f"/api/v1/materials/{a['material_id']}/pages").status_code == 401

@@ -124,3 +124,46 @@ pgTest('claim outbox retries transient failures and permanently rejects backend 
     } finally { await permanent.db.end() }
   } finally { await transient.db.end() }
 })
+
+pgTest('claim outbox lease fence prevents a stale delivery attempt from overwriting a newer lease', async () => {
+  const outboxModule = await import('../dist/auth/claim-outbox.js')
+  const now = Date.now()
+  const { db, payload } = await makeDatabase(now)
+  try {
+    let releaseStale
+    const staleGate = new Promise((resolve) => { releaseStale = resolve })
+    const staleRun = outboxModule.flushClaimOutbox(
+      db,
+      { backendUrl: 'http://backend.test', internalSecret: SECRET },
+      async () => {
+        await staleGate
+        return new Response(null, { status: 409 })
+      },
+      now,
+    )
+    // Wait until the first worker has leased attempt=1.
+    for (let i = 0; i < 20; i += 1) {
+      const row = (await db.query('SELECT status, attempts FROM auth_outbox WHERE id = $1', [payload.event_id])).rows[0]
+      if (row.status === 'delivering' && row.attempts === 1) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    // After the lease expires, a second worker re-leases attempt=2 and succeeds.
+    const later = now + 35_000
+    const newerResult = await outboxModule.flushClaimOutbox(
+      db,
+      { backendUrl: 'http://backend.test', internalSecret: SECRET },
+      async () => new Response(null, { status: 202 }),
+      later,
+    )
+    assert.deepEqual(newerResult, { delivered: 1, retryable: 0, rejected: 0 })
+
+    // Now the stale attempt=1 finishes with 409; it MUST NOT overwrite delivered state.
+    releaseStale()
+    const staleResult = await staleRun
+    assert.deepEqual(staleResult, { delivered: 0, retryable: 0, rejected: 0 })
+    const finalRow = (await db.query('SELECT status, attempts, last_error_code FROM auth_outbox WHERE id = $1', [payload.event_id])).rows[0]
+    assert.equal(finalRow.status, 'delivered')
+    assert.equal(finalRow.attempts, 2)
+    assert.equal(finalRow.last_error_code, null)
+  } finally { await db.end() }
+})

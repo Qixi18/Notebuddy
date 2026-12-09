@@ -9,6 +9,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import zipfile
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,6 +21,152 @@ from app.core.settings_store import SettingsWriteError, _sanitize, mask_secret
 from app.main import app
 
 client = TestClient(app)
+
+
+def _backup_test_manifest(*, format_version, originals=None, assets=None):
+    return {
+        "format": format_version,
+        "database_format": "postgresql-custom-v1",
+        "database_sha256": hashlib.sha256(b"dump").hexdigest(),
+        "database_listing_sha256": hashlib.sha256(b"listing").hexdigest(),
+        "originals": originals or [],
+        "assets": assets or [],
+        "original_refs": [item["name"] for item in originals or []],
+        "asset_refs": [item["key"] for item in assets or []],
+    }
+
+
+def test_checkpoint_restore_excludes_sidecars_and_does_not_publish_bad_copy(tmp_path, monkeypatch):
+    from app.db import checkpoint
+
+    monkeypatch.setattr(checkpoint, "pg_restore_listing", lambda _file: "listing")
+    monkeypatch.setattr(checkpoint, "pg_restore_validate", lambda _file: None)
+    source = tmp_path / "checkpoint"
+    (source / "originals").mkdir(parents=True)
+    (source / "originals" / "lesson.txt").write_bytes(b"lesson")
+    (source / "originals" / "unlisted.env").write_text("synthetic", encoding="utf-8")
+    (source / "database.dump").write_bytes(b"dump")
+    entry = {"name": "lesson.txt", "bytes": 6, "sha256": hashlib.sha256(b"lesson").hexdigest()}
+    manifest = source / "manifest.json"
+    manifest.write_text(json.dumps(_backup_test_manifest(format_version=2, originals=[entry])), encoding="utf-8")
+    destination = tmp_path / "restored"
+    destination.mkdir()
+
+    checkpoint.restore_checkpoint(source, destination)
+    assert {file.name for file in (destination / "originals").iterdir()} == {"lesson.txt"}
+    assert checkpoint.verify_checkpoint(destination)["complete"]
+
+    (source / "originals" / "lesson.txt").write_bytes(b"bogus!")
+    rejected = tmp_path / "rejected"
+    with pytest.raises(ValueError, match="file hash mismatch"):
+        checkpoint.restore_checkpoint(source, rejected)
+    assert not rejected.exists()
+
+
+@pytest.mark.parametrize(
+    ("asset_key", "message"),
+    [
+        ("originals/Lesson.txt", "colliding backup destination"),
+        ("originals/./lesson.txt", "unsafe archive path"),
+        ("originals/lesson.txt ", "unsafe archive path"),
+    ],
+)
+def test_package_rejects_aliased_restore_destinations(tmp_path, asset_key, message):
+    from app.services.backup import preview_backup
+
+    path = tmp_path / "package.zip"
+    file_metadata = {"bytes": 6, "sha256": hashlib.sha256(b"lesson").hexdigest()}
+    manifest = _backup_test_manifest(
+        format_version=3,
+        originals=[{"name": "lesson.txt", **file_metadata}],
+        assets=[{"key": asset_key, **file_metadata}],
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("database.dump", b"dump")
+        archive.writestr("originals/lesson.txt", b"lesson")
+        archive.writestr(f"resources/{asset_key}", b"lesson")
+    with pytest.raises(ValueError, match=message):
+        preview_backup(path)
+
+
+def test_backup_package_expanded_limit_applies_before_materializing_members(tmp_path, monkeypatch):
+    from app.services import backup
+
+    path = tmp_path / "oversized.zip"
+    monkeypatch.setattr(backup, "MAX_EXPANDED_BYTES", 4096)
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("database.dump", b"." * 4097)
+    with pytest.raises(ValueError, match="expanded size"):
+        backup.preview_backup(path)
+
+
+def test_backup_reports_missing_references_as_incomplete(tmp_path, monkeypatch):
+    from app.services import backup
+
+    monkeypatch.setattr(
+        backup, "pg_restore_listing", lambda _: "10; 1259 20 TABLE public courses usr\n"
+        "11; 1259 30 TABLE public materials usr",
+    )
+    monkeypatch.setattr(backup, "pg_restore_validate", lambda _: None)
+    manifest = _backup_test_manifest(format_version=3)
+    manifest["original_refs"] = ["missing.txt"]
+    manifest["unavailable_originals"] = [{"name": "missing.txt", "status": "missing"}]
+    path = tmp_path / "incomplete.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("database.dump", b"dump")
+
+    preview = backup.preview_backup(path)
+    assert preview["valid"]
+    assert not preview["complete"]
+    assert preview["unavailable_originals"] == manifest["unavailable_originals"]
+    destination = tmp_path / "restored"
+    with pytest.raises(ValueError, match="incomplete"):
+        backup.restore_backup_to_empty(path, destination)
+    assert not destination.exists()
+
+
+def test_backup_package_uses_staged_bytes_for_an_original_shared_with_its_asset(tmp_path, monkeypatch):
+    from app.services import backup
+
+    source = tmp_path / "data"
+    original_path = source / "originals" / "lesson.txt"
+    original_path.parent.mkdir(parents=True)
+    original_path.write_bytes(b"snapshot file")
+
+    def snapshot(root, _course_id):
+        (root / "database.dump").write_bytes(b"dump")
+        return {
+            "course_count": 1,
+            "material_count": 1,
+            "original_refs": ["lesson.txt"],
+            "asset_refs": ["originals/lesson.txt"],
+            "legacy_attachments": set(),
+        }
+
+    copy = backup.stage_referenced_files
+
+    def stage(*args):
+        result = copy(*args)
+        original_path.write_bytes(b"changed after staging")
+        return result
+
+    monkeypatch.setattr(backup, "_snapshot_database", snapshot)
+    monkeypatch.setattr(backup, "stage_referenced_files", stage)
+    monkeypatch.setattr(
+        backup, "pg_restore_listing", lambda _: "10; 1259 20 TABLE public courses usr\n"
+        "11; 1259 30 TABLE public materials usr",
+    )
+    monkeypatch.setattr(backup, "pg_restore_validate", lambda _: None)
+    path = tmp_path / "copy.zip"
+    manifest = backup.create_backup_archive(source, path)
+    assert manifest["complete"]
+    with zipfile.ZipFile(path) as archive:
+        assert archive.read("originals/lesson.txt") == archive.read("resources/originals/lesson.txt") == b"snapshot file"
+    destination = tmp_path / "copy"
+    backup.restore_backup_to_empty(path, destination)
+    assert (destination / "originals" / "lesson.txt").read_bytes() == b"snapshot file"
 
 
 def test_get_settings_never_returns_plaintext_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -33,7 +183,8 @@ def test_get_settings_never_returns_plaintext_key(monkeypatch: pytest.MonkeyPatc
     assert "super" not in masked
 
 
-def test_get_settings_shape_is_sanitized() -> None:
+def test_get_settings_shape_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.api.v1.config.current_principal", lambda: None)
     response = client.get("/api/v1/settings")
     assert response.status_code == 200
     body = response.json()

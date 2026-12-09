@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.database import Base
+from app.db.identity_models import UserSystemPolicy
 from app.db.models import (
     Notebook,
     NotebookBlockSource,
@@ -31,8 +32,10 @@ def file_db(tmp_path):
 
 
 @pytest.fixture()
-def db(file_db):
+def db(file_db, local_request_principal):
     with Session(file_db, autoflush=False, expire_on_commit=False) as session:
+        session.add(UserSystemPolicy(id=1))
+        session.commit()
         yield session
 
 

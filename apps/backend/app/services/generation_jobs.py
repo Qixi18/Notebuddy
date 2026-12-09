@@ -15,7 +15,7 @@ from app.db.models import Notebook, NotebookAsset, NotebookGenerationInput, Note
 from app.generation.context import GenerationInputError, build_snapshot
 from app.generation.markdown_review import REVIEWED_MARKDOWN_VERSION
 from app.services.errors import ApplicationError
-from app.services.principal_registry import principal_execution_snapshot
+from app.services.principal_registry import active_principal, principal_execution_snapshot
 from app.workers.notebook_generation_worker import PROMPT_VERSION
 
 
@@ -69,9 +69,17 @@ def create_generation_job(
     notebook_id: str,
     asset_ids: list[str] | None,
     idempotency_key: str | None = None,
+    *,
+    execution_principal: tuple[str, int] | None = None,
 ):
-    notebook = db.get(Notebook, notebook_id)
+    owner_id, principal_version = execution_principal or principal_execution_snapshot(db)
+    principal = active_principal(db, owner_id, principal_version, lock=True)
+    if principal is None or principal.kind != "user":
+        raise ApplicationError(403, "principal is unavailable for new work")
+    notebook = db.get(Notebook, notebook_id, populate_existing=True, with_for_update=True)
     if notebook is None or notebook.deleted_at is not None:
+        raise ApplicationError(404, "笔记不存在")
+    if notebook.owner_id != owner_id:
         raise ApplicationError(404, "笔记不存在")
     key = (idempotency_key or str(uuid.uuid4())).strip()[:100]
     if not key:
@@ -98,7 +106,11 @@ def create_generation_job(
     if existing is not None:
         if not _same_generation_request(existing, notebook_id=notebook_id, asset_ids=asset_ids):
             raise ApplicationError(409, "幂等键已用于不同的资料")
-        return _job_read(db, existing)
+        result = _job_read(db, existing)
+        # A replay finishes the request transaction just like a new enqueue.
+        # Release the principal and Notebook locks before a worker can run.
+        db.commit()
+        return result
 
     for asset_id in asset_ids:
         owner = db.scalar(select(NotebookAsset).where(
@@ -141,7 +153,6 @@ def create_generation_job(
     if generator == 'deepseek':
         prompt_version = REVIEWED_MARKDOWN_VERSION
         snapshot.update(generator=generator, generation_workflow=prompt_version)
-    owner_id, principal_version = principal_execution_snapshot(db)
     job = NotebookGenerationJob(
         id=new_id(), notebook_id=notebook_id, idempotency_key=key,
         owner_id=owner_id, principal_version=principal_version,

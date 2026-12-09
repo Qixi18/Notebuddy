@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, select
 
 from app.core.config import settings
-from app.db.models import ForestJob, ProcessingStep
+from app.db.models import CurriculumImport, ForestJob, ProcessingStep
 from app.document_processing.checkpoints import WorkPending, fingerprint, get_step, put_step
 from app.document_processing.config import provider_client, provider_snapshot
 from app.services.provider_audit import (
@@ -17,10 +17,23 @@ from app.services.provider_audit import (
     finish_call,
     provider_status_from_error,
 )
+from app.services.worker_leases import active_task_principal, in_worker_attempt
 
 
 class CurriculumProcessingError(ValueError):
     """Only controlled, actionable messages are exposed by the worker."""
+
+
+def guard_curriculum_task(db, job, record) -> None:
+    if job is None or record is None or active_task_principal(db, job, lock=True) is None:
+        raise CurriculumProcessingError("账户状态或培养方案任务已变化")
+    live = db.scalar(select(CurriculumImport.id).where(
+        CurriculumImport.id == record.id, CurriculumImport.id == job.curriculum_import_id,
+        CurriculumImport.owner_id == job.owner_id, CurriculumImport.principal_version == job.principal_version,
+        CurriculumImport.status.in_(("pending", "processing")),
+    ).with_for_update())
+    if live is None:
+        raise CurriculumProcessingError("培养方案归属或状态已变化")
 
 
 def latest_job(db, record):
@@ -67,6 +80,7 @@ class CurriculumRun:
     def __init__(self, db, record, *, client=None, max_new_steps=None):
         self.db, self.record = db, record
         self.job = latest_job(db, record)
+        self.guard()
         self.snapshot = job_snapshot(self.job)
         if 'processing_route' not in self.snapshot:
             self.snapshot = new_snapshot(record, 'standard')
@@ -84,6 +98,7 @@ class CurriculumRun:
 
     def progress(self, value: int, phase: str):
         if self.job:
+            self.guard()
             self.job.progress = max(self.job.progress, min(99, value))
             self.job.heartbeat_at = datetime.now(UTC)
             self.snapshot['phase'] = phase
@@ -97,9 +112,11 @@ class CurriculumRun:
         return get_step(self.db, self.scope, stage, key, self.digest(stage, key, identity))
 
     def store(self, stage, key, identity, result, usage=None):
+        self.guard()
         return put_step(self.db, self.scope, stage, key, self.digest(stage, key, identity), result, usage)
 
     def forget(self, stage, key, identity):
+        self.guard()
         self.db.execute(delete(ProcessingStep).where(ProcessingStep.scope == self.scope,
             ProcessingStep.stage == stage, ProcessingStep.step_key == key,
             ProcessingStep.fingerprint == self.digest(stage, key, identity)))
@@ -111,6 +128,7 @@ class CurriculumRun:
             return validate(cached)
         if self.limit is not None and self.used >= self.limit:
             raise WorkPending()
+        self.guard()
         audit, started = begin_call(self.db, provider='deepseek', operation='curriculum_import',
             model=self.snapshot.get('provider', {}).get('model'),
             metadata={'route': self.route, 'stage': stage, 'step': key})
@@ -132,3 +150,7 @@ class CurriculumRun:
         self.store(stage, key, identity, result, usage)
         self.used += 1
         return result
+
+    def guard(self) -> None:
+        if in_worker_attempt():
+            guard_curriculum_task(self.db, self.job, self.record)

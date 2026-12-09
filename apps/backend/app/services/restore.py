@@ -6,17 +6,14 @@ import argparse
 import json
 from pathlib import Path
 
-from app.services.backup import preview_backup, restore_backup_to_empty
+from app.services.backup import restore_backup_to_empty
 
 
 def stage_backup(package: Path, destination: Path) -> dict:
-    package = package.resolve()
-    destination = destination.resolve()
+    package = package.absolute()
+    destination = destination.absolute()
     if not package.is_file():
         raise FileNotFoundError(package)
-    preview = preview_backup(package)
-    if not preview["valid"]:
-        raise ValueError("backup failed validation: " + "; ".join(preview["errors"]))
     return restore_backup_to_empty(package, destination)
 
 

@@ -11,8 +11,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from app.ai.deepseek import DeepSeekClient, DeepSeekError
+from app.ai.request_control import request_checkpoint
+from app.core.feature_flags import daily_ai_limit_enabled
+from app.core.identity import ai_request_is_admitted, current_principal
 from app.db.database import SessionLocal
 from app.db.identity_models import UserPrincipal
 from app.db.models import Course, ForestJob, Notebook, NotebookRelation
@@ -37,8 +41,10 @@ from app.forest.relation_importance import (
 from app.forest.relation_reason import clean_model_relation_reason
 from app.forest.service import relation_anchor_fingerprint
 from app.forest.suppressions import is_suppressed
-from app.services.principal_registry import principal_snapshot_is_current
+from app.services.principal_registry import active_principal
 from app.services.processing_budget import processing_budget_scope
+from app.services.user_usage import reserve_ai_request
+from app.services.worker_leases import active_task_principal, refresh_task_attempt
 
 _RELATION_LIMIT = 12
 _REASON_LIMIT = 220
@@ -62,8 +68,13 @@ def enqueue_notebook_relations(db, course_id: str, *, notebook_id: str | None = 
                               processing_route: str = 'standard', provider: dict | None = None,
                               generated_asset_ids: Collection[str] = (),
                               preferred_source_blocks: Collection[str] = ()) -> ForestJob | None:
-    snapshot = candidate_snapshots(db, course_id, notebook_id=notebook_id,
-                                   processing_route=processing_route, preferred_source_blocks=preferred_source_blocks)
+    principal = _course_principal(db, course_id)
+    if principal is None:
+        return None
+    snapshot = candidate_snapshots(
+        db, course_id, owner_id=principal.id, notebook_id=notebook_id,
+        processing_route=processing_route, preferred_source_blocks=preferred_source_blocks,
+    )
     if processing_route == 'llm':
         snapshot['provider'] = provider or {}
     if not snapshot["sources"] or not snapshot["targets"]:
@@ -72,25 +83,40 @@ def enqueue_notebook_relations(db, course_id: str, *, notebook_id: str | None = 
         if notebook_id is None:
             raise ValueError("生成后的关联任务必须归属到笔记本")
         snapshot["file_usage"] = {"notebook_id": notebook_id, "asset_ids": sorted(set(generated_asset_ids))}
-    return _enqueue(db, course_id, snapshot, key=f"notebook-relations:{course_id}:{snapshot_fingerprint(snapshot)}")
+    return _enqueue(db, course_id, principal, snapshot, key=f"notebook-relations:{course_id}:{snapshot_fingerprint(snapshot)}")
 
 
 def enqueue_relation_rating(db, course_ids: tuple[str, str]) -> ForestJob | None:
-    rows = [row for _, row in rating_candidates(db, course_ids)]
+    principal = _course_principal(db, course_ids[0])
+    if principal is None:
+        return None
+    rows = [row for _, row in rating_candidates(db, course_ids, owner_id=principal.id)]
     if not rows:
         return None
     snapshot = {"operation": "rank_existing", "course_ids": list(course_ids), "rows": rows}
-    return _enqueue(db, course_ids[0], snapshot, key=f"notebook-relation-rating:{fingerprint(snapshot)}")
+    return _enqueue(db, course_ids[0], principal, snapshot, key=f"notebook-relation-rating:{fingerprint(snapshot)}")
 
 
-def _enqueue(db, course_id: str, snapshot: dict, *, key: str) -> ForestJob:
+def _course_principal(db, course_id: str) -> UserPrincipal | None:
+    course = db.get(Course, course_id, populate_existing=True)
+    if course is None or course.deleted_at is not None:
+        return None
+    actor = current_principal()
+    if actor is not None and (actor.id != course.owner_id or actor.kind != "user"):
+        return None
+    principal = db.get(UserPrincipal, course.owner_id, populate_existing=True)
+    if principal is None or principal.status != "active" or principal.kind != "user":
+        return None
+    return principal
+
+
+def _enqueue(db, course_id: str, principal: UserPrincipal, snapshot: dict, *, key: str) -> ForestJob:
     now = datetime.now(UTC)
-    course = db.get(Course, course_id)
-    owner_id = course.owner_id if course is not None else None
-    principal = db.get(UserPrincipal, owner_id) if owner_id else None
+    if daily_ai_limit_enabled() and ai_request_is_admitted():
+        snapshot["ai_admitted"] = True
     db.execute(insert(ForestJob).values(
         kind="notebook_relations", course_id=course_id, status="pending", progress=0,
-        owner_id=owner_id, principal_version=principal.status_version if principal else None,
+        owner_id=principal.id, principal_version=principal.status_version,
         idempotency_key=key, source_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
         created_at=now, updated_at=now,
     ).on_conflict_do_nothing(index_elements=[ForestJob.idempotency_key]))
@@ -139,7 +165,44 @@ def _existing_relation(db, source: dict, target: dict, relation_type: str) -> No
                      .order_by(NotebookRelation.origin == "ai", direct.desc(), NotebookRelation.id).limit(1))
 
 
-def _checkpointed_call(db, job: ForestJob, attempt: int, client, snapshot: dict):
+def _validate_endpoints(db, owner_id: str, rows: list[dict], *, lock: bool = False) -> None:
+    expected = {(row["notebook_id"], row["course_id"]) for row in rows}
+    query = select(Notebook.id, Course.id).join(Course, Course.id == Notebook.course_id).where(
+        Notebook.id.in_({book_id for book_id, _ in expected}),
+        Notebook.owner_id == owner_id, Course.owner_id == owner_id,
+        Notebook.deleted_at.is_(None), Course.deleted_at.is_(None),
+    ).order_by(Notebook.id)
+    if lock:
+        query = query.with_for_update(of=(Notebook, Course))
+    if {tuple(row) for row in db.execute(query)} != expected:
+        raise ValueError("关联依据的课程或笔记归属已变化，请重新生成")
+
+
+def _validate_ratings(db, owner_id: str, snapshot: dict, *, lock: bool = False) -> None:
+    expected = {row["id"] for row in snapshot["rows"]}
+    source, target = aliased(Notebook), aliased(Notebook)
+    source_course, target_course = aliased(Course), aliased(Course)
+    query = (
+        select(NotebookRelation.id)
+        .join(source, source.id == NotebookRelation.source_notebook_id)
+        .join(target, target.id == NotebookRelation.target_notebook_id)
+        .join(source_course, source_course.id == source.course_id)
+        .join(target_course, target_course.id == target.course_id)
+        .where(
+            NotebookRelation.id.in_(expected), source.owner_id == owner_id, target.owner_id == owner_id,
+            source_course.owner_id == owner_id, target_course.owner_id == owner_id,
+            source_course.id.in_(snapshot["course_ids"]), target_course.id.in_(snapshot["course_ids"]),
+            source.deleted_at.is_(None), target.deleted_at.is_(None),
+            source_course.deleted_at.is_(None), target_course.deleted_at.is_(None),
+        ).order_by(NotebookRelation.id)
+    )
+    if lock:
+        query = query.with_for_update(of=(NotebookRelation, source, target, source_course, target_course))
+    if set(db.scalars(query)) != expected:
+        raise ValueError("待评估关联的归属已变化")
+
+
+def _checkpointed_call(db, job: ForestJob, client, snapshot: dict):
     steps = 0
 
     def call(messages, *, max_tokens=4000, validator=None):
@@ -154,11 +217,12 @@ def _checkpointed_call(db, job: ForestJob, attempt: int, client, snapshot: dict)
         result = structured_call(client, messages, max_tokens=max_tokens)
         if validator:
             validator(result)
-        db.refresh(job)
-        if job.status != "processing" or job.attempt_count != attempt:
-            raise ValueError("关系任务已停止")
-        if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
-            raise ValueError("账户状态已变化，关系任务已停止")
+        if active_task_principal(db, job, lock=True) is None:
+            raise ValueError("账户状态或关系任务已变化")
+        if snapshot.get("operation") == "rank_existing":
+            _validate_ratings(db, job.owner_id, snapshot, lock=True)
+        else:
+            _validate_endpoints(db, job.owner_id, snapshot["sources"] + snapshot["targets"], lock=True)
         job.heartbeat_at = datetime.now(UTC)
         put_step(db, job.id, "relations", identity, identity, result, client.last_usage)
         steps += 1
@@ -172,51 +236,62 @@ def process_notebook_relation_job(job_id: str) -> None:
         job = db.get(ForestJob, job_id)
         if job is None or job.kind != "notebook_relations" or job.status != "processing":
             return
-        attempt = job.attempt_count
+        attempt, lease_token = job.attempt_count, job.lease_token
         try:
-            if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
-                job.status = "cancelled"
-                job.finished_at = datetime.now(UTC)
-                db.commit()
-                return
+            principal = active_task_principal(db, job, lock=True)
+            if principal is None:
+                raise ValueError("账户状态或关系任务已变化")
             from app.document_processing.config import provider_client
 
             snapshot = json.loads(job.source_snapshot_json)
             full_route = snapshot.get("processing_route") == "llm"
             rank_existing = snapshot.get("operation") == "rank_existing"
+
+            def validate_scope(*, lock: bool = False):
+                if rank_existing:
+                    _validate_ratings(db, job.owner_id, snapshot, lock=lock)
+                else:
+                    _validate_endpoints(db, job.owner_id, snapshot["sources"] + snapshot["targets"], lock=lock)
+
+            validate_scope()
             client = provider_client(snapshot.get("provider", {})) if full_route else DeepSeekClient()
             if not client.configured:
                 raise DeepSeekError("模型未配置，请配置后重试")
-            # Release the database transaction before contacting the model.
+            if daily_ai_limit_enabled() and not snapshot.get("ai_admitted"):
+                allowed, _, _ = reserve_ai_request(db, principal, commit=False)
+                if not allowed:
+                    raise ValueError("已达到每日 AI 请求上限")
+                snapshot["ai_admitted"] = True
+                job.source_snapshot_json = json.dumps(snapshot, ensure_ascii=False)
             db.commit()
+
+            def check_dispatch():
+                if active_task_principal(db, job) is None:
+                    raise ValueError("账户状态或关系任务已变化")
+                validate_scope()
+                db.commit()
+
             file_usage = snapshot.get("file_usage")
             scope = processing_budget_scope(**file_usage, stage="relations", job_id=job_id) if file_usage else nullcontext()
-            with scope:
+            with request_checkpoint(check_dispatch), scope:
+                check_dispatch()
                 if rank_existing:
-                    ratings = rate_existing(snapshot["rows"], _checkpointed_call(db, job, attempt, client, snapshot))
+                    ratings = rate_existing(snapshot["rows"], _checkpointed_call(db, job, client, snapshot))
                 elif full_route:
                     from app.forest.llm_relations import propose_relations
 
-                    proposals = propose_relations(snapshot, _checkpointed_call(db, job, attempt, client, snapshot))
+                    proposals = propose_relations(snapshot, _checkpointed_call(db, job, client, snapshot))
                 else:
                     proposals = _bounded_proposals(client, snapshot)
-            guarded = db.execute(update(ForestJob).where(
-                ForestJob.id == job_id, ForestJob.status == "processing",
-                ForestJob.attempt_count == attempt,
-                ForestJob.lease_token.is_not(None),
-            ).values(heartbeat_at=datetime.now(UTC)).execution_options(synchronize_session=False))
-            if guarded.rowcount != 1:
-                db.rollback()
-                return
-            if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
-                db.rollback()
-                return
+            if active_task_principal(db, job, lock=True) is None:
+                raise ValueError("账户状态或关系任务已变化")
+            validate_scope(lock=True)
             if rank_existing:
                 identities = {row["id"]: row["identity"] for row in snapshot["rows"]}
-                for relation, row in rating_candidates(db, snapshot["course_ids"]):
+                for relation, row in rating_candidates(db, snapshot["course_ids"], owner_id=job.owner_id):
                     if identities.get(relation.id) == row["identity"]:
                         relation.importance = ratings[relation.id]
-                _complete(db, job, len(snapshot["rows"]))
+                _complete(db, job, len(identities))
                 return
             sources = {row["key"]: row for row in snapshot["sources"]}
             targets = {row["key"]: row for row in snapshot["targets"]}
@@ -262,9 +337,11 @@ def process_notebook_relation_job(job_id: str) -> None:
                 db.flush()
             _complete(db, job, len(sources))
         except WorkPending:
-            job.status = 'pending'
-            job.updated_at = datetime.now(UTC)
-            db.commit()
+            if active_task_principal(db, job, lock=True) is not None:
+                job.status = "pending"
+                job.lease_token = None
+                job.updated_at = datetime.now(UTC)
+                db.commit()
         except Exception as exc:
             db.rollback()
             if isinstance(exc, ValidationError):
@@ -273,13 +350,15 @@ def process_notebook_relation_job(job_id: str) -> None:
                 message = str(exc)[:1000]
             else:
                 message = f"Notebook 关联生成失败：{type(exc).__name__}，可安全重试"
-            db.execute(update(ForestJob).where(
-                ForestJob.id == job_id, ForestJob.status == "processing",
-                ForestJob.attempt_count == attempt,
-                ForestJob.lease_token.is_not(None),
-            ).values(status="failed", error_message=message,
-                     finished_at=datetime.now(UTC), updated_at=datetime.now(UTC)))
-            db.commit()
+            principal = active_principal(db, job.owner_id, job.principal_version, lock=True)
+            if refresh_task_attempt(db, job, lock=True):
+                db.execute(update(ForestJob).where(
+                    ForestJob.id == job_id, ForestJob.status == "processing",
+                    ForestJob.attempt_count == attempt, ForestJob.lease_token == lease_token,
+                ).values(status="failed" if principal is not None else "cancelled",
+                         lease_token=None, error_message=message,
+                         finished_at=datetime.now(UTC), updated_at=datetime.now(UTC)))
+                db.commit()
 
 
 def _complete(db, job: ForestJob, count: int) -> None:

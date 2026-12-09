@@ -41,6 +41,25 @@ try {
     if ($LASTEXITCODE -ne 0 -or [version] ([string] $nodeVersion).Trim().TrimStart('v') -lt [version] '22.22.2') { throw 'Node.js 22.22.2 or newer is required. Run scripts/setup.ps1 with a supported Node installation.' }
     Write-Host "Using backend Python: $python"
     Write-Host "Using Node.js: $node"
+    $envFile = Join-Path $repo '.env'
+    if (Test-Path -LiteralPath $envFile) {
+        $envLines = Get-Content -LiteralPath $envFile
+        foreach ($key in @('NOTEBOOK_TEST_DATABASE_URL', 'GATEWAY_AUTH_TEST_DATABASE_URL')) {
+            if (-not [Environment]::GetEnvironmentVariable($key)) {
+                $match = @($envLines | Where-Object { $_ -match ('^' + [regex]::Escape($key) + '=') })
+                if ($match.Count -eq 1) {
+                    $val = $match[0].Substring($key.Length + 1).Trim()
+                    if ($val -and $val -notmatch 'CHANGE_ME') {
+                        [Environment]::SetEnvironmentVariable($key, $val)
+                    }
+                }
+            }
+        }
+    }
+    $localPgBin = Join-Path $runtime 'postgres\pgsql\bin'
+    if (-not $env:NOTEBOOK_PG_BIN -and (Test-Path -LiteralPath (Join-Path $localPgBin 'pg_dump.exe'))) {
+        $env:NOTEBOOK_PG_BIN = $localPgBin
+    }
     Invoke-CheckStep 'Checking backend test dependencies' $python @('-c', 'import pytest, ruff') $backend
     if ($Check) { Write-Host 'Test dependencies are ready; no tests or builds were started.'; exit 0 }
     Invoke-CheckStep 'Backend lint' $python @('-m', 'ruff', 'check', 'app', 'tests') $backend

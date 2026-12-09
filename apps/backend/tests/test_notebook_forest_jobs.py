@@ -119,6 +119,109 @@ def test_relation_job_requires_live_body_in_two_courses(session):
     assert enqueue_notebook_relations(session, book.course_id) is None
 
 
+def test_relation_generation_uses_only_owner_notebooks(session, engine, monkeypatch):
+    source, target = _setup(session)
+    foreign_course = make_course(session, "Other tenant", owner_id="forest-other")
+    foreign = make_notebook(session, foreign_course, "Foreign private notebook")
+    write_document(session, foreign, _document("Foreign private source text"), expected_revision=0)
+    job = enqueue_notebook_relations(session, source.course_id)
+    snapshot = json.loads(job.source_snapshot_json)
+    assert {row["notebook_id"] for row in snapshot["targets"]} == {target.id}
+    session.commit()
+
+    class TenantClient(Client):
+        def complete_json(self, messages, **kwargs):
+            assert "Foreign private" not in messages[1]["content"]
+            return super().complete_json(messages, **kwargs)
+
+    _configure(monkeypatch, engine, TenantClient())
+    assert jobs.claim_next_forest_job() == job.id
+    jobs.process_forest_job(job.id)
+    assert [(row.source_notebook_id, row.target_notebook_id)
+            for row in session.scalars(select(NotebookRelation))] == [(source.id, target.id)]
+
+
+def test_relation_worker_rejects_owner_change_before_dispatch(session, engine, monkeypatch):
+    source, target = _setup(session)
+    foreign = make_course(session, "Other tenant", owner_id="forest-other")
+    job = enqueue_notebook_relations(session, source.course_id)
+    target.owner_id = foreign.owner_id
+    session.commit()
+
+    class UnexpectedClient(Client):
+        def complete_json(self, messages, **kwargs):
+            pytest.fail("cross-tenant snapshot reached provider dispatch")
+
+    _configure(monkeypatch, engine, UnexpectedClient())
+    assert jobs.claim_next_forest_job() == job.id
+    jobs.process_forest_job(job.id)
+    session.refresh(job)
+    assert job.status == "failed"
+    assert session.scalar(select(NotebookRelation)) is None
+
+
+def test_relation_worker_rechecks_owner_before_commit(session, engine, monkeypatch):
+    source, target = _setup(session)
+    foreign = make_course(session, "Other tenant", owner_id="forest-other")
+    job = enqueue_notebook_relations(session, source.course_id)
+    session.commit()
+
+    class OwnershipChanges(Client):
+        def complete_json(self, messages, **kwargs):
+            result = super().complete_json(messages, **kwargs)
+            target.owner_id = foreign.owner_id
+            session.commit()
+            return result
+
+    _configure(monkeypatch, engine, OwnershipChanges())
+    assert jobs.claim_next_forest_job() == job.id
+    jobs.process_forest_job(job.id)
+    session.refresh(job)
+    assert job.status == "failed"
+    assert session.scalar(select(NotebookRelation)) is None
+
+
+def test_anonymous_document_save_does_not_enqueue_paid_relations(session):
+    from app.core.identity import _CURRENT_PRINCIPAL, Principal
+    from app.db.identity_models import UserPrincipal
+
+    courses = [make_course(session, name, owner_id="anonymous-forest") for name in ("First", "Second")]
+    first, second = [make_notebook(session, course) for course in courses]
+    session.get(UserPrincipal, "anonymous-forest").kind = "anonymous"
+    write_document(session, first, _document("first course contents"), expected_revision=0)
+    session.commit()
+    token = _CURRENT_PRINCIPAL.set(Principal("anonymous-forest", "anonymous"))
+    try:
+        write_document(session, second, _document("second course contents"), expected_revision=0, refresh_relations=True)
+        session.commit()
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
+    assert second.document_revision == 1
+    assert session.scalar(select(ForestJob)) is None
+
+
+def test_old_claim_cannot_execute_replacement_attempt(session, engine, monkeypatch):
+    source, _ = _setup(session)
+    job = enqueue_notebook_relations(session, source.course_id)
+    session.commit()
+    _configure(monkeypatch, engine, Client())
+    old_claim = jobs.claim_next_forest_job()
+    session.refresh(job)
+    job.status, job.lease_token = "pending", None
+    session.commit()
+    new_claim = jobs.claim_next_forest_job()
+    assert old_claim == new_claim == job.id
+
+    jobs.process_forest_job(old_claim)
+    session.refresh(job)
+    assert job.status == "processing"
+    assert session.scalar(select(NotebookRelation)) is None
+
+    jobs.process_forest_job(new_claim)
+    session.refresh(job)
+    assert job.status == "completed"
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_existing_links_are_rated_without_rewriting_evidence(session, engine, monkeypatch, changed):
     from app.forest.service import relation_anchor_fingerprint
@@ -217,6 +320,7 @@ def test_automatic_forest_failure_and_retry_are_independent_and_attributed(sessi
     source, _target = _setup(session)
     asset = make_asset(session, source)
     persist_ir(session, source, asset)
+    monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
     created = create_generation_job(source.id, NotebookGenerationCreate(asset_ids=[asset.id]),
                                     "auto-relations-retry", session)
     client = DeepSeekClient(replace(settings, deepseek_api_key="fixture"))

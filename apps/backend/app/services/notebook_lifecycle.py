@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.core.ownership import NOT_FOUND_DETAIL, current_owner_id, notebook_owner_id
 from app.db.models import (
     AssetProcessingJob,
     Course,
@@ -16,7 +17,7 @@ from app.db.models import (
     ProcessingJob,
 )
 from app.notes.notebook import default_notebook, list_course_notebooks, notebook_outline
-from app.services.deletion import DeletionConflict, _checkpoint, permanently_delete_notebook
+from app.services.deletion import DeletionConflict, permanently_delete_notebook
 from app.services.errors import ApplicationError
 from app.services.notebook_order import reorder_notebook as reorder_notebook_service
 from app.services.principal_registry import principal_execution_snapshot
@@ -120,6 +121,15 @@ def _active_course(db: Session, course_id: str) -> Course:
     return course
 
 
+def _require_same_owner(db: Session, book: Notebook, target: Course | None) -> None:
+    owner_id = notebook_owner_id(db, book)
+    request_owner_id = current_owner_id()
+    if request_owner_id is not None and owner_id != request_owner_id:
+        raise ApplicationError(404, NOT_FOUND_DETAIL)
+    if target is not None and target.owner_id != owner_id:
+        raise ApplicationError(404, NOT_FOUND_DETAIL)
+
+
 def _reserve_course_notebook_slots(db: Session, course_id: str, incoming: int = 1) -> tuple[int, int]:
     """Serialize admission and keep historical tree slots out of the active quota."""
     locked = db.execute(update(Course).where(
@@ -168,6 +178,7 @@ def bind_notebook(db: Session, notebook_id: str, course_id: str) -> Notebook:
     book = db.get(Notebook, notebook_id)
     if book is None or book.course_id is not None or book.deleted_at is not None:
         raise ApplicationError(404, "未绑定的笔记不存在")
+    _require_same_owner(db, book, course)
     slot, active_count = _reserve_course_notebook_slots(db, course_id)
     next_order_revision = course.notebook_order_revision + 1
     db.execute(update(Course).where(Course.id == course_id).values(
@@ -244,6 +255,7 @@ def move_notebook(db: Session, notebook_id: str, course_id: str) -> Notebook:
     book = db.get(Notebook, notebook_id)
     if book is None or book.deleted_at is not None:
         raise ApplicationError(404, "笔记不存在")
+    _require_same_owner(db, book, course)
     if book.course_id is not None:
         _active_course(db, book.course_id)
     old_course_id = book.course_id
@@ -278,7 +290,10 @@ def restore_deleted_notebook(db: Session, notebook_id: str, course_id: str | Non
     book = db.get(Notebook, notebook_id)
     if book is None or book.deleted_at is None:
         raise ApplicationError(404, "待恢复笔记不存在")
-    if course_id is None:
+    course = _active_course(db, course_id) if course_id is not None else None
+    _require_same_owner(db, book, course)
+    if course is None:
+        book.owner_id = notebook_owner_id(db, book)
         book.course_id = None
         book.tree_slot = 0
         book.display_order = 0
@@ -291,7 +306,6 @@ def restore_deleted_notebook(db: Session, notebook_id: str, course_id: str | Non
         db.commit()
         db.refresh(book)
         return book
-    course = _active_course(db, course_id)
     slot, active_count = _reserve_course_notebook_slots(db, course.id)
     book.course_id = course.id
     book.tree_slot = slot
@@ -342,7 +356,6 @@ def bulk_manage_notebooks(
             if book.course_id is not None:
                 _active_course(db, book.course_id)
         ensure_notebook_has_no_active_jobs(db, notebook_ids)
-        _checkpoint()
         deleted_at = datetime.now(UTC)
         for book in books:
             book.deleted_at = deleted_at
@@ -359,6 +372,8 @@ def bulk_manage_notebooks(
         return {"action": "delete", "affected": len(books)}
 
     target = _active_course(db, course_id) if course_id else None
+    for book in books:
+        _require_same_owner(db, book, target)
     target_id = target.id if target else None
     moving = [book for book in books if book.course_id != target_id]
     if not moving:
@@ -374,6 +389,8 @@ def bulk_manage_notebooks(
 
     next_slot = first_slot
     for book in moving:
+        if target_id is None:
+            book.owner_id = notebook_owner_id(db, book)
         book.course_id = target_id
         book.tree_slot = next_slot if target_id else 0
         book.display_order = next_slot if target_id else 0
@@ -404,7 +421,6 @@ def delete_unbound_notebook(db: Session, notebook_id: str) -> None:
     if book is None or book.course_id is not None or book.deleted_at is not None:
         raise ApplicationError(404, "未分类笔记不存在")
     ensure_notebook_has_no_active_jobs(db, [notebook_id])
-    _checkpoint()
     book.deleted_at = datetime.now(UTC)
     book.is_default = False
     db.commit()
@@ -418,7 +434,6 @@ def delete_course_notebook(db: Session, course_id: str, notebook_id: str) -> Non
         raise ApplicationError(404, "笔记不存在")
     _active_course(db, course_id)
     ensure_notebook_has_no_active_jobs(db, [notebook_id])
-    _checkpoint()
     book.deleted_at = datetime.now(UTC)
     book.is_default = False
     # Free the partial unique index before promoting the replacement.

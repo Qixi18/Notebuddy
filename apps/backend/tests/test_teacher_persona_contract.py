@@ -11,11 +11,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db.database import Base, get_db
-from app.db.models import Conversation, Course
+from app.db.models import Conversation
 from app.main import app
 from app.schemas.assistant import AssistantRequest
 from app.schemas.conversations import AgentMessageCreate, ConversationMessageCreate
 from app.services import agent_execution
+from tests.notebook_fixtures import make_course
 
 
 @pytest.mark.parametrize("schema", [AssistantRequest, ConversationMessageCreate, AgentMessageCreate])
@@ -84,9 +85,7 @@ def test_current_persona_can_send_and_read_back_messages(tmp_path, monkeypatch, 
     app.dependency_overrides[get_db] = test_db
     try:
         with factory() as db:
-            course = Course(name="人设协议测试课程")
-            db.add(course)
-            db.flush()
+            course = make_course(db, "人设协议测试课程")
             conversation = Conversation(course_id=course.id, title="新对话", scope="course")
             db.add(conversation)
             db.commit()

@@ -75,6 +75,7 @@ def test_mineru_image_enrichment_uses_primary_only_with_an_asset_budget(primary,
     from app.document_processing.adapters import mineru
     from app.document_processing.ir import FigureData
 
+    monkeypatch.setenv('NOTEBOOK_ENABLE_COST_ESTIMATES', 'true')
     crop = tmp_path / 'crop.png'
     crop.write_bytes(b'synthetic-image')
     calls = []

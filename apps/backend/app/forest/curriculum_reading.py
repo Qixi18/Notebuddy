@@ -63,6 +63,8 @@ def _upload_receipt(run, path, identity):
         if not run.store(_INTENT_STAGE, key, identity,
                          {'filename': remote_name, 'check_until': time.time() + FILE_TTL_SECONDS + 600}):
             raise WorkPending()
+        run.guard()
+        run.db.commit()
         try:
             with httpx.Client(timeout=FILE_UPLOAD_TIMEOUT) as client:
                 return upload_source(client, api_key, path, image=False, remote_name=remote_name)

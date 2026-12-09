@@ -19,6 +19,7 @@ from app.ai import verified_answer
 from app.ai.deepseek import DeepSeekError
 from app.ai.verified_answer import AnswerVerificationError, verify_answer
 from app.retrieval.service import RetrievedChunk
+from tests.notebook_fixtures import make_course
 
 pytest_plugins = ["tests.notebook_fixtures"]
 
@@ -161,12 +162,10 @@ def test_agent_stream_discards_draft_when_gate_fails(session, monkeypatch):
     monkeypatch.setattr(agent_execution, "run_agent", fake_run_agent)
     monkeypatch.setattr(agent_execution, "verify_answer", failing_gate)
 
-    from app.db.models import Conversation, ConversationMessage, Course
+    from app.db.models import Conversation, ConversationMessage
     from app.schemas.api import AgentMessageCreate
 
-    course = Course(name="课程")
-    session.add(course)
-    session.flush()
+    course = make_course(session)
     conversation = Conversation(course_id=course.id, title="会话",
                                 default_scope="course", scope="course")
     session.add(conversation)

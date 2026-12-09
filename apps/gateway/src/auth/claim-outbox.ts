@@ -31,15 +31,15 @@ export async function flushClaimOutbox(
   await Promise.all(events.map(async (event) => {
     const outcome = await deliverEvent(event, config, fetcher, now)
     if (outcome.kind === 'delivered') {
-      await updateEvent(db, event.id, 'delivered', now, null)
-      counts.delivered += 1
+      const updated = await updateEvent(db, event.id, event.attempts, 'delivered', now, null)
+      if (updated) counts.delivered += 1
     } else if (outcome.kind === 'rejected') {
-      await updateEvent(db, event.id, 'rejected', now, outcome.errorCode)
-      counts.rejected += 1
+      const updated = await updateEvent(db, event.id, event.attempts, 'rejected', now, outcome.errorCode)
+      if (updated) counts.rejected += 1
     } else {
       const delay = Math.min(60 * 60 * 1000, 1000 * (2 ** Math.min(event.attempts, 12)))
-      await updateEvent(db, event.id, 'pending', now + delay, outcome.errorCode)
-      counts.retryable += 1
+      const updated = await updateEvent(db, event.id, event.attempts, 'pending', now + delay, outcome.errorCode)
+      if (updated) counts.retryable += 1
     }
   }))
   return counts
@@ -154,15 +154,17 @@ async function deliverEvent(
 async function updateEvent(
   db: AuthDatabase,
   eventId: string,
+  expectedAttempts: number,
   status: 'pending' | 'delivered' | 'rejected',
   availableAt: number,
   errorCode: string | null,
-): Promise<void> {
-  await db.query(`
+): Promise<boolean> {
+  const result = await db.query(`
       UPDATE "auth_outbox"
       SET "status" = $1, "last_error_code" = $2, "available_at" = $3::timestamptz,
           "lease_until" = NULL, "delivered_at" = CASE WHEN $1 = 'delivered' THEN $3::timestamptz ELSE NULL END,
           "updated_at" = $3::timestamptz
-      WHERE "id" = $4 AND "status" = 'delivering'
-  `, [status, errorCode, new Date(availableAt), eventId])
+      WHERE "id" = $4 AND "status" = 'delivering' AND "attempts" = $5
+  `, [status, errorCode, new Date(availableAt), eventId, expectedAttempts])
+  return (result.rowCount ?? 0) > 0
 }

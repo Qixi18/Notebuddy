@@ -259,9 +259,10 @@ def primary_image_model(monkeypatch):
 
 
 @pytest.fixture()
-def image_budget(primary_image_model):
+def image_budget(primary_image_model, monkeypatch):
     from app.services.processing_budget import processing_budget_scope
 
+    monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
     with processing_budget_scope(asset_ids=['asset-1'], notebook_id='book-1', stage='parse', kind='vision'):
         yield
 

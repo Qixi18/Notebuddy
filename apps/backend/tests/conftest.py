@@ -8,29 +8,67 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-import psycopg
+import pytest
 import sqlalchemy
-from dotenv import dotenv_values
-from sqlalchemy.engine import make_url
+from sqlalchemy import text
+from sqlalchemy.engine import URL, Connection, make_url
+from sqlalchemy.exc import ArgumentError
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_project_env = dotenv_values(_REPO_ROOT / ".env")
-_TEST_DATABASE_URL = (os.environ.get("NOTEBOOK_TEST_DATABASE_URL")
-                      or _project_env.get("NOTEBOOK_TEST_DATABASE_URL") or "").strip()
-if not _TEST_DATABASE_URL:
-    raise RuntimeError("NOTEBOOK_TEST_DATABASE_URL is required; tests never borrow the development database")
-if not _TEST_DATABASE_URL.rsplit("/", 1)[-1].split("?", 1)[0].endswith("_test"):
-    raise RuntimeError("NOTEBOOK_TEST_DATABASE_URL must target a dedicated *_test database")
+from app.db.pg_check import require_business_database
+
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ.pop("NOTEBUDDY_PG_ADMIN_URL", None)
+
+
+def _dedicated_test_url(dsn: str, variable: str) -> URL:
+    try:
+        url = make_url(dsn)
+    except (ArgumentError, ValueError):
+        raise RuntimeError(f"{variable} must be a PostgreSQL test URL") from None
+    if url.drivername not in {"postgres", "postgresql", "postgresql+psycopg"}:
+        raise RuntimeError(f"{variable} must be a PostgreSQL test URL")
+    if not (url.database or "").endswith("_test"):
+        raise RuntimeError(f"{variable} must target a dedicated *_test database")
+    if url.query.keys() & {"host", "hostaddr", "port", "dbname", "service", "servicefile"}:
+        raise RuntimeError(f"{variable} must specify its connection target in the URL authority and path")
+    return url.set(drivername="postgresql+psycopg")
+
+
+def _require_test_database(connection: Connection, url: URL, variable: str) -> None:
+    database = require_business_database(connection)
+    if database != url.database or not database.endswith("_test"):
+        raise RuntimeError(f"{variable} must connect to the dedicated *_test database named in its URL")
+
+
+def _server_endpoint(connection: Connection):
+    return connection.execute(text("""
+        SELECT pg_catalog.inet_server_addr(), pg_catalog.current_setting('port'),
+               pg_catalog.pg_postmaster_start_time()
+    """)).one()
+
+
+_TEST_DB_VARIABLE = "NOTEBOOK_TEST_DATABASE_URL"
+_test_dsn = os.environ.get(_TEST_DB_VARIABLE, "").strip()
+if not _test_dsn:
+    raise RuntimeError(f"{_TEST_DB_VARIABLE} is required; tests never borrow the development database")
+_TEST_URL = _dedicated_test_url(_test_dsn, _TEST_DB_VARIABLE)
 
 # Transitional adapter for legacy ORM unit fixtures. Each former SQLite URL is
 # mapped to an isolated schema in the required dedicated PostgreSQL test DB.
 _sqlalchemy_create_engine = sqlalchemy.create_engine
+_schema_engine = _sqlalchemy_create_engine(_TEST_URL)
 _test_schemas: set[str] = set()
 _RUN_SCHEMA = f"pytest_run_{uuid4().hex}"
-_test_schemas.add(_RUN_SCHEMA)
-_TEST_DSN = make_url(_TEST_DATABASE_URL).set(drivername="postgresql").render_as_string(hide_password=False)
-with psycopg.connect(_TEST_DSN, autocommit=True) as _connection:
-    _connection.execute(f'CREATE SCHEMA "{_RUN_SCHEMA}"')
+
+
+def _create_test_schema(schema: str) -> None:
+    with _schema_engine.begin() as connection:
+        _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    _test_schemas.add(schema)
+
+
+_create_test_schema(_RUN_SCHEMA)
 
 
 def _postgres_test_engine(url, *args, **kwargs):
@@ -38,16 +76,13 @@ def _postgres_test_engine(url, *args, **kwargs):
     if not raw_url.startswith("sqlite"):
         return _sqlalchemy_create_engine(url, *args, **kwargs)
     schema = f"test_{uuid4().hex}"
-    dsn = make_url(_TEST_DATABASE_URL).set(drivername="postgresql").render_as_string(hide_password=False)
-    with psycopg.connect(dsn, autocommit=True) as connection:
-        connection.execute(f'CREATE SCHEMA "{schema}"')
-    _test_schemas.add(schema)
+    _create_test_schema(schema)
     connect_args = dict(kwargs.pop("connect_args", {}) or {})
     for sqlite_arg in ("check_same_thread", "timeout", "isolation_level"):
         connect_args.pop(sqlite_arg, None)
     connect_args["options"] = f"-csearch_path={schema}"
     kwargs.pop("poolclass", None)
-    return _sqlalchemy_create_engine(_TEST_DATABASE_URL, *args, connect_args=connect_args, **kwargs)
+    return _sqlalchemy_create_engine(_TEST_URL, *args, connect_args=connect_args, **kwargs)
 
 
 sqlalchemy.create_engine = _postgres_test_engine
@@ -55,18 +90,14 @@ sqlalchemy.create_engine = _postgres_test_engine
 _TEST_DATA_DIR = Path(tempfile.gettempdir()) / f"notebuddy-tests-{os.getpid()}"
 _TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["NOTEBOOK_DATA_DIR"] = str(_TEST_DATA_DIR)
-_isolated_run_url = make_url(_TEST_DATABASE_URL).set(
-    drivername="postgresql+psycopg",
-    query={"options": f"-csearch_path={_RUN_SCHEMA}"},
+_isolated_run_url = _TEST_URL.update_query_dict(
+    {"options": f"-csearch_path={_RUN_SCHEMA}"},
 ).render_as_string(hide_password=False)
 os.environ["DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_TEST_DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_DEPLOYMENT_MODE"] = "local"
 os.environ["NOTEBOOK_REQUIRE_IDENTITY"] = "false"
 os.environ["GATEWAY_INTERNAL_SECRET"] = ""
-# Backup/restore tests read the pg_dump admin DSN directly from the environment.
-if _project_env.get("NOTEBUDDY_PG_ADMIN_URL"):
-    os.environ.setdefault("NOTEBUDDY_PG_ADMIN_URL", str(_project_env["NOTEBUDDY_PG_ADMIN_URL"]))
 os.environ.setdefault("NOTEBOOK_GENERATOR", "offline-extractive")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PARSER", "native")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PROCESSING_ROUTE", "standard")
@@ -103,26 +134,67 @@ def pytest_sessionstart(session):
     themselves; the rest silently depended on an earlier module having created
     the tables. Every module now starts from a fully migrated, empty schema.
     """
+    from app.core import settings_store
     from app.db.migrate import migrate_database
 
+    settings_store.ENV_PATH = _TEST_DATA_DIR / "test.env"
     migrate_database()
+
+
+@pytest.fixture
+def course_backup_admin(monkeypatch) -> None:
+    variable = "NOTEBOOK_TEST_PG_ADMIN_URL"
+    dsn = os.environ.get(variable, "").strip()
+    if not dsn:
+        pytest.skip(f"{variable} is required for course backup database DDL")
+
+    admin_url = _dedicated_test_url(dsn, variable)
+    admin_engine = _sqlalchemy_create_engine(admin_url)
+    try:
+        with _schema_engine.connect() as source, admin_engine.connect() as admin:
+            _require_test_database(source, _TEST_URL, _TEST_DB_VARIABLE)
+            _require_test_database(admin, admin_url, variable)
+            if _server_endpoint(source) != _server_endpoint(admin):
+                raise RuntimeError(f"{variable} must connect to the same PostgreSQL server as {_TEST_DB_VARIABLE}")
+    finally:
+        admin_engine.dispose()
+    monkeypatch.setenv("NOTEBUDDY_PG_ADMIN_URL", admin_url.render_as_string(hide_password=False))
 
 
 _LAST_MODULE: str | None = None
 
 
 def _truncate_business_tables() -> None:
-    from sqlalchemy import text
-
     from app.db.database import Base, engine
 
-    tables = ", ".join(f'"{name}"' for name in Base.metadata.tables)
+    tables = ", ".join(f'"{_RUN_SCHEMA}"."{name}"' for name in Base.metadata.tables)
     with engine.begin() as connection:
+        _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
+        if connection.scalar(text("SELECT pg_catalog.current_schema()")) != _RUN_SCHEMA:
+            raise RuntimeError("test table reset must run in the isolated pytest schema")
         connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
         connection.execute(text(
-            "INSERT INTO user_system_policies (id, updated_at) VALUES (1, now()) "
+            f'INSERT INTO "{_RUN_SCHEMA}".user_system_policies (id, updated_at) VALUES (1, now()) '
             "ON CONFLICT (id) DO NOTHING"
         ))
+
+
+@pytest.fixture
+def isolated_business_tables() -> None:
+    """Start a test of a global worker queue with an empty run schema."""
+    _truncate_business_tables()
+
+
+@pytest.fixture
+def local_request_principal():
+    """Bind the identity normally supplied by middleware for direct route calls."""
+    from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal
+
+    token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
+    try:
+        yield
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
 
 
 def pytest_runtest_setup(item):
@@ -140,14 +212,15 @@ def pytest_runtest_setup(item):
     name = module.__name__
     if name == _LAST_MODULE:
         return
-    _LAST_MODULE = name
     _truncate_business_tables()
+    _LAST_MODULE = name
 
 
 def pytest_sessionfinish(session, exitstatus):
-    if not _test_schemas:
-        return
-    dsn = make_url(_TEST_DATABASE_URL).set(drivername="postgresql").render_as_string(hide_password=False)
-    with psycopg.connect(dsn, autocommit=True) as connection:
+    try:
         for schema in sorted(_test_schemas):
-            connection.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            with _schema_engine.begin() as connection:
+                _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
+                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+    finally:
+        _schema_engine.dispose()

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.core.identity import Principal, sign_principal
 from app.db.database import SessionLocal
 from app.db.migrate import migrate_database
-from app.db.models import Course
+from app.db.models import Course, Material
 from app.main import app
 
 SECRET = "test-secret-0123456789"
@@ -93,8 +93,9 @@ def test_cross_principal_access_returns_404(client: TestClient) -> None:
 
 
 def test_owner_can_still_operate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Deletion checkpoint/backup behavior has separate coverage.
-    monkeypatch.setattr("app.services.deletion._checkpoint", lambda: None)
+    monkeypatch.setattr(
+        "app.db.checkpoint.pg_dump_custom", lambda *_a, **_kw: pytest.fail("Tenant deletion called pg_dump"),
+    )
     course_id = _create_course(client, "operate-a", "A 可操作课程")
     owner = _headers("operate-a")
     renamed = client.patch(
@@ -102,7 +103,18 @@ def test_owner_can_still_operate(client: TestClient, monkeypatch: pytest.MonkeyP
     )
     assert renamed.status_code == 200
     assert renamed.json()["name"] == "改名成功"
-    assert client.delete(f"/api/v1/courses/{course_id}", headers=owner).status_code == 200
+    with SessionLocal() as db:
+        material = Material(
+            course_id=course_id, lecture_title="Owned material",
+            original_filename="owner.pdf", stored_filename="owner.pdf", size_bytes=1,
+        )
+        db.add(material)
+        db.commit()
+        material_id = material.id
+    for url in (f"/api/v1/materials/{material_id}", f"/api/v1/courses/{course_id}"):
+        deleted = client.delete(url, headers=owner)
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["action"] == "soft_delete"
 
 
 def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:

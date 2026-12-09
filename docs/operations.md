@@ -20,7 +20,9 @@ python -m app.db.pg_migrate upgrade head
 python -m app.db.pg_check
 ```
 
-Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口；不要把 Backend Alembic 版本写入 Gateway 数据库。默认 `alembic.ini` 也指向 PostgreSQL 迁移线。旧 `apps/backend/migrations/` SQLite revisions 仅保留历史记录，执行入口已关闭。任何 schema 变更先备份认证库、业务库与文件，再在隔离副本验证迁移和恢复。发布窗口中先阻止旧版本写入，升级 schema，再滚动 Gateway/Backend/Worker，并观测健康和任务队列。失败时停止写流量并恢复经过演练的数据库与文件备份，按兼容窗口回滚应用版本；不通过 `stamp`、手工删除版本表或自动反向迁移来伪造恢复。
+（也兼容简写 `python -m app.db.pg_migrate head`。）
+
+Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口（`npm --prefix apps/gateway run db:migrate`）；两端迁移器在写入任何 DDL 或版本表前均会核验目标库用途，拒绝把业务 Alembic 写入认证库或把认证迁移写入业务库。默认 `alembic.ini` 也指向 PostgreSQL 迁移线。旧 `apps/backend/migrations/` SQLite revisions 仅保留历史记录，执行入口已关闭。任何 schema 变更先备份认证库、业务库与文件，再在隔离副本验证迁移和恢复。发布窗口中先阻止旧版本写入，升级 schema，再滚动 Gateway/Backend/Worker，并观测健康和任务队列。失败时停止写流量并恢复经过演练的数据库与文件备份，按兼容窗口回滚应用版本；不通过 `stamp`、手工删除版本表或自动反向迁移来伪造恢复。
 
 当前项目不读取、不导入历史 SQLite 文件；本轮确认没有需要保留的数据。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
 
@@ -32,7 +34,7 @@ Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口；不要把
 
 Windows 使用 PowerShell 7，先自行创建独立的 PostgreSQL 业务库和认证库，在被 Git 忽略的 `.env` 中填写两个 DSN、两个 Gateway 密钥和邮件配置。从仓库根目录执行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Check` 检查依赖，再用 `pwsh -NoProfile -File .\scripts\dev.ps1` 启动。启动脚本不会创建数据库或角色；它会分别迁移已配置的业务库和认证库，再启动 API、Worker、Gateway 和 Vite。默认服务端口为 Backend `18000`、Gateway `8080` 和 Vite `5173`。环境准备和完整命令见 [README](../README.md)。
 
-自动化测试须在 `.env` 中另外配置两个独立的 `*_test` 数据库；`dev.ps1` 不会创建或迁移测试库。备份工具通过系统 `PATH` 或 `NOTEBOOK_PG_BIN` 查找 `pg_dump` 和 `pg_restore`。
+自动化测试须在 `.env` 中另外配置两个独立的 `*_test` 数据库；`dev.ps1` 不会创建或迁移测试库。课程备份隔离测试需使用专用测试管理连接 `NOTEBOOK_TEST_PG_ADMIN_URL`（切勿指向正式/开发库）。备份工具通过系统 `PATH` 或 `NOTEBOOK_PG_BIN` 查找 `pg_dump` 和 `pg_restore`。
 
 配置诊断页和 `GET /api/v1/config/provider-calls` 会显示脱敏的外部服务调用记录，包括状态、耗时和用量。费用估算默认关闭；设 `NOTEBOOK_ENABLE_COST_ESTIMATES=true` 并配置有效的模型价格与汇率后才会计算和展示金额。记录不保存请求正文、密钥或完整课件。
 
@@ -44,7 +46,7 @@ Windows 使用 PowerShell 7，先自行创建独立的 PostgreSQL 业务库和�
 pwsh -NoProfile -File .\scripts\backup.ps1 -Package
 ```
 
-检查点与完整包使用 PostgreSQL custom-format dump、原文件/Asset 文件和 SHA-256 清单，不包含 `.env`、密钥和缓存凭据。完整包可覆盖整个业务库；传入 `course_id` 时需配置仅用于备份的 `NOTEBUDDY_PG_ADMIN_URL`，工具在临时 PostgreSQL 库中过滤出该课程后删除临时库。认证库需单独备份。可从仓库根目录用 `& .\apps\backend\.venv-document\Scripts\python.exe -m app.services.backup preview <包路径>` 检查包。
+检查点与完整包使用 PostgreSQL custom-format dump、原文件/Asset 文件和 SHA-256 清单，不包含 `.env`、密钥和缓存凭据。完整包可覆盖整个业务库；传入 `course_id` 时需配置仅用于备份的 `NOTEBUDDY_PG_ADMIN_URL`，工具在临时 PostgreSQL 库中过滤出该课程后删除临时库。**认证库需要配对单独备份**（`pg_dump -Fc -f <auth-backup.dump> "$env:GATEWAY_AUTH_DATABASE_URL"`），与业务包配对保存并在隔离测试库同步演练恢复与双库主体对账。可从仓库根目录用 `& .\apps\backend\.venv-document\Scripts\python.exe -m app.services.backup preview <包路径>` 检查包。
 
 ## 恢复
 
@@ -54,7 +56,7 @@ pwsh -NoProfile -File .\scripts\backup.ps1 -Package
 pwsh -NoProfile -File .\scripts\restore.ps1 -Package -Checkpoint <包路径> -Destination <空目录>
 ```
 
-恢复前会校验路径、包版本、文件数量、哈希、PostgreSQL dump TOC 与数据块完整性。恢复命令只将 dump 和文件解包到空的隔离目录，不会修改活动 PostgreSQL 数据库；数据库恢复需由运维人员明确选择目标 PG 数据库，再执行 `pg_restore`。恢复后需分别核验业务库、认证库及文件。
+恢复前会校验路径、包版本、文件数量、哈希、PostgreSQL dump TOC 与数据块完整性。恢复命令只将 dump 和文件解包到空的隔离目录，不会修改活动 PostgreSQL 数据库；数据库恢复需由运维人员明确选择目标 PG 数据库，再执行 `pg_restore --clean --if-exists --no-owner --no-privileges -d <target_db> <dump_file>`。恢复后需分别核验业务库、认证库及文件。
 
 首页的“备份检查与恢复”面板可以选择 `.notebuddy.zip`，先展示课程、资料、文件数量、哈希错误和同名文件冲突，再确认解包到隔离目录。该入口不会替换当前 PostgreSQL 数据库。
 

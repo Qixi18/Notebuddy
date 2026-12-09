@@ -113,7 +113,9 @@ def test_deleted_books_free_a_place_and_historical_slots_remain_unique(session, 
         delete_course_notebook,
     )
 
-    monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
+    monkeypatch.setattr(
+        "app.db.checkpoint.pg_dump_custom", lambda *_a, **_kw: pytest.fail("Tenant deletion called pg_dump"),
+    )
     course = make_course(session, "目标课程")
     books = [create_course_notebook(session, course.id, f"笔记{number}") for number in range(3)]
     last_slot = books[-1].tree_slot
@@ -181,7 +183,6 @@ def test_delete_default_notebook_selects_stable_replacement(session):
     session.commit()
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
         monkeypatch.setattr("app.services.notebook_lifecycle._active_course", lambda _db, _id: course)
         delete_course_notebook(session, course.id, first.id)
     session.refresh(second)
@@ -201,9 +202,7 @@ def test_delete_non_default_keeps_existing_default(session):
     other = Notebook(course_id=course.id, owner_id=course.owner_id, title="其他", tree_slot=1, display_order=1, is_default=False)
     session.add(other)
     session.commit()
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
-        delete_course_notebook(session, course.id, other.id)
+    delete_course_notebook(session, course.id, other.id)
     session.refresh(default)
     assert default.is_default is True
 
@@ -244,7 +243,7 @@ def test_unbound_notebook_lifecycle_remains_available(session):
         for status in ("pending", "processing", "cancel_requested")
     ],
 )
-def test_each_active_job_kind_blocks_course_notebook_delete(session, monkeypatch, job_kind, status):
+def test_each_active_job_kind_blocks_course_notebook_delete(session, job_kind, status):
     from app.services.errors import ApplicationError
     from app.services.notebook_lifecycle import delete_course_notebook
     from tests.notebook_fixtures import make_asset, make_course, make_material
@@ -278,7 +277,6 @@ def test_each_active_job_kind_blocks_course_notebook_delete(session, monkeypatch
         )
     session.add(job)
     session.commit()
-    monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
 
     with pytest.raises(ApplicationError) as error:
         delete_course_notebook(session, course.id, book.id)
@@ -289,7 +287,7 @@ def test_each_active_job_kind_blocks_course_notebook_delete(session, monkeypatch
     assert book.is_default is True
 
 
-def test_bulk_delete_is_atomic_when_one_notebook_has_an_active_job(session, monkeypatch):
+def test_bulk_delete_is_atomic_when_one_notebook_has_an_active_job(session):
     from app.services.errors import ApplicationError
     from app.services.notebook_lifecycle import bulk_manage_notebooks
     from tests.notebook_fixtures import make_asset, make_course, make_material
@@ -306,7 +304,6 @@ def test_bulk_delete_is_atomic_when_one_notebook_has_an_active_job(session, monk
     material = make_material(session, second, asset)
     session.add(ProcessingJob(material_id=material.id, owner_id=second.owner_id, principal_version=1, kind="parse_material", status="processing"))
     session.commit()
-    monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
 
     with pytest.raises(ApplicationError):
         bulk_manage_notebooks(
@@ -335,7 +332,9 @@ def test_bulk_delete_promotes_first_remaining_notebook_deterministically(session
     )
     session.add_all([second, third])
     session.commit()
-    monkeypatch.setattr("app.services.notebook_lifecycle._checkpoint", lambda: None)
+    monkeypatch.setattr(
+        "app.db.checkpoint.pg_dump_custom", lambda *_a, **_kw: pytest.fail("Tenant bulk deletion called pg_dump"),
+    )
 
     result = bulk_manage_notebooks(
         session, [first.id, second.id], action="delete", course_id=None,
@@ -406,7 +405,9 @@ def test_permanent_notebook_delete_rejects_cancel_requested_jobs_before_cleanup(
         )
     session.add(job)
     session.commit()
-    monkeypatch.setattr("app.services.deletion._checkpoint", lambda: pytest.fail("checkpoint must not run"))
+    monkeypatch.setattr(
+        "app.db.checkpoint.pg_dump_custom", lambda *_a, **_kw: pytest.fail("Tenant permanent deletion called pg_dump"),
+    )
 
     with pytest.raises(DeletionConflict):
         permanently_delete_notebook(session, book)

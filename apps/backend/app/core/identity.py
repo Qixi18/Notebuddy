@@ -16,6 +16,8 @@ import hmac
 import json
 import os
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
@@ -61,6 +63,9 @@ _CURRENT_PRINCIPAL: ContextVar[Principal | None] = ContextVar(
     "notebuddy_current_principal", default=None
 )
 _AI_REQUEST_ALLOWED: ContextVar[bool] = ContextVar("notebuddy_ai_request_allowed", default=False)
+_BACKGROUND_AI_CHECK: ContextVar[Callable[[], None] | None] = ContextVar(
+    "notebuddy_background_ai_check", default=None,
+)
 _AI_ENDPOINT_MARKER: Final = "notebuddy_ai_endpoint"
 
 
@@ -132,6 +137,10 @@ def _require_ai_access() -> JSONResponse | None:
 
 def ensure_ai_provider_access() -> None:
     """Enforce AI policy for provider calls even if an HTTP route lacks a marker."""
+    background_check = _BACKGROUND_AI_CHECK.get()
+    if background_check is not None:
+        background_check()
+        return
     principal = current_principal()
     if principal is None or _AI_REQUEST_ALLOWED.get():
         return
@@ -140,6 +149,20 @@ def ensure_ai_provider_access() -> None:
         payload = json.loads(response.body)
         raise HTTPException(status_code=response.status_code, detail=payload.get("detail"))
     _AI_REQUEST_ALLOWED.set(True)
+
+
+def ai_request_is_admitted() -> bool:
+    return _AI_REQUEST_ALLOWED.get()
+
+
+@contextmanager
+def background_ai_access(check: Callable[[], None]) -> Iterator[None]:
+    """Bind provider calls to the authorization check for the executing task."""
+    token = _BACKGROUND_AI_CHECK.set(check)
+    try:
+        yield
+    finally:
+        _BACKGROUND_AI_CHECK.reset(token)
 
 
 def internal_secret() -> str:

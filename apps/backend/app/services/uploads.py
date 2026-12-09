@@ -271,6 +271,7 @@ def ingest_document(
             raise UploadRejected("文件为空或无法读取", 415)
         _validate_container(temporary, extension, direct_file=True)
         content_hash = digest.hexdigest()
+        owner_id, principal_version = principal_execution_snapshot(db, lock=True)
         # Recheck after locking the notebook row: concurrent retries may
         # both have passed the early lookup while streaming their files.
         db.execute(update(Notebook).where(Notebook.id == notebook_id).values(
@@ -287,7 +288,6 @@ def ingest_document(
         ))
         if duplicate is not None and not allow_duplicate:
             raise UploadRejected(f"该笔记已上传相同文件：{duplicate.lecture_title}。如需作为新讲次导入，请确认。", 409)
-        owner_id, principal_version = principal_execution_snapshot(db)
         assert_storage_quota(db, owner_id, size)
         material_id = new_id()
         # Serialize chapter allocation with reorders and other uploads.

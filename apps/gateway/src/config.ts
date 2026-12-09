@@ -31,6 +31,10 @@ export interface GatewayConfig {
   mailAccessKeySecret: string | null
   mailRegionId: string
   mailEndpoint: string
+  /** 是否信任反向代理传入的客户端 IP 头；仅共享部署且位于可信反代后才应开启。 */
+  trustProxy: boolean
+  /** 注册账户注销前允许的最长会话存活时间（毫秒），超时需重新登录。 */
+  deletionFreshSessionWindowMs: number
 }
 function positiveInt(raw: string | undefined, fallback: number, name: string): number {
   if (!raw) return fallback
@@ -122,6 +126,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if (deploymentMode === 'shared' && new URL(authBaseUrl).protocol !== 'https:') {
     throw new Error('GATEWAY_AUTH_BASE_URL must use HTTPS in shared mode')
   }
+  const trustProxy = (env.GATEWAY_TRUST_PROXY ?? 'false').trim().toLowerCase() === 'true'
+  const deletionFreshSessionSeconds = positiveInt(
+    env.GATEWAY_DELETION_FRESH_SESSION_SECONDS,
+    15 * 60,
+    'GATEWAY_DELETION_FRESH_SESSION_SECONDS',
+  )
   return {
     host: (env.GATEWAY_HOST ?? (deploymentMode === 'shared' ? '0.0.0.0' : '127.0.0.1')).trim(),
     port,
@@ -141,5 +151,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     mailAccessKeySecret,
     mailRegionId: (env.ALIYUN_DIRECTMAIL_REGION_ID ?? 'cn-hangzhou').trim(),
     mailEndpoint: (env.ALIYUN_DIRECTMAIL_ENDPOINT ?? 'dm.aliyuncs.com').trim(),
+    trustProxy,
+    deletionFreshSessionWindowMs: deletionFreshSessionSeconds * 1000,
   }
 }

@@ -83,6 +83,8 @@ router = APIRouter()
 @router.post("/notebooks/bulk-manage")
 def bulk_manage_notebooks(payload: NotebookBulkManageRequest, db: Session = Depends(get_db)):
     owner_id = current_owner_id()
+    if payload.action == "move" and payload.course_id is not None:
+        owned_course(db, payload.course_id, owner_id)
     notebook_ids = filter_owned_ids(db, payload.notebook_ids, owner_id)
     return bulk_manage_notebooks_service(
         db, notebook_ids, action=payload.action, course_id=payload.course_id,
@@ -168,7 +170,10 @@ def list_deleted_notebooks(db: Session = Depends(get_db)):
 @router.post("/notebooks/{notebook_id}/restore", response_model=NotebookSummary)
 def restore_deleted_notebook(notebook_id: str, payload: NotebookRestoreDeletedRequest,
                              db: Session = Depends(get_db)):
-    owned_notebook(db, notebook_id, current_owner_id())
+    owner_id = current_owner_id()
+    owned_notebook(db, notebook_id, owner_id)
+    if payload.course_id is not None:
+        owned_course(db, payload.course_id, owner_id)
     return _summary(restore_deleted_notebook_service(db, notebook_id, payload.course_id))
 
 @router.delete("/notebooks/{notebook_id}/permanent", status_code=204)

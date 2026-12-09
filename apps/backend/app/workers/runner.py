@@ -44,6 +44,7 @@ from app.services.notebook_generation_inputs import coordinate_generation_inputs
 from app.services.principal_registry import eligible_task_owner, principal_snapshot_is_current
 from app.services.task_scheduler import reserve_task_slot
 from app.services.uploads import reconcile_staged_document_assets
+from app.services.worker_leases import ClaimedTaskId
 from app.workers.asset_worker import claim_next_asset_job, process_asset_job
 from app.workers.material_worker import process_material
 from app.workers.notebook_generation_worker import (
@@ -166,18 +167,19 @@ def claim_next_job() -> str | None:
             db.rollback()
             blocked_owners.add(owner_id)
         now = datetime.now(UTC)
+        lease_token = str(uuid.uuid4())
         claimed = db.execute(
             update(ProcessingJob)
             .where(ProcessingJob.id == candidate_id, ProcessingJob.status == "pending")
             .values(
                 status="processing", phase="parse", started_at=now,
                 heartbeat_at=now, attempt_count=ProcessingJob.attempt_count + 1,
-                lease_token=str(uuid.uuid4()),
+                lease_token=lease_token,
                 error_code=None, error_message=None, finished_at=None,
             )
         )
         db.commit()
-        return candidate_id if claimed.rowcount == 1 else None
+        return ClaimedTaskId(candidate_id, lease_token) if claimed.rowcount == 1 else None
 
 
 def run_once() -> bool:

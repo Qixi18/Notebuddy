@@ -14,15 +14,14 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.database import Base
-from app.db.models import Course, Quiz, QuizAttempt, QuizItem
+from app.db.models import Quiz, QuizAttempt, QuizItem
 from app.services.quiz import grade_answers
+from tests.notebook_fixtures import make_course
 
 
 def _make_quiz(db: Session) -> tuple[str, str]:
-    if db.get(Course, "course-1") is None:
-        db.add(Course(id="course-1", name="Review course"))
-        db.flush()
-    quiz = Quiz(course_id="course-1", title="Review")
+    course = make_course(db, "Review course")
+    quiz = Quiz(course_id=course.id, title="Review")
     quiz.items.append(QuizItem(
         seq=1, item_type="choice", stem="Question?", options_json='["A","B"]', answer="A",
     ))

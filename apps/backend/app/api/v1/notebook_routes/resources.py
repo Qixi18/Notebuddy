@@ -63,7 +63,7 @@ def get_notebook_cover(notebook_id: str, db: Session = Depends(get_db)):
     _guard_notebook(db, notebook_id)
     path, media_type = get_notebook_cover_service(db, notebook_id)
     return FileResponse(path, media_type=media_type,
-                        headers={"Cache-Control": "private, max-age=86400"})
+                        headers={"Cache-Control": "private, no-store"})
 
 
 @router.delete("/notebooks/{notebook_id}/cover", status_code=204)
@@ -111,7 +111,7 @@ def get_notebook_attachment(attachment_id: str, db: Session = Depends(get_db)):
     _guard_notebook(db, notebook_id)
     path, media_type = get_notebook_attachment_service(db, attachment_id)
     return FileResponse(path, media_type=media_type,
-                        headers={"Cache-Control": "private, max-age=86400",
+                        headers={"Cache-Control": "private, no-store",
                                  "Content-Disposition": "inline"})
 
 
@@ -125,5 +125,5 @@ def get_asset_content(
     _guard_asset(db, asset_id)
     path, media_type = get_notebook_asset_content(db, asset_id, notebook_id)
     return FileResponse(path, media_type=media_type,
-                        headers={"Cache-Control": "private, max-age=86400",
+                        headers={"Cache-Control": "private, no-store",
                                  "Content-Disposition": "inline"})

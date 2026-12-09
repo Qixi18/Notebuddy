@@ -65,9 +65,6 @@ export const authApi = {
   resetPasswordWithCode: (email: string, otp: string, newPassword: string) => request<{ success: boolean }>('/api/auth/email-otp/reset-password', {
     method: 'POST', body: JSON.stringify({ email, otp, password: newPassword }), headers: { 'Content-Type': 'application/json' },
   }),
-  resetPassword: (token: string, newPassword: string) => request<{ status: boolean }>('/api/auth/reset-password', {
-    method: 'POST', body: JSON.stringify({ token, newPassword }), headers: { 'Content-Type': 'application/json' },
-  }),
   changePassword: (currentPassword: string, newPassword: string) => request<{ status: boolean }>('/api/auth/change-password', {
     method: 'POST', body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions: true }), headers: { 'Content-Type': 'application/json' },
   }),
@@ -81,8 +78,14 @@ export const authApi = {
   previewAccountClaim: () => request<{
     ready: boolean; resource_counts: Record<string, number>; total_bytes: number
     active_job_count: number; conflict_codes: string[]
+    manifest_hash?: string; manifest_version?: number
   }>('/api/v1/account/claims/preview', { method: 'POST' }),
-  confirmAccountClaim: () => request<{ eventId: string; status: string }>('/api/v1/account/claims/confirm', { method: 'POST' }),
+  confirmAccountClaim: (expectedManifestHash?: string) => request<{ eventId: string; status: string }>('/api/v1/account/claims/confirm', {
+    method: 'POST',
+    ...(expectedManifestHash
+      ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected_manifest_hash: expectedManifestHash }) }
+      : {}),
+  }),
   claimEventStatus: (eventId: string) => request<{
     eventId: string
     outboxStatus: 'pending' | 'delivering' | 'delivered' | 'rejected'

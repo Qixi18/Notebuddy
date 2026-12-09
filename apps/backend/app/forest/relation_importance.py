@@ -8,7 +8,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, or_, select
 
-from app.db.models import Notebook, NotebookRelation
+from app.db.models import Course, Notebook, NotebookRelation
 from app.document_processing.checkpoints import fingerprint
 from app.forest.service import notebook_relation_display
 
@@ -26,9 +26,13 @@ class _Ratings(BaseModel):
     ratings: dict[str, Importance]
 
 
-def rating_candidates(db, course_ids):
-    left, right = (select(Notebook.id).where(Notebook.course_id == course_id, Notebook.deleted_at.is_(None))
-                   for course_id in course_ids)
+def rating_candidates(db, course_ids, *, owner_id: str):
+    left, right = (
+        select(Notebook.id).join(Course, Course.id == Notebook.course_id).where(
+            Notebook.course_id == course_id, Notebook.deleted_at.is_(None), Course.deleted_at.is_(None),
+            Notebook.owner_id == owner_id, Course.owner_id == owner_id,
+        ) for course_id in course_ids
+    )
     relations = db.scalars(select(NotebookRelation).where(
         NotebookRelation.importance.is_(None),
         or_(and_(NotebookRelation.source_notebook_id.in_(left), NotebookRelation.target_notebook_id.in_(right)),

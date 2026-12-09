@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 
 import type { GatewayConfig } from '../config.js'
 
@@ -13,17 +13,44 @@ const MIGRATIONS = [
 ] as const
 const MIGRATION_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations')
 const LATEST_MIGRATION = MIGRATIONS.at(-1)!
+const BUSINESS_SENTINEL_TABLES = ['alembic_version', 'courses', 'notebooks', 'user_principals'] as const
+
+export async function assertAuthDatabaseTarget(querier: Pick<Pool | PoolClient, 'query'>): Promise<void> {
+  const result = await querier.query<{ table_schema: string; table_name: string }>(
+    `SELECT table_schema, table_name
+     FROM information_schema.tables
+     WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+       AND table_name = ANY($1::text[])`,
+    [BUSINESS_SENTINEL_TABLES],
+  )
+  if (result.rows.length > 0) {
+    const found = result.rows
+      .map((row) => `${row.table_schema}.${row.table_name}`)
+      .sort()
+      .join(', ')
+    throw new Error(`Refusing to access NoteBuddy business database as auth database (found: ${found})`)
+  }
+}
 
 export async function checkAuthDatabase(config: GatewayConfig): Promise<void> {
   const pool = new Pool({ connectionString: config.authDatabaseUrl, max: 1 })
   try {
+    await assertAuthDatabaseTarget(pool)
     const result = await pool.query<{ version: string }>('SELECT version FROM notebuddy_auth_schema')
     const applied = new Set(result.rows.map((row) => row.version))
     if (applied.size !== MIGRATIONS.length || MIGRATIONS.some((version) => !applied.has(version))) {
       throw new Error(`Auth database migration mismatch; expected ${LATEST_MIGRATION}`)
     }
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Auth database migration mismatch')) throw error
+    if (
+      error instanceof Error
+      && (
+        error.message.startsWith('Auth database migration mismatch')
+        || error.message.startsWith('Refusing to access NoteBuddy business database')
+      )
+    ) {
+      throw error
+    }
     throw new Error('Auth database schema is unavailable; run the explicit auth migration command before startup')
   } finally {
     await pool.end()
@@ -34,7 +61,9 @@ export async function migrateAuthDatabase(config: GatewayConfig): Promise<void> 
   const pool = new Pool({ connectionString: config.authDatabaseUrl, max: 1 })
   const client = await pool.connect()
   try {
+    await assertAuthDatabaseTarget(client)
     await client.query('SELECT pg_advisory_lock($1)', [72026012001])
+    await assertAuthDatabaseTarget(client)
     await client.query('BEGIN')
     await client.query('CREATE TABLE IF NOT EXISTS notebuddy_auth_schema (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
     const current = await client.query<{ version: string }>('SELECT version FROM notebuddy_auth_schema')

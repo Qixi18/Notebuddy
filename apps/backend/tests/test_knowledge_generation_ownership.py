@@ -121,9 +121,11 @@ def test_owner_knowledge_and_generation_work(client: TestClient) -> None:
     assert client.get(
         f"/api/v1/courses/{a['course_id']}/knowledge-proposals", headers=owner
     ).status_code == 200
-    assert client.get(
+    generation_jobs = client.get(
         f"/api/v1/notebooks/{a['notebook_id']}/generation-jobs", headers=owner
-    ).status_code == 200
+    )
+    assert generation_jobs.status_code == 200
+    assert generation_jobs.headers["Cache-Control"] == "private, no-store"
 
 
 def test_generation_rejects_foreign_asset_ids(client: TestClient) -> None:
@@ -176,10 +178,10 @@ def test_generation_rejects_foreign_asset_ids(client: TestClient) -> None:
     assert own.status_code != 404, own.text
 
 
-def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configured_gateway_requires_identity_even_with_flag_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     client = TestClient(app)
     a = _seed("kg-legacy")
-    assert client.get(f"/api/v1/courses/{a['course_id']}/knowledge-graph").status_code == 200
-    assert client.get(f"/api/v1/notebooks/{a['notebook_id']}/generation-jobs").status_code == 200
+    assert client.get(f"/api/v1/courses/{a['course_id']}/knowledge-graph").status_code == 401
+    assert client.get(f"/api/v1/notebooks/{a['notebook_id']}/generation-jobs").status_code == 401

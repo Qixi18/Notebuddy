@@ -72,7 +72,8 @@ def test_create_and_grade_quiz_choice_and_short(tmp_path, monkeypatch: pytest.Mo
     from sqlalchemy.pool import StaticPool
 
     from app.db.database import Base
-    from app.db.models import Course, Quiz, QuizAttempt
+    from app.db.models import Quiz, QuizAttempt
+    from tests.notebook_fixtures import make_course
 
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
@@ -80,9 +81,7 @@ def test_create_and_grade_quiz_choice_and_short(tmp_path, monkeypatch: pytest.Mo
     )
     Base.metadata.create_all(engine)
     with Session(engine) as db:
-        course = Course(name="线性代数")
-        db.add(course)
-        db.flush()
+        course = make_course(db, "线性代数")
         payload = _valid_payload()
         quiz = create_quiz(
             db, course_id=course.id, conversation_id=None, material_id=None,
@@ -122,7 +121,6 @@ def test_generate_quiz_tool_creates_quiz_and_suggestion(tmp_path, monkeypatch: p
     from app.db.database import Base
     from app.db.models import (
         Asset,
-        Course,
         DocumentChunk,
         DocumentParseRun,
         KnowledgeNode,
@@ -131,6 +129,7 @@ def test_generate_quiz_tool_creates_quiz_and_suggestion(tmp_path, monkeypatch: p
         Note,
         Quiz,
     )
+    from tests.notebook_fixtures import make_course
 
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
@@ -138,11 +137,8 @@ def test_generate_quiz_tool_creates_quiz_and_suggestion(tmp_path, monkeypatch: p
     )
     Base.metadata.create_all(engine)
     with Session(engine) as db:
-        course = Course(name="线性代数")
-        node = KnowledgeNode(course_id=None, name="行列式")
-        db.add(course)
-        db.flush()
-        node.course_id = course.id  # knowledge_nodes.course_id 非空，先落课程再挂节点
+        course = make_course(db, "线性代数")
+        node = KnowledgeNode(course_id=course.id, name="行列式")
         db.add(node)
         db.flush()
         # 课件素材走 Asset → DocumentParseRun → DocumentChunk 链路
@@ -227,13 +223,12 @@ def test_list_course_mistakes_uses_latest_attempt() -> None:
     """错题本（§7 第一批）：以最近一次作答为准——后来答对即移出；错次按历史累计。"""
     from datetime import timedelta
 
-    from app.db.models import Course, Material, QuizAttempt, utc_now
+    from app.db.models import Material, QuizAttempt, utc_now
     from app.services.quiz import list_course_mistakes
+    from tests.notebook_fixtures import make_course
 
     with _database_session() as db:
-        course = Course(name="线性代数")
-        db.add(course)
-        db.flush()
+        course = make_course(db, "线性代数")
         material = Material(
             course_id=course.id, lecture_title="第1讲 行列式", original_filename="a.pptx",
             stored_filename="a.pptx", size_bytes=10, status="completed", page_count=1,
@@ -264,13 +259,11 @@ def test_list_course_mistakes_uses_latest_attempt() -> None:
 
 def test_short_answer_returns_point_breakdown(monkeypatch: pytest.MonkeyPatch) -> None:
     """B1 结构化判分：简答题返回要点命中明细，而不只是一句点评。"""
-    from app.db.models import Course
     from app.services.quiz import grade_answers
+    from tests.notebook_fixtures import make_course
 
     with _database_session() as db:
-        course = Course(name="线性代数")
-        db.add(course)
-        db.flush()
+        course = make_course(db, "线性代数")
         quiz = create_quiz(
             db, course_id=course.id, conversation_id=None, material_id=None,
             title="行列式小测", items=_valid_payload()["items"],

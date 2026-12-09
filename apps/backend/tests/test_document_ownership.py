@@ -133,10 +133,10 @@ def test_course_bound_document_is_scoped(client: TestClient) -> None:
     ).status_code == 200
 
 
-def test_legacy_behavior_when_identity_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configured_gateway_requires_identity_even_with_flag_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTEBOOK_REQUIRE_IDENTITY", raising=False)
     monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
     client = TestClient(app)
     notebook_id = _new_unbound(client, "legacy", "单机模式笔记")
     response = client.get(f"/api/v1/notebooks/unbound/{notebook_id}/document")
-    assert response.status_code == 200
+    assert response.status_code == 401

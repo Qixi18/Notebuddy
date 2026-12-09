@@ -51,12 +51,17 @@ from app.notes.document import (
 )
 from app.notes.store import DocumentConflict, body_fingerprint, write_document
 from app.services.notebook_generation_inputs import cancel_generation_inputs
-from app.services.principal_registry import eligible_task_owner, principal_snapshot_is_current
+from app.services.principal_registry import active_principal, eligible_task_owner
 from app.services.processing_budget import (
     processing_budget_scope,
 )
 from app.services.task_scheduler import reserve_task_slot
-from app.services.worker_leases import maintain_task_lease
+from app.services.worker_leases import (
+    ClaimedTaskId,
+    active_task_principal,
+    maintain_task_lease,
+    refresh_task_attempt,
+)
 
 PROMPT_VERSION = "notebook-generation-markdown-batch-v1"
 logger = logging.getLogger(__name__)
@@ -98,6 +103,7 @@ def claim_next_generation_job() -> str | None:
                 break
             db.rollback()
             blocked_owners.add(owner_id)
+        lease_token = str(uuid.uuid4())
         result = db.execute(update(NotebookGenerationJob).where(
             NotebookGenerationJob.id == job_id,
             NotebookGenerationJob.status == "pending",
@@ -105,18 +111,18 @@ def claim_next_generation_job() -> str | None:
             # a different job for the same Notebook after our SELECT.
             available,
         ).values(status="processing", attempt_count=NotebookGenerationJob.attempt_count + 1,
-                 lease_token=str(uuid.uuid4()),
+                 lease_token=lease_token,
                  error_code=None, error_message=None, finished_at=None,
                  updated_at=datetime.now(UTC)))
         db.commit()
-        return job_id if result.rowcount == 1 else None
+        return ClaimedTaskId(job_id, lease_token) if result.rowcount == 1 else None
 
 
 @maintain_task_lease(NotebookGenerationJob)
 def process_generation_job(job_id: str) -> None:
     with SessionLocal() as db:
         job = db.get(NotebookGenerationJob, job_id)
-        if job is None:
+        if job is None or not refresh_task_attempt(db, job, statuses=("processing", "cancel_requested")):
             return
         attempt = job.attempt_count
         if not _checkpoint(db, job, attempt):
@@ -125,8 +131,9 @@ def process_generation_job(job_id: str) -> None:
         llm_route = snapshot.get('processing_route') == 'llm'
         model_steps = 0
         def check_provider_request():
-            if not _checkpoint(db, job, attempt):
-                raise CompositionError('任务已停止', code='cancelled')
+            if not _checkpoint(db, job, attempt) or not _owned_notebook(db, job):
+                raise CompositionError('任务已停止或笔记归属已变化', code='cancelled')
+            _validate_snapshot_sources(db, job.notebook_id, snapshot)
             db.commit()
         try:
             _validate_snapshot_sources(db, job.notebook_id, snapshot)
@@ -193,11 +200,13 @@ def process_generation_job(job_id: str) -> None:
                 from app.ai.request_control import request_checkpoint
                 with request_checkpoint(check_provider_request), processing_budget_scope(asset_ids=assets, notebook_id=job.notebook_id,
                         stage='compose', job_id=job.id, step_key=','.join(batch), kind='text'):
+                    check_provider_request()
                     result = compose(snapshot, plan, batch, generator=generator)
                 if generator != 'deepseek':
                     result.nodes = _normalize_model_blocks(result.nodes)
-                if not _checkpoint(db, job, attempt):
+                if not _guard_processing(db, job.id, attempt):
                     raise CompositionError('任务已停止', code='cancelled')
+                _validate_snapshot_sources(db, job.notebook_id, snapshot, lock=True)
                 model_steps += 1
                 return result
             for original_batch in plan.get("batches") or []:
@@ -213,9 +222,7 @@ def process_generation_job(job_id: str) -> None:
                 if not _checkpoint(db, job, attempt):
                     return
         except WorkPending:
-            job.status = 'pending'
-            job.updated_at = datetime.now(UTC)
-            db.commit()
+            _yield_generation(db, job, attempt)
             return
         except DocumentValidationError as exc:
             _fail_inputs(db, job, 'document_validation_failed', str(exc), attempt)
@@ -271,9 +278,11 @@ def process_generation_job(job_id: str) -> None:
         except WorkPending:
             # A completion observed under the write lock changed the active
             # sources. Reevaluate on the next turn, retaining every paid step.
-            job.status = 'pending'
-            job.updated_at = datetime.now(UTC)
-            db.commit()
+            _yield_generation(db, job, attempt)
+            return
+        except GenerationInputError as exc:
+            db.rollback()
+            _fail_inputs(db, job, exc.code, str(exc), attempt)
             return
         except DocumentValidationError as exc:
             db.rollback()
@@ -293,6 +302,7 @@ def process_generation_job(job_id: str) -> None:
                 raise DocumentValidationError("生成图片的来源不存在")
             _write_sources(db, notebook, job, source_rows, source_map)
             job.status = "completed"
+            job.lease_token = None
             job.generator = generator
             job.generator_version = combined.generator_version
             job.source_map_json = json.dumps(source_map, ensure_ascii=False)
@@ -328,6 +338,7 @@ def _merge_with_retry(
             db.rollback()
             _checkpoint(db, job, attempt)
             return None
+        _validate_snapshot_sources(db, job.notebook_id, snapshot, lock=True)
         consumed_runs = set(_consumed_parse_runs(db, job.notebook_id))
         if any(unit.get('parse_run_id') in consumed_runs for unit in plan.get('units') or []):
             raise WorkPending()
@@ -565,14 +576,29 @@ def _validate_source_map(document: dict[str, Any], source_map: dict[str, list[st
         raise DocumentValidationError("每个生成正文块必须有完整且有效的来源映射")
 
 
+def _owned_notebook(db, job: NotebookGenerationJob, *, lock: bool = False) -> bool:
+    statement = select(Notebook.id).where(
+        Notebook.id == job.notebook_id, Notebook.owner_id == job.owner_id, Notebook.deleted_at.is_(None),
+    )
+    return db.scalar(statement.with_for_update() if lock else statement) is not None
+
+
 def _guard_processing(db, job_id: str, attempt: int) -> bool:
-    result = db.execute(update(NotebookGenerationJob).where(
-        NotebookGenerationJob.id == job_id,
-        NotebookGenerationJob.status == "processing",
-        NotebookGenerationJob.attempt_count == attempt,
-            NotebookGenerationJob.lease_token.is_not(None),
-    ).values(updated_at=datetime.now(UTC)).execution_options(synchronize_session=False))
-    return result.rowcount == 1
+    job = db.get(NotebookGenerationJob, job_id)
+    return bool(job and job.attempt_count == attempt
+                and active_task_principal(db, job, lock=True)
+                and _owned_notebook(db, job, lock=True))
+
+
+def _yield_generation(db, job: NotebookGenerationJob, attempt: int) -> None:
+    if _guard_processing(db, job.id, attempt):
+        job.status = "pending"
+        job.lease_token = None
+        job.updated_at = datetime.now(UTC)
+        db.commit()
+    else:
+        db.rollback()
+        _checkpoint(db, job, attempt)
 
 
 def _consumed_parse_runs(db, notebook_id: str) -> list[str]:
@@ -595,11 +621,17 @@ def _complete_without_append(db, job: NotebookGenerationJob, attempt: int) -> No
         db.rollback()
         _checkpoint(db, job, attempt)
         return
+    try:
+        _validate_snapshot_sources(db, job.notebook_id, _parse_json(job.input_snapshot_json) or {}, lock=True)
+    except GenerationInputError as exc:
+        _fail_inputs(db, job, exc.code, str(exc), attempt)
+        return
     notebook = db.get(Notebook, job.notebook_id, populate_existing=True)
     if notebook is None or notebook.deleted_at is not None:
         _fail_inputs(db, job, "notebook_unavailable", "笔记已删除或不可用", attempt)
         return
     job.status = "completed"
+    job.lease_token = None
     job.source_map_json = "{}"
     job.error_code = job.error_message = None
     job.finished_at = job.updated_at = datetime.now(UTC)
@@ -608,32 +640,29 @@ def _complete_without_append(db, job: NotebookGenerationJob, attempt: int) -> No
 
 
 def _checkpoint(db, job: NotebookGenerationJob, attempt: int) -> bool:
-    db.refresh(job)
-    if job.attempt_count != attempt:
+    if job.attempt_count != attempt or not refresh_task_attempt(
+        db, job, statuses=("processing", "cancel_requested"),
+    ):
         return False
-    if not principal_snapshot_is_current(db, job.owner_id, job.principal_version):
-        db.execute(update(NotebookGenerationJob).where(
-            NotebookGenerationJob.id == job.id,
-            NotebookGenerationJob.status.in_(("processing", "cancel_requested")),
-            NotebookGenerationJob.attempt_count == attempt,
-        ).values(status="cancelled", error_code="principal_changed",
-                 error_message="账户状态已变化，生成已停止", finished_at=datetime.now(UTC),
-                 updated_at=datetime.now(UTC)))
-        cancel_generation_inputs(db, job.id)
-        db.commit()
+    principal = active_principal(db, job.owner_id, job.principal_version)
+    reason = None
+    if principal is None or principal.kind != "user":
+        reason = "principal_changed"
+    elif not _owned_notebook(db, job):
+        reason = "resource_owner_changed"
+    elif refresh_task_attempt(db, job, statuses=("processing",)):
+        return True
+    if not refresh_task_attempt(db, job, lock=True, statuses=("processing", "cancel_requested")):
         return False
-    if job.status == "cancel_requested":
-        cancelled = db.execute(update(NotebookGenerationJob).where(
-            NotebookGenerationJob.id == job.id,
-            NotebookGenerationJob.status == "cancel_requested",
-            NotebookGenerationJob.attempt_count == attempt,
-        ).values(status="cancelled", finished_at=datetime.now(UTC), updated_at=datetime.now(UTC))
-          .execution_options(synchronize_session=False))
-        if cancelled.rowcount:
-            cancel_generation_inputs(db, job.id)
-        db.commit()
-        return False
-    return job.status == "processing"
+    now = datetime.now(UTC)
+    job.status = "cancelled"
+    job.lease_token = None
+    job.error_code = reason
+    job.error_message = "账户或笔记归属已变化，生成已停止" if reason else None
+    job.finished_at = job.updated_at = now
+    cancel_generation_inputs(db, job.id)
+    db.commit()
+    return False
 
 
 def _resolve_source_rows(
@@ -658,7 +687,7 @@ def _resolve_source_rows(
     return resolved
 
 
-def _validate_snapshot_sources(db, notebook_id: str, snapshot: dict[str, Any]) -> None:
+def _validate_snapshot_sources(db, notebook_id: str, snapshot: dict[str, Any], *, lock: bool = False) -> None:
     """A queued job can only consume the exact retained, owned source versions."""
     sources = snapshot.get("sources")
     if not isinstance(sources, list) or not sources:
@@ -666,13 +695,15 @@ def _validate_snapshot_sources(db, notebook_id: str, snapshot: dict[str, Any]) -
     for source in sources:
         if not isinstance(source, dict):
             raise GenerationInputError("生成快照格式不正确", code="snapshot_invalid")
-        run = db.get(DocumentParseRun, source.get("parse_run_id"))
-        owner = db.scalar(select(NotebookAsset.id).where(
+        run = db.get(DocumentParseRun, source.get("parse_run_id"), populate_existing=True,
+                     with_for_update=True if lock else None)
+        link = select(NotebookAsset.id).where(
             NotebookAsset.notebook_id == notebook_id,
             NotebookAsset.asset_id == source.get("asset_id"),
             NotebookAsset.is_owner.is_(True), NotebookAsset.detached_at.is_(None),
             NotebookAsset.role == "source_material",
-        ))
+        )
+        owner = db.scalar(link.with_for_update() if lock else link)
         if (run is None or run.status != "completed" or run.asset_id != source.get("asset_id")
                 or not source.get("ir_fingerprint") or run.fingerprint != source["ir_fingerprint"]
                 or owner is None):
@@ -749,6 +780,7 @@ def _fail_inputs(db, job: NotebookGenerationJob, code: str, message: str, attemp
         return
     now = datetime.now(UTC)
     job.status = "failed"
+    job.lease_token = None
     job.error_code = code[:60]
     job.error_message = message[:2000]
     job.finished_at = job.updated_at = now

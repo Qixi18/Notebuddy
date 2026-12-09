@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,12 @@ from app.services.generation_jobs import create_generation_job as _create_genera
 from app.services.generation_jobs import retry_generation_job as _retry_generation_job
 from app.services.resource_ownership import require_visible_assets
 
-router = APIRouter()
+
+def _set_private_cache_headers(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+router = APIRouter(dependencies=[Depends(_set_private_cache_headers)])
 
 
 @router.post("/notebooks/{notebook_id}/generation-jobs", response_model=NotebookGenerationJobRead,

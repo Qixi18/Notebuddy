@@ -36,6 +36,7 @@ from app.parsers.document import parse_document
 from app.schemas.forest_imports import CurriculumCourseFields, CurriculumRow
 from app.services.principal_registry import principal_execution_snapshot
 from app.services.uploads import UploadRejected, validate_upload_container
+from app.services.user_usage import assert_storage_quota
 
 __all__ = ['CurriculumError', 'confirm_import', 'create_import', 'extract_curriculum']
 
@@ -156,6 +157,7 @@ def create_import(
             if not size:
                 raise UploadRejected("文件为空或无法读取", 415)
             validate_upload_container(temporary, suffix)
+            assert_storage_quota(db, owner_id, size)
             destination = settings.originals_dir / f"curriculum-{record.id}{suffix}"
             os.replace(temporary, destination)
             temporary = None

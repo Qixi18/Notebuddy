@@ -13,9 +13,10 @@ from fastapi.testclient import TestClient
 from app.core.identity import _CURRENT_PRINCIPAL, Principal, sign_principal
 from app.db.database import SessionLocal
 from app.db.migrate import migrate_database
-from app.db.models import Notebook
+from app.db.models import Course, Notebook
 from app.main import app
 from app.services.errors import ApplicationError
+from app.services.notebook_lifecycle import bulk_manage_notebooks, restore_deleted_notebook
 from app.services.resource_scopes import require_notebook
 
 SECRET = "test-secret-0123456789"
@@ -149,6 +150,49 @@ def test_bulk_manage_cannot_touch_other_principal_notebooks(client: TestClient) 
     with SessionLocal() as db:
         book = db.get(Notebook, notebook_id)
         assert book is not None
+        assert book.deleted_at is None
+
+
+@pytest.mark.parametrize("action", ["move", "restore"])
+def test_notebook_cannot_enter_another_principals_course(client: TestClient, action: str) -> None:
+    owner = f"destination-{action}-owner"
+    notebook_id = _create_unbound(client, owner, "待整理笔记")
+    owner_headers = _headers(owner)
+    foreign_course = client.post("/api/v1/courses", json={"name": "其他账户课程"},
+                                 headers=_headers(f"destination-{action}-other"))
+    own_course = client.post("/api/v1/courses", json={"name": "本账户课程"}, headers=owner_headers)
+    assert foreign_course.status_code == own_course.status_code == 201
+    foreign_course_id = foreign_course.json()["id"]
+    own_course_id = own_course.json()["id"]
+
+    if action == "move":
+        route = "/api/v1/notebooks/bulk-manage"
+        payload = {"action": "move", "notebook_ids": [notebook_id]}
+    else:
+        deleted = client.delete(f"/api/v1/notebooks/unbound/{notebook_id}", headers=owner_headers)
+        assert deleted.status_code == 204
+        route = f"/api/v1/notebooks/{notebook_id}/restore"
+        payload = {}
+
+    rejected = client.post(route, json={**payload, "course_id": foreign_course_id}, headers=owner_headers)
+    assert rejected.status_code == 404
+    with SessionLocal() as db:
+        with pytest.raises(ApplicationError) as raised:
+            if action == "move":
+                bulk_manage_notebooks(db, [notebook_id], action="move", course_id=foreign_course_id)
+            else:
+                restore_deleted_notebook(db, notebook_id, foreign_course_id)
+        assert raised.value.status_code == 404
+        book = db.get(Notebook, notebook_id)
+        assert book.course_id is None
+        assert (book.deleted_at is not None) == (action == "restore")
+        assert db.get(Course, foreign_course_id).notebook_order_revision == 0
+
+    accepted = client.post(route, json={**payload, "course_id": own_course_id}, headers=owner_headers)
+    assert accepted.status_code == 200, accepted.text
+    with SessionLocal() as db:
+        book = db.get(Notebook, notebook_id)
+        assert book.course_id == own_course_id
         assert book.deleted_at is None
 
 

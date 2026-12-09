@@ -14,16 +14,20 @@ from app.forest.errors import CurriculumOperationError
 from app.schemas.forest_imports import CurriculumRow
 from app.services.errors import ApplicationError
 from app.services.forest_imports import get_curriculum_import, retry_curriculum_import
+from app.services.principal_registry import principal_execution_snapshot
 
 pytest_plugins = ["tests.notebook_fixtures"]
 
 
 def failed_import(session):
-    record = CurriculumImport(status="failed", input_text="Synthetic course table",
+    owner_id, principal_version = principal_execution_snapshot(session)
+    record = CurriculumImport(owner_id=owner_id, principal_version=principal_version,
+                              status="failed", input_text="Synthetic course table",
                               error_message="Synthetic failure")
     session.add(record)
     session.flush()
     job = ForestJob(kind="curriculum_import", curriculum_import_id=record.id,
+                    owner_id=owner_id, principal_version=principal_version,
                     status="failed", progress=45, error_message="Synthetic failure")
     session.add(job)
     session.commit()
@@ -71,7 +75,7 @@ def test_local_metadata_is_extracted_and_confirmed_mapping_is_retained(session):
     record, rows = preview(session, "课程代码 | 课程名称 | 学分 | 学时 | 性质 | 学期\nM101 | 高等数学 | 4.5 | 72 | 必修 | 1")
     row = rows[0]
     assert (row.course_code, row.credits, row.hours, row.requirement) == ("M101", 4.5, 72, "required")
-    confirm_import(session, record, rows)
+    confirm_import(session, record, rows, owner_id=LOCAL_PRINCIPAL_ID)
     saved = json.loads(record.rows_json)[0]
     assert saved["existing_course_id"] is not None
     assert saved["credits"] == 4.5
@@ -83,7 +87,7 @@ def test_local_metadata_is_extracted_and_confirmed_mapping_is_retained(session):
 
 
 def test_confirmation_refuses_stale_profile_and_writes_nothing(session):
-    course = Course(name="高等数学")
+    course = Course(name="高等数学", owner_id=LOCAL_PRINCIPAL_ID)
     session.add(course)
     session.flush()
     profile = ForestCourseProfile(course_id=course.id, revision=3, semester=2)
@@ -95,7 +99,7 @@ def test_confirmation_refuses_stale_profile_and_writes_nothing(session):
     profile.semester = 5
     session.commit()
     with pytest.raises(CurriculumOperationError) as caught:
-        confirm_import(session, record, rows)
+        confirm_import(session, record, rows, owner_id=LOCAL_PRINCIPAL_ID)
     assert caught.value.status_code == 409
     assert profile.semester == 5
     assert record.status == "preview"
@@ -122,7 +126,7 @@ def test_confirmation_refuses_course_deleted_or_reassigned_after_preview(session
     session.commit()
 
     with pytest.raises(CurriculumOperationError) as caught:
-        confirm_import(session, record, rows)
+        confirm_import(session, record, rows, owner_id=LOCAL_PRINCIPAL_ID)
     assert caught.value.status_code == 409
     assert record.status == "preview"
 
@@ -135,7 +139,7 @@ def test_missing_course_profile_uses_default_revision_during_preview(session):
 
     assert rows[0].existing_course_id == course.id
     assert rows[0].expected_profile_revision == 0
-    confirm_import(session, record, rows)
+    confirm_import(session, record, rows, owner_id=LOCAL_PRINCIPAL_ID)
     assert record.status == "confirmed"
 
 
@@ -143,12 +147,12 @@ def test_confirmation_rejects_duplicate_course_codes(session):
     record, rows = preview(session, "课程名称 | 学期\n数学 | 1\n英语 | 1")
     rows = [row.model_copy(update={"course_code": "A01"}) for row in rows]
     with pytest.raises(CurriculumOperationError) as caught:
-        confirm_import(session, record, rows)
+        confirm_import(session, record, rows, owner_id=LOCAL_PRINCIPAL_ID)
     assert caught.value.status_code == 422
 
 
 def test_late_confirmation_conflict_rolls_back_earlier_new_course(session):
-    course = Course(name='已有课程')
+    course = Course(name='已有课程', owner_id=LOCAL_PRINCIPAL_ID)
     session.add(course)
     session.flush()
     session.add(ForestCourseProfile(course_id=course.id, revision=1))
@@ -157,7 +161,7 @@ def test_late_confirmation_conflict_rolls_back_earlier_new_course(session):
     session.get(ForestCourseProfile, course.id).revision += 1
     session.commit()
     with pytest.raises(CurriculumOperationError):
-        confirm_import(session, record, rows)
+        confirm_import(session, record, rows, owner_id=LOCAL_PRINCIPAL_ID)
     assert session.scalar(select(Course).where(Course.name == '新课程')) is None
     assert record.status == 'preview'
 

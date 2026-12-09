@@ -1,5 +1,4 @@
-import { ApiError, readApiError } from './http'
-import { withApiBase } from './apiBase'
+import { ApiError, authorizedFetch } from './http'
 import { parseAgentRemainder, parseAgentStream } from './agentStream'
 import type {
   AgentEvent,
@@ -50,17 +49,12 @@ export async function streamAgentMessage(
   handlers: AgentStreamHandlers,
   signal?: AbortSignal,
 ): Promise<Extract<AgentEvent, { type: 'final' }>> {
-  const response = await fetch(withApiBase(`/api/v1/conversations/${conversationId}/agent-messages`), {
+  const response = await authorizedFetch(`/api/v1/conversations/${conversationId}/agent-messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     signal,
   })
-  if (!response.ok) {
-    // 复用 http.ts 的可读化：FastAPI 的 detail 可能是数组，直接 new Error(String(detail))
-    // 会把每个对象变成 [object Object]，用户看不到是哪一字段不合法。
-    throw await readApiError(response)
-  }
   if (!response.body) throw new ApiError('响应缺少流内容', response.status)
 
   const reader = response.body.getReader()

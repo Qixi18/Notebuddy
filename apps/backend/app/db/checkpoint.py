@@ -1,11 +1,14 @@
-"""Verifiable PostgreSQL checkpoints used before migrations and destructive actions."""
+"""Verifiable PostgreSQL checkpoints for local operators and migrations."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import shutil
+import re
+import tempfile
+import unicodedata
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,14 +16,20 @@ import psycopg
 
 from app.core.config import settings
 from app.db.postgres_tools import (
+    database_snapshot,
     pg_dump_custom,
     pg_restore_listing,
     pg_restore_validate,
-    psycopg_dsn,
 )
 
+MAX_EXPANDED_BYTES = 8 * 1024 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+_DEVICE_NAMES = {"con", "prn", "aux", "nul", "conin$", "conout$"} | {
+    f"{prefix}{number}" for prefix in ("com", "lpt") for number in "123456789¹²³"
+}
 
-def _sha256(path: Path) -> str:
+
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
@@ -29,175 +38,338 @@ def _sha256(path: Path) -> str:
 
 
 def referenced_original_names(connection: psycopg.Connection, *, include_removed: bool = True) -> set[str]:
-    """Read source files referenced by business records in the connected PG database."""
-    names: set[str] = set()
-    suffix = "" if include_removed else " WHERE deleted_at IS NULL"
-    names.update(row[0] for row in connection.execute("SELECT stored_filename FROM materials" + suffix)
-                 if isinstance(row[0], str) and row[0])
+    """Read source files referenced by business records in the connected PG database.
+
+    When a Material is linked to an active Asset whose file moved to an
+    owner-scoped Asset key (e.g. after account claim), the Asset key is
+    authoritative in ``referenced_asset_keys()`` and the legacy ``originals/``
+    copy is no longer required.
+    """
+    clauses = [
+        (
+            "(m.asset_id IS NULL OR NOT EXISTS ("
+            "SELECT 1 FROM assets a WHERE a.id = m.asset_id AND a.state <> 'deleted' "
+            "AND a.storage_key IS NOT NULL AND a.storage_key <> '' "
+            "AND lower(a.storage_key) <> lower('originals/' || m.stored_filename)"
+            "))"
+        ),
+    ]
+    if not include_removed:
+        clauses.append("m.deleted_at IS NULL")
+    names = {row[0] for row in connection.execute(
+        "SELECT m.stored_filename FROM materials m WHERE " + " AND ".join(clauses)
+    ) if row[0]}
     names.update(row[0] for row in connection.execute(
         "SELECT stored_filename FROM curriculum_imports WHERE stored_filename IS NOT NULL"
-    ) if isinstance(row[0], str) and row[0])
+    ) if row[0])
     return names
 
 
 def referenced_asset_keys(connection: psycopg.Connection) -> set[str]:
     return {row[0] for row in connection.execute(
-        "SELECT storage_key FROM assets WHERE state NOT IN ('deleted','missing')"
-    ) if isinstance(row[0], str) and row[0]}
+        "SELECT storage_key FROM assets WHERE state <> 'deleted'"
+    ) if row[0]}
+
+
+def referenced_legacy_attachment_keys(connection: psycopg.Connection) -> set[str]:
+    keys = set()
+    for notebook_id, filename in connection.execute(
+        "SELECT notebook_id, stored_filename FROM notebook_attachments WHERE asset_id IS NULL"
+    ):
+        validate_original_name(filename)
+        keys.add(f"notebooks/{notebook_id}/images/{filename}")
+    return keys
+
+
+def canonical_backup_path(name: str) -> str:
+    """Accept one portable representation of each regular file destination."""
+    if not isinstance(name, str) or any(
+        not part or part in {".", ".."} or part.endswith((" ", "."))
+        or part.casefold() == ".env" or part.casefold().startswith(".env.")
+        or part.split(".", 1)[0].rstrip(" ").casefold() in _DEVICE_NAMES
+        or any(ord(char) < 32 or char in '\\:<>\"|?*' for char in part)
+        for part in name.split("/")
+    ):
+        raise ValueError(f"unsafe archive path: {name!r}")
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def validate_original_name(name: str) -> None:
-    if not isinstance(name, str) or not name or name in {".", ".."} or any(
-        character in name for character in ("/", "\\", ":")
-    ) or Path(name).name != name:
+    canonical_backup_path(name)
+    if "/" in name:
         raise ValueError("Unsafe stored filename in database")
 
 
-def _copy_asset_key(data_dir: Path, destination: Path, key: str) -> dict:
-    if (not isinstance(key, str) or not key or Path(key).is_absolute()
-            or "\\" in key or ":" in key or ".." in Path(key).parts):
-        raise ValueError("Unsafe asset storage key in database")
-    source_root = data_dir.resolve()
-    candidate = source_root / key
-    source = candidate.resolve()
-    if not source.is_relative_to(source_root):
-        raise ValueError(f"Asset path is unsafe: {key}")
-    current = candidate
-    while current != source_root:
-        if current.is_symlink():
-            raise ValueError(f"Asset path contains a symlink: {key}")
-        current = current.parent
-    if not source.is_file():
-        raise FileNotFoundError(key)
-    target = destination / key
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        if (not target.is_file() or target.stat().st_size != source.stat().st_size
-                or _sha256(target) != _sha256(source)):
-            raise FileExistsError(target)
-    else:
-        shutil.copy2(source, target)
-    return {"key": key, "bytes": target.stat().st_size, "sha256": _sha256(target)}
+def validate_asset_key(key: str) -> None:
+    canonical_backup_path(key)
+    parts = key.split("/")
+    if not (
+        (len(parts) == 2 and parts[0] == "originals")
+        or (len(parts) == 3 and parts[0] in {"assets", "notebook-covers"})
+        or (len(parts) == 4 and parts[0] == "notebooks" and parts[2] == "images")
+        or (len(parts) == 5 and parts[0] == "owners" and parts[2] == "assets")
+    ):
+        raise ValueError(f"Unsafe Asset storage key: {key}")
+
+
+def backup_file_path(root: Path, name: str) -> Path:
+    canonical_backup_path(name)
+    if root.is_symlink() or root.is_junction():
+        raise ValueError("Backup directory cannot be a link")
+    for part in name.split("/"):
+        root /= part
+        if root.is_symlink() or root.is_junction():
+            raise ValueError(f"Backup path contains a link: {name}")
+    return root
+
+
+def validate_backup_paths(names) -> None:
+    """Check final output names, including case aliases and file/directory conflicts."""
+    paths: dict[str, tuple[str, bool]] = {}
+    for name in names:
+        parts = name.split("/")
+        for i in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:i])
+            canonical = canonical_backup_path(prefix)
+            entry = (prefix, i == len(parts))
+            previous = paths.setdefault(canonical, entry)
+            if previous != entry:
+                raise ValueError(f"colliding backup destination: {name}")
+
+
+def backup_payload(manifest: dict) -> dict[str, dict]:
+    """Return the manifest's validated output paths and hash records."""
+    files: dict[str, dict] = {}
+    unavailable: set[str] = set()
+    for group, key, prefix, validate in (
+        ("originals", "name", "originals/", validate_original_name),
+        ("assets", "key", "", validate_asset_key),
+    ):
+        seen: set[str] = set()
+        for section in (group, f"unavailable_{group}"):
+            entries = manifest.get(section, [])
+            if not isinstance(entries, list):
+                raise TypeError(f"Invalid backup manifest section: {section}")
+            for item in entries:
+                if not isinstance(item, dict):
+                    raise TypeError(f"Invalid backup manifest entry: {section}")
+                name = item.get(key)
+                validate(name)
+                if name in seen:
+                    raise ValueError(f"Duplicate backup manifest entry: {name}")
+                seen.add(name)
+                target = prefix + name
+                if section != group:
+                    if item.get("status") != "missing":
+                        raise ValueError(f"Invalid unavailable file status: {name}")
+                    unavailable.add(target)
+                    continue
+                size, digest = item.get("bytes"), item.get("sha256")
+                if type(size) is not int or size < 0 or not isinstance(digest, str) or not re.fullmatch(
+                    r"[0-9a-f]{64}", digest,
+                ):
+                    raise ValueError(f"Invalid backup manifest size or hash: {name}")
+                previous = files.setdefault(target, item)
+                if previous["sha256"] != digest or previous["bytes"] != size:
+                    raise ValueError(f"colliding backup destination: {target}")
+    validate_backup_paths(("manifest.json", "database.dump", *files, *unavailable))
+    if unavailable.intersection(files):
+        raise ValueError("A backup destination is both present and unavailable")
+    return files
+
+
+def backup_is_complete(manifest: dict) -> bool:
+    return not (manifest.get("unavailable_originals") or manifest.get("unavailable_assets"))
+
+
+def copy_backup_file(source, destination: Path, *, limit: int) -> tuple[str, int]:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    size = 0
+    with destination.open("xb") as target:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            size += len(chunk)
+            if size > limit:
+                raise ValueError("Backup expanded size exceeds the limit")
+            digest.update(chunk)
+            target.write(chunk)
+    return digest.hexdigest(), size
+
+
+@contextmanager
+def staged_backup_directory(destination: Path, *, allow_empty: bool = False):
+    """Publish verified artifacts by a same-filesystem rename."""
+    def check_destination():
+        if destination.is_symlink() or destination.is_junction() or (
+            destination.exists() and (not allow_empty or not destination.is_dir() or any(destination.iterdir()))
+        ):
+            raise FileExistsError(destination)
+
+    check_destination()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".notebuddy-stage-", dir=destination.parent) as temp:
+        staging = Path(temp) / "payload"
+        staging.mkdir()
+        yield staging
+        check_destination()
+        if destination.is_dir():
+            destination.rmdir()
+        staging.rename(destination)
+
+
+def stage_referenced_files(
+    data_dir: Path, staging: Path, names: list[str], keys: list[str], legacy_attachments: set[str],
+) -> dict:
+    originals = {}
+    assets = {}
+    for name in names:
+        validate_original_name(name)
+        originals[f"originals/{name}"] = name
+    for key in keys:
+        validate_asset_key(key)
+        assets[key] = key
+    targets = dict.fromkeys((*originals, *assets))
+    validate_backup_paths(("manifest.json", "database.dump", *targets))
+    result = {"originals": [], "assets": [], "unavailable_originals": [], "unavailable_assets": []}
+    remaining = MAX_EXPANDED_BYTES - (staging / "database.dump").stat().st_size
+    if remaining < 0:
+        raise ValueError("Backup expanded size exceeds the limit")
+    for path in targets:
+        source = backup_file_path(data_dir, path)
+        parts = path.split("/")
+        if not source.is_file() and path in legacy_attachments:
+            source = backup_file_path(data_dir, f"notebook-attachments/{parts[1]}/{parts[3]}")
+        entries = [(group, field, values[path]) for group, field, values in (
+            ("originals", "name", originals), ("assets", "key", assets),
+        ) if path in values]
+        if not source.is_file():
+            for group, field, name in entries:
+                result[f"unavailable_{group}"].append({field: name, "status": "missing"})
+            continue
+        try:
+            opened = source.open("rb")
+        except FileNotFoundError:
+            for group, field, name in entries:
+                result[f"unavailable_{group}"].append({field: name, "status": "missing"})
+            continue
+        with opened:
+            digest, size = copy_backup_file(opened, staging / path, limit=remaining)
+        remaining -= size
+        for group, field, name in entries:
+            result[group].append({field: name, "bytes": size, "sha256": digest})
+    return result
 
 
 def create_checkpoint(data_dir: Path, destination: Path, *, database_url: str | None = None) -> Path:
-    """Dump PostgreSQL in custom format and copy referenced originals/assets."""
+    """Dump PostgreSQL and copy referenced originals/assets before publication."""
     dsn = database_url or settings.database_url
-    if destination.exists():
-        raise FileExistsError(destination)
-    destination.mkdir(parents=True)
-    try:
-        dump = destination / "database.dump"
-        pg_dump_custom(dsn, dump)
-        with psycopg.connect(psycopg_dsn(dsn)) as connection:
+    with staged_backup_directory(destination) as staging:
+        dump = staging / "database.dump"
+        with database_snapshot(dsn) as (connection, snapshot):
+            schema = connection.execute("SELECT current_schema()").fetchone()[0]
+            if not schema:
+                raise ValueError("PostgreSQL backup has no active business schema")
             names = sorted(referenced_original_names(connection))
-            asset_keys = sorted(referenced_asset_keys(connection))
-        originals = destination / "originals"
-        originals.mkdir()
-        files = []
-        missing_originals = []
-        for name in names:
-            validate_original_name(name)
-            source = data_dir / "originals" / name
-            if source.is_symlink() or source.parent.is_symlink():
-                raise ValueError(f"Original path is unsafe: {name}")
-            if not source.is_file():
-                missing_originals.append({"name": name, "status": "missing"})
-                continue
-            target = originals / name
-            shutil.copy2(source, target)
-            files.append({"name": name, "bytes": target.stat().st_size, "sha256": _sha256(target)})
-        assets = []
-        missing_assets = []
-        for key in asset_keys:
-            try:
-                assets.append(_copy_asset_key(data_dir, destination, key))
-            except FileNotFoundError:
-                missing_assets.append({"key": key, "status": "missing"})
+            legacy_attachments = referenced_legacy_attachment_keys(connection)
+            asset_keys = sorted(referenced_asset_keys(connection) | legacy_attachments)
+            pg_dump_custom(dsn, dump, schema=schema, snapshot=snapshot)
+            payload = stage_referenced_files(data_dir, staging, names, asset_keys, legacy_attachments)
         manifest = {
             "format": 2,
             "database_format": "postgresql-custom-v1",
             "created_at": datetime.now(UTC).isoformat(),
-            "database_sha256": _sha256(dump),
+            "database_sha256": sha256_file(dump),
             "database_listing_sha256": hashlib.sha256(pg_restore_listing(dump).encode()).hexdigest(),
-            "originals": files,
-            "assets": assets,
-            "unavailable_originals": missing_originals,
-            "unavailable_assets": missing_assets,
+            "complete": backup_is_complete(payload),
+            **payload,
         }
-        (destination / "manifest.json").write_text(
+        (staging / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        verify_checkpoint(destination)
-        return destination
-    except Exception:
-        shutil.rmtree(destination)
-        raise
+        verify_checkpoint(staging)
+    return destination
+
+
+def _checkpoint_manifest(checkpoint: Path) -> dict:
+    path = backup_file_path(checkpoint, "manifest.json")
+    if not path.is_file():
+        raise ValueError("Checkpoint manifest is missing")
+    with path.open("rb") as handle:
+        content = handle.read(MAX_MANIFEST_BYTES + 1)
+    if len(content) > MAX_MANIFEST_BYTES:
+        raise ValueError("Checkpoint manifest exceeds the size limit")
+    manifest = json.loads(content)
+    if (not isinstance(manifest, dict) or manifest.get("format") != 2
+            or manifest.get("database_format") != "postgresql-custom-v1"):
+        raise ValueError("Unsupported PostgreSQL checkpoint format")
+    manifest["complete"] = backup_is_complete(manifest)
+    return manifest
 
 
 def verify_checkpoint(checkpoint: Path) -> dict:
-    manifest = json.loads((checkpoint / "manifest.json").read_text(encoding="utf-8"))
-    dump = checkpoint / "database.dump"
-    if (manifest.get("format") != 2 or manifest.get("database_format") != "postgresql-custom-v1"
-            or _sha256(dump) != manifest.get("database_sha256")):
+    manifest = _checkpoint_manifest(checkpoint)
+    payload = backup_payload(manifest)
+    dump = backup_file_path(checkpoint, "database.dump")
+    if not dump.is_file():
+        raise ValueError("Checkpoint PostgreSQL dump is missing")
+    remaining = MAX_EXPANDED_BYTES - dump.stat().st_size
+    if remaining < 0 or sum(item["bytes"] for item in payload.values()) > remaining:
+        raise ValueError("Backup expanded size exceeds the limit")
+    if sha256_file(dump) != manifest.get("database_sha256"):
         raise ValueError("Checkpoint PostgreSQL dump hash mismatch")
     listing = pg_restore_listing(dump)
     pg_restore_validate(dump)
     if hashlib.sha256(listing.encode()).hexdigest() != manifest.get("database_listing_sha256"):
         raise ValueError("Checkpoint PostgreSQL dump listing mismatch")
-    recorded_names = {entry["name"] for entry in manifest.get("originals", [])}
-    recorded_names.update(entry["name"] for entry in manifest.get("unavailable_originals", []))
-    for name in recorded_names:
-        validate_original_name(name)
-    for entry in manifest.get("originals", []):
-        path = checkpoint / "originals" / entry["name"]
-        if not path.is_file() or path.stat().st_size != entry["bytes"] or _sha256(path) != entry["sha256"]:
-            raise ValueError(f"Checkpoint original hash mismatch: {entry['name']}")
-    for entry in manifest.get("assets", []):
-        key = entry["key"]
-        if (not isinstance(key, str) or not key or Path(key).is_absolute()
-                or "\\" in key or ":" in key or ".." in Path(key).parts):
-            raise ValueError("Unsafe asset storage key in checkpoint manifest")
-        path = (checkpoint / key).resolve()
-        if (not path.is_relative_to(checkpoint.resolve()) or not path.is_file()
-                or path.stat().st_size != entry["bytes"] or _sha256(path) != entry["sha256"]):
-            raise ValueError(f"Checkpoint asset hash mismatch: {key}")
+    for name, entry in payload.items():
+        path = backup_file_path(checkpoint, name)
+        if not path.is_file() or path.stat().st_size != entry["bytes"] or sha256_file(path) != entry["sha256"]:
+            raise ValueError(f"Checkpoint file hash mismatch: {name}")
     return manifest
 
 
 def restore_checkpoint(checkpoint: Path, destination: Path) -> None:
-    """Extract a validated DB dump and files; restoring into PG is always explicit."""
-    manifest = verify_checkpoint(checkpoint)
-    if destination.exists() and any(destination.iterdir()):
-        raise FileExistsError(destination)
-    destination.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(checkpoint / "database.dump", destination / "database.dump")
-    shutil.copytree(checkpoint / "originals", destination / "originals", dirs_exist_ok=True)
-    for entry in manifest.get("assets", []):
-        key = entry["key"]
-        target = destination / key
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(checkpoint / key, target)
+    """Copy manifest files to staging and verify that copy before publishing it."""
+    manifest = _checkpoint_manifest(checkpoint)
+    if not manifest["complete"]:
+        raise ValueError("Checkpoint is incomplete: referenced files were unavailable")
+    with staged_backup_directory(destination, allow_empty=True) as staging:
+        (staging / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        paths = ("database.dump", *backup_payload(manifest))
+        remaining = MAX_EXPANDED_BYTES
+        for name in paths:
+            file = backup_file_path(checkpoint, name)
+            if not file.is_file():
+                raise ValueError(f"Checkpoint file is missing: {name}")
+            with file.open("rb") as source:
+                _, size = copy_backup_file(source, staging / name, limit=remaining)
+            remaining -= size
+        verify_checkpoint(staging)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Create, verify or restore a NoteBuddy PostgreSQL checkpoint")
     parser.add_argument("action", choices=("create", "verify", "restore"))
-    parser.add_argument("path", type=Path, help="Checkpoint directory")
-    parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("path", type=Path, nargs="?", help="Checkpoint directory")
+    parser.add_argument("--data-dir", type=Path, default=settings.data_dir)
     parser.add_argument("--destination", type=Path)
     args = parser.parse_args()
     if args.action == "create":
-        if args.data_dir is None:
-            parser.error("create requires --data-dir")
-        create_checkpoint(args.data_dir.resolve(), args.path.resolve())
+        path = args.path or args.data_dir / "backups" / f"manual-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
+        create_checkpoint(args.data_dir.resolve(), path.absolute())
+        manifest = _checkpoint_manifest(path)
+    elif args.path is None:
+        parser.error(f"{args.action} requires a checkpoint directory")
     elif args.action == "verify":
-        verify_checkpoint(args.path.resolve())
+        path = args.path
+        manifest = verify_checkpoint(path)
     else:
         if args.destination is None:
             parser.error("restore requires --destination")
-        restore_checkpoint(args.path.resolve(), args.destination.resolve())
-    print(f"{args.action} verified: {args.path.resolve()}")
+        path = args.destination
+        restore_checkpoint(args.path, path)
+        manifest = _checkpoint_manifest(path)
+    print(f"{args.action} {'verified' if manifest['complete'] else 'incomplete'}: {path.absolute()}")
 
 
 if __name__ == "__main__":

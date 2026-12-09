@@ -11,7 +11,7 @@ export function getExpectedUserId(): string | undefined {
   return expectedUserId
 }
 
-export async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
+export async function authorizedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   if (expectedUserId) headers.set('X-Expected-User-Id', expectedUserId)
   const response = await fetch(resolveRequestInput(input), { ...init, headers, credentials: 'include' })
@@ -25,6 +25,11 @@ export async function request<T>(input: RequestInfo | URL, init?: RequestInit): 
     }
     throw error
   }
+  return response
+}
+
+export async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
+  const response = await authorizedFetch(input, init)
   // 204 No Content / 空响应体（如 DELETE 会话）不能再调用 response.json()，
   // 否则会因「unexpected end of JSON input」抛错，让本已成功的操作表现为失败。
   if (response.status === 204) return undefined as T
@@ -41,8 +46,10 @@ export async function request<T>(input: RequestInfo | URL, init?: RequestInit): 
 export async function readApiError(response: Response): Promise<ApiError> {
   const body = await response.text()
   let detail: unknown
+  let parsed: { detail?: unknown; message?: unknown; code?: unknown } | null = null
   try {
-    detail = (JSON.parse(body) as { detail?: unknown } | null)?.detail
+    parsed = JSON.parse(body) as { detail?: unknown; message?: unknown; code?: unknown } | null
+    detail = parsed?.detail
   } catch {
     // Keep plain-text upstream error bodies readable.
   }
@@ -58,9 +65,14 @@ export async function readApiError(response: Response): Promise<ApiError> {
     }).join('\n') || body
   } else if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
     message = detail.message
+  } else if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+    message = parsed.message
   }
   const code = detail && typeof detail === 'object' && 'code' in detail && typeof detail.code === 'string'
-    ? detail.code : undefined
+    ? detail.code
+    : typeof parsed?.code === 'string'
+      ? parsed.code
+      : undefined
   return new ApiError(message || `请求失败：${response.status}`, response.status, code)
 }
 

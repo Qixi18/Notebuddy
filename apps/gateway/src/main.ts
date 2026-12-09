@@ -6,7 +6,7 @@
  */
 
 import express, { type NextFunction, type Request, type Response } from 'express'
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { Readable } from 'node:stream'
 
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
@@ -21,7 +21,7 @@ import {
   type AuthDatabase,
 } from './auth/claim-authorization.js'
 import { startClaimOutboxWorker } from './auth/claim-outbox.js'
-import { startAccountDeletionWorker } from './auth/account-deletion.js'
+import { startAccountDeletionWorker, verificationIdentifiersForEmail } from './auth/account-deletion.js'
 import { checkAuthDatabase } from './auth/migrate.js'
 import { loadConfig, type GatewayConfig } from './config.js'
 import { buildIdentityHeaders, type Principal } from './identity/resolve.js'
@@ -30,6 +30,17 @@ import { collectResponseHeaders, sanitizeRequestHeaders } from './proxy/backend.
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const CLAIM_AUTH_COOKIE = 'nb_claim_authorization'
 const CLAIM_AUTH_COOKIE_PATH = '/api/v1/account/claims'
+const SIGNUP_BINDING_COOKIE = 'nb_signup_binding'
+const SIGNUP_BINDING_COOKIE_PATH = '/api/auth/email-otp'
+const SIGNUP_BINDING_TTL_MS = 15 * 60 * 1000
+const SANITIZED_AUTH_RESPONSE_PATHS = new Set([
+  '/api/auth/get-session',
+  '/api/auth/sign-in/email',
+  '/api/auth/sign-in/email-otp',
+  '/api/auth/sign-in/anonymous',
+  '/api/auth/sign-up/email',
+  '/api/auth/email-otp/verify-email',
+])
 const OPERATOR_ONLY_PATHS = new Set([
   '/api/v1/settings', '/api/v1/web-search/status', '/api/v1/config/status',
   '/api/v1/config/check/deepseek', '/api/v1/config/check/embedding', '/api/v1/config/check/tavily',
@@ -43,20 +54,205 @@ function authSessionFailureStatus(error: unknown): number {
   return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500 ? statusCode : 503
 }
 
-function readClaimAuthorizationCookie(req: Request): string | null {
+function readCookieValue(req: Request, cookieName: string, maxLength = 256): string | null {
   const cookieHeader = req.headers.cookie
   if (!cookieHeader) return null
   for (const cookie of cookieHeader.split(';')) {
     const separator = cookie.indexOf('=')
-    if (separator < 0 || cookie.slice(0, separator).trim() !== CLAIM_AUTH_COOKIE) continue
+    if (separator < 0 || cookie.slice(0, separator).trim() !== cookieName) continue
     try {
       const value = decodeURIComponent(cookie.slice(separator + 1).trim())
-      return value && value.length <= 128 ? value : null
+      return value && value.length <= maxLength ? value : null
     } catch {
       return null
     }
   }
   return null
+}
+
+function readClaimAuthorizationCookie(req: Request): string | null {
+  return readCookieValue(req, CLAIM_AUTH_COOKIE, 128)
+}
+
+function signupBindingCookieOptions(req: Request, config: GatewayConfig) {
+  const secure = config.deploymentMode === 'shared' || req.headers.origin === 'app://notebuddy'
+  return {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? 'none' as const : 'lax' as const,
+    path: SIGNUP_BINDING_COOKIE_PATH,
+  }
+}
+
+function signSignupBinding(secret: string, userId: string, normalizedEmail: string): string {
+  const mac = createHmac('sha256', secret)
+    .update(`signup-binding-v1.${userId}.${normalizedEmail}`)
+    .digest('hex')
+  return `${userId}.${mac}`
+}
+
+function verifySignupBinding(secret: string, raw: string, normalizedEmail: string): string | null {
+  const dot = raw.lastIndexOf('.')
+  if (dot <= 0) return null
+  const userId = raw.slice(0, dot)
+  const suppliedMac = raw.slice(dot + 1)
+  if (!userId || !/^[0-9a-f]{64}$/.test(suppliedMac)) return null
+  const expectedMac = createHmac('sha256', secret)
+    .update(`signup-binding-v1.${userId}.${normalizedEmail}`)
+    .digest('hex')
+  const a = Buffer.from(suppliedMac, 'hex')
+  const b = Buffer.from(expectedMac, 'hex')
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null
+  return userId
+}
+
+function enforceExpectedUserId(req: Request, res: Response, actualUserId: string): boolean {
+  const expectedUserId = req.headers['x-expected-user-id']
+  if (typeof expectedUserId === 'string' && expectedUserId !== actualUserId) {
+    res.setHeader('Cache-Control', 'no-store')
+    res.status(409).json({
+      detail: { code: 'ACCOUNT_CHANGED', message: 'account changed; reload before retrying' },
+    })
+    return false
+  }
+  return true
+}
+
+function trustedClientIp(req: Request, config: GatewayConfig): string {
+  if (config.trustProxy) {
+    const forwarded = req.headers['x-forwarded-for']
+    if (typeof forwarded === 'string' && forwarded.trim()) {
+      const first = forwarded.split(',')[0]?.trim()
+      if (first) return first
+    }
+    if (typeof req.ip === 'string' && req.ip.trim()) return req.ip.trim()
+  }
+  return req.socket.remoteAddress || '127.0.0.1'
+}
+
+function sanitizeAuthJsonPayload(payload: unknown): unknown {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
+  const record = { ...(payload as Record<string, unknown>) }
+  delete record.token
+  if (record.session && typeof record.session === 'object' && !Array.isArray(record.session)) {
+    const session = { ...(record.session as Record<string, unknown>) }
+    delete session.token
+    record.session = session
+  }
+  return record
+}
+
+async function invokeBetterAuth(
+  auth: Auth,
+  config: GatewayConfig,
+  req: Request,
+  rawBody?: string,
+): Promise<globalThis.Response> {
+  const headers = fromNodeHeaders(req.headers)
+  headers.delete('x-forwarded-for')
+  headers.delete('x-real-ip')
+  headers.delete('cf-connecting-ip')
+  headers.set('x-nb-client-ip', trustedClientIp(req, config))
+  if (rawBody !== undefined) {
+    headers.delete('content-length')
+    if (!headers.has('content-type')) headers.set('content-type', 'application/json')
+  }
+  const url = `${config.authBaseUrl.replace(/\/+$/, '')}${req.originalUrl}`
+  const init: RequestInit = {
+    method: req.method,
+    headers,
+  }
+  if (rawBody !== undefined && !['GET', 'HEAD'].includes(req.method)) {
+    init.body = rawBody
+  }
+  return auth.handler(new globalThis.Request(url, init))
+}
+
+async function sendBetterAuthResponse(
+  res: Response,
+  upstream: globalThis.Response,
+  sanitizeJson: boolean,
+  extraCookies: string[] = [],
+): Promise<void> {
+  res.status(upstream.status)
+  const setCookies = [...upstream.headers.getSetCookie(), ...extraCookies]
+  if (setCookies.length > 0) res.setHeader('Set-Cookie', setCookies)
+  upstream.headers.forEach((value, name) => {
+    const lower = name.toLowerCase()
+    if (lower === 'set-cookie' || lower === 'content-length' || lower === 'transfer-encoding') return
+    res.setHeader(name, value)
+  })
+  res.setHeader('Cache-Control', 'no-store')
+  const contentType = upstream.headers.get('content-type') ?? ''
+  if (sanitizeJson && contentType.includes('application/json')) {
+    const text = await upstream.text()
+    if (!text.trim()) {
+      res.end()
+      return
+    }
+    try {
+      const parsed = JSON.parse(text)
+      res.json(sanitizeAuthJsonPayload(parsed))
+      return
+    } catch {
+      res.send(text)
+      return
+    }
+  }
+  const buffer = Buffer.from(await upstream.arrayBuffer())
+  res.send(buffer)
+}
+
+async function prepareFreshEmailSignUp(
+  db: AuthDatabase,
+  normalizedEmail: string,
+): Promise<'proceed' | 'already_verified'> {
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    const found = await client.query<{
+      id: string
+      email: string
+      email_verified: boolean
+      is_anonymous: boolean | null
+    }>(
+      `SELECT "id", "email", "emailVerified" AS email_verified, "isAnonymous" AS is_anonymous
+       FROM "user"
+       WHERE lower("email") = $1
+       FOR UPDATE`,
+      [normalizedEmail],
+    )
+    const existing = found.rows[0]
+    if (!existing) {
+      await client.query('COMMIT')
+      return 'proceed'
+    }
+    if (existing.email_verified === true) {
+      await client.query('COMMIT')
+      return 'already_verified'
+    }
+    if (existing.is_anonymous === true) {
+      await client.query('COMMIT')
+      return 'already_verified'
+    }
+    // Remove unverified pre-registration state so a prior actor's password or
+    // OTP can never be activated by the real mailbox owner.
+    const identifiers = verificationIdentifiersForEmail(existing.email)
+    await client.query('DELETE FROM "session" WHERE "userId" = $1', [existing.id])
+    await client.query('DELETE FROM "account" WHERE "userId" = $1', [existing.id])
+    await client.query(
+      'DELETE FROM "verification" WHERE lower("identifier") = ANY($1::text[])',
+      [identifiers.map((item) => item.toLowerCase())],
+    )
+    await client.query('DELETE FROM "user" WHERE "id" = $1', [existing.id])
+    await client.query('COMMIT')
+    return 'proceed'
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
 }
 
 function claimCookieOptions(req: Request, config: GatewayConfig) {
@@ -85,6 +281,27 @@ function clearClaimAuthorizationCookie(req: Request, res: Response, config: Gate
 export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: AuthDatabase): express.Express {
   const app = express()
   app.disable('x-powered-by')
+
+  // Per-instance sliding-window counters used BEFORE destructive signup cleanup
+  // or Better Auth OTP rotation so abusive/invalid requests never invalidate
+  // an existing pending registration or active OTP.
+  const preLimitBuckets = new Map<string, number[]>()
+  const consumeWindow = (key: string, windowMs: number, max: number): boolean => {
+    const now = Date.now()
+    const recent = (preLimitBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs)
+    if (recent.length >= max) {
+      preLimitBuckets.set(key, recent)
+      return false
+    }
+    recent.push(now)
+    preLimitBuckets.set(key, recent)
+    if (preLimitBuckets.size > 4096) {
+      for (const [bucketKey, timestamps] of preLimitBuckets) {
+        if (timestamps.every((ts) => now - ts >= windowMs)) preLimitBuckets.delete(bucketKey)
+      }
+    }
+    return true
+  }
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin
@@ -137,6 +354,12 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     }
     try {
       const headers = fromNodeHeaders(req.headers)
+      const current = await auth.api.getSession({ headers })
+      if (!current?.user || !current.session) {
+        res.status(401).json({ detail: 'session unavailable' })
+        return
+      }
+      if (!enforceExpectedUserId(req, res, current.user.id)) return
       const sessions = await auth.api.listSessions({ headers })
       const target = sessions.find((session) => session.id === sessionId)
       if (!target) {
@@ -171,6 +394,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         res.status(401).json({ detail: 'authentication required' })
         return
       }
+      if (!enforceExpectedUserId(req, res, current.user.id)) return
       if (!(current.user as { isAnonymous?: boolean }).isAnonymous) {
         res.status(403).json({ detail: 'only an anonymous account can start a claim' })
         return
@@ -213,6 +437,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         res.status(401).json({ detail: 'authentication required' })
         return
       }
+      if (!enforceExpectedUserId(req, res, current.user.id)) return
       if ((current.user as { isAnonymous?: boolean }).isAnonymous || !current.user.emailVerified) {
         res.status(403).json({ detail: 'a verified registered account is required' })
         return
@@ -290,6 +515,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         res.status(401).json({ detail: 'authentication required' })
         return
       }
+      if (!enforceExpectedUserId(req, res, current.user.id)) return
       if ((current.user as { isAnonymous?: boolean }).isAnonymous || !current.user.emailVerified) {
         res.status(403).json({ detail: 'a verified registered account is required' })
         return
@@ -335,6 +561,14 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       }
       if (!preview.ready) {
         res.status(409).json({ detail: 'some resources need attention before they can be claimed' })
+        return
+      }
+      const expectedManifestHash = typeof req.body?.expected_manifest_hash === 'string'
+        ? req.body.expected_manifest_hash.trim()
+        : ''
+      if (expectedManifestHash && preview.manifest_hash !== expectedManifestHash) {
+        res.setHeader('Cache-Control', 'no-store')
+        res.status(409).json({ detail: '资源清单已变化，请刷新预览后重新确认迁移' })
         return
       }
       const requestHash = createHash('sha256').update(JSON.stringify({
@@ -385,6 +619,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         res.status(401).json({ detail: 'authentication required' })
         return
       }
+      if (!enforceExpectedUserId(req, res, current.user.id)) return
       const found = await authDatabase.query<{
         id: string
         payload: Record<string, string | number>
@@ -444,9 +679,26 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         res.status(401).json({ detail: 'authentication required' })
         return
       }
+      if (!enforceExpectedUserId(req, res, current.user.id)) return
+      const isAnonymous = Boolean((current.user as { isAnonymous?: boolean }).isAnonymous)
+      if (!isAnonymous) {
+        const createdAtRaw = (current.session as { createdAt?: Date | string }).createdAt
+        const createdAtMs = createdAtRaw instanceof Date
+          ? createdAtRaw.getTime()
+          : typeof createdAtRaw === 'string'
+            ? Date.parse(createdAtRaw)
+            : Number.NaN
+        if (!Number.isFinite(createdAtMs) || Date.now() - createdAtMs > config.deletionFreshSessionWindowMs) {
+          res.setHeader('Cache-Control', 'no-store')
+          res.status(403).json({
+            detail: { code: 'REAUTH_REQUIRED', message: '为了账户安全，请重新登录后再注销账户' },
+          })
+          return
+        }
+      }
       const principal = {
         id: current.user.id,
-        kind: (current.user as { isAnonymous?: boolean }).isAnonymous ? 'anonymous' as const : 'user' as const,
+        kind: isAnonymous ? 'anonymous' as const : 'user' as const,
       }
       const upstream = await fetch(`${config.backendUrl}/api/v1/identity/deletion`, {
         method: 'POST',
@@ -471,8 +723,176 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     }
   })
 
+  // Guard email sign-up against pre-registration password takeover (C2):
+  // validate payload and enforce rate limits BEFORE touching any existing
+  // unverified registration; verified duplicates return an opaque response
+  // without mutating credentials or emitting OTPs; browser sessions receive a
+  // signed HttpOnly cookie binding the OTP verification to this signup attempt.
+  app.post('/api/auth/sign-up/email', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : ''
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : ''
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : ''
+    const normalizedEmail = rawEmail.toLowerCase()
+    if (
+      !rawName
+      || rawName.length > 100
+      || !normalizedEmail
+      || normalizedEmail.length > 254
+      || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+      || rawPassword.length < 8
+      || rawPassword.length > 128
+    ) {
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(400).json({ detail: '请填写有效的昵称、邮箱与 8–128 位密码' })
+      return
+    }
+    const clientIp = trustedClientIp(req, config)
+    if (
+      !consumeWindow(`signup-ip:${clientIp}`, 60_000, 20)
+      || !consumeWindow(`signup-email:${normalizedEmail}`, 10 * 60_000, 6)
+    ) {
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(429).json({ detail: '请求过于频繁，请稍后再试' })
+      return
+    }
+    try {
+      if (authDatabase) {
+        const outcome = await prepareFreshEmailSignUp(authDatabase, normalizedEmail)
+        if (outcome === 'already_verified') {
+          res.clearCookie(SIGNUP_BINDING_COOKIE, signupBindingCookieOptions(req, config))
+          res.setHeader('Cache-Control', 'no-store')
+          res.status(200).json({ status: true })
+          return
+        }
+      }
+      const upstream = await invokeBetterAuth(auth, config, req, JSON.stringify(req.body ?? {}))
+      if (upstream.ok && authDatabase) {
+        const created = await authDatabase.query<{ id: string }>(
+          `SELECT "id" FROM "user" WHERE lower("email") = $1 AND "emailVerified" = false`,
+          [normalizedEmail],
+        )
+        const userId = created.rows[0]?.id
+        if (userId) {
+          res.cookie(
+            SIGNUP_BINDING_COOKIE,
+            signSignupBinding(config.authSecret, userId, normalizedEmail),
+            {
+              ...signupBindingCookieOptions(req, config),
+              maxAge: SIGNUP_BINDING_TTL_MS,
+            },
+          )
+        }
+      }
+      await sendBetterAuthResponse(res, upstream, true)
+    } catch (error) {
+      const status = authSessionFailureStatus(error)
+      console.error('[gateway] sign-up handler failed:', status, error instanceof Error ? error.name : 'unknown error')
+      res.status(status).json({ detail: '注册服务暂时不可用，请稍后重试' })
+    }
+  })
+
+  app.post('/api/auth/email-otp/verify-email', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : ''
+    const normalizedEmail = rawEmail.toLowerCase()
+    const rawBinding = readCookieValue(req, SIGNUP_BINDING_COOKIE, 256)
+    try {
+      if (authDatabase && normalizedEmail) {
+        const current = await authDatabase.query<{ id: string; email_verified: boolean }>(
+          `SELECT "id", "emailVerified" AS email_verified FROM "user" WHERE lower("email") = $1`,
+          [normalizedEmail],
+        )
+        const row = current.rows[0]
+        const boundUserId = rawBinding ? verifySignupBinding(config.authSecret, rawBinding, normalizedEmail) : null
+        // Require a valid signup-binding cookie whenever activating an unverified
+        // registration so a stale OTP cannot activate a different signup's password.
+        if (!row || row.email_verified || !boundUserId || row.id !== boundUserId) {
+          res.clearCookie(SIGNUP_BINDING_COOKIE, signupBindingCookieOptions(req, config))
+          res.setHeader('Cache-Control', 'no-store')
+          res.status(409).json({
+            detail: { code: 'SIGNUP_EXPIRED', message: '注册验证会话已变更，请重新填写注册信息并获取新验证码' },
+          })
+          return
+        }
+      }
+      const upstream = await invokeBetterAuth(auth, config, req, JSON.stringify(req.body ?? {}))
+      if (upstream.ok) {
+        res.clearCookie(SIGNUP_BINDING_COOKIE, signupBindingCookieOptions(req, config))
+      }
+      await sendBetterAuthResponse(res, upstream, true)
+    } catch (error) {
+      const status = authSessionFailureStatus(error)
+      console.error('[gateway] email verification failed:', status, error instanceof Error ? error.name : 'unknown error')
+      res.status(status).json({ detail: '邮箱验证服务暂时不可用，请稍后重试' })
+    }
+  })
+
+  app.post('/api/auth/email-otp/send-verification-otp', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : ''
+    const normalizedEmail = rawEmail.toLowerCase()
+    const otpType = typeof req.body?.type === 'string' ? req.body.type : ''
+    const rawBinding = readCookieValue(req, SIGNUP_BINDING_COOKIE, 256)
+    try {
+      if (otpType === 'email-verification' && authDatabase && normalizedEmail) {
+        const current = await authDatabase.query<{ id: string; email_verified: boolean }>(
+          `SELECT "id", "emailVerified" AS email_verified FROM "user" WHERE lower("email") = $1`,
+          [normalizedEmail],
+        )
+        const row = current.rows[0]
+        const boundUserId = rawBinding ? verifySignupBinding(config.authSecret, rawBinding, normalizedEmail) : null
+        if (!row || row.email_verified || !boundUserId || row.id !== boundUserId) {
+          res.clearCookie(SIGNUP_BINDING_COOKIE, signupBindingCookieOptions(req, config))
+          res.setHeader('Cache-Control', 'no-store')
+          res.status(409).json({
+            detail: { code: 'SIGNUP_EXPIRED', message: '注册验证会话已变更，请重新填写注册信息并获取新验证码' },
+          })
+          return
+        }
+      }
+      // Enforce per-recipient OTP cooldown BEFORE Better Auth rotates the stored OTP.
+      if (normalizedEmail && !consumeWindow(`otp-recipient:${normalizedEmail}`, 10 * 60_000, 6)) {
+        res.setHeader('Cache-Control', 'no-store')
+        if (otpType === 'sign-in' || otpType === 'forget-password') {
+          res.status(200).json({ success: true })
+          return
+        }
+        res.status(429).json({ detail: '验证码发送过于频繁，请稍后再试' })
+        return
+      }
+      const upstream = await invokeBetterAuth(auth, config, req, JSON.stringify(req.body ?? {}))
+      await sendBetterAuthResponse(res, upstream, false)
+    } catch (error) {
+      const status = authSessionFailureStatus(error)
+      console.error('[gateway] send-verification-otp failed:', status, error instanceof Error ? error.name : 'unknown error')
+      res.status(status).json({ detail: '验证码发送失败，请稍后重试' })
+    }
+  })
+
+  app.post('/api/auth/email-otp/request-password-reset', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : ''
+    const normalizedEmail = rawEmail.toLowerCase()
+    try {
+      if (normalizedEmail && !consumeWindow(`otp-recipient:${normalizedEmail}`, 10 * 60_000, 6)) {
+        res.setHeader('Cache-Control', 'no-store')
+        res.status(200).json({ success: true })
+        return
+      }
+      const upstream = await invokeBetterAuth(auth, config, req, JSON.stringify(req.body ?? {}))
+      await sendBetterAuthResponse(res, upstream, false)
+    } catch (error) {
+      const status = authSessionFailureStatus(error)
+      console.error('[gateway] request-password-reset failed:', status, error instanceof Error ? error.name : 'unknown error')
+      res.status(status).json({ detail: '验证码发送失败，请稍后重试' })
+    }
+  })
+
   // Better Auth handles the remaining login/registration/anonymous/password flows.
   app.all('/api/auth/*', async (req: Request, res: Response, next: NextFunction) => {
+    // Resolve trusted client IP BEFORE stripping proxy headers so GATEWAY_TRUST_PROXY=true works.
+    const clientIp = trustedClientIp(req, config)
+    delete req.headers['x-forwarded-for']
+    delete req.headers['x-real-ip']
+    delete req.headers['cf-connecting-ip']
+    req.headers['x-nb-client-ip'] = clientIp
     if (req.method === 'POST' && req.path === '/api/auth/sign-in/anonymous') {
       try {
         const timestamp = String(Math.floor(Date.now() / 1000))
@@ -500,6 +920,25 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         return
       }
     }
+    if (SANITIZED_AUTH_RESPONSE_PATHS.has(req.path)) {
+      try {
+        let rawBody: string | undefined
+        if (!['GET', 'HEAD'].includes(req.method)) {
+          const chunks: Buffer[] = []
+          for await (const chunk of req) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+          }
+          rawBody = Buffer.concat(chunks).toString('utf8')
+        }
+        const upstream = await invokeBetterAuth(auth, config, req, rawBody)
+        await sendBetterAuthResponse(res, upstream, true)
+      } catch (error) {
+        const status = authSessionFailureStatus(error)
+        console.error('[gateway] auth handler failed:', status, error instanceof Error ? error.name : 'unknown error')
+        res.status(status).json({ detail: 'authentication unavailable' })
+      }
+      return
+    }
     next()
   }, toNodeHandler(auth))
 
@@ -525,13 +964,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       return
     }
 
-    const expectedUserId = req.headers['x-expected-user-id']
-    if (typeof expectedUserId === 'string' && expectedUserId !== principal.id) {
-      res.status(409).json({
-        detail: { code: 'ACCOUNT_CHANGED', message: 'account changed; reload before retrying' },
-      })
-      return
-    }
+    if (!enforceExpectedUserId(req, res, principal.id)) return
 
     const target = `${config.backendUrl}${req.originalUrl}`
     const headers = sanitizeRequestHeaders(req.headers)

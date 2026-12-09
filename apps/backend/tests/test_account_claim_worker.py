@@ -5,9 +5,7 @@ The claim is leased before the Saga runs, so ``claim.status`` is already
 manifest ledger must be persisted by the worker itself, resources must actually
 move, and only then may the claim complete and the source principal retire.
 
-``conftest.py`` truncates every business table at the module boundary, so the
-claim queue contains only the rows created by this module and the tests never
-rewrite another test's data.
+Each test starts with an empty global claim queue in the isolated run schema.
 """
 
 from __future__ import annotations
@@ -20,10 +18,10 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.db.account_models import AccountClaim, AccountClaimItem
 from app.db.database import SessionLocal
-from app.db.identity_models import UserPrincipal
+from app.db.identity_models import UserPrincipal, UserSystemPolicy
 from app.db.migrate import migrate_database
 from app.db.model_utils import new_id, utc_now
-from app.db.models import Course
+from app.db.models import Course, CurriculumImport
 from app.services import account_claim as account_claim_service
 from app.services.account_claim import (
     claim_next_account_claim,
@@ -34,6 +32,9 @@ from app.services.account_claim import (
 )
 from app.services.account_claim_manifest import build_account_claim_manifest
 from app.services.errors import ApplicationError
+from app.services.user_usage import assert_storage_quota, storage_usage_bytes
+
+pytestmark = pytest.mark.usefixtures("isolated_business_tables")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -212,6 +213,117 @@ def test_resuming_a_claim_reuses_the_existing_ledger() -> None:
     assert untouched is not None and untouched.owner_id == source_id
     assert source is not None and source.status == "retired"
     assert len(_items(claim.id)) == 1
+
+
+@pytest.fixture
+def storage_policy(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    settings.originals_dir.mkdir()
+    with SessionLocal() as db:
+        original_limit = db.get(UserSystemPolicy, 1).registered_storage_bytes
+
+    def set_limit(limit):
+        with SessionLocal() as db:
+            db.get(UserSystemPolicy, 1).registered_storage_bytes = limit
+            db.commit()
+
+    yield set_limit
+    set_limit(original_limit)
+
+
+def _curriculum(db, owner_id: str, content: bytes) -> str:
+    record_id = new_id()
+    filename = f"curriculum-{record_id}.pdf"
+    (settings.originals_dir / filename).write_bytes(content)
+    db.add(CurriculumImport(id=record_id, owner_id=owner_id, stored_filename=filename,
+                            principal_version=db.get(UserPrincipal, owner_id).status_version, status="confirmed"))
+    return record_id
+
+
+def _partial_curriculum_transfer(db, claim: AccountClaim, moved: str, pending: str) -> None:
+    db.get(CurriculumImport, moved).owner_id = claim.target_owner_id
+    db.add_all(AccountClaimItem(
+        claim_id=claim.id, resource_type="curriculum_imports", resource_id=resource_id,
+        source_owner_id=claim.source_owner_id, target_owner_id=claim.target_owner_id,
+        status=status, expected_hash=claim.manifest_hash,
+    ) for resource_id, status in ((moved, "transferred"), (pending, "pending")))
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_claim_waits_until_target_has_space_for_all_originals(storage_policy, resume) -> None:
+    source_id, target_id = _seed_principals()
+    with SessionLocal() as db:
+        first = _curriculum(db, source_id, b"abc")
+        second = _curriculum(db, source_id, b"def")
+        _curriculum(db, target_id, b"ghij")
+        db.commit()
+    storage_policy(9)
+    claim_id = _record_claim(source_id, target_id).id
+    with SessionLocal() as db:
+        claim = freeze_account_claim(db, claim_id=claim_id)
+        if resume:
+            _partial_curriculum_transfer(db, claim, first, second)
+            db.commit()
+
+    _lease_and_run(claim_id)
+    with SessionLocal() as db:
+        claim = db.get(AccountClaim, claim_id)
+        assert claim.status == "failed_retryable"
+        assert claim.error_code == "storage_quota_exceeded"
+        assert db.get(CurriculumImport, first).owner_id == (target_id if resume else source_id)
+        assert db.get(CurriculumImport, second).owner_id == source_id
+        assert storage_usage_bytes(db, target_id) == (7 if resume else 4)
+        assert db.get(UserPrincipal, source_id).status == "frozen"
+        claim.updated_at = utc_now() - timedelta(seconds=21)
+        db.commit()
+
+    storage_policy(10)
+    _lease_and_run(claim_id)
+    with SessionLocal() as db:
+        claim = db.get(AccountClaim, claim_id)
+        assert claim.status == "completed", claim.error_code
+        assert db.get(CurriculumImport, first).owner_id == target_id
+        assert db.get(CurriculumImport, second).owner_id == target_id
+        assert storage_usage_bytes(db, target_id) == 10
+
+
+def test_started_claim_reserves_remaining_space_from_other_claims_and_uploads(storage_policy) -> None:
+    first_source, target_id = _seed_principals()
+    second_source, _ = _seed_principals()
+    with SessionLocal() as db:
+        moved = _curriculum(db, first_source, b"ab")
+        pending = _curriculum(db, first_source, b"cdef")
+        competing = _curriculum(db, second_source, b"ghijk")
+        db.commit()
+    storage_policy(10)
+    first_claim = _record_claim(first_source, target_id)
+    second_claim = _record_claim(second_source, target_id)
+    first_claim_id, second_claim_id = first_claim.id, second_claim.id
+    with SessionLocal() as db:
+        first_claim = freeze_account_claim(db, claim_id=first_claim_id)
+        _partial_curriculum_transfer(db, first_claim, moved, pending)
+        first_claim.status = "failed_retryable"
+        db.commit()
+        freeze_account_claim(db, claim_id=second_claim_id)
+
+    with SessionLocal() as db, pytest.raises(ApplicationError) as rejected:
+        assert_storage_quota(db, target_id, 5)
+    assert rejected.value.status_code == 413
+
+    _lease_and_run(second_claim_id)
+    with SessionLocal() as db:
+        assert db.get(AccountClaim, second_claim_id).error_code == "storage_quota_exceeded"
+        assert db.get(CurriculumImport, competing).owner_id == second_source
+        first_claim = db.get(AccountClaim, first_claim_id)
+        first_claim.updated_at = utc_now() - timedelta(seconds=21)
+        db.commit()
+
+    _lease_and_run(first_claim_id)
+    with SessionLocal() as db:
+        assert db.get(AccountClaim, first_claim_id).status == "completed"
+        assert storage_usage_bytes(db, target_id) == 6
+        db.get(AccountClaim, second_claim_id).status = "cancelled"
+        db.commit()
 
 
 def test_a_completed_claim_is_not_executed_twice() -> None:

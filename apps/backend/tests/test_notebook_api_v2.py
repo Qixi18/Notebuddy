@@ -372,6 +372,10 @@ def test_notebook_relations_reject_cross_owner_and_hide_legacy_links(client, ses
 
     course_a, book_a = _ready_book(session, title="主体 A", course_name="A")
     course_b, book_b = _ready_book(session, title="主体 B", course_name="B")
+    from app.db.identity_models import UserPrincipal
+
+    session.add_all([UserPrincipal(id="owner-a"), UserPrincipal(id="owner-b")])
+    session.flush()
     course_a.owner_id, book_a.owner_id = "owner-a", "owner-a"
     course_b.owner_id, book_b.owner_id = "owner-b", "owner-b"
     session.commit()

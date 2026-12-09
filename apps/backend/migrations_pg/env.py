@@ -5,6 +5,7 @@ from sqlalchemy import engine_from_config, pool, text
 
 from app.db import models  # noqa: F401
 from app.db.database import Base
+from app.db.pg_check import require_business_database
 
 config = context.config
 target_metadata = Base.metadata
@@ -29,6 +30,7 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        require_business_database(connection)
         # Alembic defaults version_num to VARCHAR(32), shorter than several
         # descriptive revision IDs in this migration line.
         connection.execute(text(

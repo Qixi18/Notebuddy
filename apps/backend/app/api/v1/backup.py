@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +15,12 @@ from app.core.identity import current_principal
 from app.db.database import get_db
 from app.db.models import BackupRecord
 from app.schemas.api import BackupExportRequest, BackupPreviewRead, BackupRecordRead
-from app.services.backup import create_backup_archive, preview_backup, restore_backup_to_empty
+from app.services.backup import (
+    MAX_ARCHIVE_BYTES,
+    create_backup_archive,
+    preview_backup,
+    restore_backup_to_empty,
+)
 
 
 def _require_local_operator() -> None:
@@ -40,7 +44,7 @@ def export_backup(payload: BackupExportRequest, db: Session = Depends(get_db)) -
     try:
         manifest = create_backup_archive(settings.data_dir, destination, course_id=payload.course_id)
         record.path = str(destination)
-        record.status = "completed"
+        record.status = "completed" if manifest["complete"] else "incomplete"
         record.manifest_json = json.dumps(manifest, ensure_ascii=False)
         record.completed_at = datetime.now(UTC)
     except Exception as exc:
@@ -55,18 +59,20 @@ def _temporary_upload(file: UploadFile) -> Path:
     suffix = Path(file.filename or "backup.zip").suffix.lower()
     if suffix not in {".zip", ".notebuddy"}:
         raise HTTPException(status_code=415, detail="备份必须是 ZIP 文件")
-    with tempfile.NamedTemporaryFile(prefix="notebuddy-import-", suffix=".zip", delete=False) as handle:
-        path = Path(handle.name)
-        try:
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="notebuddy-import-", suffix=".zip", delete=False) as handle:
+            path = Path(handle.name)
             total = 0
             while chunk := file.file.read(1024 * 1024):
                 total += len(chunk)
-                if total > 2 * 1024 * 1024 * 1024:
+                if total > MAX_ARCHIVE_BYTES:
                     raise HTTPException(status_code=413, detail="备份文件过大")
                 handle.write(chunk)
-        except Exception:
+    except Exception:
+        if path is not None:
             path.unlink(missing_ok=True)
-            raise
+        raise
     return path
 
 
@@ -108,7 +114,6 @@ def restore_backup_upload(
     except Exception as exc:
         record.status = "failed"
         record.error_message = str(exc)
-        shutil.rmtree(destination, ignore_errors=True)
     finally:
         path.unlink(missing_ok=True)
     db.commit()

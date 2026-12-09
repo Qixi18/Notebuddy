@@ -7,13 +7,16 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import delete, select, update
 
+from app.core.config import settings
 from app.db.account_models import AccountClaim, AccountDeletion
 from app.db.database import SessionLocal
-from app.db.identity_models import UserDailyUsage, UserPrincipal
+from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy
 from app.db.migrate import migrate_database
 from app.db.model_utils import new_id, utc_now
+from app.db.models import Course, CurriculumImport, Material
 from app.services.account_deletion import (
     claim_next_account_deletion,
+    expire_old_anonymous_accounts,
     process_account_deletion,
     request_account_deletion,
 )
@@ -240,3 +243,70 @@ def test_principal_frozen_by_another_lifecycle_cannot_request_deletion() -> None
     with SessionLocal() as db, pytest.raises(ApplicationError) as conflict:
         request_account_deletion(db, principal_id)
     assert conflict.value.status_code == 409
+
+
+def test_expiration_rechecks_activity_before_freezing(monkeypatch) -> None:
+    refreshed_id = _seed(kind="anonymous")
+    expired_id = _seed(kind="anonymous")
+    now = utc_now()
+    with SessionLocal() as db:
+        policy = db.get(UserSystemPolicy, 1)
+        db.execute(update(UserPrincipal).where(UserPrincipal.id.in_((refreshed_id, expired_id))).values(
+            last_seen_at=now - timedelta(days=policy.anonymous_retention_days + 1),
+        ))
+        db.commit()
+
+    with SessionLocal() as db:
+        scan = db.scalars
+
+        def refresh_after_scan(*args, **kwargs):
+            rows = scan(*args, **kwargs)
+            with SessionLocal() as activity:
+                activity.execute(update(UserPrincipal).where(UserPrincipal.id == refreshed_id).values(last_seen_at=now))
+                activity.commit()
+            return rows
+
+        monkeypatch.setattr(db, "scalars", refresh_after_scan)
+        assert expire_old_anonymous_accounts(db, now=now) == 1
+
+    with SessionLocal() as db:
+        assert db.get(UserPrincipal, refreshed_id).status == "active"
+        assert db.get(UserPrincipal, expired_id).status == "frozen"
+        assert db.scalar(select(AccountDeletion).where(AccountDeletion.principal_id == refreshed_id)) is None
+        db.execute(delete(AccountDeletion).where(AccountDeletion.principal_id == expired_id))
+        db.commit()
+
+
+def test_deletion_removes_owned_originals_and_preserves_other_files(deletion_factory, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    settings.originals_dir.mkdir()
+    owner_id, other_id = _seed(), _seed()
+    originals = {name: settings.originals_dir / name for name in ("curriculum.pdf", "legacy.pdf", "shared.pdf")}
+    for path in originals.values():
+        path.write_bytes(b"account deletion test")
+    unrelated = tmp_path / "unrelated.pdf"
+    unrelated.write_bytes(b"unrelated")
+
+    course_id = new_id()
+    with SessionLocal() as db:
+        db.add(Course(id=course_id, owner_id=owner_id, name="Legacy course"))
+        db.flush()
+        db.add(Material(course_id=course_id, lecture_title="Legacy material", original_filename="legacy.pdf",
+                        stored_filename="legacy.pdf", size_bytes=20, status="completed"))
+        db.add_all(CurriculumImport(owner_id=principal, principal_version=1, stored_filename=name, status="confirmed")
+                   for principal, name in ((owner_id, "curriculum.pdf"), (owner_id, "shared.pdf"),
+                                           (other_id, "shared.pdf"), (owner_id, "../unrelated.pdf")))
+        db.commit()
+
+    deletion = deletion_factory(owner_id)
+    lease = _claim_deletion(deletion.id)
+    process_account_deletion(lease.deletion_id, lease.lease_token)
+
+    with SessionLocal() as db:
+        assert db.get(AccountDeletion, deletion.id).status == "completed"
+        assert db.scalar(select(CurriculumImport).where(CurriculumImport.owner_id == owner_id)) is None
+        assert db.scalar(select(CurriculumImport).where(CurriculumImport.owner_id == other_id)) is not None
+    assert not originals["curriculum.pdf"].exists()
+    assert not originals["legacy.pdf"].exists()
+    assert originals["shared.pdf"].read_bytes() == b"account deletion test"
+    assert unrelated.read_bytes() == b"unrelated"

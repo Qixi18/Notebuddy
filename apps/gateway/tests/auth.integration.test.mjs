@@ -678,6 +678,7 @@ pgTest('email verification gates password sign-in and the user can revoke their 
     })
     const signupBody = await signup.text()
     assert.equal(signup.status, 200, signupBody)
+    const signupCookie = signup.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
     const registered = JSON.parse(signupBody)
     assert.equal(registered.user.emailVerified, false)
     assert.equal(sentEmails.length, 1)
@@ -691,7 +692,7 @@ pgTest('email verification gates password sign-in and the user can revoke their 
     })
     assert.notEqual(blocked.status, 200)
     const verification = await fetch(`${base}/api/auth/email-otp/verify-email`, {
-      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      method: 'POST', headers: { origin, cookie: signupCookie, 'content-type': 'application/json' },
       body: JSON.stringify({ email, otp: sentEmails[0].otp }),
     })
     assert.equal(verification.status, 200, await verification.text())
@@ -819,9 +820,10 @@ pgTest('changing a verified email requires confirming the old address before ver
     })
     const signupBody = await signup.text()
     assert.equal(signup.status, 200, signupBody)
+    const signupCookie = signup.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
     assert.match(sentEmails.at(-1).otp, /^\d{6}$/)
     const emailVerified = await fetch(`${base}/api/auth/email-otp/verify-email`, {
-      method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-forwarded-for': '127.0.0.2' },
+      method: 'POST', headers: { origin, cookie: signupCookie, 'content-type': 'application/json', 'x-forwarded-for': '127.0.0.2' },
       body: JSON.stringify({ email, otp: sentEmails.at(-1).otp }),
     })
     assert.equal(emailVerified.status, 200, await emailVerified.text())
@@ -864,6 +866,159 @@ pgTest('changing a verified email requires confirming the old address before ver
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     await db.end()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+pgTest('account deletion enforces X-Expected-User-Id, fresh registered session, and full OTP verification cleanup (H2/M3/M4)', async () => {
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const backendCalls = []
+  const backend = createServer((request, response) => {
+    backendCalls.push({ method: request.method, url: request.url, principal: request.headers['x-nb-internal-principal'] })
+    response.writeHead(202, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ deletion_id: 'del-1', status: 'pending' }))
+  })
+  await new Promise((resolve) => backend.listen(0, '127.0.0.1', resolve))
+  const backendPort = backend.address().port
+  const origin = 'http://localhost:5173'
+  const email = `delete-guard-${Date.now()}@example.test`
+  const password = 'Delete-Guard-Password-25!'
+  const config = testConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DATABASE_URL: authTestDatabaseUrl,
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+    NOTEBOOK_BACKEND_URL: `http://127.0.0.1:${backendPort}`,
+  })
+  const sent = []
+  const { auth, db } = createAuth(config, { sendMail: async (message) => { sent.push(message) } })
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const signup = await fetch(`${base}/api/auth/sign-up/email`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Delete Guard', email, password }),
+    })
+    assert.equal(signup.status, 200)
+    const signupCookie = signup.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const verify = await fetch(`${base}/api/auth/email-otp/verify-email`, {
+      method: 'POST', headers: { origin, cookie: signupCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, otp: sent.at(-1).otp }),
+    })
+    assert.equal(verify.status, 200)
+    const signin = await fetch(`${base}/api/auth/sign-in/email`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    })
+    assert.equal(signin.status, 200)
+    const cookie = signin.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+    const sessionResp = await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie } })
+    const sessionJson = await sessionResp.json()
+    assert.equal('token' in (sessionJson.session ?? {}), false, 'get-session must not expose raw session token')
+    const userId = sessionJson.user.id
+
+    // Mismatched X-Expected-User-Id must be blocked with 409 ACCOUNT_CHANGED before hitting Backend.
+    const mismatch = await fetch(`${base}/api/v1/identity/deletion`, {
+      method: 'POST',
+      headers: { origin, cookie, 'x-expected-user-id': 'stale-other-account' },
+    })
+    assert.equal(mismatch.status, 409)
+    assert.equal((await mismatch.json())?.detail?.code, 'ACCOUNT_CHANGED')
+    assert.equal(backendCalls.length, 0)
+
+    // Stale session (> 15 min old) must require fresh authentication for registered deletion.
+    await query(db, 'UPDATE "session" SET "createdAt" = $1 WHERE "userId" = $2', [new Date(Date.now() - 20 * 60 * 1000), userId])
+    const stale = await fetch(`${base}/api/v1/identity/deletion`, {
+      method: 'POST',
+      headers: { origin, cookie, 'x-expected-user-id': userId },
+    })
+    assert.equal(stale.status, 403)
+    assert.equal((await stale.json())?.detail?.code, 'REAUTH_REQUIRED')
+    assert.equal(backendCalls.length, 0)
+
+    // Fresh session with matching X-Expected-User-Id succeeds.
+    await query(db, 'UPDATE "session" SET "createdAt" = $1 WHERE "userId" = $2', [new Date(), userId])
+    const ok = await fetch(`${base}/api/v1/identity/deletion`, {
+      method: 'POST',
+      headers: { origin, cookie, 'x-expected-user-id': userId },
+    })
+    assert.equal(ok.status, 202)
+    assert.equal(backendCalls.length, 1)
+
+    // M3: anonymizeAuthAccount must clear purpose-prefixed Better Auth OTP verification rows.
+    const { anonymizeAuthAccount, sweepExpiredAuthOnlyGuests } = await import('../dist/auth/account-deletion.js')
+    await query(
+      db,
+      `INSERT INTO "verification" (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
+       VALUES ('v-1', $1, 'hash', $3, $4, $4), ('v-2', $2, 'hash', $3, $4, $4)`,
+      [`sign-in-otp-${email}`, `forget-password-otp-${email}`, new Date(Date.now() + 60_000), new Date()],
+    )
+    await anonymizeAuthAccount(db, userId)
+    const remainingVerifications = await query(
+      db,
+      'SELECT count(*) AS count FROM "verification" WHERE identifier LIKE $1',
+      [`%${email}%`],
+    )
+    assert.equal(Number(remainingVerifications.rows[0].count), 0)
+
+    // M4: sweepExpiredAuthOnlyGuests retires stale anonymous accounts while sparing active guests.
+    const oldDate = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000)
+    await query(
+      db,
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt", "isAnonymous")
+       VALUES ('expired-guest-1', 'Old Guest', 'old-guest@anonymous.placeholder.invalid', false, $1, $1, true)`,
+      [oldDate],
+    )
+    const swept = await sweepExpiredAuthOnlyGuests(db, 90, new Date())
+    assert.equal(swept, 1)
+    const tombstoned = await firstRow(db, 'SELECT email FROM "user" WHERE id = $1', ['expired-guest-1'])
+    assert.match(tombstoned.email, /@deleted\.notebuddy\.invalid$/)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    await new Promise((resolve, reject) => backend.close((error) => error ? reject(error) : resolve()))
+    await db.end()
+  }
+})
+
+pgTest('spoofed X-Forwarded-For headers do not bypass auth rate limiting when trustProxy is disabled (H8)', async () => {
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const config = testConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DATABASE_URL: authTestDatabaseUrl,
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+  })
+  const { auth, db } = createAuth(config, { sendMail: async () => undefined })
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const statuses = []
+    for (let i = 1; i <= 6; i += 1) {
+      const response = await fetch(`${base}/api/auth/sign-in/email`, {
+        method: 'POST',
+        headers: {
+          origin,
+          'content-type': 'application/json',
+          'x-forwarded-for': `203.0.113.${i}`,
+        },
+        body: JSON.stringify({ email: 'nobody@example.test', password: 'Wrong-Password-123!' }),
+      })
+      statuses.push(response.status)
+    }
+    assert.equal(statuses.at(-1), 429, `6th sign-in attempt must be rate-limited even with rotated X-Forwarded-For, got: ${statuses}`)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    await db.end()
   }
 })
 

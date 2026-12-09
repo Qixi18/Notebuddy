@@ -3,6 +3,7 @@ from sqlalchemy import select
 from app.api.v1.materials import get_document_coverage
 from app.db.models import AssetProcessingJob, DocumentBlock, NotebookAsset, NotebookBlockSource
 from app.document_processing.service import create_parse_run, execute_parse_run
+from app.services.principal_registry import principal_execution_snapshot
 from tests.notebook_fixtures import make_asset, make_notebook, persist_ir
 
 pytest_plugins = ["tests.notebook_fixtures"]
@@ -85,7 +86,9 @@ def test_image_job_reuses_completed_run_and_retry_preserves_old_on_failure(
     original_id = session.scalar(select(DocumentBlock.id).where(
         DocumentBlock.parse_run_id == run.id,
     ))
+    owner_id, principal_version = principal_execution_snapshot(session)
     job = AssetProcessingJob(asset_id=asset.id, notebook_id=book.id, owner_link_id=owner.id,
+                             owner_id=owner_id, principal_version=principal_version,
                              kind="image_parse", status="pending")
     session.add(job)
     session.commit()
@@ -101,6 +104,7 @@ def test_image_job_reuses_completed_run_and_retry_preserves_old_on_failure(
     assert current_run(session, asset.id).id == run.id
 
     retry = AssetProcessingJob(asset_id=asset.id, notebook_id=book.id, owner_link_id=owner.id,
+                               owner_id=owner_id, principal_version=principal_version,
                                kind="image_reparse", status="pending")
     session.add(retry)
     session.commit()
@@ -131,8 +135,9 @@ def test_reading_pending_image_job_does_not_receive_finished_at(
     source = tmp_path / asset.storage_key
     source.parent.mkdir(parents=True)
     source.write_bytes(b"image")
+    owner_id, principal_version = principal_execution_snapshot(session)
     job = AssetProcessingJob(
-        asset_id=asset.id, notebook_id=book.id,
+        asset_id=asset.id, notebook_id=book.id, owner_id=owner_id, principal_version=principal_version,
         owner_link_id=session.scalar(select(NotebookAsset.id).where(
             NotebookAsset.asset_id == asset.id,
         )),

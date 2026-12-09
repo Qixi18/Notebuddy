@@ -126,6 +126,7 @@ def execute_parse_run(
     *,
     source_path: Path | None = None,
     progress: Callable[[int, int], None] | None = None,
+    before_publish: Callable[[], None] | None = None,
 ) -> ParseOutcome:
     run = db.get(DocumentParseRun, run_id)
     if run is None:
@@ -145,13 +146,18 @@ def execute_parse_run(
         raise DocumentProcessingError(
             '此读取方式已停用，请重试以通过 DeepSeek 读取原件', code='processing_route_retired',
         )
+    if before_publish:
+        before_publish()
     run.status = "running"
     run.started_at = _now()
     run.error_code = run.error_message = None
     db.commit()
 
     try:
-        document = read_original_file(db, run, asset, source_path or _asset_path(asset), progress=progress)
+        options = {"before_publish": before_publish} if before_publish else {}
+        document = read_original_file(
+            db, run, asset, source_path or _asset_path(asset), progress=progress, **options,
+        )
     except FileNotFoundError as exc:
         raise DocumentProcessingError('原始文件不存在，无法解析', code='asset_missing') from exc
     except Exception as exc:
@@ -162,6 +168,8 @@ def execute_parse_run(
     document.quality = assess(document, engines=EngineState(
         ocr=EngineInfo('disabled', '0', False), vision=EngineInfo('primary-api', '1', True)),
         doc_type=document.doc_type, notes=[])
+    if before_publish:
+        before_publish()
     return _finish_parse_run(db, run, document)
 
 

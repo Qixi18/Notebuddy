@@ -80,6 +80,7 @@ def test_standard_adapters_keep_plain_description_source(
         blocks = []
         image._apply_vision(vision.describe(b'image'), page, blocks, context, index_base=0)
     else:
+        monkeypatch.setenv('NOTEBOOK_ENABLE_COST_ESTIMATES', 'true')
         image_key = 'derived/crop.png'
         crop = tmp_path / image_key
         crop.parent.mkdir(parents=True)

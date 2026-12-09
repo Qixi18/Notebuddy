@@ -5,15 +5,28 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
+import psycopg
 from sqlalchemy.engine import make_url
 
+_ROUTING_QUERY_KEYS = {"host", "hostaddr", "port", "dbname", "user", "password", "service", "servicefile"}
 
-def psycopg_dsn(dsn: str) -> str:
+
+def _postgres_url(dsn: str):
     url = make_url(dsn)
     if url.get_backend_name() != "postgresql":
         raise ValueError("PostgreSQL DSN is required")
+    if _ROUTING_QUERY_KEYS.intersection(url.query):
+        raise ValueError("PostgreSQL DSN must specify connection routing in its authority and path")
+    if not url.database or "=" in url.database or url.database.startswith(("postgresql://", "postgres://")):
+        raise ValueError("PostgreSQL DSN must name a database")
+    return url
+
+
+def psycopg_dsn(dsn: str) -> str:
+    url = _postgres_url(dsn)
     return url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
@@ -30,28 +43,43 @@ def _utility(name: str) -> str:
 
 
 def _libpq_args(dsn: str) -> tuple[list[str], dict[str, str]]:
-    url = make_url(dsn)
-    if url.get_backend_name() != "postgresql":
-        raise ValueError("PostgreSQL DSN is required")
+    url = _postgres_url(dsn)
     args = ["-h", str(url.host or "localhost"), "-p", str(url.port or 5432),
             "-U", str(url.username or ""), "-d", str(url.database or "")]
     env = os.environ.copy()
     if url.password is not None:
         env["PGPASSWORD"] = url.password
-    for key in ("sslmode", "sslrootcert", "sslcert", "sslkey", "target_session_attrs"):
+    for key in ("sslmode", "sslrootcert", "sslcert", "sslkey", "target_session_attrs", "options"):
         value = url.query.get(key)
         if isinstance(value, str):
             env[{"sslmode": "PGSSLMODE", "sslrootcert": "PGSSLROOTCERT", "sslcert": "PGSSLCERT",
-                 "sslkey": "PGSSLKEY", "target_session_attrs": "PGTARGETSESSIONATTRS"}[key]] = value
+                 "sslkey": "PGSSLKEY", "target_session_attrs": "PGTARGETSESSIONATTRS", "options": "PGOPTIONS"}[key]] = value
     return args, env
 
 
-def pg_dump_custom(dsn: str, destination: Path) -> None:
+@contextmanager
+def database_snapshot(dsn: str):
+    """Keep SQL metadata reads and pg_dump on the same PostgreSQL snapshot."""
+    with psycopg.connect(psycopg_dsn(dsn)) as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        snapshot = connection.execute("SELECT pg_export_snapshot()").fetchone()[0]
+        yield connection, snapshot
+
+
+def pg_dump_custom(
+    dsn: str, destination: Path, *, schema: str, snapshot: str | None = None, schema_only: bool = False,
+) -> None:
     """Write a custom-format dump without putting credentials in process arguments."""
     args, env = _libpq_args(dsn)
+    # pg_dump interprets schema names as patterns unless they are quoted.
+    options = ["--schema", '"' + schema.replace('"', '""') + '"']
+    if snapshot:
+        options.extend(["--snapshot", snapshot])
+    if schema_only:
+        options.extend(["--schema-only", "--no-comments", "--no-security-labels", "--no-publications", "--no-subscriptions"])
     result = subprocess.run(
         [_utility("pg_dump"), "--format=custom", "--compress=6", "--no-owner", "--no-acl",
-         "--file", str(destination), *args],
+         *options, "--file", str(destination), *args],
         env=env, capture_output=True, text=True, check=False,
     )
     if result.returncode:
@@ -81,10 +109,11 @@ def pg_restore_validate(dump: Path) -> None:
         raise ValueError("PostgreSQL dump failed archive and data-block validation")
 
 
-def pg_restore_into(dump: Path, dsn: str) -> None:
+def pg_restore_into(dump: Path, dsn: str, *, section: str | None = None) -> None:
     args, env = _libpq_args(dsn)
+    options = ["--section", section] if section else []
     result = subprocess.run(
-        [_utility("pg_restore"), "--no-owner", "--no-acl", "--exit-on-error", *args, str(dump)],
+        [_utility("pg_restore"), "--no-owner", "--no-acl", "--exit-on-error", *options, *args, str(dump)],
         env=env, capture_output=True, text=True, check=False,
     )
     if result.returncode:

@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 
 from app.db import models  # noqa: F401
 from app.db.database import Base
+from app.db.pg_check import check_postgresql_database
 
 pytestmark = pytest.mark.skipif(
     os.getenv("NOTEBOOK_RUN_PG_TESTS") != "1",
@@ -42,6 +45,43 @@ def _config(url: str) -> Config:
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic_pg.ini"))
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     return config
+
+
+@pytest.mark.parametrize("marker", ["notebuddy_auth_schema", "better_auth_tables", "verification", "jwks"])
+def test_business_migration_rejects_auth_tables_outside_search_path(monkeypatch, marker) -> None:
+    url = _pg_url()
+    auth_schema = f"auth_probe_{uuid4().hex}"
+    business_schema = f"business_probe_{uuid4().hex}"
+    probe_url = make_url(url).update_query_dict({"options": f"-csearch_path={business_schema}"})
+    probe_dsn = probe_url.render_as_string(hide_password=False)
+    engine = create_engine(url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{auth_schema}"'))
+            connection.execute(text(f'CREATE SCHEMA "{business_schema}"'))
+            tables = ("user", "session", "account") if marker == "better_auth_tables" else (marker,)
+            for table in tables:
+                connection.execute(text(f'CREATE TABLE "{auth_schema}"."{table}" (id TEXT)'))
+        with pytest.raises(RuntimeError, match="authentication database"):
+            command.upgrade(_config(probe_dsn), "head")
+        assert inspect(engine).get_table_names(schema=business_schema) == []
+        monkeypatch.setenv("DATABASE_URL", url)
+        with pytest.raises(RuntimeError, match="authentication database"):
+            check_postgresql_database()
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{auth_schema}" CASCADE'))
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{business_schema}" CASCADE'))
+        engine.dispose()
+
+
+def test_business_migration_rejects_configured_auth_target_with_other_credentials(monkeypatch) -> None:
+    url = _pg_url()
+    auth_url = make_url(url).set(drivername="postgresql", username="gateway", password="different")
+    monkeypatch.setenv("GATEWAY_AUTH_DATABASE_URL", auth_url.render_as_string(hide_password=False))
+
+    with pytest.raises(RuntimeError, match="authentication database"):
+        command.upgrade(_config(url), "head")
 
 
 def test_postgresql_baseline_migrates_and_matches_metadata() -> None:
