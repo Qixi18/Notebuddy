@@ -33,13 +33,18 @@ class ForestConflict(ValueError):
 HOME_COURSE_LIMIT = 3
 
 
-def _learning_count():
+def _learning_count(owner_id: str | None):
+    course_owner = Course.owner_id == owner_id if owner_id is not None else Course.owner_id.is_not(None)
     counted = aliased(ForestCourseProfile)
     return (
         select(func.count())
         .select_from(counted)
         .join(Course, Course.id == counted.course_id)
-        .where(Course.deleted_at.is_(None), counted.learning_state == "learning")
+        .where(
+            Course.deleted_at.is_(None),
+            counted.learning_state == "learning",
+            course_owner,
+        )
         .scalar_subquery()
     )
 
@@ -52,12 +57,21 @@ def _json_strings(value: str) -> list[str]:
     return [item for item in decoded if isinstance(item, str)] if isinstance(decoded, list) else []
 
 
-def ensure_profile(db: Session, course: Course, *, auto_home: bool = False) -> ForestCourseProfile:
+def ensure_profile(
+    db: Session, course: Course, *, owner_id: str | None = None, auto_home: bool = False,
+) -> ForestCourseProfile:
     """Initialize once; a later upload never changes a user's learning state."""
+    owner_id = course.owner_id if owner_id is None else owner_id
+    if owner_id != course.owner_id:
+        raise ValueError("course owner does not match forest profile owner")
     profile = db.get(ForestCourseProfile, course.id)
     if profile is not None:
         return profile
-    last_position = db.scalar(select(func.max(ForestCourseProfile.position)))
+    last_position = db.scalar(
+        select(func.max(ForestCourseProfile.position))
+        .join(Course, Course.id == ForestCourseProfile.course_id)
+        .where(Course.owner_id == owner_id if owner_id is not None else Course.owner_id.is_not(None))
+    )
     position = int(last_position) + 1 if last_position is not None else 0
     has_material = (
         db.scalar(
@@ -75,7 +89,7 @@ def ensure_profile(db: Session, course: Course, *, auto_home: bool = False) -> F
             course_id=course.id,
             position=position,
             learning_state=(
-                case((_learning_count() < HOME_COURSE_LIMIT, "learning"), else_="planned")
+                case((_learning_count(owner_id) < HOME_COURSE_LIMIT, "learning"), else_="planned")
                 if has_material or auto_home else "planned"
             ),
         )
@@ -84,16 +98,24 @@ def ensure_profile(db: Session, course: Course, *, auto_home: bool = False) -> F
     return db.get(ForestCourseProfile, course.id, populate_existing=True)
 
 
-def list_forest_courses(db: Session) -> list[dict]:
+def list_forest_courses(db: Session, owner_id: str | None = None) -> list[dict]:
+    course_scope = [Course.owner_id == owner_id] if owner_id is not None else [Course.owner_id.is_not(None)]
+    notebook_owner_scope = (
+        [or_(Notebook.owner_id == owner_id,
+             (Notebook.owner_id.is_(None) & (Course.owner_id == owner_id)))]
+        if owner_id is not None else [or_(Notebook.owner_id.is_not(None), Course.owner_id.is_not(None))]
+    )
     courses = list(
         db.scalars(
-            select(Course).where(Course.deleted_at.is_(None)).order_by(Course.created_at, Course.id)
+            select(Course).where(Course.deleted_at.is_(None), *course_scope)
+            .order_by(Course.created_at, Course.id)
         ).all()
     )
     notebook_counts = dict(
         db.execute(
             select(Notebook.course_id, func.count())
-            .where(Notebook.deleted_at.is_(None), Notebook.course_id.is_not(None))
+            .join(Course, Course.id == Notebook.course_id)
+            .where(Notebook.deleted_at.is_(None), Notebook.course_id.is_not(None), *course_scope, *notebook_owner_scope)
             .group_by(Notebook.course_id)
         ).all()
     )
@@ -101,7 +123,8 @@ def list_forest_courses(db: Session) -> list[dict]:
         db.execute(
             select(Notebook.course_id, func.count(NotebookSection.id))
             .join(Notebook, Notebook.id == NotebookSection.notebook_id)
-            .where(Notebook.course_id.is_not(None), Notebook.deleted_at.is_(None))
+            .join(Course, Course.id == Notebook.course_id)
+            .where(Notebook.course_id.is_not(None), Notebook.deleted_at.is_(None), *course_scope, *notebook_owner_scope)
             .group_by(Notebook.course_id)
         ).all()
     )
@@ -109,13 +132,14 @@ def list_forest_courses(db: Session) -> list[dict]:
         db.execute(
             select(Notebook.course_id, func.count(Material.id))
             .join(Material, Material.notebook_id == Notebook.id)
-            .where(Notebook.deleted_at.is_(None), Material.deleted_at.is_(None))
+            .join(Course, Course.id == Notebook.course_id)
+            .where(Notebook.deleted_at.is_(None), Material.deleted_at.is_(None), *course_scope, *notebook_owner_scope)
             .group_by(Notebook.course_id)
         ).all()
     )
     rows = []
     for course in courses:
-        profile = ensure_profile(db, course)
+        profile = ensure_profile(db, course, owner_id=course.owner_id)
         rows.append(
             {
                 "course_id": course.id,
@@ -135,8 +159,14 @@ def list_forest_courses(db: Session) -> list[dict]:
     return sorted(rows, key=lambda row: (row["position"], row["course_id"]))
 
 
-def update_profile(db: Session, course: Course, *, expected_revision: int, changes: dict) -> None:
-    ensure_profile(db, course)
+def update_profile(
+    db: Session, course: Course, *, owner_id: str | None = None,
+    expected_revision: int, changes: dict,
+) -> None:
+    owner_id = course.owner_id if owner_id is None else owner_id
+    if owner_id != course.owner_id:
+        raise ValueError("course owner does not match forest profile owner")
+    ensure_profile(db, course, owner_id=owner_id)
     values = dict(changes)
     if "prerequisites" in values:
         values["prerequisites_json"] = json.dumps(values.pop("prerequisites"), ensure_ascii=False)
@@ -150,7 +180,7 @@ def update_profile(db: Session, course: Course, *, expected_revision: int, chang
         # the final free slot, but only one writer may claim it.
         criteria.append(or_(
             ForestCourseProfile.learning_state == "learning",
-            _learning_count() < HOME_COURSE_LIMIT,
+            _learning_count(owner_id) < HOME_COURSE_LIMIT,
         ))
     updated = db.execute(
         update(ForestCourseProfile)
@@ -169,15 +199,18 @@ def update_profile(db: Session, course: Course, *, expected_revision: int, chang
         raise ForestConflict("森林课程信息已被修改，请刷新后重试")
 
 
-def prepare_course_restore(db: Session, course: Course) -> None:
+def prepare_course_restore(db: Session, course: Course, *, owner_id: str | None = None) -> None:
     """Restore all course data while keeping an already full home selection."""
-    ensure_profile(db, course)
+    owner_id = course.owner_id if owner_id is None else owner_id
+    if owner_id != course.owner_id:
+        raise ValueError("course owner does not match forest profile owner")
+    ensure_profile(db, course, owner_id=owner_id)
     db.execute(
         update(ForestCourseProfile)
         .where(
             ForestCourseProfile.course_id == course.id,
             ForestCourseProfile.learning_state == "learning",
-            _learning_count() >= HOME_COURSE_LIMIT,
+            _learning_count(owner_id) >= HOME_COURSE_LIMIT,
         )
         .values(learning_state="planned", revision=ForestCourseProfile.revision + 1)
     )
@@ -222,6 +255,8 @@ def notebook_relation_display(
         "target_section_title": (target_section.heading.strip() or None) if target_section else None,
         "source_course_name": source_course.name,
         "target_course_name": target_course.name,
+        "_source_owner_id": source.owner_id or source_course.owner_id,
+        "_target_owner_id": target.owner_id or target_course.owner_id,
         "relation_type": relation.relation_type,
         "reason": clean_model_relation_reason(reason) if relation.origin == "ai" else reason,
         "importance": relation.importance,

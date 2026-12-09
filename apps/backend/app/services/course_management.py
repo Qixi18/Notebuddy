@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.models import Asset, Course, NotebookGenerationJob, NotebookSection, utc_now
 from app.document_processing.ir import QualityReport
 from app.document_processing.service import current_run, latest_run
+from app.core.ownership import require_owner_id
 from app.forest.service import ensure_profile, prepare_course_restore
 from app.services.course_scope import materials_for_course, notebooks_for_course
 from app.services.deletion import impact_preview, permanently_delete_course, soft_delete_course
@@ -33,7 +34,7 @@ def create_course(
     course = Course(name=name, description=description, owner_id=owner_id)
     db.add(course)
     db.flush()
-    ensure_profile(db, course, auto_home=True)
+    ensure_profile(db, course, owner_id=course.owner_id, auto_home=True)
     db.commit()
     db.refresh(course)
     return course
@@ -114,10 +115,11 @@ def delete_course(db: Session, course_id: str) -> dict:
 
 
 def restore_course(db: Session, course_id: str) -> Course:
-    course = db.get(Course, course_id)
+    owner_id = require_owner_id()
+    course = db.scalar(select(Course).where(Course.id == course_id, Course.owner_id == owner_id))
     if course is None or course.deleted_at is None:
         raise ApplicationError(404, "待恢复课程不存在")
-    prepare_course_restore(db, course)
+    prepare_course_restore(db, course, owner_id=course.owner_id)
     course.deleted_at = None
     db.commit()
     db.refresh(course)

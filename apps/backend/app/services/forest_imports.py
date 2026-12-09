@@ -14,12 +14,15 @@ from app.forest.errors import CurriculumOperationError
 from app.forest.jobs import retry_job
 from app.forest.notebook_relations import enqueue_notebook_relations, enqueue_relation_rating
 from app.services.errors import ApplicationError
+from app.core.ownership import current_owner_id, require_owner_id
 from app.services.resource_scopes import require_course
 from app.services.uploads import UploadRejected
 
 
-def _record(db: Session, import_id: str) -> CurriculumImport:
-    record = db.get(CurriculumImport, import_id)
+def _record(db: Session, import_id: str, owner_id: str) -> CurriculumImport:
+    statement = select(CurriculumImport).where(CurriculumImport.id == import_id)
+    statement = statement.where(CurriculumImport.owner_id == owner_id)
+    record = db.scalar(statement)
     if record is None:
         raise ApplicationError(404, "培养方案导入不存在")
     return record
@@ -27,7 +30,8 @@ def _record(db: Session, import_id: str) -> CurriculumImport:
 
 def _read(db: Session, record: CurriculumImport) -> dict:
     job = db.scalar(select(ForestJob).where(
-        ForestJob.curriculum_import_id == record.id
+        ForestJob.curriculum_import_id == record.id,
+        ForestJob.owner_id == record.owner_id,
     ).order_by(ForestJob.created_at.desc()).limit(1))
     snapshot = job_snapshot(job)
     rows = json.loads(record.rows_json)
@@ -46,14 +50,16 @@ def _read(db: Session, record: CurriculumImport) -> dict:
     }
 
 
-def list_curriculum_imports(db: Session) -> list[dict]:
-    records = db.scalars(select(CurriculumImport).order_by(
+def list_curriculum_imports(db: Session, owner_id: str | None = None) -> list[dict]:
+    owner_id = require_owner_id(owner_id)
+    statement = select(CurriculumImport).where(CurriculumImport.owner_id == owner_id)
+    records = db.scalars(statement.order_by(
         CurriculumImport.created_at.desc(), CurriculumImport.id).limit(20)).all()
     return [_read(db, record) for record in records]
 
 
-def get_curriculum_import(db: Session, import_id: str) -> dict:
-    return _read(db, _record(db, import_id))
+def get_curriculum_import(db: Session, import_id: str, owner_id: str | None = None) -> dict:
+    return _read(db, _record(db, import_id, require_owner_id(owner_id)))
 
 
 def create_curriculum_import(db: Session, *, text: str | None, source,
@@ -66,10 +72,11 @@ def create_curriculum_import(db: Session, *, text: str | None, source,
     return _read(db, record)
 
 
-def retry_curriculum_import(db: Session, import_id: str) -> dict:
-    record = _record(db, import_id)
+def retry_curriculum_import(db: Session, import_id: str, owner_id: str | None = None) -> dict:
+    record = _record(db, import_id, require_owner_id(owner_id))
     job = db.scalar(select(ForestJob).where(
-        ForestJob.curriculum_import_id == record.id
+        ForestJob.curriculum_import_id == record.id,
+        ForestJob.owner_id == record.owner_id,
     ).order_by(ForestJob.created_at.desc()).limit(1))
     if job is None:
         raise ApplicationError(404, "培养方案任务不存在")
@@ -83,12 +90,12 @@ def retry_curriculum_import(db: Session, import_id: str) -> dict:
     return _read(db, record)
 
 
-def confirm_curriculum_import(db: Session, import_id: str, rows: list) -> dict:
-    record = _record(db, import_id)
+def confirm_curriculum_import(db: Session, import_id: str, rows: list, owner_id: str | None = None) -> dict:
+    record = _record(db, import_id, require_owner_id(owner_id))
     try:
-        confirm_import(db, record, rows)
+        confirm_import(db, record, rows, owner_id=record.owner_id)
         from app.forest.service import list_forest_courses
-        courses = list_forest_courses(db)
+        courses = list_forest_courses(db, owner_id=record.owner_id)
         db.commit()
     except CurriculumOperationError as exc:
         db.rollback()
@@ -99,15 +106,15 @@ def confirm_curriculum_import(db: Session, import_id: str, rows: list) -> dict:
     return {"courses": courses, "import": _read(db, record)}
 
 
-def preview_curriculum_revert(db: Session, import_id: str) -> dict:
+def preview_curriculum_revert(db: Session, import_id: str, owner_id: str | None = None) -> dict:
     try:
-        return revert_preview(db, _record(db, import_id))
+        return revert_preview(db, _record(db, import_id, require_owner_id(owner_id)))
     except CurriculumOperationError as exc:
         raise ApplicationError(exc.status_code, exc.detail) from exc
 
 
-def revert_curriculum_import(db: Session, import_id: str) -> dict:
-    record = _record(db, import_id)
+def revert_curriculum_import(db: Session, import_id: str, owner_id: str | None = None) -> dict:
+    record = _record(db, import_id, require_owner_id(owner_id))
     try:
         revert_import(db, record)
     except CurriculumOperationError as exc:
@@ -116,8 +123,11 @@ def revert_curriculum_import(db: Session, import_id: str) -> dict:
     return _read(db, record)
 
 
-def get_forest_job(db: Session, job_id: str) -> ForestJob:
-    job = db.get(ForestJob, job_id)
+def get_forest_job(db: Session, job_id: str, owner_id: str | None = None) -> ForestJob:
+    owner_id = require_owner_id(owner_id)
+    statement = select(ForestJob).where(ForestJob.id == job_id)
+    statement = statement.where(ForestJob.owner_id == owner_id)
+    job = db.scalar(statement)
     if job is None:
         raise ApplicationError(404, "森林任务不存在")
     if job.course_id:
@@ -165,7 +175,7 @@ def _commit_relation_job(db: Session, job: ForestJob) -> ForestJob:
 
 
 def retry_forest_job(db: Session, job_id: str) -> ForestJob:
-    job = get_forest_job(db, job_id)
+    job = get_forest_job(db, job_id, owner_id=current_owner_id())
     try:
         retry_job(db, job)
         db.commit()

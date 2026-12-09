@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
+from app.services.errors import ApplicationError
 from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal
@@ -33,6 +34,14 @@ def current_owner_id() -> str | None:
     """当前已验证或本地单机主体 id；纯内部调用可能没有请求主体。"""
     principal = current_principal()
     return principal.id if principal else None
+
+
+def require_owner_id(owner_id: str | None = None) -> str:
+    """Resolve an explicit or request-scoped principal; never interpret missing identity as global scope."""
+    resolved = owner_id or current_owner_id()
+    if not resolved:
+        raise ApplicationError(401, "authenticated principal required")
+    return resolved
 
 
 def _reject() -> HTTPException:

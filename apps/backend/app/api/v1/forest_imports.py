@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 
 from app.core.ownership import (
     current_owner_id,
-    deny_unattributable,
     owned_course,
     owned_forest_job,
 )
@@ -37,23 +36,13 @@ from app.services.forest_imports import (
 
 router = APIRouter()
 
-IMPORT_DENIED = "多用户模式下暂不提供培养方案导入（实体无归属字段）"
-JOB_DENIED = "该森林任务无法归属到当前主体"
-
-
-def _guard_curriculum(owner_id: str | None) -> None:
-    """CurriculumImport 没有 owner 也没有课程挂载：多用户模式下拒绝。"""
-    deny_unattributable(owner_id, IMPORT_DENIED)
-
-
 def _guard_job(db: Session, job_id: str, owner_id: str | None) -> None:
     owned_forest_job(db, job_id, owner_id)
 
 
 @router.get("/forest/curriculum-imports", response_model=list[CurriculumImportRead])
 def list_imports(db: Session = Depends(get_db)):
-    _guard_curriculum(current_owner_id())
-    return list_curriculum_imports(db)
+    return list_curriculum_imports(db, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports", response_model=CurriculumImportRead, status_code=201)
@@ -63,7 +52,6 @@ def import_curriculum(
     processing_route: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ):
-    _guard_curriculum(current_owner_id())
     return create_curriculum_import(
         db, text=text, source=file.file if file else None,
         filename=file.filename if file else None, processing_route=processing_route,
@@ -72,32 +60,27 @@ def import_curriculum(
 
 @router.get("/forest/curriculum-imports/{import_id}", response_model=CurriculumImportRead)
 def get_import(import_id: str, db: Session = Depends(get_db)):
-    _guard_curriculum(current_owner_id())
-    return get_curriculum_import(db, import_id)
+    return get_curriculum_import(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports/{import_id}/retry", response_model=CurriculumImportRead)
 def retry_import(import_id: str, db: Session = Depends(get_db)):
-    _guard_curriculum(current_owner_id())
-    return retry_curriculum_import(db, import_id)
+    return retry_curriculum_import(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports/{import_id}/confirm")
 def confirm_curriculum(import_id: str, payload: CurriculumConfirm, db: Session = Depends(get_db)):
-    _guard_curriculum(current_owner_id())
-    return confirm_curriculum_import(db, import_id, payload.rows)
+    return confirm_curriculum_import(db, import_id, payload.rows, owner_id=current_owner_id())
 
 
 @router.get("/forest/curriculum-imports/{import_id}/revert-preview")
 def preview_revert(import_id: str, db: Session = Depends(get_db)):
-    _guard_curriculum(current_owner_id())
-    return preview_curriculum_revert(db, import_id)
+    return preview_curriculum_revert(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports/{import_id}/revert", response_model=CurriculumImportRead)
 def revert_curriculum(import_id: str, db: Session = Depends(get_db)):
-    _guard_curriculum(current_owner_id())
-    return revert_curriculum_import_use_case(db, import_id)
+    return revert_curriculum_import_use_case(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/courses/{course_id}/suggest-relations", response_model=ForestJobRead)
@@ -118,8 +101,7 @@ def rank_relations(course_id: str, payload: ForestRelationRatingRequest, db: Ses
 
 @router.get("/forest/jobs/{job_id}", response_model=ForestJobRead)
 def get_job(job_id: str, db: Session = Depends(get_db)):
-    _guard_job(db, job_id, current_owner_id())
-    return get_forest_job(db, job_id)
+    return get_forest_job(db, job_id, owner_id=current_owner_id())
 
 
 @router.get("/forest/courses/{course_id}/latest-job", response_model=ForestJobRead | None)

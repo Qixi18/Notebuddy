@@ -24,7 +24,10 @@ class CurriculumProcessingError(ValueError):
 
 
 def latest_job(db, record):
-    return db.scalar(select(ForestJob).where(ForestJob.curriculum_import_id == record.id)
+    return db.scalar(select(ForestJob).where(
+        ForestJob.curriculum_import_id == record.id,
+        ForestJob.owner_id == record.owner_id,
+    )
                      .order_by(ForestJob.created_at.desc(), ForestJob.id).limit(1))
 
 
