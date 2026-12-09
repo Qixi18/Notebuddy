@@ -176,5 +176,3 @@ def test_regular_principal_cannot_read_operator_settings(monkeypatch) -> None:
     monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
     response = TestClient(backend_app).get("/api/v1/settings", headers=_headers())
     assert response.status_code == 403
-
-

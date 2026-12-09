@@ -78,4 +78,3 @@ test('shared deployment rejects explicitly optional email delivery', () => {
     AUTH_EMAIL_FROM: 'noreply@example.test',
   }), /EMAIL_REQUIRED/)
 })
-

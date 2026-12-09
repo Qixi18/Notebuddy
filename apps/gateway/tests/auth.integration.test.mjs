@@ -1021,5 +1021,3 @@ pgTest('spoofed X-Forwarded-For headers do not bypass auth rate limiting when tr
     await db.end()
   }
 })
-
-

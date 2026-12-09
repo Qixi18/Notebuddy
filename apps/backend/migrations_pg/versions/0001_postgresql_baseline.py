@@ -22,4 +22,3 @@ def upgrade() -> None:
 def downgrade() -> None:
     for table_name in reversed(TABLE_NAMES):
         op.drop_table(table_name)
-
