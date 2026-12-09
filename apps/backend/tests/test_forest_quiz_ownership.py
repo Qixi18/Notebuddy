@@ -99,6 +99,7 @@ def _seed(owner_id: str) -> dict[str, str]:
             "artifact_id": artifact.id,
             "course_job_id": course_job.id,
             "orphan_job_id": orphan_job.id,
+            "import_id": imported.id,
         }
 
 
@@ -134,17 +135,32 @@ def test_owner_quiz_endpoints_work(client: TestClient) -> None:
     ).status_code == 200
 
 
-def test_global_forest_views_are_denied_in_multiuser(client: TestClient) -> None:
-    _seed("forest-a")
+def test_global_forest_views_are_scoped_to_current_principal(client: TestClient) -> None:
+    owner_data = _seed("forest-a")
+    _seed("forest-b")
     owner = _headers("forest-a")
-    for url in ("/api/v1/forest", "/api/v1/forest/search?q=x", "/api/v1/forest/relations"):
-        assert client.get(url, headers=owner).status_code == 403, url
+    forest = client.get("/api/v1/forest", headers=owner)
+    assert forest.status_code == 200, forest.text
+    assert {row["course_id"] for row in forest.json()["courses"]} == {owner_data["course_id"]}
+    search = client.get("/api/v1/forest/search?q=forest-a", headers=owner)
+    assert search.status_code == 200, search.text
+    assert all(row["title"].startswith("forest-a") for row in search.json())
+    assert client.get("/api/v1/forest/relations", headers=owner).status_code == 200
 
 
-def test_curriculum_imports_are_denied_in_multiuser(client: TestClient) -> None:
-    _seed("import-a")
+def test_curriculum_imports_are_scoped_in_multiuser(client: TestClient) -> None:
+    imported = _seed("import-a")
+    _seed("import-b")
     owner = _headers("import-a")
-    assert client.get("/api/v1/forest/curriculum-imports", headers=owner).status_code == 403
+    listing = client.get("/api/v1/forest/curriculum-imports", headers=owner)
+    assert listing.status_code == 200, listing.text
+    assert [row["id"] for row in listing.json()] == [imported["import_id"]]
+    foreign_id = _seed("import-c")["import_id"]
+    assert client.get(f"/api/v1/forest/curriculum-imports/{foreign_id}", headers=owner).status_code == 404
+    assert client.post(
+        f"/api/v1/forest/curriculum-imports/{foreign_id}/confirm",
+        json={"rows": []}, headers=owner,
+    ).status_code == 404
 
 
 def test_cross_principal_forest_course_and_jobs(client: TestClient) -> None:

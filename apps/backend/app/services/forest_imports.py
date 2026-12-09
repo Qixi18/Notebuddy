@@ -6,7 +6,8 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import CurriculumImport, ForestCourseProfile, ForestJob
+from app.core.ownership import current_owner_id, require_owner_id
+from app.db.models import Course, CurriculumImport, ForestCourseProfile, ForestJob
 from app.forest.curriculum import CurriculumError, confirm_import, create_import
 from app.forest.curriculum_processing import job_snapshot
 from app.forest.curriculum_revert import revert_import, revert_preview
@@ -14,7 +15,6 @@ from app.forest.errors import CurriculumOperationError
 from app.forest.jobs import retry_job
 from app.forest.notebook_relations import enqueue_notebook_relations, enqueue_relation_rating
 from app.services.errors import ApplicationError
-from app.core.ownership import current_owner_id, require_owner_id
 from app.services.resource_scopes import require_course
 from app.services.uploads import UploadRejected
 
@@ -36,9 +36,23 @@ def _read(db: Session, record: CurriculumImport) -> dict:
     snapshot = job_snapshot(job)
     rows = json.loads(record.rows_json)
     for row in rows:
-        if row.get("existing_course_id") and row.get("expected_profile_revision") is None:
-            profile = db.get(ForestCourseProfile, row["existing_course_id"])
-            row["expected_profile_revision"] = profile.revision if profile else 0
+        course_id = row.get("existing_course_id")
+        if not course_id:
+            continue
+        owned_course_id = db.scalar(select(Course.id).where(
+            Course.id == course_id,
+            Course.owner_id == record.owner_id,
+            Course.deleted_at.is_(None),
+        ))
+        if owned_course_id is None:
+            row["existing_course_id"] = None
+            row["expected_profile_revision"] = None
+            continue
+        if row.get("expected_profile_revision") is None:
+            revision = db.scalar(select(ForestCourseProfile.revision).where(
+                ForestCourseProfile.course_id == owned_course_id,
+            ))
+            row["expected_profile_revision"] = revision or 0
     return {
         "id": record.id, "status": record.status, "filename": record.filename,
         "mode": record.mode, "warnings": json.loads(record.warnings_json), "rows": rows,

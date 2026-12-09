@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
-from app.services.errors import ApplicationError
 from sqlalchemy.orm import Session
 
 from app.core.identity import current_principal
@@ -26,6 +25,7 @@ from app.db.models import (
     QuizItem,
     ReviewArtifact,
 )
+from app.services.errors import ApplicationError
 
 NOT_FOUND_DETAIL = "resource not found"
 

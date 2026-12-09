@@ -35,9 +35,9 @@ def default_notebook(db: Session, course: Course, *, create: bool = True) -> Not
 
 
 def list_course_notebooks(db: Session, course_id: str) -> list[Notebook]:
-    return list(db.scalars(select(Notebook).where(
-        Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
-    ).order_by(Notebook.display_order, Notebook.created_at, Notebook.id)).all())
+    from app.services.course_scope import notebooks_for_course
+
+    return notebooks_for_course(db, course_id)
 
 
 def bump_order_revision(db: Session, course_id: str | None, notebook_id: str | None = None) -> None:

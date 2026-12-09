@@ -101,6 +101,10 @@ def test_original_upload_and_worker_use_cloud_then_cite_file(session, engine, tm
     from app.workers import asset_worker, material_worker, notebook_generation_worker, runner
     from tests.notebook_fixtures import make_course, make_notebook
 
+    # The default deployment setting disables optional cost estimates. File
+    # ingestion must still work when the budget guard is absent.
+    monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "false")
+
     for name, value in {
         'data_dir': tmp_path,
         'deepseek_model': 'deepseek-flash', 'deepseek_base_url': 'https://api.deepseek.com',

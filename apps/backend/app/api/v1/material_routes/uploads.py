@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.material_routes.common import asset_read
 from app.core.config import settings
+from app.core.identity import ai_endpoint
 from app.core.ownership import current_owner_id, owned_course, owned_notebook
 from app.db.database import get_db
 from app.schemas.api import UploadMaterialResponse
@@ -36,6 +37,7 @@ def _guard_course(db: Session, course_id: str) -> None:
 
 
 @router.post("/notebooks/{notebook_id}/assets", response_model=AssetUploadRead, status_code=201)
+@ai_endpoint
 async def upload_notebook_asset_route(
     notebook_id: str,
     file: UploadFile = File(...),
@@ -87,6 +89,7 @@ def list_notebook_upload_batches(notebook_id: str, db: Session = Depends(get_db)
 
 
 @router.post("/courses/{course_id}/materials", response_model=UploadMaterialResponse, status_code=201)
+@ai_endpoint
 def upload_material_route(
     course_id: str,
     file: UploadFile = File(...),
@@ -120,6 +123,7 @@ def upload_material_route(
     response_model=UploadMaterialResponse,
     status_code=201,
 )
+@ai_endpoint
 def upload_notebook_file_route(
     notebook_id: str,
     file: UploadFile = File(...),

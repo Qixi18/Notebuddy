@@ -12,6 +12,7 @@ from sqlalchemy import delete, select
 from app.ai.deepseek import DeepSeekError
 from app.ai.request_control import request_checkpoint
 from app.core.config import settings
+from app.core.feature_flags import pricing_enabled
 from app.db.models import NotebookAsset, ProcessingStep
 from app.document_processing.adapters.deepseek_files import (
     FILE_LIMIT_BYTES,
@@ -39,7 +40,11 @@ from app.document_processing.llm_reader import (
 )
 from app.document_processing.normalization.blocks import normalize_standard_blocks
 from app.document_processing.pdf_source_pages import verify_pdf_source_pages
-from app.services.processing_budget import active_budget_guard, processing_budget_scope
+from app.services.processing_budget import (
+    ProcessingBudgetError,
+    active_budget_guard,
+    processing_budget_scope,
+)
 
 _UPLOAD_STAGE = 'deepseek-file-upload'
 _UPLOAD_INTENT_STAGE = 'deepseek-file-intent'
@@ -130,10 +135,17 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
             with processing_budget_scope(asset_ids=[asset.id], notebook_id=owner, stage='files-upload',
                                          job_id=run.id, step_key=_STEP, kind='file'):
                 guard = active_budget_guard()
+                receipt = None
                 try:
+                    if guard is None and pricing_enabled():
+                        raise ProcessingBudgetError(
+                            "成本估算已启用，但文件上传预算上下文不可用",
+                            code="budget_context_missing",
+                        )
                     check()
-                    receipt = guard.before_request(provider='deepseek', model=CLOUD_FILE_PARSER,
-                                                   messages=[], max_tokens=0)
+                    if guard is not None:
+                        receipt = guard.before_request(provider='deepseek', model=CLOUD_FILE_PARSER,
+                                                       messages=[], max_tokens=0)
                 except Exception:
                     _clear_step(db, asset.id, _UPLOAD_INTENT_STAGE, handle_identity)
                     raise
@@ -143,12 +155,14 @@ def read_original_file(db, run, asset, path, *, progress=None) -> DocumentIR:
                 except Exception as exc:
                     if isinstance(exc, DeepSeekError) and exc.status_code in {400, 401, 402, 403, 413, 429, 503}:
                         _clear_step(db, asset.id, _UPLOAD_INTENT_STAGE, handle_identity)
-                    guard.request_failed(receipt, exc)
+                    if guard is not None and receipt is not None:
+                        guard.request_failed(receipt, exc)
                     raise
                 put_step(db, asset.id, _UPLOAD_STAGE, _STEP, handle_identity, uploaded)
                 _clear_step(db, asset.id, _UPLOAD_INTENT_STAGE, handle_identity)
                 # Files replies omit a billed page count. Keep the charge as unknown.
-                guard.after_response(receipt, None)
+                if guard is not None and receipt is not None:
+                    guard.after_response(receipt, None)
             check()
             raise ReadingPending()
 

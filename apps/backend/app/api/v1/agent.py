@@ -11,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
 from app.core.ownership import (
     current_owner_id,
     owned_conversation,
@@ -51,6 +52,7 @@ def _command(payload: AgentMessageCreate) -> AgentMessageCommand:
 
 
 @router.post("/conversations/{conversation_id}/agent-messages")
+@ai_endpoint
 def send_agent_message(
     conversation_id: str,
     payload: AgentMessageCreate,

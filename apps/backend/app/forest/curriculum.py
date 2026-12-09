@@ -456,7 +456,11 @@ def extract_curriculum(db: Session, record: CurriculumImport, *, client: DeepSee
         unit = sources[item.key]
         matches = list(
             db.scalars(
-                select(Course).where(Course.name == item.name, Course.deleted_at.is_(None))
+                select(Course).where(
+                    Course.name == item.name,
+                    Course.deleted_at.is_(None),
+                    Course.owner_id == record.owner_id,
+                )
             ).all()
         )
         if len(matches) > 1:
@@ -466,8 +470,11 @@ def extract_curriculum(db: Session, record: CurriculumImport, *, client: DeepSee
             source_label=unit["source_label"],
             source_excerpt=unit["source_excerpt"],
             existing_course_id=matches[0].id if len(matches) == 1 else None,
-            expected_profile_revision=(db.get(ForestCourseProfile, matches[0].id).revision
-                if len(matches) == 1 and db.get(ForestCourseProfile, matches[0].id) else 0) if len(matches) == 1 else None,
+            expected_profile_revision=(
+                db.scalar(select(ForestCourseProfile.revision).where(
+                    ForestCourseProfile.course_id == matches[0].id,
+                )) or 0
+            ) if len(matches) == 1 else None,
         )
         rows.append(row.model_dump())
     record.rows_json = json.dumps(rows, ensure_ascii=False)

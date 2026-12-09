@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
 from app.core.ownership import current_owner_id, owned_material, owned_notebook
 from app.db.database import get_db
 from app.schemas.api import JobRead
@@ -30,6 +31,7 @@ def _guard_asset(db: Session, asset_id: str) -> None:
 
 
 @router.post("/materials/{material_id}/retry", response_model=JobRead, status_code=202)
+@ai_endpoint
 def retry_material(material_id: str, db: Session = Depends(get_db)):
     if current_owner_id() is not None:
         owned_material(db, material_id, current_owner_id())
@@ -37,6 +39,7 @@ def retry_material(material_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/materials/{material_id}/reparse", response_model=JobRead, status_code=202)
+@ai_endpoint
 def reparse_material_route(material_id: str, db: Session = Depends(get_db)):
     if current_owner_id() is not None:
         owned_material(db, material_id, current_owner_id())
@@ -54,6 +57,7 @@ def cancel_asset_processing_route(asset_id: str, db: Session = Depends(get_db)):
     response_model=AssetProcessingJobRead,
     status_code=202,
 )
+@ai_endpoint
 def retry_asset_parse_route(asset_id: str, db: Session = Depends(get_db)):
     _guard_asset(db, asset_id)
     return retry_asset_parse(db, asset_id)

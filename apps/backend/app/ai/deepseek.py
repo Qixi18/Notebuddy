@@ -74,6 +74,8 @@ class DeepSeekClient:
     ) -> str:
         from app.ai.request_control import check_request_allowed
         check_request_allowed()
+        from app.core.identity import ensure_ai_provider_access
+        ensure_ai_provider_access()
         if not self.configured:
             raise DeepSeekError("DEEPSEEK_API_KEY 未配置")
         from app.services.processing_budget import ProcessingBudgetError, active_budget_guard

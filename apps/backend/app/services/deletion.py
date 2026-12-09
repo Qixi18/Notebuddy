@@ -32,7 +32,11 @@ from app.db.models import (
 from app.notes.assets import AssetUnavailable, storage_path
 from app.notes.attachments import AttachmentRejected, attachment_path
 from app.notes.notebook import bump_order_revision
-from app.services.course_scope import material_course_id
+from app.services.course_scope import (
+    material_course_id,
+    materials_for_course,
+    notebook_ids_for_course,
+)
 from app.services.errors import ApplicationError
 
 
@@ -62,11 +66,7 @@ def restore_material(db: Session, material_id: str) -> Material:
 
 
 def _material_ids(db: Session, course_id: str) -> list[str]:
-    return list(db.scalars(
-        select(Material.id)
-        .join(Notebook, Notebook.id == Material.notebook_id)
-        .where(Notebook.course_id == course_id, Material.deleted_at.is_(None))
-    ).all())
+    return [item.id for item in materials_for_course(db, course_id)]
 
 
 def impact_preview(db: Session, *, course_id: str | None, material_id: str | None = None) -> dict:
@@ -143,10 +143,13 @@ def soft_delete_course(db: Session, course: Course) -> dict:
     if preview["active_jobs"]:
         raise DeletionConflict("课程仍有处理任务；完成或取消后再删除")
     _checkpoint()
-    db.execute(update(Notebook).where(Notebook.course_id == course.id).values(
-        course_id=None, tree_slot=0, display_order=0, order_revision=0, is_default=False))
-    db.execute(update(NotebookSection).where(NotebookSection.course_id == course.id).values(
-        course_id=None))
+    notebook_ids = notebook_ids_for_course(db, course.id, include_deleted=True)
+    if notebook_ids:
+        db.execute(update(Notebook).where(Notebook.id.in_(notebook_ids)).values(
+            course_id=None, tree_slot=0, display_order=0, order_revision=0, is_default=False))
+        db.execute(update(NotebookSection).where(
+            NotebookSection.notebook_id.in_(notebook_ids),
+        ).values(course_id=None))
     course.deleted_at = datetime.now(UTC)
     db.commit()
     return preview

@@ -109,3 +109,38 @@ def test_bulk_move_hides_relations_with_same_course_and_restores_them(client, se
     visible = client.get("/api/v1/forest/relations").json()
     assert [row["id"] for row in visible] == [relation_id]
     assert visible[0]["stale"] is False
+
+
+def test_course_forest_and_deletion_ignore_misowned_child_resources(session, monkeypatch):
+    from app.db.identity_models import UserPrincipal
+    from app.db.models import Material
+    from app.notes.notebook import list_course_notebooks
+    from app.services.course_scope import materials_for_course, notebooks_for_course
+    from app.services.deletion import _material_ids, soft_delete_course
+    from app.services.forest_reads import course_tree
+
+    course = make_course(session, "可信所有者课程")
+    session.add(UserPrincipal(
+        id="foreign-notebook-owner", kind="user", status="active", status_version=1,
+    ))
+    session.flush()
+    foreign_book = make_notebook(
+        session, course, "错误挂载笔记", owner_id="foreign-notebook-owner",
+    )
+    foreign_material = Material(
+        notebook_id=foreign_book.id, course_id=course.id, lecture_title="外部资料",
+        original_filename="foreign.pdf", stored_filename="foreign.pdf", size_bytes=1,
+    )
+    session.add(foreign_material)
+    session.commit()
+
+    assert list_course_notebooks(session, course.id) == []
+    assert notebooks_for_course(session, course.id) == []
+    assert materials_for_course(session, course.id) == []
+    assert _material_ids(session, course.id) == []
+    assert course_tree(session, course.id)["notebooks"] == []
+
+    monkeypatch.setattr("app.services.deletion._checkpoint", lambda: None)
+    soft_delete_course(session, course)
+    session.refresh(foreign_book)
+    assert foreign_book.course_id == course.id

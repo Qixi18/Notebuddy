@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
 from app.core.ownership import (
     current_owner_id,
     owned_course,
@@ -46,6 +47,7 @@ def list_imports(db: Session = Depends(get_db)):
 
 
 @router.post("/forest/curriculum-imports", response_model=CurriculumImportRead, status_code=201)
+@ai_endpoint
 def import_curriculum(
     file: UploadFile | None = File(default=None),
     text: str | None = Form(default=None),
@@ -64,6 +66,7 @@ def get_import(import_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/forest/curriculum-imports/{import_id}/retry", response_model=CurriculumImportRead)
+@ai_endpoint
 def retry_import(import_id: str, db: Session = Depends(get_db)):
     return retry_curriculum_import(db, import_id, owner_id=current_owner_id())
 
@@ -84,12 +87,14 @@ def revert_curriculum(import_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/forest/courses/{course_id}/suggest-relations", response_model=ForestJobRead)
+@ai_endpoint
 def suggest_relations(course_id: str, db: Session = Depends(get_db)):
     owned_course(db, course_id, current_owner_id())
     return suggest_forest_relations(db, course_id)
 
 
 @router.post("/forest/courses/{course_id}/rank-relations", response_model=ForestJobRead)
+@ai_endpoint
 def rank_relations(course_id: str, payload: ForestRelationRatingRequest, db: Session = Depends(get_db)):
     owner_id = current_owner_id()
     owned_course(db, course_id, owner_id)
@@ -111,6 +116,7 @@ def get_latest_course_forest_job(course_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/forest/jobs/{job_id}/retry", response_model=ForestJobRead)
+@ai_endpoint
 def retry_forest_job(job_id: str, db: Session = Depends(get_db)):
     _guard_job(db, job_id, current_owner_id())
     return retry_forest_job_use_case(db, job_id)

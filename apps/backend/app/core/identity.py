@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
+from inspect import iscoroutinefunction
 from typing import Final
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -57,6 +60,86 @@ class Principal:
 _CURRENT_PRINCIPAL: ContextVar[Principal | None] = ContextVar(
     "notebuddy_current_principal", default=None
 )
+_AI_REQUEST_ALLOWED: ContextVar[bool] = ContextVar("notebuddy_ai_request_allowed", default=False)
+_AI_ENDPOINT_MARKER: Final = "notebuddy_ai_endpoint"
+
+
+def ai_endpoint(function):
+    """Check AI policy before an explicitly marked endpoint can run."""
+    @wraps(function)
+    def checked(*args, **kwargs):
+        response = _require_ai_access()
+        if response is not None:
+            return response
+        token = _AI_REQUEST_ALLOWED.set(True)
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _AI_REQUEST_ALLOWED.reset(token)
+
+    if iscoroutinefunction(function):
+        @wraps(function)
+        async def async_checked(*args, **kwargs):
+            response = await run_in_threadpool(_require_ai_access)
+            if response is not None:
+                return response
+            token = _AI_REQUEST_ALLOWED.set(True)
+            try:
+                return await function(*args, **kwargs)
+            finally:
+                _AI_REQUEST_ALLOWED.reset(token)
+
+        setattr(async_checked, _AI_ENDPOINT_MARKER, True)
+        return async_checked
+
+    setattr(checked, _AI_ENDPOINT_MARKER, True)
+    return checked
+
+
+def _require_ai_access() -> JSONResponse | None:
+    principal = current_principal()
+    if principal is None:
+        return JSONResponse(status_code=401, content={"detail": "authenticated principal required"})
+    if principal.kind == "anonymous":
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "AI features are not available to anonymous accounts"},
+        )
+
+    from app.core.feature_flags import daily_ai_limit_enabled
+
+    if not daily_ai_limit_enabled():
+        return
+    try:
+        from app.db.database import SessionLocal
+        from app.services.principal_registry import ensure_principal
+        from app.services.user_usage import reserve_ai_request
+
+        with SessionLocal() as db:
+            row = ensure_principal(db, principal_id=principal.id, kind=principal.kind)
+            allowed, used, limit = reserve_ai_request(db, row)
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "account usage service unavailable"},
+        )
+    if not allowed:
+        return JSONResponse(status_code=429, content={
+            "detail": "daily AI request limit reached", "used": used, "limit": limit,
+        })
+    return None
+
+
+def ensure_ai_provider_access() -> None:
+    """Enforce AI policy for provider calls even if an HTTP route lacks a marker."""
+    principal = current_principal()
+    if principal is None or _AI_REQUEST_ALLOWED.get():
+        return
+    response = _require_ai_access()
+    if response is not None:
+        payload = json.loads(response.body)
+        raise HTTPException(status_code=response.status_code, detail=payload.get("detail"))
+    _AI_REQUEST_ALLOWED.set(True)
 
 
 def internal_secret() -> str:
@@ -146,22 +229,13 @@ class IdentityMiddleware(BaseHTTPMiddleware):
             allow = principal.kind != "anonymous" or bool(policy and policy.allow_anonymous)
             return row.status, allow
 
-    @staticmethod
-    def _reserve_ai_request(principal: Principal) -> tuple[bool, int, int]:
-        from app.db.database import SessionLocal
-        from app.services.principal_registry import ensure_principal
-        from app.services.user_usage import reserve_ai_request
-
-        with SessionLocal() as db:
-            row = ensure_principal(db, principal_id=principal.id, kind=principal.kind)
-            return reserve_ai_request(db, row)
-
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         principal = principal_from_request(request)
         if principal is None and local_single_user_fallback_enabled():
             principal = Principal(id=LOCAL_PRINCIPAL_ID, kind="user")
         request.state.principal = principal
         token = _CURRENT_PRINCIPAL.set(principal)
+        ai_token = _AI_REQUEST_ALLOWED.set(False)
         try:
             if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
                 return await call_next(request)
@@ -183,23 +257,9 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                     return JSONResponse(status_code=403, content={"detail": detail})
                 if not anonymous_allowed:
                     return JSONResponse(status_code=403, content={"detail": "anonymous accounts are currently disabled"})
-                path = request.url.path
-                ai_request = request.method == "POST" and any(token in path for token in (
-                    "/assistant", "/agent", "/generation", "/suggest-relations", "/curriculum-import",
-                ))
-                from app.core.feature_flags import daily_ai_limit_enabled
-
-                if ai_request and daily_ai_limit_enabled():
-                    try:
-                        allowed, used, limit = await run_in_threadpool(self._reserve_ai_request, principal)
-                    except Exception:
-                        return JSONResponse(status_code=503, content={"detail": "account usage service unavailable"})
-                    if not allowed:
-                        return JSONResponse(status_code=429, content={
-                            "detail": "daily AI request limit reached", "used": used, "limit": limit,
-                        })
             return await call_next(request)
         finally:
+            _AI_REQUEST_ALLOWED.reset(ai_token)
             _CURRENT_PRINCIPAL.reset(token)
 
 

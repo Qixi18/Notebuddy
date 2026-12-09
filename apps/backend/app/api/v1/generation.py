@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
 from app.core.ownership import current_owner_id, owned_notebook
 from app.db.database import get_db
 from app.db.models import NotebookGenerationJob
@@ -19,6 +20,7 @@ router = APIRouter()
 
 @router.post("/notebooks/{notebook_id}/generation-jobs", response_model=NotebookGenerationJobRead,
              status_code=202)
+@ai_endpoint
 def create_generation_job(
     notebook_id: str,
     payload: NotebookGenerationCreate,
@@ -54,6 +56,7 @@ def get_generation_job(notebook_id: str, job_id: str, db: Session = Depends(get_
 
 @router.post("/notebooks/{notebook_id}/generation-jobs/{job_id}/retry",
              response_model=NotebookGenerationJobRead, status_code=202)
+@ai_endpoint
 def retry_generation_job(notebook_id: str, job_id: str, db: Session = Depends(get_db)):
     owned_notebook(db, notebook_id, current_owner_id())
     return _retry_generation_job(db, notebook_id, job_id)

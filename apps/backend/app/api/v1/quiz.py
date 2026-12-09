@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
 from app.core.ownership import (
     current_owner_id,
     owned_course,
@@ -146,6 +147,7 @@ def get_quiz(quiz_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/quizzes/{quiz_id}/attempts")
+@ai_endpoint
 def submit_attempts(quiz_id: str, payload: QuizSubmission, db: Session = Depends(get_db)) -> dict[str, Any]:
     owned_quiz(db, quiz_id, current_owner_id())
     quiz = db.get(Quiz, quiz_id)

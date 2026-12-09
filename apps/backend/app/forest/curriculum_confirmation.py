@@ -26,6 +26,8 @@ def confirm_import(db, record, rows, *, owner_id: str):
 
 
 def _confirm(db, record, rows, *, owner_id: str):
+    if record.owner_id != owner_id:
+        raise CurriculumOperationError(404, "培养方案导入不存在")
     if record.status != 'preview':
         raise CurriculumOperationError(409, '只有预览完成的培养方案可以确认')
     originals = {row['key']: row for row in json.loads(record.rows_json)}
@@ -53,7 +55,9 @@ def _confirm(db, record, rows, *, owner_id: str):
                 raise CurriculumOperationError(409, '关联课程的版本信息缺失，请重新读取预览并选择课程')
     # Acquire the write transaction before checking profiles/names; concurrent confirms cannot interleave.
     changed = db.execute(update(CurriculumImport).where(
-        CurriculumImport.id == record.id, CurriculumImport.status == 'preview'
+        CurriculumImport.id == record.id,
+        CurriculumImport.owner_id == owner_id,
+        CurriculumImport.status == 'preview',
     ).values(status='confirmed', confirmed_at=datetime.now(UTC)))
     if changed.rowcount != 1:
         raise CurriculumOperationError(409, '培养方案已经被确认，请刷新')

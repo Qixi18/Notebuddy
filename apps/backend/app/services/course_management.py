@@ -6,10 +6,10 @@ import json
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.ownership import require_owner_id
 from app.db.models import Asset, Course, NotebookGenerationJob, NotebookSection, utc_now
 from app.document_processing.ir import QualityReport
 from app.document_processing.service import current_run, latest_run
-from app.core.ownership import require_owner_id
 from app.forest.service import ensure_profile, prepare_course_restore
 from app.services.course_scope import materials_for_course, notebooks_for_course
 from app.services.deletion import impact_preview, permanently_delete_course, soft_delete_course

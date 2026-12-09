@@ -49,6 +49,9 @@ def asset_course_id(db: Session, asset_id: str) -> str | None:
 def materials_for_course(
     db: Session, course_id: str, *, include_deleted: bool = False,
 ) -> list[Material]:
+    course = db.get(Course, course_id)
+    if course is None:
+        return []
     query = (
         select(Material)
         .outerjoin(Notebook, Notebook.id == Material.notebook_id)
@@ -56,26 +59,38 @@ def materials_for_course(
                    (Material.notebook_id.is_(None) & (Material.course_id == course_id))))
     )
     if not include_deleted:
-        query = query.where(Material.deleted_at.is_(None))
-    return list(db.scalars(query.order_by(Material.chapter_order, Material.created_at,
-                                          Material.id)).all())
+        query = query.where(
+            Material.deleted_at.is_(None),
+            or_(Notebook.id.is_(None), Notebook.deleted_at.is_(None)),
+        )
+    rows = db.scalars(query.order_by(
+        Material.chapter_order, Material.created_at, Material.id,
+    )).all()
+    from app.core.ownership import material_owner_id
+
+    return [row for row in rows if material_owner_id(db, row) == course.owner_id]
 
 
 def notebook_ids_for_course(db: Session, course_id: str, *, include_deleted: bool = False) -> list[str]:
-    query = select(Notebook.id).where(Notebook.course_id == course_id)
-    if not include_deleted:
-        query = query.where(Notebook.deleted_at.is_(None))
-    return list(db.scalars(query.all()))
+    return [
+        row.id for row in notebooks_for_course(db, course_id, include_deleted=include_deleted)
+    ]
 
 
-def notebooks_for_course(db: Session, course_id: str) -> list[Notebook]:
+def notebooks_for_course(
+    db: Session, course_id: str, *, include_deleted: bool = False,
+) -> list[Notebook]:
     course = db.get(Course, course_id)
-    rows = db.scalars(select(Notebook).where(
-        Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
-    ).order_by(Notebook.display_order, Notebook.created_at, Notebook.id)).all()
     if course is None:
         return []
+    query = select(Notebook).where(Notebook.course_id == course_id)
+    if not include_deleted:
+        query = query.where(Notebook.deleted_at.is_(None))
+    rows = db.scalars(query.order_by(
+        Notebook.display_order, Notebook.created_at, Notebook.id,
+    )).all()
     from app.core.ownership import notebook_owner_id
+
     return [row for row in rows if notebook_owner_id(db, row) == course.owner_id]
 
 

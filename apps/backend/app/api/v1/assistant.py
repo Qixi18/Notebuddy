@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.orchestrator import run_answer
 from app.api.v1.shared import ensure_course
+from app.core.identity import ai_endpoint
 from app.core.ownership import current_owner_id, owned_course, owned_material
 from app.db.database import get_db
 from app.db.models import Material
@@ -33,6 +34,7 @@ def _scope(db: Session, course_id: str, material_id: str | None) -> Material | N
 
 
 @router.post("/courses/{course_id}/assistant", response_model=AssistantResponse)
+@ai_endpoint
 def ask_assistant(
     course_id: str,
     payload: AssistantRequest,

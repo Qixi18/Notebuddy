@@ -4,8 +4,8 @@ from __future__ import annotations
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Course, Notebook, NotebookRelation, NotebookSection
 from app.core.ownership import current_owner_id, require_owner_id
+from app.db.models import Course, Notebook, NotebookRelation, NotebookSection
 from app.forest.service import (
     ForestConflict,
     list_forest_courses,
