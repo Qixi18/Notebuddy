@@ -101,7 +101,7 @@ body, #root { min-width: min(360px, 100%); }
 .app-shell-garden :is(.course-ledger, .course-ledger-row, .course-index-empty, .notes-library-toolbar, .notes-book-row, .deleted-course-row) { border-color: var(--garden-line); }
 .app-shell-garden :is(.course-ledger-row, .notes-book-row):hover { background: #ecefdf; }
 .app-shell-garden :is(.course-ledger-head, .panel-heading, .settings-header, .settings-footer) { background: #f1f0e3; border-color: var(--garden-line); }
-.app-shell-garden .notebook-page { padding: 0 0 40px; }
+.app-shell-garden .notebook-page { padding: 0 0 96px; }
 .app-shell-garden .notebook-header { padding-bottom: 23px; margin-bottom: 24px; border-color: var(--garden-line); }
 .app-shell-garden .notebook-layout { gap: 28px; }
 .app-shell-garden .notebook-outline { padding: 18px; border: 1px solid var(--garden-line); border-radius: 8px; background: #f0f0e2; }

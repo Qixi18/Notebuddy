@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import threading
 
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.database import Base
+from app.db.database import engine
 from app.db.models import Quiz, QuizAttempt, QuizItem
 from app.services.quiz import grade_answers
 from tests.notebook_fixtures import make_course
@@ -30,20 +30,11 @@ def _make_quiz(db: Session) -> tuple[str, str]:
     return quiz.id, quiz.items[0].id
 
 
-def _memory_engine():
-    engine = create_engine("sqlite:///:memory:")
-    # Quiz tables reference courses/materials, so create the whole metadata in
-    # the isolated test schema instead of three standalone tables.
-    Base.metadata.create_all(engine)
-    return engine
-
-
 def _count(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(QuizAttempt)) or 0
 
 
 def test_request_key_replay_is_exactly_once():
-    engine = _memory_engine()
     with Session(engine) as db:
         quiz_id, item_id = _make_quiz(db)
         quiz = db.get(Quiz, quiz_id)
@@ -56,7 +47,6 @@ def test_request_key_replay_is_exactly_once():
 
 
 def test_new_request_key_is_a_new_answer_even_with_same_option():
-    engine = _memory_engine()
     with Session(engine) as db:
         quiz_id, item_id = _make_quiz(db)
         quiz = db.get(Quiz, quiz_id)
@@ -66,7 +56,6 @@ def test_new_request_key_is_a_new_answer_even_with_same_option():
 
 
 def test_legacy_submission_without_key_keeps_retry_safety():
-    engine = _memory_engine()
     with Session(engine) as db:
         quiz_id, item_id = _make_quiz(db)
         quiz = db.get(Quiz, quiz_id)
@@ -76,12 +65,7 @@ def test_legacy_submission_without_key_keeps_retry_safety():
         assert _count(db) == 1, "不带键时沿用旧兜底，重发不能重复落行"
 
 
-def test_concurrent_same_request_key_writes_one_row(tmp_path):
-    engine = create_engine(
-        f"sqlite:///{(tmp_path / 'quiz.sqlite3').as_posix()}",
-        connect_args={"timeout": 10},
-    )
-    Base.metadata.create_all(engine)
+def test_concurrent_same_request_key_writes_one_row():
     factory = sessionmaker(engine, expire_on_commit=False)
     with factory() as db:
         quiz_id, item_id = _make_quiz(db)
@@ -117,4 +101,3 @@ def test_concurrent_same_request_key_writes_one_row(tmp_path):
     assert all(outcome[0]["correct"] is True for outcome in results)
     with factory() as db:
         assert _count(db) == 1
-    engine.dispose()

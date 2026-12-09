@@ -1016,8 +1016,67 @@ pgTest('spoofed X-Forwarded-For headers do not bypass auth rate limiting when tr
       statuses.push(response.status)
     }
     assert.equal(statuses.at(-1), 429, `6th sign-in attempt must be rate-limited even with rotated X-Forwarded-For, got: ${statuses}`)
+    const persistedLimits = await query(db, 'SELECT key, count FROM "rateLimit" WHERE key LIKE $1', ['ba:%'])
+    assert.ok(persistedLimits.rows.length > 0, 'rate limits must be persisted in PostgreSQL rateLimit table')
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    await db.end()
+  }
+})
+
+pgTest('public-config exposes anonymous policy and proxied calls include request-bound HMAC v2 header', async () => {
+  const seenHeaders = []
+  let allowAnonymous = false
+  const backend = createServer((req, res) => {
+    seenHeaders.push({ method: req.method, url: req.url, headers: { ...req.headers } })
+    if (req.url === '/api/v1/internal/user-system/anonymous-policy') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ allow_anonymous: allowAnonymous }))
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true }))
+  })
+  await new Promise((resolve) => backend.listen(0, '127.0.0.1', resolve))
+  const backendPort = backend.address().port
+  const probe = createServer()
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const port = probe.address().port
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
+  const origin = 'http://localhost:5173'
+  const config = testConfig({
+    GATEWAY_INTERNAL_SECRET: 'test-internal-secret-value',
+    GATEWAY_AUTH_SECRET: 'test-auth-secret-value-that-is-at-least-32-chars',
+    GATEWAY_AUTH_DATABASE_URL: authTestDatabaseUrl,
+    GATEWAY_PORT: String(port),
+    GATEWAY_AUTH_BASE_URL: `http://127.0.0.1:${port}`,
+    NOTEBOOK_BACKEND_URL: `http://127.0.0.1:${backendPort}`,
+  })
+  const { auth, db } = createAuth(config, { sendMail: async () => undefined })
+  const server = createServer(createApp(config, auth, db))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${port}`
+  try {
+    const pub1 = await fetch(`${base}/api/auth/public-config`, { headers: { origin } })
+    assert.equal(pub1.status, 200)
+    assert.deepEqual(await pub1.json(), { allowAnonymous: true })
+
+    const anon = await fetch(`${base}/api/auth/sign-in/anonymous`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(anon.status, 200)
+    const cookie = anon.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
+
+    const proxied = await fetch(`${base}/api/v1/courses?limit=5`, { headers: { origin, cookie } })
+    assert.equal(proxied.status, 200)
+    const call = seenHeaders.find((item) => item.url === '/api/v1/courses?limit=5')
+    assert.ok(call, 'proxied backend call must be observed')
+    assert.match(call.headers['x-nb-internal-request-signature'] ?? '', /^[0-9a-f]{64}$/)
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    await new Promise((resolve, reject) => backend.close((error) => error ? reject(error) : resolve()))
     await db.end()
   }
 })

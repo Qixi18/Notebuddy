@@ -5,13 +5,13 @@ import json
 from dataclasses import asdict
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.deepseek import DeepSeekError
 from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal
-from app.db.database import Base
-from app.db.identity_models import UserPrincipal, UserSystemPolicy
+from app.db.database import engine
+from app.db.identity_models import UserPrincipal
 from app.db.models import Notebook, NotebookBlockSource, NotebookGenerationJob, ProcessingStep
 from app.document_processing.checkpoints import fingerprint, put_step
 from app.generation.composer import Composition, CompositionError, compose
@@ -22,11 +22,8 @@ from tests.test_generation_pipeline import _create_job, _setup
 
 
 @pytest.fixture()
-def file_db(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'markdown.db').as_posix()}")
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+def file_db():
+    return engine
 
 
 @pytest.fixture()
@@ -35,7 +32,6 @@ def db(file_db):
     try:
         with Session(file_db, autoflush=False, expire_on_commit=False) as session:
             session.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
-            session.add(UserSystemPolicy(id=1))
             session.flush()
             yield session
     finally:

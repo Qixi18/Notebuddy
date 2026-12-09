@@ -6,13 +6,11 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-import sqlalchemy
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal, current_principal
-from app.db.database import Base
-from app.db.identity_models import UserPrincipal, UserSystemPolicy
+from app.db.database import engine as business_engine
+from app.db.identity_models import UserPrincipal
 from app.db.models import (
     Asset,
     Course,
@@ -34,13 +32,7 @@ from app.document_processing.service import persist_existing_ir
 
 @pytest.fixture()
 def engine():
-    engine = sqlalchemy.create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+    return business_engine
 
 
 @pytest.fixture()
@@ -49,9 +41,8 @@ def session(engine):
     try:
         with Session(engine, autoflush=False, expire_on_commit=False) as db:
             _ensure_test_principal(db, LOCAL_PRINCIPAL_ID)
-            if db.get(UserSystemPolicy, 1) is None:
-                db.add(UserSystemPolicy(id=1))
-                db.flush()
+            # The HTTP identity middleware uses its own database session.
+            db.commit()
             yield db
     finally:
         _CURRENT_PRINCIPAL.reset(token)

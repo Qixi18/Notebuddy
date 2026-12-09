@@ -4,10 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.database import Base
+from app.db.database import engine
 from app.db.models import FileProcessingBudget, ProviderUsageReservation
 from app.services import processing_budget as budget
 
@@ -20,10 +20,8 @@ def test_cost_estimates_are_disabled_by_default(monkeypatch):
 
 
 @pytest.fixture()
-def ledger(tmp_path, monkeypatch):
+def ledger(monkeypatch):
     monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
-    engine = create_engine(f"sqlite:///{tmp_path / 'budget.sqlite3'}", connect_args={'timeout': 15})
-    Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(budget, 'SessionLocal', factory)
     today = datetime.now(UTC).date().isoformat()
@@ -39,7 +37,6 @@ def ledger(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(key, value)
     yield factory
-    engine.dispose()
 
 
 def reserve(asset_ids, *, max_tokens=40_000, kind='text', messages=None):

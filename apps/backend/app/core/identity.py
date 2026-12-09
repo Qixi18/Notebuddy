@@ -3,6 +3,8 @@
 Gateway 是唯一签发主体的组件；Backend 只验证签名，不接受客户端自带的身份。
 签名载荷与 Gateway 实现保持一致：``<principal>.<kind>.<timestamp>``，HMAC-SHA256，
 默认 60 秒时间窗。
+请求签名 v2 额外绑定 HTTP 方法与路径。设置 ``NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true``
+后，受保护请求必须携带 v2 签名。
 
 启用方式：``NOTEBOOK_REQUIRE_IDENTITY=true`` 时，除公开路径外所有请求必须携带
 有效内部凭据，否则 401。仅 local 模式、未配置内部密钥且未强制身份时，才使用固定
@@ -34,6 +36,7 @@ PRINCIPAL_HEADER: Final = "x-nb-internal-principal"
 KIND_HEADER: Final = "x-nb-internal-kind"
 TIMESTAMP_HEADER: Final = "x-nb-internal-timestamp"
 SIGNATURE_HEADER: Final = "x-nb-internal-signature"
+REQUEST_SIGNATURE_HEADER: Final = "x-nb-internal-request-signature"
 
 _MAX_SKEW_SECONDS: Final = 60
 _VALID_KINDS: Final = frozenset({"user", "anonymous"})
@@ -175,6 +178,10 @@ def require_identity_enabled() -> bool:
     return value in {"1", "true", "yes", "on"}
 
 
+def require_request_signature_enabled() -> bool:
+    return os.getenv("NOTEBOOK_REQUIRE_REQUEST_SIGNATURE", "").strip().lower() in {"1", "true"}
+
+
 def local_single_user_fallback_enabled() -> bool:
     """Allow a fixed local principal only when no Gateway trust is configured."""
     mode = os.getenv("NOTEBOOK_DEPLOYMENT_MODE", "local").strip().lower()
@@ -197,6 +204,13 @@ def sign_principal(secret: str, principal: Principal, timestamp: str) -> str:
     return hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
 
 
+def sign_internal_request(
+    secret: str, principal: Principal, timestamp: str, method: str, path: str,
+) -> str:
+    payload = f"internal-req-v2.{method.upper()}.{path}.{principal.id}.{principal.kind}.{timestamp}"
+    return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
 def verify_principal(
     secret: str,
     headers: dict[str, str],
@@ -215,13 +229,17 @@ def verify_principal(
         return None
     if kind not in _VALID_KINDS:
         return None
-    if not timestamp.isdigit():
+    if not timestamp.isascii() or not timestamp.isdigit():
         return None
     current = int(time.time() if now is None else now)
-    if abs(current - int(timestamp)) > max_skew_seconds:
+    try:
+        signed_at = int(timestamp)
+    except ValueError:
+        return None
+    if abs(current - signed_at) > max_skew_seconds:
         return None
     expected = sign_principal(secret, Principal(id=principal_id, kind=kind), timestamp)
-    if not hmac.compare_digest(expected, signature):
+    if not hmac.compare_digest(expected.encode(), signature.encode()):
         return None
     return Principal(id=principal_id, kind=kind)
 
@@ -254,13 +272,28 @@ class IdentityMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         principal = principal_from_request(request)
+        path = request.url.path
+        public = request.method == "OPTIONS" or path in PUBLIC_PATHS
+        request_signatures = request.headers.getlist(REQUEST_SIGNATURE_HEADER)
+        if request_signatures:
+            valid = False
+            if principal is not None and len(request_signatures) == 1:
+                expected = sign_internal_request(
+                    internal_secret(), principal, request.headers[TIMESTAMP_HEADER],
+                    request.method, path,
+                )
+                valid = hmac.compare_digest(expected.encode(), request_signatures[0].encode())
+            if not valid:
+                return JSONResponse(status_code=401, content={"detail": "invalid internal request signature"})
+        elif not public and require_request_signature_enabled():
+            return JSONResponse(status_code=401, content={"detail": "internal request signature required"})
         if principal is None and local_single_user_fallback_enabled():
             principal = Principal(id=LOCAL_PRINCIPAL_ID, kind="user")
         request.state.principal = principal
         token = _CURRENT_PRINCIPAL.set(principal)
         ai_token = _AI_REQUEST_ALLOWED.set(False)
         try:
-            if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+            if public:
                 return await call_next(request)
             if principal is None and (
                 require_identity_enabled() or internal_secret()

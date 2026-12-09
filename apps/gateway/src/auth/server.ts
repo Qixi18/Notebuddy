@@ -35,6 +35,44 @@ export function createRecipientOtpLimiter(
   }
 }
 
+export async function consumePostgresRateLimit(
+  db: Pick<Pool, 'query'>,
+  key: string,
+  windowMs: number,
+  max: number,
+  now = Date.now(),
+): Promise<{ allowed: boolean; retryAfter: number | null }> {
+  const result = await db.query<{ count: number; last_request: string }>(
+    `INSERT INTO "rateLimit" ("key", "count", "lastRequest")
+     VALUES ($1, 1, $2)
+     ON CONFLICT ("key") DO UPDATE SET
+       "count" = CASE
+         WHEN $2 - "rateLimit"."lastRequest" >= $3 THEN 1
+         ELSE "rateLimit"."count" + 1
+       END,
+       "lastRequest" = CASE
+         WHEN $2 - "rateLimit"."lastRequest" >= $3 THEN $2
+         ELSE "rateLimit"."lastRequest"
+       END
+     RETURNING "count", "lastRequest" AS last_request`,
+    [key, now, windowMs],
+  )
+  const row = result.rows[0]
+  if (!row || row.count <= max) {
+    return { allowed: true, retryAfter: null }
+  }
+  const lastRequest = Number(row.last_request)
+  const retryAfter = Math.max(1, Math.ceil((lastRequest + windowMs - now) / 1000))
+  return { allowed: false, retryAfter }
+}
+
+export function createPostgresRateLimitStorage(db: Pick<Pool, 'query'>) {
+  return {
+    consume: async (key: string, rule: { window: number; max: number }) =>
+      consumePostgresRateLimit(db, `ba:${key}`, rule.window * 1000, rule.max),
+  }
+}
+
 export function createMemoryRateLimitStorage() {
   const store = new Map<string, { count: number; lastRequest: number }>()
   return {
@@ -90,8 +128,7 @@ export function createAuth(config: GatewayConfig, dependencies: { sendMail?: Aut
     session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
     rateLimit: {
       enabled: true,
-      storage: config.deploymentMode === 'shared' ? 'database' : 'memory',
-      ...(config.deploymentMode === 'shared' ? {} : { customStorage: createMemoryRateLimitStorage() }),
+      customStorage: createPostgresRateLimitStorage(db),
       window: 60,
       max: 30,
       customRules: {

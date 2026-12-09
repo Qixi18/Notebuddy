@@ -251,6 +251,8 @@ export type AssetProcessingJob = {
   error_message: string | null
   created_at: string
   finished_at: string | null
+  stage_label?: string | null
+  progress_percent?: number | null
 }
 
 export type NotebookGenerationCandidate = {
@@ -279,6 +281,8 @@ export type NotebookGenerationJob = {
   finished_at: string | null
   generator?: string | null
   parse_run_ids?: string[]
+  stage_label?: string | null
+  progress_percent?: number | null
   plan?: { new_count?: number; extend_count?: number; skip_count?: number; batches?: number } | null
   candidate: NotebookGenerationCandidate | null
 }

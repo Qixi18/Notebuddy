@@ -34,8 +34,6 @@ from app.services.account_claim_manifest import build_account_claim_manifest
 from app.services.errors import ApplicationError
 from app.services.user_usage import assert_storage_quota, storage_usage_bytes
 
-pytestmark = pytest.mark.usefixtures("isolated_business_tables")
-
 
 @pytest.fixture(scope="module", autouse=True)
 def _schema() -> None:

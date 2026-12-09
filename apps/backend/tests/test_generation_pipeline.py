@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal
-from app.db.database import Base
-from app.db.identity_models import UserPrincipal, UserSystemPolicy
+from app.db.database import engine
+from app.db.identity_models import UserPrincipal
 from app.db.models import (
     Notebook,
     NotebookBlockSource,
@@ -69,12 +69,8 @@ def test_model_standalone_raw_latex_is_promoted_to_block_math():
 
 
 @pytest.fixture()
-def file_db(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
-                           connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+def file_db():
+    return engine
 
 
 @pytest.fixture()
@@ -83,7 +79,6 @@ def db(file_db):
     try:
         with Session(file_db, autoflush=False, expire_on_commit=False) as session:
             session.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
-            session.add(UserSystemPolicy(id=1))
             session.flush()
             yield session
     finally:

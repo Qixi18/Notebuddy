@@ -27,7 +27,9 @@ export default defineConfig({
       output: {
         manualChunks: {
           react: ['react', 'react-dom', 'react-router-dom'],
-          markdown: ['react-markdown', 'remark-math', 'rehype-katex', 'katex'],
+          katex: ['katex'],
+          markdown: ['react-markdown', 'remark-math', 'rehype-katex'],
+          tiptap: ['@tiptap/react', '@tiptap/starter-kit', '@tiptap/core'],
         },
       },
     },

@@ -128,19 +128,18 @@ def test_deleted_books_free_a_place_and_historical_slots_remain_unique(session, 
     assert other.tree_slot > last_slot
 
 
-def test_concurrent_create_requests_cannot_overbook_the_last_branch(tmp_path):
+def test_concurrent_create_requests_cannot_overbook_the_last_branch():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
-    from app.db.database import Base
+    from app.db.database import engine as business_engine
     from app.services.errors import ApplicationError
     from app.services.notebook_lifecycle import create_course_notebook, get_course_notebooks
 
-    engine = create_engine(f"sqlite:///{(tmp_path / 'capacity.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+    engine = create_engine(business_engine.url)
     try:
         with Session(engine) as db:
             course_id = make_course(db, "同一门课").id

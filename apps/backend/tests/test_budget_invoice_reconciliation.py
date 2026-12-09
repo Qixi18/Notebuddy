@@ -11,17 +11,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import create_engine
 
-from app.db.database import Base
+from app.db.database import engine
 from app.services import processing_budget as budget
 
 
 @pytest.fixture()
-def ledger(tmp_path, monkeypatch):
+def ledger(monkeypatch):
     monkeypatch.setenv("NOTEBOOK_ENABLE_COST_ESTIMATES", "true")
-    engine = create_engine(f"sqlite:///{tmp_path / 'ledger.sqlite3'}", connect_args={'timeout': 15})
-    Base.metadata.create_all(engine)
     from sqlalchemy.orm import sessionmaker
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(budget, 'SessionLocal', factory)
@@ -35,7 +32,6 @@ def ledger(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(key, value)
     yield factory
-    engine.dispose()
 
 
 def _reserve(**overrides):

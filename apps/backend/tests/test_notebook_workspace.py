@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.deepseek import DeepSeekClient
 from app.core.config import settings
 from app.core.identity import LOCAL_PRINCIPAL_ID
-from app.db.database import Base, get_db
-from app.db.identity_models import UserPrincipal, UserSystemPolicy
+from app.db.database import engine, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.migrate import migrate_database
 from app.db.models import (
     Material,
@@ -35,14 +35,9 @@ pytest_plugins = ["tests.notebook_fixtures"]
 @pytest.fixture()
 def env(tmp_path):
     migrate_database()
-    engine = create_engine(
-        f"sqlite:///{(tmp_path / 'e2e.db').as_posix()}",
-        connect_args={"check_same_thread": False},
-    )
-    Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with factory.begin() as db:
-        db.add_all([UserPrincipal(id=LOCAL_PRINCIPAL_ID), UserSystemPolicy(id=1)])
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID))
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(material_worker, "SessionLocal", factory)
     monkeypatch.setattr(notebook_generation_worker, "SessionLocal", factory)
@@ -79,7 +74,6 @@ def env(tmp_path):
     yield engine, factory, tmp_path
     app.dependency_overrides.pop(get_db, None)
     monkeypatch.undo()
-    engine.dispose()
 
 
 def _pdf(tmp_path: Path) -> bytes:

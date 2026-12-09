@@ -11,7 +11,7 @@ import { Readable } from 'node:stream'
 
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
 
-import { createAuth, type Auth } from './auth/server.js'
+import { consumePostgresRateLimit, createAuth, type Auth } from './auth/server.js'
 import {
   ClaimAuthorizationError,
   confirmClaimAuthorization,
@@ -282,11 +282,19 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
   const app = express()
   app.disable('x-powered-by')
 
-  // Per-instance sliding-window counters used BEFORE destructive signup cleanup
-  // or Better Auth OTP rotation so abusive/invalid requests never invalidate
-  // an existing pending registration or active OTP.
+  // Persistent PostgreSQL (with memory fallback) rate-limit helper used BEFORE
+  // destructive signup cleanup or Better Auth OTP rotation so abusive/invalid
+  // requests never invalidate an existing pending registration or active OTP.
   const preLimitBuckets = new Map<string, number[]>()
-  const consumeWindow = (key: string, windowMs: number, max: number): boolean => {
+  const consumeWindow = async (key: string, windowMs: number, max: number): Promise<boolean> => {
+    if (authDatabase) {
+      try {
+        const result = await consumePostgresRateLimit(authDatabase, `pre:${key}`, windowMs, max)
+        return result.allowed
+      } catch (error) {
+        console.error('[gateway] persistent rate-limit check fell back to memory:', error instanceof Error ? error.name : 'unknown error')
+      }
+    }
     const now = Date.now()
     const recent = (preLimitBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs)
     if (recent.length >= max) {
@@ -302,6 +310,44 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     }
     return true
   }
+
+  let publicPolicyCache: { allowAnonymous: boolean; expiresAt: number } | null = null
+  const fetchAnonymousPolicy = async (): Promise<{ ok: boolean; allowAnonymous: boolean }> => {
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const signature = createHmac('sha256', config.internalSecret)
+      .update(`anonymous-policy-v1.${timestamp}`)
+      .digest('hex')
+    const policy = await fetch(`${config.backendUrl}/api/v1/internal/user-system/anonymous-policy`, {
+      headers: {
+        'x-nb-policy-timestamp': timestamp,
+        'x-nb-policy-signature': signature,
+      },
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!policy.ok) return { ok: false, allowAnonymous: false }
+    const value = await policy.json() as { allow_anonymous?: unknown }
+    return { ok: true, allowAnonymous: value.allow_anonymous === true }
+  }
+
+  app.get('/api/auth/public-config', async (_req: Request, res: Response) => {
+    const now = Date.now()
+    if (publicPolicyCache && publicPolicyCache.expiresAt > now) {
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(200).json({ allowAnonymous: publicPolicyCache.allowAnonymous })
+      return
+    }
+    try {
+      const result = await fetchAnonymousPolicy()
+      if (result.ok) {
+        publicPolicyCache = { allowAnonymous: result.allowAnonymous, expiresAt: now + 10_000 }
+      }
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(200).json({ allowAnonymous: result.ok ? result.allowAnonymous : false })
+    } catch {
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(200).json({ allowAnonymous: false })
+    }
+  })
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin
@@ -748,8 +794,8 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     }
     const clientIp = trustedClientIp(req, config)
     if (
-      !consumeWindow(`signup-ip:${clientIp}`, 60_000, 20)
-      || !consumeWindow(`signup-email:${normalizedEmail}`, 10 * 60_000, 6)
+      !(await consumeWindow(`signup-ip:${clientIp}`, 60_000, 20))
+      || !(await consumeWindow(`signup-email:${normalizedEmail}`, 10 * 60_000, 6))
     ) {
       res.setHeader('Cache-Control', 'no-store')
       res.status(429).json({ detail: '请求过于频繁，请稍后再试' })
@@ -849,7 +895,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         }
       }
       // Enforce per-recipient OTP cooldown BEFORE Better Auth rotates the stored OTP.
-      if (normalizedEmail && !consumeWindow(`otp-recipient:${normalizedEmail}`, 10 * 60_000, 6)) {
+      if (normalizedEmail && !(await consumeWindow(`otp-recipient:${normalizedEmail}`, 10 * 60_000, 6))) {
         res.setHeader('Cache-Control', 'no-store')
         if (otpType === 'sign-in' || otpType === 'forget-password') {
           res.status(200).json({ success: true })
@@ -871,7 +917,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : ''
     const normalizedEmail = rawEmail.toLowerCase()
     try {
-      if (normalizedEmail && !consumeWindow(`otp-recipient:${normalizedEmail}`, 10 * 60_000, 6)) {
+      if (normalizedEmail && !(await consumeWindow(`otp-recipient:${normalizedEmail}`, 10 * 60_000, 6))) {
         res.setHeader('Cache-Control', 'no-store')
         res.status(200).json({ success: true })
         return
@@ -895,23 +941,12 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     req.headers['x-nb-client-ip'] = clientIp
     if (req.method === 'POST' && req.path === '/api/auth/sign-in/anonymous') {
       try {
-        const timestamp = String(Math.floor(Date.now() / 1000))
-        const signature = createHmac('sha256', config.internalSecret)
-          .update(`anonymous-policy-v1.${timestamp}`)
-          .digest('hex')
-        const policy = await fetch(`${config.backendUrl}/api/v1/internal/user-system/anonymous-policy`, {
-          headers: {
-            'x-nb-policy-timestamp': timestamp,
-            'x-nb-policy-signature': signature,
-          },
-          signal: AbortSignal.timeout(5_000),
-        })
-        if (!policy.ok) {
+        const result = await fetchAnonymousPolicy()
+        if (!result.ok) {
           res.status(503).json({ detail: 'account policy is temporarily unavailable' })
           return
         }
-        const value = await policy.json() as { allow_anonymous?: unknown }
-        if (value.allow_anonymous !== true) {
+        if (!result.allowAnonymous) {
           res.status(403).json({ detail: 'anonymous accounts are currently disabled' })
           return
         }
@@ -969,7 +1004,13 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     const target = `${config.backendUrl}${req.originalUrl}`
     const headers = sanitizeRequestHeaders(req.headers)
     headers['accept-encoding'] = 'identity'
-    Object.assign(headers, buildIdentityHeaders(config.internalSecret, principal))
+    Object.assign(
+      headers,
+      buildIdentityHeaders(config.internalSecret, principal, Date.now(), {
+        method: req.method,
+        path: req.path,
+      }),
+    )
     const proxyAbort = new AbortController()
     const abortProxy = () => {
       if (!res.writableEnded && !proxyAbort.signal.aborted) proxyAbort.abort()

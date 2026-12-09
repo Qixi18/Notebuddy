@@ -65,21 +65,14 @@ def test_validate_quiz_payload_hard_gates() -> None:
         validate_quiz_payload(_valid_payload(), expected_count=1)
 
 
-def test_create_and_grade_quiz_choice_and_short(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_create_and_grade_quiz_choice_and_short(monkeypatch: pytest.MonkeyPatch) -> None:
     """choice 机器精确判分；short 走模型判分（monkeypatch DeepSeek 判分）。"""
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool
 
-    from app.db.database import Base
+    from app.db.database import engine
     from app.db.models import Quiz, QuizAttempt
     from tests.notebook_fixtures import make_course
 
-    engine = create_engine(
-        "sqlite+pysqlite:///:memory:",
-        connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
     with Session(engine) as db:
         course = make_course(db, "线性代数")
         payload = _valid_payload()
@@ -110,15 +103,13 @@ def test_create_and_grade_quiz_choice_and_short(tmp_path, monkeypatch: pytest.Mo
         assert refreshed.status == "completed", "全部题目都有作答 → 卷子完成"
 
 
-def test_generate_quiz_tool_creates_quiz_and_suggestion(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_generate_quiz_tool_creates_quiz_and_suggestion(monkeypatch: pytest.MonkeyPatch) -> None:
     """generate_quiz 工具端到端：落库 + suggestion 回前端；schema 失败降级为文本。"""
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool
 
     import app.services.quiz as quiz_service
     from app.ai.agent_tools import execute_tool
-    from app.db.database import Base
+    from app.db.database import engine
     from app.db.models import (
         Asset,
         DocumentChunk,
@@ -131,11 +122,6 @@ def test_generate_quiz_tool_creates_quiz_and_suggestion(tmp_path, monkeypatch: p
     )
     from tests.notebook_fixtures import make_course
 
-    engine = create_engine(
-        "sqlite+pysqlite:///:memory:",
-        connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
     with Session(engine) as db:
         course = make_course(db, "线性代数")
         node = KnowledgeNode(course_id=course.id, name="行列式")
@@ -205,17 +191,10 @@ def test_generate_quiz_tool_creates_quiz_and_suggestion(tmp_path, monkeypatch: p
 
 
 def _database_session():
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool
 
-    from app.db.database import Base
+    from app.db.database import engine
 
-    engine = create_engine(
-        "sqlite+pysqlite:///:memory:",
-        connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
     return Session(engine)
 
 

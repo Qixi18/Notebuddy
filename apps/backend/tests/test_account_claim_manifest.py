@@ -13,8 +13,8 @@ from app.db.models import Course, Notebook, NotebookGenerationJob, NotebookRelat
 from app.services.account_claim_manifest import build_account_claim_manifest
 
 
-def _session() -> tuple[object, Session]:
-    engine = create_engine("sqlite://")
+def _session(isolated_pg_schema_url: str) -> tuple[object, Session]:
+    engine = create_engine(isolated_pg_schema_url)
     Base.metadata.create_all(engine)
     return engine, Session(engine)
 
@@ -27,8 +27,8 @@ def _register_owners(db: Session, *owner_ids: str) -> None:
     db.flush()
 
 
-def test_manifest_counts_owned_resource_closure_and_is_stable() -> None:
-    engine, db = _session()
+def test_manifest_counts_owned_resource_closure_and_is_stable(isolated_pg_schema_url) -> None:
+    engine, db = _session(isolated_pg_schema_url)
     try:
         owner_id = new_id()
         _register_owners(db, owner_id)
@@ -55,12 +55,11 @@ def test_manifest_counts_owned_resource_closure_and_is_stable() -> None:
         assert changed.manifest_hash != first.manifest_hash
     finally:
         db.close()
-        Base.metadata.drop_all(engine)
         engine.dispose()
 
 
-def test_manifest_blocks_cross_owner_notebook_relations() -> None:
-    engine, db = _session()
+def test_manifest_blocks_cross_owner_notebook_relations(isolated_pg_schema_url) -> None:
+    engine, db = _session(isolated_pg_schema_url)
     try:
         owner_id, other_owner_id = new_id(), new_id()
         _register_owners(db, owner_id, other_owner_id)
@@ -82,12 +81,11 @@ def test_manifest_blocks_cross_owner_notebook_relations() -> None:
         assert "cross_owner_relation" in manifest.conflict_codes
     finally:
         db.close()
-        Base.metadata.drop_all(engine)
         engine.dispose()
 
 
-def test_manifest_excludes_curriculum_imports_owned_by_another_principal() -> None:
-    engine, db = _session()
+def test_manifest_excludes_curriculum_imports_owned_by_another_principal(isolated_pg_schema_url) -> None:
+    engine, db = _session(isolated_pg_schema_url)
     try:
         owner_id, other_owner_id = new_id(), new_id()
         _register_owners(db, owner_id, other_owner_id)
@@ -104,12 +102,11 @@ def test_manifest_excludes_curriculum_imports_owned_by_another_principal() -> No
         assert "must not be exposed" not in str(manifest.to_public_dict())
     finally:
         db.close()
-        Base.metadata.drop_all(engine)
         engine.dispose()
 
 
-def test_manifest_requires_active_jobs_to_quiesce_before_claim() -> None:
-    engine, db = _session()
+def test_manifest_requires_active_jobs_to_quiesce_before_claim(isolated_pg_schema_url) -> None:
+    engine, db = _session(isolated_pg_schema_url)
     try:
         owner_id = new_id()
         _register_owners(db, owner_id)
@@ -133,20 +130,20 @@ def test_manifest_requires_active_jobs_to_quiesce_before_claim() -> None:
         assert "active_jobs_require_quiescence" in manifest.conflict_codes
     finally:
         db.close()
-        Base.metadata.drop_all(engine)
         engine.dispose()
 
 
-def test_manifest_blocks_shared_asset_with_foreign_detached_reference() -> None:
+def test_manifest_blocks_shared_asset_with_foreign_detached_reference(
+    isolated_pg_schema_url, monkeypatch, tmp_path,
+) -> None:
     import hashlib
     from datetime import UTC, datetime
-    from pathlib import Path
 
     from app.core.config import settings
     from app.db.models import Asset, NotebookAsset
 
-    engine, db = _session()
-    settings.data_dir = Path(__import__("tempfile").mkdtemp())
+    engine, db = _session(isolated_pg_schema_url)
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
     try:
         owner_id, other_owner_id = new_id(), new_id()
         _register_owners(db, owner_id, other_owner_id)
@@ -173,12 +170,11 @@ def test_manifest_blocks_shared_asset_with_foreign_detached_reference() -> None:
         assert "shared_asset_across_owners" in manifest.conflict_codes
     finally:
         db.close()
-        Base.metadata.drop_all(engine)
         engine.dispose()
 
 
-def test_manifest_blocks_course_with_foreign_owned_notebook() -> None:
-    engine, db = _session()
+def test_manifest_blocks_course_with_foreign_owned_notebook(isolated_pg_schema_url) -> None:
+    engine, db = _session(isolated_pg_schema_url)
     try:
         owner_id, other_owner_id = new_id(), new_id()
         _register_owners(db, owner_id, other_owner_id)
@@ -192,5 +188,4 @@ def test_manifest_blocks_course_with_foreign_owned_notebook() -> None:
         assert "cross_owner_relation" in manifest.conflict_codes
     finally:
         db.close()
-        Base.metadata.drop_all(engine)
         engine.dispose()

@@ -24,21 +24,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _pg_url() -> str:
-    url = os.getenv("DATABASE_URL", "").strip()
-    if not url.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
-        pytest.fail("DATABASE_URL must use PostgreSQL")
-    if url.startswith("postgres://"):
-        url = "postgresql+psycopg://" + url.removeprefix("postgres://")
-    elif url.startswith("postgresql://"):
-        url = "postgresql+psycopg://" + url.removeprefix("postgresql://")
-    engine = create_engine(url)
-    try:
-        if engine.url.database != "notebuddy_business_test":
-            pytest.fail("PG migration integration tests require notebuddy_business_test exactly")
-    finally:
-        engine.dispose()
-    return url
+@pytest.fixture
+def pg_url(isolated_pg_schema_url) -> str:
+    if make_url(isolated_pg_schema_url).database != "notebuddy_business_test":
+        pytest.fail("PG migration integration tests require notebuddy_business_test exactly")
+    return isolated_pg_schema_url
 
 
 def _config(url: str) -> Config:
@@ -48,8 +38,8 @@ def _config(url: str) -> Config:
 
 
 @pytest.mark.parametrize("marker", ["notebuddy_auth_schema", "better_auth_tables", "verification", "jwks"])
-def test_business_migration_rejects_auth_tables_outside_search_path(monkeypatch, marker) -> None:
-    url = _pg_url()
+def test_business_migration_rejects_auth_tables_outside_search_path(monkeypatch, marker, pg_url) -> None:
+    url = pg_url
     auth_schema = f"auth_probe_{uuid4().hex}"
     business_schema = f"business_probe_{uuid4().hex}"
     probe_url = make_url(url).update_query_dict({"options": f"-csearch_path={business_schema}"})
@@ -75,8 +65,8 @@ def test_business_migration_rejects_auth_tables_outside_search_path(monkeypatch,
         engine.dispose()
 
 
-def test_business_migration_rejects_configured_auth_target_with_other_credentials(monkeypatch) -> None:
-    url = _pg_url()
+def test_business_migration_rejects_configured_auth_target_with_other_credentials(monkeypatch, pg_url) -> None:
+    url = pg_url
     auth_url = make_url(url).set(drivername="postgresql", username="gateway", password="different")
     monkeypatch.setenv("GATEWAY_AUTH_DATABASE_URL", auth_url.render_as_string(hide_password=False))
 
@@ -84,12 +74,13 @@ def test_business_migration_rejects_configured_auth_target_with_other_credential
         command.upgrade(_config(url), "head")
 
 
-def test_postgresql_baseline_migrates_and_matches_metadata() -> None:
-    url = _pg_url()
+def test_postgresql_baseline_migrates_and_matches_metadata(pg_url) -> None:
+    url = pg_url
     config = _config(url)
-    command.upgrade(config, "head")
     engine = create_engine(url)
     try:
+        assert inspect(engine).get_table_names() == []
+        command.upgrade(config, "head")
         inspector = inspect(engine)
         expected = set(Base.metadata.tables)
         actual = set(inspector.get_table_names()) - {"alembic_version"}
@@ -100,8 +91,8 @@ def test_postgresql_baseline_migrates_and_matches_metadata() -> None:
         engine.dispose()
 
 
-def test_postgresql_partial_unique_index_keeps_predicate() -> None:
-    url = _pg_url()
+def test_postgresql_partial_unique_index_keeps_predicate(pg_url) -> None:
+    url = pg_url
     command.upgrade(_config(url), "head")
     engine = create_engine(url)
     try:
@@ -113,8 +104,8 @@ def test_postgresql_partial_unique_index_keeps_predicate() -> None:
         engine.dispose()
 
 
-def test_postgresql_owner_constraints_match_orm_metadata() -> None:
-    url = _pg_url()
+def test_postgresql_owner_constraints_match_orm_metadata(pg_url) -> None:
+    url = pg_url
     command.upgrade(_config(url), "head")
     engine = create_engine(url)
     owner_tables = (

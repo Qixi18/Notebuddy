@@ -65,10 +65,10 @@
   .home-garden-page .home-garden-footer { display: none; }
 }
 @media (max-width: 600px) {
-  .home-garden-page .home-canvas { padding-inline: 18px; }
+  .home-garden-page .home-canvas { padding-inline: 18px; padding-bottom: 92px; }
   .home-garden-toolbar { flex-wrap: wrap; gap: 0; padding-block: 5px; }
   .home-search { width: 100%; min-width: 0; }
   .home-search-field kbd { display: none; }
   .home-relations-link { min-height: 32px; margin-left: 0; }
-  .home-course-card-header h2 { font-size: 23px; }
+  .home-course-card-header h2 { font-size: 15px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 }

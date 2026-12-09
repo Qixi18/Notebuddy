@@ -6,11 +6,10 @@ import json
 
 import httpx
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.database import Base
-from app.db.identity_models import UserSystemPolicy
+from app.db.database import engine
 from app.db.models import DocumentBlock, Notebook, NotebookBlockSource, NotebookGenerationJob
 from app.notes.document import load_document, normalize_document
 from app.notes.store import write_document
@@ -27,18 +26,14 @@ def _markdown_result(payload):
 
 
 @pytest.fixture()
-def generation_db(tmp_path, monkeypatch, local_request_principal):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'generation.db').as_posix()}")
-    Base.metadata.create_all(engine)
+def generation_db(monkeypatch, local_request_principal):
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     monkeypatch.setattr(worker, "SessionLocal", factory)
     from app.services import processing_budget
     monkeypatch.setattr(processing_budget, "SessionLocal", factory)
     with Session(engine, autoflush=False, expire_on_commit=False) as db:
-        db.add(UserSystemPolicy(id=1))
         db.commit()
         yield db
-    engine.dispose()
 
 
 def _job(db, *, batch_chars=18_000):

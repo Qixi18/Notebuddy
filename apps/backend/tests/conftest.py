@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 import tempfile
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
-import sqlalchemy
-from sqlalchemy import text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import URL, Connection, make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -53,50 +53,34 @@ if not _test_dsn:
     raise RuntimeError(f"{_TEST_DB_VARIABLE} is required; tests never borrow the development database")
 _TEST_URL = _dedicated_test_url(_test_dsn, _TEST_DB_VARIABLE)
 
-# Transitional adapter for legacy ORM unit fixtures. Each former SQLite URL is
-# mapped to an isolated schema in the required dedicated PostgreSQL test DB.
-_sqlalchemy_create_engine = sqlalchemy.create_engine
-_schema_engine = _sqlalchemy_create_engine(_TEST_URL)
-_test_schemas: set[str] = set()
+_schema_engine = create_engine(_TEST_URL)
 _RUN_SCHEMA = f"pytest_run_{uuid4().hex}"
 
 
-def _create_test_schema(schema: str) -> None:
+def _schema_url(schema: str) -> URL:
+    return _TEST_URL.update_query_dict({"options": f"-csearch_path={schema}"})
+
+
+@contextmanager
+def _isolated_schema(schema: str):
     with _schema_engine.begin() as connection:
         _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
         connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-    _test_schemas.add(schema)
-
-
-_create_test_schema(_RUN_SCHEMA)
-
-
-def _postgres_test_engine(url, *args, **kwargs):
-    raw_url = str(url)
-    if not raw_url.startswith("sqlite"):
-        return _sqlalchemy_create_engine(url, *args, **kwargs)
-    schema = f"test_{uuid4().hex}"
-    _create_test_schema(schema)
-    connect_args = dict(kwargs.pop("connect_args", {}) or {})
-    for sqlite_arg in ("check_same_thread", "timeout", "isolation_level"):
-        connect_args.pop(sqlite_arg, None)
-    connect_args["options"] = f"-csearch_path={schema}"
-    kwargs.pop("poolclass", None)
-    return _sqlalchemy_create_engine(_TEST_URL, *args, connect_args=connect_args, **kwargs)
-
-
-sqlalchemy.create_engine = _postgres_test_engine
+    try:
+        yield _schema_url(schema)
+    finally:
+        with _schema_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
 
 _TEST_DATA_DIR = Path(tempfile.gettempdir()) / f"notebuddy-tests-{os.getpid()}"
 _TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["NOTEBOOK_DATA_DIR"] = str(_TEST_DATA_DIR)
-_isolated_run_url = _TEST_URL.update_query_dict(
-    {"options": f"-csearch_path={_RUN_SCHEMA}"},
-).render_as_string(hide_password=False)
+_isolated_run_url = _schema_url(_RUN_SCHEMA).render_as_string(hide_password=False)
 os.environ["DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_TEST_DATABASE_URL"] = _isolated_run_url
 os.environ["NOTEBOOK_DEPLOYMENT_MODE"] = "local"
 os.environ["NOTEBOOK_REQUIRE_IDENTITY"] = "false"
+os.environ["NOTEBOOK_REQUIRE_REQUEST_SIGNATURE"] = "false"
 os.environ["GATEWAY_INTERNAL_SECRET"] = ""
 os.environ.setdefault("NOTEBOOK_GENERATOR", "offline-extractive")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PARSER", "native")
@@ -127,18 +111,52 @@ for _key, _value in {
     os.environ[_key] = _value
 
 
-def pytest_sessionstart(session):
-    """Create the whole schema once for this run.
-
-    Only a minority of test modules used to call ``migrate_database()``
-    themselves; the rest silently depended on an earlier module having created
-    the tables. Every module now starts from a fully migrated, empty schema.
-    """
+@pytest.fixture(scope="session", autouse=True)
+def _business_schema_truncate():
+    """Migrate one schema per pytest worker and cache its qualified table list."""
     from app.core import settings_store
+    from app.db.database import engine
     from app.db.migrate import migrate_database
 
     settings_store.ENV_PATH = _TEST_DATA_DIR / "test.env"
-    migrate_database()
+    with _isolated_schema(_RUN_SCHEMA), pytest.MonkeyPatch.context() as environment:
+        environment.setenv("NOTEBOOK_AUTO_MIGRATE", "true")
+        migrate_database()
+        # Legacy fixtures that call migrate_database() only need a head check.
+        environment.setenv("NOTEBOOK_AUTO_MIGRATE", "false")
+        with engine.connect() as connection:
+            _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
+            if connection.scalar(text("SELECT pg_catalog.current_schema()")) != _RUN_SCHEMA:
+                raise RuntimeError("test table reset must run in the isolated pytest schema")
+            tables = inspect(connection).get_table_names(schema=_RUN_SCHEMA)
+            quote = connection.dialect.identifier_preparer.quote_identifier
+            names = ", ".join(
+                f"{quote(_RUN_SCHEMA)}.{quote(name)}"
+                for name in tables if name != "alembic_version"
+            )
+        yield text(f"TRUNCATE TABLE {names} RESTART IDENTITY CASCADE")
+
+
+@pytest.fixture
+def isolated_pg_schema_url():
+    """Provide a fresh, unmigrated schema to tests that run DDL."""
+    with _isolated_schema(f"pytest_ddl_{uuid4().hex}") as url:
+        yield url.render_as_string(hide_password=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_business_tables(request, _business_schema_truncate) -> None:
+    if "isolated_pg_schema_url" in request.fixturenames or request.path.name == "test_pg_migrate_cli.py":
+        return
+
+    from app.db.database import engine
+
+    with engine.begin() as connection:
+        connection.execute(text("SET LOCAL synchronous_commit = off"))
+        connection.execute(_business_schema_truncate)
+        connection.execute(text(
+            f'INSERT INTO "{_RUN_SCHEMA}".user_system_policies (id, updated_at) VALUES (1, now())'
+        ))
 
 
 @pytest.fixture
@@ -149,7 +167,7 @@ def course_backup_admin(monkeypatch) -> None:
         pytest.skip(f"{variable} is required for course backup database DDL")
 
     admin_url = _dedicated_test_url(dsn, variable)
-    admin_engine = _sqlalchemy_create_engine(admin_url)
+    admin_engine = create_engine(admin_url)
     try:
         with _schema_engine.connect() as source, admin_engine.connect() as admin:
             _require_test_database(source, _TEST_URL, _TEST_DB_VARIABLE)
@@ -159,30 +177,6 @@ def course_backup_admin(monkeypatch) -> None:
     finally:
         admin_engine.dispose()
     monkeypatch.setenv("NOTEBUDDY_PG_ADMIN_URL", admin_url.render_as_string(hide_password=False))
-
-
-_LAST_MODULE: str | None = None
-
-
-def _truncate_business_tables() -> None:
-    from app.db.database import Base, engine
-
-    tables = ", ".join(f'"{_RUN_SCHEMA}"."{name}"' for name in Base.metadata.tables)
-    with engine.begin() as connection:
-        _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
-        if connection.scalar(text("SELECT pg_catalog.current_schema()")) != _RUN_SCHEMA:
-            raise RuntimeError("test table reset must run in the isolated pytest schema")
-        connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
-        connection.execute(text(
-            f'INSERT INTO "{_RUN_SCHEMA}".user_system_policies (id, updated_at) VALUES (1, now()) '
-            "ON CONFLICT (id) DO NOTHING"
-        ))
-
-
-@pytest.fixture
-def isolated_business_tables() -> None:
-    """Start a test of a global worker queue with an empty run schema."""
-    _truncate_business_tables()
 
 
 @pytest.fixture
@@ -197,30 +191,5 @@ def local_request_principal():
         _CURRENT_PRINCIPAL.reset(token)
 
 
-def pytest_runtest_setup(item):
-    """Reset data before the first test of every module.
-
-    Queue-based workers (claims, deletions, jobs) claim the oldest global row,
-    so leftover rows from a previous module used to decide which row a test
-    leased. Truncating at the module boundary makes each module independent
-    without letting a test rewrite another test's rows.
-    """
-    global _LAST_MODULE
-    module = getattr(item, "module", None)
-    if module is None:
-        return
-    name = module.__name__
-    if name == _LAST_MODULE:
-        return
-    _truncate_business_tables()
-    _LAST_MODULE = name
-
-
 def pytest_sessionfinish(session, exitstatus):
-    try:
-        for schema in sorted(_test_schemas):
-            with _schema_engine.begin() as connection:
-                _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
-                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-    finally:
-        _schema_engine.dispose()
+    _schema_engine.dispose()

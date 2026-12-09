@@ -289,11 +289,24 @@ export function AuthPage() {
   const [signinCodePending, setSigninCodePending] = useState(false)
   const [resetCodePending, setResetCodePending] = useState(false)
   const [resendCooldown, setResendCooldown] = useState(0)
+  const [allowAnonymous, setAllowAnonymous] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const from = (location.state as { from?: string } | null)?.from ?? '/'
   const sessionExpired = Boolean((location.state as { expired?: boolean } | null)?.expired)
+
+  useEffect(() => {
+    let active = true
+    const loader = authApi.publicConfig
+    if (typeof loader !== 'function') return () => { active = false }
+    void Promise.resolve(loader()).then((cfg) => {
+      if (active && typeof cfg?.allowAnonymous === 'boolean') {
+        setAllowAnonymous(cfg.allowAnonymous)
+      }
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (resendCooldown <= 0) return
@@ -637,9 +650,11 @@ export function AuthPage() {
                 >
                   {signInMethod === 'password' ? '改用邮箱验证码登录' : '改用密码登录'}
                 </button>
-                <button className="auth-secondary auth-secondary-ghost" type="button" onClick={() => void continueAnonymously()} disabled={busy}>
-                  先以访客身份使用
-                </button>
+                {allowAnonymous && (
+                  <button className="auth-secondary auth-secondary-ghost" type="button" onClick={() => void continueAnonymously()} disabled={busy}>
+                    先以访客身份使用
+                  </button>
+                )}
               </div>
             </>
           )}

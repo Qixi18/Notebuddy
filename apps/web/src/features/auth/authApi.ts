@@ -26,6 +26,7 @@ export const authApi = {
   clearDesktopSession: async () => {
     if (typeof window !== 'undefined') await window.noteBuddyDesktop?.clearAuthSession()
   },
+  publicConfig: () => request<{ allowAnonymous: boolean }>('/api/auth/public-config'),
   session: () => request<AuthSession | null>('/api/auth/get-session'),
   identity: () => request<PrincipalIdentity>('/api/v1/identity'),
   anonymous: () => request<AuthSession>('/api/auth/sign-in/anonymous', { method: 'POST' }),

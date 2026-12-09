@@ -18,12 +18,14 @@ export const PRINCIPAL_HEADER = 'x-nb-internal-principal'
 export const KIND_HEADER = 'x-nb-internal-kind'
 export const TIMESTAMP_HEADER = 'x-nb-internal-timestamp'
 export const SIGNATURE_HEADER = 'x-nb-internal-signature'
+export const REQUEST_SIGNATURE_HEADER = 'x-nb-internal-request-signature'
 
 export const INTERNAL_HEADERS = [
   PRINCIPAL_HEADER,
   KIND_HEADER,
   TIMESTAMP_HEADER,
   SIGNATURE_HEADER,
+  REQUEST_SIGNATURE_HEADER,
 ] as const
 
 export function signPrincipal(secret: string, principal: Principal, timestamp: string): string {
@@ -32,18 +34,41 @@ export function signPrincipal(secret: string, principal: Principal, timestamp: s
     .digest('hex')
 }
 
+export function signInternalRequest(
+  secret: string,
+  principal: Principal,
+  timestamp: string,
+  method: string,
+  path: string,
+): string {
+  return createHmac('sha256', secret)
+    .update(`internal-req-v2.${method.toUpperCase()}.${path}.${principal.id}.${principal.kind}.${timestamp}`)
+    .digest('hex')
+}
+
 export function buildIdentityHeaders(
   secret: string,
   principal: Principal,
   now: number = Date.now(),
+  request?: { method: string; path: string },
 ): Record<string, string> {
   const timestamp = String(Math.floor(now / 1000))
-  return {
+  const headers: Record<string, string> = {
     [PRINCIPAL_HEADER]: principal.id,
     [KIND_HEADER]: principal.kind,
     [TIMESTAMP_HEADER]: timestamp,
     [SIGNATURE_HEADER]: signPrincipal(secret, principal, timestamp),
   }
+  if (request) {
+    headers[REQUEST_SIGNATURE_HEADER] = signInternalRequest(
+      secret,
+      principal,
+      timestamp,
+      request.method,
+      request.path,
+    )
+  }
+  return headers
 }
 
 /** 与 Backend 侧实现对齐的校验，便于本仓库自测。 */

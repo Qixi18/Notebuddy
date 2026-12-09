@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
 const authMocks = vi.hoisted(() => ({
+  publicConfig: vi.fn(),
   signUp: vi.fn(), sendVerification: vi.fn(), verifyEmailCode: vi.fn(), requestSignInCode: vi.fn(),
   signInWithCode: vi.fn(), requestPasswordReset: vi.fn(), resetPasswordWithCode: vi.fn(),
   signIn: vi.fn(), identity: vi.fn(), anonymous: vi.fn(), clearDesktopSession: vi.fn(),
@@ -100,4 +101,11 @@ test('localizes policy-disabled anonymous sign-in errors into Chinese', async ()
 
   fireEvent.click(screen.getByRole('button', { name: '先以访客身份使用' }))
   expect(await screen.findByText('当前暂未开放访客试用，请使用邮箱注册或登录。')).toBeTruthy()
+})
+
+test('hides guest sign-in button when publicConfig disables anonymous accounts', async () => {
+  authMocks.publicConfig.mockResolvedValue({ allowAnonymous: false })
+  render(<MemoryRouter><AuthPage /></MemoryRouter>)
+
+  await waitFor(() => expect(screen.queryByRole('button', { name: '先以访客身份使用' })).toBeNull())
 })

@@ -9,14 +9,13 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.v1 import backup as backup_api
 from app.api.v1 import config as config_api
 from app.core.identity import LOCAL_PRINCIPAL_ID, Principal
 from app.db.account_models import AccountDeletion
-from app.db.database import Base, SessionLocal, get_db
+from app.db.database import SessionLocal, engine, get_db
 from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy
 from app.db.migrate import migrate_database
 from app.db.models import BackupRecord, Course, Material, ProcessingStep
@@ -61,9 +60,7 @@ def test_provider_diagnostics_reject_authenticated_user_principal(monkeypatch, e
     assert error.value.status_code == 403
 
 
-def test_persistent_conversation_feedback_and_proposal(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'phase34.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def test_persistent_conversation_feedback_and_proposal(monkeypatch):
     factory = sessionmaker(bind=engine, expire_on_commit=False)
 
     def override_db():
@@ -140,7 +137,6 @@ def test_persistent_conversation_feedback_and_proposal(tmp_path, monkeypatch):
         assert reviewed.json()["status"] == "rejected"
     finally:
         app.dependency_overrides.clear()
-        engine.dispose()
 
 
 def _backup_fixture(tmp_path, course_names):

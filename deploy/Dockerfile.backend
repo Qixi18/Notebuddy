@@ -1,0 +1,17 @@
+FROM python:3.12-slim
+
+WORKDIR /app/apps/backend
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    postgresql-client \
+    libpq5 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY apps/backend/pyproject.toml apps/backend/uv.lock ./
+RUN pip install --no-cache-dir uv && uv pip install --system --no-cache .
+
+COPY apps/backend/ ./
+
+EXPOSE 18000
+
+CMD ["sh", "-c", "python -m app.db.pg_migrate upgrade head && python -m app.db.pg_check && exec uvicorn app.main:app --host 0.0.0.0 --port 18000"]

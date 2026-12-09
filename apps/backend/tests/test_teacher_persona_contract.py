@@ -7,10 +7,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db.database import Base, get_db
+from app.db.database import engine, get_db
 from app.db.models import Conversation
 from app.main import app
 from app.schemas.assistant import AssistantRequest
@@ -63,9 +62,7 @@ def test_default_persona_constant_matches_persona_table():
 
 
 @pytest.mark.parametrize("endpoint,status_code", [("messages", 201), ("agent-messages", 200)])
-def test_current_persona_can_send_and_read_back_messages(tmp_path, monkeypatch, endpoint, status_code):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'persona.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def test_current_persona_can_send_and_read_back_messages(monkeypatch, endpoint, status_code):
     factory = sessionmaker(engine, expire_on_commit=False)
 
     def test_db():
@@ -110,4 +107,3 @@ def test_current_persona_can_send_and_read_back_messages(tmp_path, monkeypatch, 
             ]
     finally:
         app.dependency_overrides.clear()
-        engine.dispose()

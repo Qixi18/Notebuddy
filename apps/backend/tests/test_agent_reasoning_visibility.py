@@ -18,11 +18,11 @@ from __future__ import annotations
 import json
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.identity import LOCAL_PRINCIPAL_ID
-from app.db.database import Base, get_db
+from app.db.database import engine, get_db
 from app.db.identity_models import UserPrincipal
 from app.db.models import Conversation, ConversationMessage, Course
 from app.main import app
@@ -65,9 +65,7 @@ def test_run_agent_forwards_reasoning_text(session, monkeypatch):
     assert final and final[0]["answer"] == "这是正式回答。"
 
 
-def test_stream_shows_process_and_persists_verified_answer(tmp_path, monkeypatch):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'agent.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def test_stream_shows_process_and_persists_verified_answer(monkeypatch):
     factory = sessionmaker(engine, expire_on_commit=False)
 
     def test_db():
@@ -138,4 +136,3 @@ def test_stream_shows_process_and_persists_verified_answer(tmp_path, monkeypatch
             assert isinstance(process.get("thinking_ms"), int)
     finally:
         app.dependency_overrides.clear()
-        engine.dispose()

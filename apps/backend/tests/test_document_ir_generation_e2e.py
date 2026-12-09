@@ -1,12 +1,11 @@
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
-from app.db.database import Base
-from app.db.identity_models import UserSystemPolicy
+from app.db.database import engine
 from app.db.models import Notebook, NotebookBlockSource, NotebookGenerationJob
 from app.document_processing.service import create_parse_run
 from app.notes.document import load_document
@@ -48,14 +47,10 @@ def _write_text_pdf(path: Path) -> None:
 
 
 @pytest.fixture()
-def file_db(tmp_path, local_request_principal):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'e2e.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def file_db(local_request_principal):
     with Session(engine) as db:
-        db.add(UserSystemPolicy(id=1))
         db.commit()
     yield engine
-    engine.dispose()
 
 
 def test_pdf_document_ir_flows_into_notebook_generation_with_source_citations(

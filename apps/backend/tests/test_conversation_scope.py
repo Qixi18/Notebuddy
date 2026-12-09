@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.identity import LOCAL_PRINCIPAL_ID
-from app.db.database import Base, get_db
+from app.db.database import engine, get_db
 from app.db.identity_models import UserPrincipal
 from app.db.models import Course, Notebook
 from app.main import app
 
 
-def _client(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'scope.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def _client():
     factory = sessionmaker(bind=engine, expire_on_commit=False)
 
     def test_db():
@@ -36,8 +33,8 @@ def _client(tmp_path):
     return TestClient(app), course_id, notebook_id
 
 
-def test_note_scope_persists_snapshot(tmp_path) -> None:
-    client, course_id, notebook_id = _client(tmp_path)
+def test_note_scope_persists_snapshot() -> None:
+    client, course_id, notebook_id = _client()
     try:
         created = client.post(
             f"/api/v1/courses/{course_id}/conversations",
@@ -51,8 +48,8 @@ def test_note_scope_persists_snapshot(tmp_path) -> None:
         app.dependency_overrides.clear()
 
 
-def test_legacy_material_folds_into_course_and_drops_note(tmp_path) -> None:
-    client, course_id, _notebook_id = _client(tmp_path)
+def test_legacy_material_folds_into_course_and_drops_note() -> None:
+    client, course_id, _notebook_id = _client()
     try:
         created = client.post(
             f"/api/v1/courses/{course_id}/conversations",
@@ -67,8 +64,8 @@ def test_legacy_material_folds_into_course_and_drops_note(tmp_path) -> None:
         app.dependency_overrides.clear()
 
 
-def test_global_scope_and_list_returns_it(tmp_path) -> None:
-    client, course_id, _notebook_id = _client(tmp_path)
+def test_global_scope_and_list_returns_it() -> None:
+    client, course_id, _notebook_id = _client()
     try:
         client.post(
             f"/api/v1/courses/{course_id}/conversations",
@@ -80,8 +77,8 @@ def test_global_scope_and_list_returns_it(tmp_path) -> None:
         app.dependency_overrides.clear()
 
 
-def test_notebook_conversation_has_no_course_and_is_listed_by_notebook(tmp_path) -> None:
-    client, course_id, notebook_id = _client(tmp_path)
+def test_notebook_conversation_has_no_course_and_is_listed_by_notebook() -> None:
+    client, course_id, notebook_id = _client()
     try:
         created = client.post(
             f"/api/v1/notebooks/{notebook_id}/conversations", json={"title": "Notebook 问答"},

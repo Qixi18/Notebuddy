@@ -1,0 +1,18 @@
+FROM node:22-alpine AS builder
+WORKDIR /app/apps/gateway
+COPY apps/gateway/package.json apps/gateway/package-lock.json ./
+RUN npm ci
+COPY apps/gateway/ ./
+RUN npm run build
+
+FROM node:22-alpine
+WORKDIR /app/apps/gateway
+ENV NODE_ENV=production
+COPY --from=builder /app/apps/gateway/package.json /app/apps/gateway/package-lock.json ./
+RUN npm ci --omit=dev
+COPY --from=builder /app/apps/gateway/dist ./dist
+COPY --from=builder /app/apps/gateway/migrations ./migrations
+
+EXPOSE 8080
+
+CMD ["sh", "-c", "node dist/auth/migrate-cli.js && exec node dist/main.js"]

@@ -62,12 +62,10 @@ def test_validate_contrast_hard_gates() -> None:
 
 @pytest.fixture()
 def skill_db():
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool
 
     from app.core.identity import LOCAL_PRINCIPAL_ID
-    from app.db.database import Base
+    from app.db.database import engine
     from app.db.identity_models import UserPrincipal
     from app.db.models import (
         Asset,
@@ -81,11 +79,6 @@ def skill_db():
     )
     from app.notes.document import dump_document
 
-    engine = create_engine(
-        "sqlite+pysqlite:///:memory:",
-        connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
     with Session(engine) as db:
         db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
         course = Course(name="软件工程", owner_id=LOCAL_PRINCIPAL_ID)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import time
 
 import pytest
@@ -109,6 +111,58 @@ def test_requires_identity_when_enabled(monkeypatch) -> None:
     client = TestClient(_app())
     assert client.get("/api/v1/private").status_code == 401
     assert client.get("/api/v1/private", headers=_headers()).status_code == 200
+
+
+@pytest.fixture
+def request_signature_client(monkeypatch) -> TestClient:
+    monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", SECRET)
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
+    monkeypatch.delenv("NOTEBOOK_REQUIRE_REQUEST_SIGNATURE", raising=False)
+    monkeypatch.setattr(IdentityMiddleware, "_principal_status", staticmethod(lambda _: ("active", True)))
+    return TestClient(_app())
+
+
+def _request_signature_headers() -> dict[str, str]:
+    headers = _headers()
+    timestamp = headers["x-nb-internal-timestamp"]
+    payload = f"internal-req-v2.GET./api/v1/private.user-a.user.{timestamp}".encode()
+    headers["x-nb-internal-request-signature"] = hmac.new(
+        SECRET.encode(), payload, hashlib.sha256,
+    ).hexdigest()
+    return headers
+
+
+def test_accepts_valid_request_signature_without_signing_query(request_signature_client) -> None:
+    from app.core.identity import REQUEST_SIGNATURE_HEADER, sign_internal_request
+
+    headers = _request_signature_headers()
+    assert sign_internal_request(
+        SECRET, Principal("user-a", "user"), headers["x-nb-internal-timestamp"],
+        "get", "/api/v1/private",
+    ) == headers[REQUEST_SIGNATURE_HEADER]
+    response = request_signature_client.get("/api/v1/private?view=compact", headers=headers)
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(("method", "path"), [
+    ("POST", "/api/v1/private"),
+    ("GET", "/api/v1/principal"),
+    ("GET", "/api/v1/health"),
+])
+def test_rejects_request_signature_bound_to_different_method_or_path(
+    request_signature_client, method, path,
+) -> None:
+    response = request_signature_client.request(method, path, headers=_request_signature_headers())
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("enabled", ["true", "1"])
+def test_required_request_signature_rejects_legacy_headers(
+    request_signature_client, monkeypatch, enabled,
+) -> None:
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_REQUEST_SIGNATURE", enabled)
+    assert request_signature_client.get("/api/v1/private", headers=_headers()).status_code == 401
+    assert request_signature_client.get("/api/v1/health").status_code == 200
 
 
 def test_rejects_forged_signature_through_middleware(monkeypatch) -> None:
