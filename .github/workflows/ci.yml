@@ -139,12 +139,12 @@ jobs:
         working-directory: apps/web
         run: npm ci
       - name: Use PostgreSQL 16 backup tools
+        env:
+          PG_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
-          tools=/usr/lib/postgresql/16/bin
-          if [[ ! -x "$tools/pg_dump" || ! -x "$tools/pg_restore" ]]; then
-            sudo apt-get update
-            sudo apt-get install -y postgresql-client-16
-          fi
+          tools=$(mktemp -d "$RUNNER_TEMP/pg16.XXXXXX")
+          docker cp "$PG_SERVICE_ID:/usr/lib/postgresql/16/bin/pg_dump" "$tools/pg_dump"
+          docker cp "$PG_SERVICE_ID:/usr/lib/postgresql/16/bin/pg_restore" "$tools/pg_restore"
           "$tools/pg_dump" --version
           "$tools/pg_restore" --version
           echo "$tools" >> "$GITHUB_PATH"
