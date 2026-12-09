@@ -152,7 +152,12 @@ export type UploadResponse = {
   upload_batch_id?: string | null
 }
 
-export type NotebookGenerationInputStatus = {
+export type JobStageProgress = {
+  stage_label?: string | null
+  progress_percent?: number | null
+}
+
+export type NotebookGenerationInputStatus = JobStageProgress & {
   material_id?: string | null
   processing_route?: 'standard' | 'llm'
   completed_pages?: number
@@ -178,7 +183,7 @@ export type NotebookUploadBatch = {
   updated_at: string
   closed_at: string | null
   inputs: NotebookGenerationInputStatus[]
-  generation_jobs: Array<{ id: string; status: string }>
+  generation_jobs: Array<Pick<NotebookGenerationJob, 'id' | 'status'> & JobStageProgress>
 }
 
 export type AssetResource = {
@@ -242,7 +247,7 @@ export type DocumentCoverage = {
   blocks: Array<{ block_id: string; page_number: number; quote: string; citations: Array<{ notebook_id: string; notebook_title: string; block_id: string; page_number: number }> }>
 }
 
-export type AssetProcessingJob = {
+export type AssetProcessingJob = JobStageProgress & {
   id: string
   asset_id: string
   status: string
@@ -251,8 +256,6 @@ export type AssetProcessingJob = {
   error_message: string | null
   created_at: string
   finished_at: string | null
-  stage_label?: string | null
-  progress_percent?: number | null
 }
 
 export type NotebookGenerationCandidate = {
@@ -265,7 +268,7 @@ export type NotebookGenerationCandidate = {
   expires_at: string | null
 }
 
-export type NotebookGenerationJob = {
+export type NotebookGenerationJob = JobStageProgress & {
   processing_route?: 'standard' | 'llm'
   id: string
   notebook_id: string
@@ -281,8 +284,6 @@ export type NotebookGenerationJob = {
   finished_at: string | null
   generator?: string | null
   parse_run_ids?: string[]
-  stage_label?: string | null
-  progress_percent?: number | null
   plan?: { new_count?: number; extend_count?: number; skip_count?: number; batches?: number } | null
   candidate: NotebookGenerationCandidate | null
 }

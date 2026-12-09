@@ -2,7 +2,9 @@ FROM node:22-alpine AS builder
 WORKDIR /app/apps/gateway
 COPY apps/gateway/package.json apps/gateway/package-lock.json ./
 RUN npm ci
-COPY apps/gateway/ ./
+COPY apps/gateway/tsconfig.json ./
+COPY apps/gateway/src ./src
+COPY apps/gateway/migrations ./migrations
 RUN npm run build
 
 FROM node:22-alpine
@@ -12,7 +14,9 @@ COPY --from=builder /app/apps/gateway/package.json /app/apps/gateway/package-loc
 RUN npm ci --omit=dev
 COPY --from=builder /app/apps/gateway/dist ./dist
 COPY --from=builder /app/apps/gateway/migrations ./migrations
+COPY deploy/database-url.sh /app/database-url.sh
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "node dist/auth/migrate-cli.js && exec node dist/main.js"]
+ENTRYPOINT ["/bin/sh", "/app/database-url.sh", "GATEWAY_AUTH_DATABASE_URL", "notebuddy_auth_app", "notebuddy_auth"]
+CMD ["node", "dist/main.js"]

@@ -5,9 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { createServer, get as httpGet } from 'node:http'
 import test from 'node:test'
+import { Pool } from 'pg'
 
 import { createApp } from '../dist/main.js'
-import { createAuth } from '../dist/auth/server.js'
+import { consumePostgresRateLimit, consumePostgresSlidingRateLimit, createAuth, prunePostgresRateLimits } from '../dist/auth/server.js'
 import { loadConfig } from '../dist/config.js'
 import { authTestDatabaseUrl, closeAuthPostgresTestDatabase, withAuthPostgres } from './postgres-test-database.mjs'
 
@@ -33,9 +34,20 @@ function cookiePair(headers, name) {
 function cookieValue(headers, name) {
   return decodeURIComponent(cookiePair(headers, name).slice(name.length + 1))
 }
+function assertRequestSignature(request, secret) {
+  const { headers, method, url } = request
+  const pathname = new URL(url, 'http://backend.test').pathname
+  const { 'x-nb-internal-principal': id, 'x-nb-internal-kind': kind, 'x-nb-internal-timestamp': timestamp } = headers
+  assert.ok(id && kind && timestamp)
+  const expected = createHmac('sha256', secret)
+    .update(`internal-req-v2.${method}.${pathname}.${id}.${kind}.${timestamp}`).digest('hex')
+  assert.equal(headers['x-nb-internal-request-signature'], expected)
+}
+
+const livePolicyUrls = new Set()
 globalThis.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  if (url.endsWith('/api/v1/internal/user-system/anonymous-policy')) {
+  if (url.endsWith('/api/v1/internal/user-system/anonymous-policy') && !livePolicyUrls.has(url)) {
     return new Response(JSON.stringify({ allow_anonymous: true }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -43,6 +55,44 @@ globalThis.fetch = async (input, init) => {
   }
   return nativeFetch(input, init)
 }
+
+pgTest('PostgreSQL limits keep the last accepted request and never count denials', async () => {
+  const db = new Pool({ connectionString: authTestDatabaseUrl })
+  try {
+    const consume = (now) => consumePostgresRateLimit(db, 'ba:window-test', 1000, 2, now)
+    assert.equal((await consume(1000)).allowed, true)
+    assert.equal((await consume(1900)).allowed, true)
+    assert.deepEqual(await consume(2000), { allowed: false, retryAfter: 1 })
+    assert.deepEqual(await consume(2800), { allowed: false, retryAfter: 1 })
+    assert.deepEqual(await firstRow(db, 'SELECT "count", "lastRequest" FROM "rateLimit" WHERE "key" = ?', ['ba:window-test']),
+      { count: 2, lastRequest: '1900' })
+    assert.equal((await consume(2900)).allowed, true)
+  } finally {
+    await db.end()
+  }
+})
+
+pgTest('PostgreSQL pre-limits expire each hit and prune only expired buckets', async () => {
+  const db = new Pool({ connectionString: authTestDatabaseUrl, max: 2 })
+  const now = 10_000_000
+  try {
+    const consume = (time) => consumePostgresSlidingRateLimit(db, 'pre:rolling-test', 1000, 2, time)
+    assert.equal(await consume(now - 1500), true)
+    assert.equal(await consume(now - 600), true)
+    assert.equal(await consume(now - 500), true)
+    assert.equal(await consume(now), false)
+    assert.equal(await consume(now + 400), true)
+    assert.equal(await consumePostgresSlidingRateLimit(db, 'pre:expired', 1000, 2, 1000), true)
+    assert.equal(await prunePostgresRateLimits(db, now + 400), 1)
+    assert.deepEqual((await query(db, 'SELECT "key" FROM "rateLimit"')).rows, [{ key: 'pre:rolling-test' }])
+
+    const results = await Promise.all(Array.from({ length: 8 },
+      () => consumePostgresSlidingRateLimit(db, 'pre:concurrent', 1000, 2, now)))
+    assert.equal(results.filter(Boolean).length, 2)
+  } finally {
+    await db.end()
+  }
+})
 
 pgTest('anonymous session is issued and config capabilities remain available through the Gateway', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'notebuddy-gateway-auth-'))
@@ -430,7 +480,7 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
   const backend = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
-    backendRequest = { url: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() }
+    backendRequest = { method: request.method, url: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() }
     response.setHeader('content-type', 'application/json')
     if (request.url?.startsWith('/api/v1/identity/claim-events/')) {
       response.end(JSON.stringify({
@@ -441,6 +491,10 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
         received_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }))
+      return
+    }
+    if (request.url !== '/api/v1/internal/account-claims/preview') {
+      response.writeHead(404).end()
       return
     }
     response.end(JSON.stringify({
@@ -491,6 +545,16 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
     const target = await (await fetch(`${base}/api/auth/get-session`, { headers: { origin, cookie: targetCookie } })).json()
     await query(db, 'UPDATE "user" SET "isAnonymous" = false, "emailVerified" = true WHERE id = ?', [target.user.id])
 
+    const availabilityUrl = `${base}/api/v1/account/claims/availability`
+    const missing = await fetch(availabilityUrl, { headers: { origin, cookie: targetCookie } })
+    assert.equal(missing.status, 200)
+    assert.deepEqual(await missing.json(), { available: false })
+    const available = await fetch(availabilityUrl, { headers: { origin, cookie: `${targetCookie}; ${claimCookie}` } })
+    assert.equal(available.status, 200)
+    assert.equal(available.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await available.json(), { available: true })
+    assert.equal(backendRequest, undefined)
+
     const response = await fetch(`${base}/api/v1/account/claims/preview`, {
       method: 'POST',
       headers: { origin, cookie: `${targetCookie}; ${claimCookie}` },
@@ -513,12 +577,14 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
       .digest('hex')
     assert.equal(backendRequest.headers['x-nb-claim-signature'], expectedSignature)
     assert.equal(backendRequest.headers['x-nb-internal-principal'], target.user.id)
+    assertRequestSignature(backendRequest, config.internalSecret)
 
     const confirmation = await fetch(`${base}/api/v1/account/claims/confirm`, {
       method: 'POST',
       headers: { origin, cookie: `${targetCookie}; ${claimCookie}` },
     })
     assert.equal(confirmation.status, 202)
+    assertRequestSignature(backendRequest, config.internalSecret)
     const confirmationBody = await confirmation.json()
     assert.equal(typeof confirmationBody.eventId, 'string')
     assert.ok(confirmation.headers.getSetCookie().some((item) =>
@@ -564,6 +630,7 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
     assert.equal(eventBody.eventId, confirmationBody.eventId)
     assert.equal(eventBody.outboxStatus, 'pending')
     assert.equal(eventBody.claim.claim_status, 'transferring')
+    assertRequestSignature(backendRequest, config.internalSecret)
 
     const strangerView = await fetch(`${base}/api/v1/account/claims/events/${confirmationBody.eventId}`, {
       headers: { origin, cookie: strangerCookie },
@@ -876,7 +943,7 @@ pgTest('account deletion enforces X-Expected-User-Id, fresh registered session, 
   await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()))
   const backendCalls = []
   const backend = createServer((request, response) => {
-    backendCalls.push({ method: request.method, url: request.url, principal: request.headers['x-nb-internal-principal'] })
+    backendCalls.push({ method: request.method, url: request.url, headers: request.headers })
     response.writeHead(202, { 'content-type': 'application/json' })
     response.end(JSON.stringify({ deletion_id: 'del-1', status: 'pending' }))
   })
@@ -948,6 +1015,7 @@ pgTest('account deletion enforces X-Expected-User-Id, fresh registered session, 
     })
     assert.equal(ok.status, 202)
     assert.equal(backendCalls.length, 1)
+    assertRequestSignature(backendCalls[0], config.internalSecret)
 
     // M3: anonymizeAuthAccount must clear purpose-prefixed Better Auth OTP verification rows.
     const { anonymizeAuthAccount, sweepExpiredAuthOnlyGuests } = await import('../dist/auth/account-deletion.js')
@@ -1026,7 +1094,7 @@ pgTest('spoofed X-Forwarded-For headers do not bypass auth rate limiting when tr
 
 pgTest('public-config exposes anonymous policy and proxied calls include request-bound HMAC v2 header', async () => {
   const seenHeaders = []
-  let allowAnonymous = false
+  let allowAnonymous = true
   const backend = createServer((req, res) => {
     seenHeaders.push({ method: req.method, url: req.url, headers: { ...req.headers } })
     if (req.url === '/api/v1/internal/user-system/anonymous-policy') {
@@ -1039,6 +1107,8 @@ pgTest('public-config exposes anonymous policy and proxied calls include request
   })
   await new Promise((resolve) => backend.listen(0, '127.0.0.1', resolve))
   const backendPort = backend.address().port
+  const policyUrl = `http://127.0.0.1:${backendPort}/api/v1/internal/user-system/anonymous-policy`
+  livePolicyUrls.add(policyUrl)
   const probe = createServer()
   await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve))
   const port = probe.address().port
@@ -1069,12 +1139,28 @@ pgTest('public-config exposes anonymous policy and proxied calls include request
     assert.equal(anon.status, 200)
     const cookie = anon.headers.getSetCookie().map((item) => item.split(';', 1)[0]).join('; ')
 
-    const proxied = await fetch(`${base}/api/v1/courses?limit=5`, { headers: { origin, cookie } })
+    const proxied = await fetch(`${base}/api/v1/courses/%E6%A3%AE%E6%9E%97?limit=5`, { headers: { origin, cookie } })
     assert.equal(proxied.status, 200)
-    const call = seenHeaders.find((item) => item.url === '/api/v1/courses?limit=5')
+    const call = seenHeaders.find((item) => item.url === '/api/v1/courses/%E6%A3%AE%E6%9E%97?limit=5')
     assert.ok(call, 'proxied backend call must be observed')
-    assert.match(call.headers['x-nb-internal-request-signature'] ?? '', /^[0-9a-f]{64}$/)
+    assertRequestSignature(call, config.internalSecret)
+
+    // A new app has no cached policy from the enabled case.
+    allowAnonymous = false
+    const disabled = createServer(createApp(config, auth, db))
+    await new Promise((resolve) => disabled.listen(0, '127.0.0.1', resolve))
+    try {
+      const disabledBase = `http://127.0.0.1:${disabled.address().port}`
+      const policy = await fetch(`${disabledBase}/api/auth/public-config`, { headers: { origin } })
+      assert.equal(policy.status, 200)
+      assert.deepEqual(await policy.json(), { allowAnonymous: false })
+      const denied = await fetch(`${disabledBase}/api/auth/sign-in/anonymous`, { method: 'POST', headers: { origin } })
+      assert.equal(denied.status, 403)
+    } finally {
+      await new Promise((resolve, reject) => disabled.close((error) => error ? reject(error) : resolve()))
+    }
   } finally {
+    livePolicyUrls.delete(policyUrl)
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
     await new Promise((resolve, reject) => backend.close((error) => error ? reject(error) : resolve()))
     await db.end()

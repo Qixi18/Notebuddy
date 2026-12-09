@@ -71,7 +71,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       'GATEWAY_INTERNAL_SECRET is required (>=16 chars); refusing to start without an internal credential',
     )
   }
-  const backendUrl = (env.NOTEBOOK_BACKEND_URL ?? 'http://127.0.0.1:18000').replace(/\/+$/, '')
+  const rawBackendUrl = (env.NOTEBOOK_BACKEND_URL ?? 'http://127.0.0.1:18000').trim()
+  let backend: URL
+  try {
+    backend = new URL(rawBackendUrl)
+  } catch {
+    throw new Error('NOTEBOOK_BACKEND_URL must be an absolute HTTP(S) service URL')
+  }
+  if (!['http:', 'https:'].includes(backend.protocol) || backend.username || backend.password || /[?#]/.test(rawBackendUrl)) {
+    throw new Error('NOTEBOOK_BACKEND_URL must use HTTP(S) without credentials, query, or fragment')
+  }
+  const backendUrl = backend.href.replace(/\/+$/, '')
   const port = positiveInt(env.GATEWAY_PORT, 8080, 'GATEWAY_PORT')
   const authSecret = (env.GATEWAY_AUTH_SECRET ?? '').trim()
   if (authSecret.length < 32) {

@@ -1,17 +1,35 @@
-FROM python:3.12-slim
+FROM ghcr.io/astral-sh/uv:0.12.15 AS uv
+
+FROM node:22-bookworm-slim AS math-deps
+WORKDIR /app/apps/web
+COPY apps/web/package.json apps/web/package-lock.json ./
+RUN npm ci --omit=dev
+
+FROM python:3.12-slim-trixie
 
 WORKDIR /app/apps/backend
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-client \
     libpq5 \
+    libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY apps/backend/pyproject.toml apps/backend/uv.lock ./
-RUN pip install --no-cache-dir uv && uv pip install --system --no-cache .
+COPY --from=uv /uv /usr/local/bin/uv
+RUN uv sync --locked --no-dev --no-editable --no-cache
 
-COPY apps/backend/ ./
+ENV PATH="/app/apps/backend/.venv/bin:${PATH}"
+COPY apps/backend/app ./app
+COPY apps/backend/migrations_pg ./migrations_pg
+COPY apps/backend/alembic_pg.ini ./
+COPY deploy/database-url.sh /app/database-url.sh
+COPY --from=math-deps /usr/local/bin/node /usr/local/bin/node
+COPY --from=math-deps /app/apps/web/node_modules/katex /app/apps/web/node_modules/katex
+COPY --from=math-deps /app/apps/web/node_modules/commander /app/apps/web/node_modules/commander
+COPY apps/web/scripts/check-generated-math.mjs /app/apps/web/scripts/
 
 EXPOSE 18000
 
-CMD ["sh", "-c", "python -m app.db.pg_migrate upgrade head && python -m app.db.pg_check && exec uvicorn app.main:app --host 0.0.0.0 --port 18000"]
+ENTRYPOINT ["/bin/sh", "/app/database-url.sh", "DATABASE_URL", "notebuddy_business_app", "notebuddy_business"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "18000"]

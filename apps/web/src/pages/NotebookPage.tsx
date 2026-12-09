@@ -403,7 +403,7 @@ function NotebookPageBody() {
         {generationError && <p className="notebook-document-sidebar-error" role="alert">{generationError}</p>}
         {!generationStatusCoveredByToast && generationJob && ['pending', 'processing', 'cancel_requested'].includes(generationJob.status) && <p className="notebook-document-sidebar-empty" role="status">{generationJob.status === 'pending' ? '等待 AI 补充正文…' : generationJob.status === 'cancel_requested' ? '正在取消…' : 'AI 正在补充正文…'}</p>}
         {!isUnbound && generationJob && ['pending', 'processing'].includes(generationJob.status) && <>
-          {!uploadProgress && <NotebookProcessingProgress phase="generating" batch={uploadBatch} />}
+          {!uploadProgress && <NotebookProcessingProgress phase="generating" generationJob={generationJob} />}
           <button className="notebook-document-import" type="button" disabled={generationBusy}
             onClick={() => void cancelGenerationJob()}>取消生成</button>
         </>}
@@ -486,7 +486,8 @@ function NotebookPageBody() {
                   : uploadProgress.phase === 'refreshing' ? '生成已完成，正在读取最新正文。'
                     : uploadProgress.phase === 'complete' ? '正文已载入，提示即将关闭。' : '请重试失败项。')}</span>
             {uploadProgress.phase !== 'complete' && uploadProgress.phase !== 'complete-protected' && uploadProgress.phase !== 'failed'
-              && <NotebookProcessingProgress phase={uploadProgress.phase} batch={uploadBatch} />}
+              && <NotebookProcessingProgress phase={uploadProgress.phase}
+                batch={uploadBatch?.id === uploadProgress.batchId ? uploadBatch : undefined} generationJob={generationJob} />}
             {!['complete', 'complete-protected'].includes(uploadProgress.phase) && <ol className="notebook-document-progress-steps" aria-label="处理步骤">
               <li className={uploadProgress.phase === 'uploading' ? 'is-current' : 'is-complete'}>上传</li>
               <li className={uploadProgress.phase === 'parsing' || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'parse') ? 'is-current' : ['generating', 'refreshing', 'complete'].includes(uploadProgress.phase) || (uploadProgress.phase === 'failed' && uploadProgress.errorKind !== 'parse' && uploadProgress.errorKind !== 'upload') ? 'is-complete' : ''}>解析</li>

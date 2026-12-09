@@ -76,6 +76,7 @@ export const authApi = {
     method: 'POST', body: JSON.stringify({ sessionId }), headers: { 'Content-Type': 'application/json' },
   }),
   startAccountClaim: () => request<{ expiresAt: string }>('/api/v1/account/claims/authorize', { method: 'POST' }),
+  accountClaimAvailability: () => request<{ available: boolean }>('/api/v1/account/claims/availability'),
   previewAccountClaim: () => request<{
     ready: boolean; resource_counts: Record<string, number>; total_bytes: number
     active_job_count: number; conflict_codes: string[]

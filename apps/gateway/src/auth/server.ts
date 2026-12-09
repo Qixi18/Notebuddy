@@ -9,6 +9,9 @@ import { createAuthMailSender, type AuthMailMessage, type AuthMailSender } from 
 
 const RECIPIENT_OTP_WINDOW_MS = 10 * 60 * 1000
 const RECIPIENT_OTP_MAX_PER_WINDOW = 6
+const RATE_LIMIT_RETENTION_MS = 2 * 60 * 60 * 1000
+const RATE_LIMIT_PRUNE_INTERVAL_MS = 10_000
+const RATE_LIMIT_PRUNE_BATCH = 1000
 
 export function createRecipientOtpLimiter(
   windowMs = RECIPIENT_OTP_WINDOW_MS,
@@ -42,28 +45,79 @@ export async function consumePostgresRateLimit(
   max: number,
   now = Date.now(),
 ): Promise<{ allowed: boolean; retryAfter: number | null }> {
-  const result = await db.query<{ count: number; last_request: string }>(
-    `INSERT INTO "rateLimit" ("key", "count", "lastRequest")
+  const result = await db.query(
+    `INSERT INTO "rateLimit" AS bucket ("key", "count", "lastRequest")
      VALUES ($1, 1, $2)
      ON CONFLICT ("key") DO UPDATE SET
        "count" = CASE
-         WHEN $2 - "rateLimit"."lastRequest" >= $3 THEN 1
-         ELSE "rateLimit"."count" + 1
+         WHEN $2 - bucket."lastRequest" >= $3 THEN 1
+         ELSE bucket."count" + 1
        END,
-       "lastRequest" = CASE
-         WHEN $2 - "rateLimit"."lastRequest" >= $3 THEN $2
-         ELSE "rateLimit"."lastRequest"
-       END
-     RETURNING "count", "lastRequest" AS last_request`,
-    [key, now, windowMs],
+       "lastRequest" = GREATEST(bucket."lastRequest", $2)
+     WHERE $2 - bucket."lastRequest" >= $3 OR bucket."count" < $4
+     RETURNING 1`,
+    [key, now, windowMs, max],
   )
-  const row = result.rows[0]
-  if (!row || row.count <= max) {
-    return { allowed: true, retryAfter: null }
-  }
-  const lastRequest = Number(row.last_request)
+  if (result.rows.length) return { allowed: true, retryAfter: null }
+  const state = await db.query<{ lastRequest: string }>(
+    'SELECT "lastRequest" FROM "rateLimit" WHERE "key" = $1', [key],
+  )
+  const lastRequest = Number(state.rows[0]?.lastRequest ?? now - windowMs)
   const retryAfter = Math.max(1, Math.ceil((lastRequest + windowMs - now) / 1000))
   return { allowed: false, retryAfter }
+}
+
+export async function consumePostgresSlidingRateLimit(
+  db: Pick<Pool, 'query'>,
+  key: string,
+  windowMs: number,
+  max: number,
+  now = Date.now(),
+): Promise<boolean> {
+  // Retain the prior bucket's active count until it naturally expires after upgrade.
+  const recentHits = `
+    SELECT hit FROM unnest(COALESCE(bucket."requestTimes",
+      array_fill(bucket."lastRequest", ARRAY[LEAST(bucket."count", $4)]))) AS hit
+    WHERE hit > $2::bigint - $3::bigint`
+  const result = await db.query(
+    `INSERT INTO "rateLimit" AS bucket ("key", "count", "lastRequest", "requestTimes")
+     VALUES ($1, 1, $2, ARRAY[$2]::bigint[])
+     ON CONFLICT ("key") DO UPDATE SET
+       ("requestTimes", "count", "lastRequest") = (
+         SELECT array_append(hits, $2), cardinality(hits) + 1, GREATEST(bucket."lastRequest", $2)
+         FROM (SELECT ARRAY(${recentHits}) AS hits) AS recent
+       )
+     WHERE (SELECT count(*) FROM (${recentHits}) AS recent) < $4
+     RETURNING 1`,
+    [key, now, windowMs, max],
+  )
+  return result.rows.length > 0
+}
+
+export async function prunePostgresRateLimits(db: Pick<Pool, 'query'>, now = Date.now()): Promise<number> {
+  const result = await db.query(
+    `WITH expired AS (
+       SELECT "key" FROM "rateLimit" WHERE "lastRequest" < $1
+       ORDER BY "lastRequest" LIMIT $2 FOR UPDATE SKIP LOCKED
+     )
+     DELETE FROM "rateLimit" AS bucket USING expired WHERE bucket."key" = expired."key"`,
+    [now - RATE_LIMIT_RETENTION_MS, RATE_LIMIT_PRUNE_BATCH],
+  )
+  return result.rowCount ?? 0
+}
+
+export function startRateLimitPruning(db: Pick<Pool, 'query'>): void {
+  let running = false
+  const timer = setInterval(() => {
+    if (running) return
+    running = true
+    void prunePostgresRateLimits(db).catch((error: unknown) => {
+      console.error('[gateway] expired rate limits could not be pruned:', error instanceof Error ? error.name : 'unknown error')
+    }).finally(() => {
+      running = false
+    })
+  }, RATE_LIMIT_PRUNE_INTERVAL_MS)
+  timer.unref()
 }
 
 export function createPostgresRateLimitStorage(db: Pick<Pool, 'query'>) {

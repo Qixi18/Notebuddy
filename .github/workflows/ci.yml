@@ -21,6 +21,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  deployment-smoke:
+    name: deployment-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Verify the shared Compose stack with disposable data
+        run: bash deploy/smoke-test.sh
+
   quality:
     name: quality
     runs-on: windows-latest

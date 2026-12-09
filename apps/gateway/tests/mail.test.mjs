@@ -31,7 +31,8 @@ test('DirectMail sends a single OTP email with the configured verified sender', 
   assert.match(actualRequest.textBody, /5 分钟内有效/)
 })
 
-test('DirectMail failures are reported without exposing provider details', async () => {
+test('DirectMail failures are reported without exposing provider details', async (context) => {
+  const log = context.mock.method(console, 'error', () => {})
   const send = createAliyunDirectMailSender(config, () => ({
     singleSendMail: async () => { throw new Error('request failed with AccessKeySecret=test-access-key-secret') },
   }))
@@ -40,4 +41,6 @@ test('DirectMail failures are reported without exposing provider details', async
     send({ to: 'learner@example.test', subject: 'NoteBuddy OTP', action: '验证', otp: '012345' }),
     (error) => error.message === 'Aliyun DirectMail delivery failed' && !error.message.includes('test-access-key-secret'),
   )
+  assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args),
+    [['[gateway] provider_call_failed provider=aliyun-directmail operation=email reason=delivery_failed']])
 })

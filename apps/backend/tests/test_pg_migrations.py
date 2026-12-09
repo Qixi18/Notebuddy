@@ -13,10 +13,12 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 
-from app.db import models  # noqa: F401
+from app.db import pg_migrate
 from app.db.database import Base
-from app.db.pg_check import check_postgresql_database
+from app.db.models import Asset, DocumentParseRun
+from app.db.pg_check import check_postgresql_database, require_business_database
 
 pytestmark = pytest.mark.skipif(
     os.getenv("NOTEBOOK_RUN_PG_TESTS") != "1",
@@ -38,30 +40,26 @@ def _config(url: str) -> Config:
 
 
 @pytest.mark.parametrize("marker", ["notebuddy_auth_schema", "better_auth_tables", "verification", "jwks"])
-def test_business_migration_rejects_auth_tables_outside_search_path(monkeypatch, marker, pg_url) -> None:
-    url = pg_url
+def test_business_migration_rejects_auth_tables_outside_search_path(marker, pg_url) -> None:
     auth_schema = f"auth_probe_{uuid4().hex}"
-    business_schema = f"business_probe_{uuid4().hex}"
-    probe_url = make_url(url).update_query_dict({"options": f"-csearch_path={business_schema}"})
-    probe_dsn = probe_url.render_as_string(hide_password=False)
-    engine = create_engine(url)
+    engine = create_engine(pg_url)
     try:
-        with engine.begin() as connection:
+        # The marker must be visible to the catalog guard on this connection,
+        # but must never be committed where other workers could see it.
+        with engine.connect() as connection:
             connection.execute(text(f'CREATE SCHEMA "{auth_schema}"'))
-            connection.execute(text(f'CREATE SCHEMA "{business_schema}"'))
             tables = ("user", "session", "account") if marker == "better_auth_tables" else (marker,)
             for table in tables:
                 connection.execute(text(f'CREATE TABLE "{auth_schema}"."{table}" (id TEXT)'))
-        with pytest.raises(RuntimeError, match="authentication database"):
-            command.upgrade(_config(probe_dsn), "head")
-        assert inspect(engine).get_table_names(schema=business_schema) == []
-        monkeypatch.setenv("DATABASE_URL", url)
-        with pytest.raises(RuntimeError, match="authentication database"):
-            check_postgresql_database()
+            with engine.connect() as parallel_worker:
+                assert require_business_database(parallel_worker) == "notebuddy_business_test"
+
+            config = _config(pg_url)
+            config.attributes["connection"] = connection
+            with pytest.raises(RuntimeError, match="authentication database"):
+                command.upgrade(config, "head")
+            assert inspect(connection).get_table_names() == []
     finally:
-        with engine.begin() as connection:
-            connection.execute(text(f'DROP SCHEMA IF EXISTS "{auth_schema}" CASCADE'))
-            connection.execute(text(f'DROP SCHEMA IF EXISTS "{business_schema}" CASCADE'))
         engine.dispose()
 
 
@@ -72,6 +70,9 @@ def test_business_migration_rejects_configured_auth_target_with_other_credential
 
     with pytest.raises(RuntimeError, match="authentication database"):
         command.upgrade(_config(url), "head")
+    monkeypatch.setenv("DATABASE_URL", url)
+    with pytest.raises(RuntimeError, match="authentication database"):
+        check_postgresql_database()
 
 
 def test_postgresql_baseline_migrates_and_matches_metadata(pg_url) -> None:
@@ -100,6 +101,56 @@ def test_postgresql_partial_unique_index_keeps_predicate(pg_url) -> None:
         default_index = next(item for item in indexes if item["name"] == "uq_notebooks_default")
         predicate = default_index.get("dialect_options", {}).get("postgresql_where")
         assert predicate is not None and "is true" in str(predicate).lower()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("has_history", [False, True])
+def test_0015_downgrade_checks_history_before_rebuilding_indexes(
+    monkeypatch, pg_url, has_history,
+) -> None:
+    config = _config(pg_url)
+    command.upgrade(config, "0015_partial_unique_indexes")
+    engine = create_engine(pg_url)
+    try:
+        with Session(engine) as db:
+            asset = Asset(
+                source_type="user_upload", media_type="document", mime_type="application/pdf",
+                extension=".pdf", original_name="fixture.pdf",
+                storage_key="originals/fixture.pdf", byte_size=10,
+            )
+            db.add(asset)
+            db.flush()
+            db.add(DocumentParseRun(
+                asset_id=asset.id, document_id=asset.id, fingerprint="current", is_current=True,
+            ))
+            if has_history:
+                db.add(DocumentParseRun(
+                    asset_id=asset.id, document_id=asset.id, fingerprint="historical",
+                ))
+            db.commit()
+
+        monkeypatch.setenv("DATABASE_URL", pg_url)
+        monkeypatch.setattr(pg_migrate.sys, "argv", [
+            "pg_migrate", "downgrade", "0014_blocked_account_state",
+        ])
+        if has_history:
+            with pytest.raises(SystemExit, match=r"0015.*duplicate.*uq_document_parse_runs_current"):
+                pg_migrate.main()
+            expected_revision = "0015_partial_unique_indexes"
+        else:
+            assert pg_migrate.main() == 0
+            expected_revision = "0014_blocked_account_state"
+
+        indexes = inspect(engine).get_indexes("document_parse_runs")
+        index = next(item for item in indexes if item["name"] == "uq_document_parse_runs_current")
+        predicate = index.get("dialect_options", {}).get("postgresql_where")
+        assert (predicate is not None) == has_history
+        with engine.connect() as connection:
+            assert MigrationContext.configure(connection).get_current_revision() == expected_revision
+            assert connection.scalar(text("SELECT count(*) FROM document_parse_runs")) == (
+                2 if has_history else 1
+            )
     finally:
         engine.dispose()
 

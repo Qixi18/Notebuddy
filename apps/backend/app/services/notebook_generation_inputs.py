@@ -13,6 +13,7 @@ from app.db.model_utils import new_id
 from app.db.models import (
     Asset,
     AssetProcessingJob,
+    ForestJob,
     Material,
     Notebook,
     NotebookAsset,
@@ -23,6 +24,7 @@ from app.db.models import (
 )
 from app.document_processing.config import SOURCE_ROUTE
 from app.services.errors import ApplicationError
+from app.services.job_progress import asset_job_progress, generation_job_progress
 from app.services.resource_scopes import require_notebook
 
 BATCH_IDLE_CLOSE = timedelta(minutes=2)
@@ -110,6 +112,26 @@ def close_upload_batch(db: Session, notebook_id: str, batch_id: str) -> Notebook
     return batch
 
 
+def _batch_parse_progress(db: Session, row: NotebookGenerationInput) -> dict:
+    model = ProcessingJob if row.parse_kind == "material" else AssetProcessingJob
+    task = db.get(model, row.parse_job_id) if row.parse_job_id else None
+    label = percent = None
+    if task is not None:
+        label, percent = asset_job_progress(
+            task.status, task.phase, task.completed_pages, task.total_pages,
+        )
+        if isinstance(task, ProcessingJob) and task.status == "processing":
+            percent = max(0, min(99, task.progress))
+    return {
+        "material_id": task.material_id if isinstance(task, ProcessingJob) else None,
+        "phase": getattr(task, "phase", None),
+        "completed_pages": getattr(task, "completed_pages", 0),
+        "total_pages": getattr(task, "total_pages", 0),
+        "stage_label": label,
+        "progress_percent": percent,
+    }
+
+
 def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
     rows = db.scalars(select(NotebookGenerationInput).where(
         NotebookGenerationInput.batch_id == batch.id,
@@ -128,15 +150,14 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
         NotebookGenerationJob.notebook_id == batch.notebook_id,
         NotebookGenerationJob.id.in_([row.generation_job_id for row in rows if row.generation_job_id]),
     )).all() if any(row.generation_job_id for row in rows) else []
-    from app.db.models import ForestJob
     relation_jobs = [db.get(ForestJob, job.relation_job_id) for job in jobs if job.relation_job_id]
-    def reading_progress(row):
-        model = ProcessingJob if row.parse_kind == 'material' else AssetProcessingJob
-        task = db.get(model, row.parse_job_id) if row.parse_job_id else None
-        return {'material_id': task.material_id if isinstance(task, ProcessingJob) else None,
-                'phase': getattr(task, 'phase', None),
-                'completed_pages': getattr(task, 'completed_pages', 0),
-                'total_pages': getattr(task, 'total_pages', 0)}
+    generation_jobs = []
+    for job in jobs:
+        label, percent = generation_job_progress(job.status)
+        generation_jobs.append({
+            "id": job.id, "status": job.status, "stage_label": label, "progress_percent": percent,
+        })
+
     return {
         "id": batch.id, "notebook_id": batch.notebook_id, "status": status,
         "created_at": batch.created_at, "updated_at": batch.updated_at,
@@ -149,9 +170,9 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
             "error_code": row.error_code, "error_message": row.error_message,
             "retry_count": row.retry_count,
             "processing_route": db.get(Asset, row.asset_id).processing_route,
-            **reading_progress(row),
+            **_batch_parse_progress(db, row),
         } for row in rows],
-        "generation_jobs": [{"id": job.id, "status": job.status} for job in jobs],
+        "generation_jobs": generation_jobs,
         "relation_jobs": [{'id': job.id, 'status': job.status, 'error_message': job.error_message}
                           for job in relation_jobs if job],
     }

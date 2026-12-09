@@ -1,7 +1,7 @@
 """PostgreSQL-only migration environment, isolated from the frozen SQLite line."""
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool, text
+from sqlalchemy import Connection, engine_from_config, pool, text
 
 from app.db import models  # noqa: F401
 from app.db.database import Base
@@ -23,14 +23,9 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def run_migrations_online() -> None:
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
-    with connectable.connect() as connection:
-        require_business_database(connection)
+def _run_migrations(connection: Connection, *, initialize_version_table: bool) -> None:
+    require_business_database(connection)
+    if initialize_version_table:
         # Alembic defaults version_num to VARCHAR(32), shorter than several
         # descriptive revision IDs in this migration line.
         connection.execute(text(
@@ -41,9 +36,25 @@ def run_migrations_online() -> None:
             "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128)"
         ))
         connection.commit()
-        context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
-        with context.begin_transaction():
-            context.run_migrations()
+    context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def run_migrations_online() -> None:
+    connection = config.attributes.get("connection")
+    if connection is not None:
+        # The caller manages the transaction, including any preflight locks.
+        _run_migrations(connection, initialize_version_table=False)
+        return
+
+    connectable = engine_from_config(
+        config.get_section(config.config_ini_section, {}),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+    with connectable.connect() as connection:
+        _run_migrations(connection, initialize_version_table=True)
 
 
 if context.is_offline_mode():

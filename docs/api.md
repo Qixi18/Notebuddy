@@ -29,8 +29,10 @@ Gateway 认证路由位于 `/api/auth`，由 Better Auth 提供；不属于下�
 | 当前/兼容能力 | `GET /courses/{course_id}/knowledge-graph`、`GET /courses/{course_id}/knowledge-structure`、`GET /courses/{course_id}/knowledge-proposals`、`GET /courses/{course_id}/knowledge-changes`、`POST /knowledge-proposals/{proposal_id}/review` | `knowledge.py` 仍注册；图和结构从 NotebookSection 派生，提案 API 保留课程知识提案工作流 |
 | 当前主路径 | `/agent`、`/conversations`、`/forest`、`/quiz` 等模块 | 会话/Agent、森林、测验等接口；服务端校验课程或 Notebook 范围 |
 | 保留兼容 | `/courses/{course_id}/materials`、`/materials/{material_id}/...` | 传统资料接口仍由已注册的 `materials` 模块提供；不构成新正文源 |
-| 历史/未注册 | 历史文档中列出的旧 `/notes/...` API | 当前 `routes.py` 未注册 Note Router。Web `api/notes.ts` 标记为 retired 且无运行时导入方；`useNoteEditor` 也无运行时导入方。旧模型、迁移和类型不能据此视为已删除 |
+| 历史/未注册 | 历史文档中列出的旧 `/notes/...` API | 当前 `routes.py` 未注册 Note Router。移除了无调用方的独立 Web 客户端和编辑 hook。旧模型、迁移和部分响应类型仍用于历史数据兼容 |
 | 历史/撤销 | 本轮未发现并逐项证明的撤销路由 | 不作废弃清单推断；需有代码与调用方证据后再列 |
+
+上传批次查询的 `inputs[]` 与 `generation_jobs[]` 包含可空的 `stage_label` 和 `progress_percent`。百分比为 0–100，未知时返回 `null`。解析进度来自该批次来源的当前任务，生成进度来自批次关联的生成任务。
 
 ## Gateway 账户认领授权（MVP）
 
@@ -39,14 +41,17 @@ Gateway 认证路由位于 `/api/auth`，由 Better Auth 提供；不属于下�
 | 方法/路径 | 权限 | 当前行为 |
 |---|---|---|
 | `POST /api/v1/account/claims/authorize` | 当前有效匿名 Better Auth Session | Gateway 从 Session 解析源用户和 Session ID，忽略客户端提交的 source ID；创建或复用一次性授权，并用最长 24 小时且不超过源 Session 有效期的 HttpOnly Cookie 承接引用。JSON 仅返回 `{expiresAt}`。正式用户为 403，无有效会话为 401 |
+| `GET /api/v1/account/claims/availability` | 当前有效 Better Auth Session | 返回 `{available: boolean}`。仅在邮箱已验证的正式会话持有仍有效的 HttpOnly 授权引用时返回 `true`。配置 `Cache-Control: no-store`，不调用 Backend 清单预览 |
 | `POST /api/v1/account/claims/preview` | 当前有效、邮箱已验证的正式 Better Auth Session | 不接收授权 ID 请求体；Gateway 从 HttpOnly Cookie 读取引用，检查目标 Session、持久授权与源 Session 后，从授权记录读取源身份并签名调用 Backend 预览；响应为不含资源 ID/内容的清单统计。缺少引用为 404，无效/过期/已消费授权拒绝 |
 | `POST /api/v1/account/claims/confirm` | 当前有效、邮箱已验证的正式 Better Auth Session | 不接收授权 ID 请求体；Gateway 重新检查 Backend Manifest，只有 `ready=true` 才在认证库事务中消费授权并写入 Outbox，返回 `202 {eventId, status}`，并清除授权 Cookie。事件由 Gateway Outbox Worker 重试投递，Backend Inbox 幂等接收 |
 
-授权 Cookie 限定在 `/api/v1/account/claims` 路径且设置 `HttpOnly`；本地同源 Web 使用 `SameSite=Lax`，shared 部署和 `app://notebuddy` 使用 `Secure; SameSite=None`。Gateway 对写请求执行 Origin 白名单校验。账户页面在已验证目标 Session 下尝试预览 Cookie 对应授权，不把授权引用存入 `localStorage`、URL 或请求体。Backend 身份接口提供认领状态；当前没有独立的认领状态/取消 API。确认接口只表示事件已接收/排队，不能单独证明资源转移已完成。授权记录和 Gateway `auth_outbox` 均使用 PostgreSQL；outbox 投递器支持签名投递、租约、重试与拒绝状态。内部 Backend 路径 `/api/v1/internal/account-claims/events` 与 `/api/v1/internal/account-claims/preview` 仅接受 Gateway 短时请求体签名，不是公网客户端接口。shared PostgreSQL、多实例故障恢复、真实浏览器和打包 Electron Cookie 行为仍需分别验收。
+授权 Cookie 限定在 `/api/v1/account/claims` 路径且设置 `HttpOnly`。本地同源 Web 使用 `SameSite=Lax`，shared 部署和 `app://notebuddy` 使用 `Secure; SameSite=None`。Gateway 对写请求执行 Origin 白名单校验。账户页先查询可用性，再请求清单预览。授权引用仅由 Cookie 传输。确认接口返回事件排队状态，随后使用 `GET /api/v1/account/claims/events/{eventId}` 查询迁移进度。授权和 Outbox 持久化在 Gateway 的 PostgreSQL 认证库。
+
+Gateway 携带主体调用 Backend 时，除原主体签名外还携带 HMAC v2，签名绑定 HTTP 方法和上游实际使用的原始编码路径，查询字符串排除在签名外。Backend 在 `NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true` 时要求受保护路径携带 v2。认领预览和投递还需要各自的短时请求体签名。
 
 Backend 已增加 Gateway 专用 `POST /api/v1/internal/account-claims/preview`：请求体需使用 `account-claim-preview-v1` 短时 HMAC 签名，并绑定 Gateway 注入的正式目标主体。响应包括源/目标生命周期版本、manifest 版本/hash、资源计数、总文件字节数、活动任务数及冲突代码，不返回资源 ID、文件名或正文。Manifest hash 覆盖被纳入清单的完整数据库行快照。资源清单按课程/Notebook 所有权根遍历外键后代，并显式处理无外键预算、供应商预留和资产处理 checkpoint；跨主体关系、悬空旁路记录、未分类表/复合键资源、活动任务以及仍存在的无归属 `CurriculumImport` 会使 `ready=false`。Backend 端点只提供预览，不冻结源账号、不转移数据。
 
-以下历史分阶段内容含仍注册的当前/兼容 API，也含已演进的旧设计描述，不能整段视为当前 API 清单。特别是其中 `/notes/...`、`/sources/...` 和 NoteSuggestion 路径属于旧 Note API 记录，当前 backend 未注册这些接口；前端 `api/notes.ts` 与 `useNoteEditor` 没有运行时调用方。App 中旧前端地址 `/courses/:courseId/notes/:noteId` 仅重定向到 `/courses`，不是后端 API，也不代表旧笔记已恢复。Knowledge 模块仍提供课程 KnowledgeProposal 查询与审核。上述历史路径不改变 Notebook 正文以 `document_json` 为唯一权威源的契约。当前注册路由为 `config, courses, materials, jobs, knowledge, notebook, generation, assistant, conversations, agent, feedback, backup, terms, forest, forest_imports, quiz`。详细参数请对照路由 schema；此页分组尚未逐端点补全权限、响应字段和自动测试覆盖。
+以下内容保存分阶段 API 契约。旧 `/notes/...`、`/sources/...` 和 NoteSuggestion 路径作为历史记录保留。Web 的旧地址 `/courses/:courseId/notes/:noteId` 重定向到 `/courses`。Knowledge 模块仍提供课程 KnowledgeProposal 查询与审核。Notebook 正文以 `document_json` 为唯一权威源，具体参数和权限以当前 Router、schema 和测试为准。
 
 下列按阶段保存的 API 表格是历史契约快照，其中涉及旧 Note API 的行不代表当前路由注册或验收；实际请求能力须以当前 Router 注册和 schema 为准。
 

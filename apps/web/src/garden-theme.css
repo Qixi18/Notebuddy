@@ -129,7 +129,7 @@ body, #root { min-width: min(360px, 100%); }
 .app-shell-garden :is(.settings-section, .settings-details, .pet-message-bubble) { border-color: var(--garden-line); }
 .app-shell-garden .assistant-fab { right: 28px; bottom: 24px; }
 .app-shell-garden :is(.forest-page, .home-canvas) { background-color: var(--garden-paper); }
-.app-shell-garden :is(.forest-header, .forest-bottom-bar) { background: #f7f5eaf2; border-color: var(--garden-line); }
+.app-shell-garden .forest-header { background: #f7f5eaf2; border-color: var(--garden-line); }
 .app-shell-garden .kt-contents { background: #fdfbf3; }
 @media (max-width: 900px) {
   /* Reserve an intrinsic navigation row when a lazy page briefly has only a loading message. */
@@ -137,6 +137,7 @@ body, #root { min-width: min(360px, 100%); }
   .app-shell.app-shell-garden.app-shell-with-assistant,
   .app-shell.app-shell-garden.app-shell-sidebar-collapsed,
   .app-shell.app-shell-garden.app-shell-sidebar-collapsed.app-shell-with-assistant {
+    --garden-mobile-nav-height: 128px;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
@@ -145,6 +146,7 @@ body, #root { min-width: min(360px, 100%); }
     position: relative;
     z-index: 5;
     align-self: start;
+    block-size: var(--garden-mobile-nav-height);
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-rows: 44px 52px;
     grid-template-areas: 'brand create actions' 'nav nav nav';

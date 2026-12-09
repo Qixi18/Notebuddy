@@ -5,15 +5,7 @@ from typing import Self
 
 from pydantic import BaseModel, Field, model_validator
 
-_GENERATION_JOB_STAGES = {
-    "pending": ("等待生成", 0),
-    "processing": ("正在生成笔记", None),
-    "completed": ("笔记生成完成", 100),
-    "failed": ("笔记生成失败", None),
-    "conflict": ("笔记已更新，等待重新生成", None),
-    "cancel_requested": ("正在取消", None),
-    "cancelled": ("已取消", None),
-}
+from app.services.job_progress import generation_job_progress
 
 
 class NotebookGenerationCreate(BaseModel):
@@ -57,7 +49,7 @@ class NotebookGenerationJobRead(BaseModel):
 
     @model_validator(mode="after")
     def derive_progress(self) -> Self:
-        label, percent = _GENERATION_JOB_STAGES.get(self.status, (None, None))
+        label, percent = generation_job_progress(self.status)
         if self.stage_label is None:
             self.stage_label = label
         if self.progress_percent is None:

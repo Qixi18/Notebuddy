@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto'
 import type { Pool } from 'pg'
 
 import type { GatewayConfig } from '../config.js'
-import { buildIdentityHeaders } from '../identity/resolve.js'
+import { buildRequestIdentityHeaders } from '../identity/resolve.js'
 import type { AuthDatabase, ClaimOutboxEvent } from './claim-authorization.js'
 
 interface LeasedOutboxEvent extends ClaimOutboxEvent {
@@ -123,14 +123,17 @@ async function deliverEvent(
   const signature = createHmac('sha256', config.internalSecret)
     .update(`account-claim-v1.${timestamp}.${body}`)
     .digest('hex')
-  const identityHeaders = buildIdentityHeaders(
-    config.internalSecret,
-    { id: String(event.payload.target_owner_id), kind: 'user' },
-    now,
-  )
   try {
+    const target = `${config.backendUrl.replace(/\/+$/, '')}/api/v1/internal/account-claims/events`
+    const identityHeaders = buildRequestIdentityHeaders(
+      config.internalSecret,
+      { id: String(event.payload.target_owner_id), kind: 'user' },
+      'POST',
+      target,
+      now,
+    )
     const response = await fetcher(
-      `${config.backendUrl.replace(/\/+$/, '')}/api/v1/internal/account-claims/events`,
+      target,
       {
         method: 'POST',
         headers: {
@@ -145,6 +148,7 @@ async function deliverEvent(
     )
     if (response.status >= 200 && response.status < 300) return { kind: 'delivered' }
     if (response.status >= 500) return { kind: 'retry', errorCode: 'backend_unavailable' }
+    if (response.status === 401) return { kind: 'retry', errorCode: 'backend_identity_unavailable' }
     return { kind: 'rejected', errorCode: `backend_rejected_${response.status}` }
   } catch {
     return { kind: 'retry', errorCode: 'backend_unavailable' }

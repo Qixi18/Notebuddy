@@ -289,7 +289,7 @@ export function AuthPage() {
   const [signinCodePending, setSigninCodePending] = useState(false)
   const [resetCodePending, setResetCodePending] = useState(false)
   const [resendCooldown, setResendCooldown] = useState(0)
-  const [allowAnonymous, setAllowAnonymous] = useState(true)
+  const [allowAnonymous, setAllowAnonymous] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -298,13 +298,12 @@ export function AuthPage() {
 
   useEffect(() => {
     let active = true
-    const loader = authApi.publicConfig
-    if (typeof loader !== 'function') return () => { active = false }
-    void Promise.resolve(loader()).then((cfg) => {
-      if (active && typeof cfg?.allowAnonymous === 'boolean') {
-        setAllowAnonymous(cfg.allowAnonymous)
-      }
-    }).catch(() => undefined)
+    void (async () => {
+      try {
+        const config = await authApi.publicConfig()
+        if (active) setAllowAnonymous(config?.allowAnonymous === true)
+      } catch { /* Keep guest sign-in hidden when policy cannot be read. */ }
+    })()
     return () => { active = false }
   }, [])
 
@@ -712,7 +711,6 @@ export function AccountPage() {
   const [emailBusy, setEmailBusy] = useState(false)
   const [nameBusy, setNameBusy] = useState(false)
   const [verificationBusy, setVerificationBusy] = useState(false)
-  const [claimAuthorizationActive, setClaimAuthorizationActive] = useState(false)
   const [claimPreview, setClaimPreview] = useState<Awaited<ReturnType<typeof authApi.previewAccountClaim>> | null>(null)
   const [claimBusy, setClaimBusy] = useState(false)
   const [pendingClaim, setPendingClaim] = useState<PendingClaim | null>(null)
@@ -724,21 +722,28 @@ export function AccountPage() {
   const navigate = useNavigate()
   useEffect(() => {
     let active = true
-    void Promise.all([authApi.session(), authApi.sessions(), authApi.identity()]).then(([current, list, principal]) => {
+    setClaimPreview(null)
+    void Promise.all([authApi.session(), authApi.sessions(), authApi.identity()]).then(async ([current, list, principal]) => {
       if (!active) return
       setSession(current)
       setDisplayName(current?.user.name ?? '')
       setSessions(list)
       setIdentity(principal)
       setPendingClaim(readPendingClaim(current?.user.id))
-      if (current && !current.user.isAnonymous && current.user.emailVerified) {
-        void authApi.previewAccountClaim().then((preview) => {
-          if (!active) return
-          setClaimAuthorizationActive(true)
-          setClaimPreview(preview)
-        }).catch((reason) => {
-          if (active && reason?.status !== 404) setError(messageOf(reason))
-        })
+      if (!current || current.user.isAnonymous || !current.user.emailVerified) return
+      try {
+        const availability = await authApi.accountClaimAvailability()
+        if (!active || availability?.available !== true) return
+        const preview = await authApi.previewAccountClaim()
+        if (active) setClaimPreview(preview)
+      } catch (reason) {
+        // The authorization can expire between the two requests. Older gateways
+        // also return 404 for availability, leaving the rest of the account usable.
+        if (!active) return
+        if (reason instanceof ApiError && (reason.status === 404 || reason.code === 'CLAIM_AUTHORIZATION_UNAVAILABLE')) {
+          return
+        }
+        setError(messageOf(reason))
       }
     }).catch((reason) => { if (active) setError(messageOf(reason)) })
     return () => { active = false }
@@ -873,23 +878,21 @@ export function AccountPage() {
   async function beginClaim() {
     setError(''); setNotice(''); setClaimBusy(true); setClaimWaitExpired(false); setClaimRejected(false)
     try {
-      const authorization = await authApi.startAccountClaim()
-      setClaimAuthorizationActive(true)
+      await authApi.startAccountClaim()
       setNotice('升级授权已创建。保持当前账户有效，完成邮箱注册与验证后登录正式账户，再回到账户页面确认迁移。')
     } catch (reason) { setError(messageOf(reason)) }
     finally { setClaimBusy(false) }
   }
   async function confirmClaim() {
-    if (!claimAuthorizationActive) return
+    if (!claimPreview?.ready) return
     setError(''); setNotice(''); setClaimBusy(true)
     try {
-      const result = claimPreview?.manifest_hash
+      const result = claimPreview.manifest_hash
         ? await authApi.confirmAccountClaim(claimPreview.manifest_hash)
         : await authApi.confirmAccountClaim()
       setIdentity(await authApi.identity())
       setNotice(result.status === 'delivered' ? '迁移已提交，正在安全转移资源。' : '迁移确认已排队，正在安全转移资源。')
       setClaimPreview(null)
-      setClaimAuthorizationActive(false)
       // The Gateway has accepted the claim and returned the outbox event id.
       // The Backend may not have created the claim row yet, so remember the
       // event against this account and keep the status poll running.
@@ -1073,19 +1076,17 @@ export function AccountPage() {
             <p className="auth-subtitle">这是一个独立的访客账户。课程、笔记和文件保存在此账户下；会话过期不会立即清除账户数据。</p>
             <button className="auth-primary" type="button" disabled={claimBusy} onClick={() => void beginClaim()}>{claimBusy ? '正在创建授权…' : '升级并保留学习数据'}</button>
           </>
-        ) : claimAuthorizationActive ? (
+        ) : claimPreview ? (
           <>
             <p className="auth-subtitle">确认后，系统会冻结访客账户并将预览中的资源转移到当前已验证账户。</p>
-            {claimPreview && (
-              <div className="account-claim-preview">
-                <p>{claimPreview.ready ? '资源已核对，可以迁移。' : '当前资源需要处理后才能迁移。'} · 共 {claimPreview.total_bytes.toLocaleString()} 字节</p>
-                <ul>
-                  {Object.entries(claimPreview.resource_counts).map(([name, count]) => <li key={name}>{name}：{count}</li>)}
-                </ul>
-                {claimPreview.conflict_codes.length > 0 && <p className="auth-error">待处理事项：{claimPreview.conflict_codes.join('、')}</p>}
-                <button className="auth-primary" type="button" disabled={claimBusy || !claimPreview.ready} onClick={() => void confirmClaim()}>{claimBusy ? '正在确认…' : '确认迁移资源'}</button>
-              </div>
-            )}
+            <div className="account-claim-preview">
+              <p>{claimPreview.ready ? '资源已核对，可以迁移。' : '当前资源需要处理后才能迁移。'} · 共 {claimPreview.total_bytes.toLocaleString()} 字节</p>
+              <ul>
+                {Object.entries(claimPreview.resource_counts).map(([name, count]) => <li key={name}>{name}：{count}</li>)}
+              </ul>
+              {claimPreview.conflict_codes.length > 0 && <p className="auth-error">待处理事项：{claimPreview.conflict_codes.join('、')}</p>}
+              <button className="auth-primary" type="button" disabled={claimBusy || !claimPreview.ready} onClick={() => void confirmClaim()}>{claimBusy ? '正在确认…' : '确认迁移资源'}</button>
+            </div>
           </>
         ) : (
           <p className="auth-subtitle">账户注销将冻结当前身份、撤销登录会话并清理归属资源。如遇无法安全清理的数据，账户将保持冻结且数据保留。</p>

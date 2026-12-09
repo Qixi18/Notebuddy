@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -14,7 +14,7 @@ vi.mock('../src/features/auth/authApi', () => ({ authApi: authMocks }))
 import { ApiError } from '../src/api/http'
 import { AuthPage } from '../src/features/auth/AuthPages'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.resetAllMocks() })
 
 test('registration verifies the address with a six digit email code before login', async () => {
   authMocks.signUp.mockResolvedValue({ user: { id: 'user-1' } })
@@ -96,10 +96,11 @@ test('pending OTP pins email, shows resend cooldown, allows changing email, and 
 })
 
 test('localizes policy-disabled anonymous sign-in errors into Chinese', async () => {
+  authMocks.publicConfig.mockResolvedValue({ allowAnonymous: true })
   authMocks.anonymous.mockRejectedValue(new ApiError('anonymous accounts are currently disabled', 403))
   render(<MemoryRouter><AuthPage /></MemoryRouter>)
 
-  fireEvent.click(screen.getByRole('button', { name: '先以访客身份使用' }))
+  fireEvent.click(await screen.findByRole('button', { name: '先以访客身份使用' }))
   expect(await screen.findByText('当前暂未开放访客试用，请使用邮箱注册或登录。')).toBeTruthy()
 })
 
@@ -107,5 +108,29 @@ test('hides guest sign-in button when publicConfig disables anonymous accounts',
   authMocks.publicConfig.mockResolvedValue({ allowAnonymous: false })
   render(<MemoryRouter><AuthPage /></MemoryRouter>)
 
-  await waitFor(() => expect(screen.queryByRole('button', { name: '先以访客身份使用' })).toBeNull())
+  await act(async () => {})
+  expect(screen.queryByRole('button', { name: '先以访客身份使用' })).toBeNull()
+})
+
+test('exposes guest sign-in only after the policy explicitly allows it', async () => {
+  let resolvePolicy!: (policy: { allowAnonymous: boolean }) => void
+  authMocks.publicConfig.mockReturnValue(new Promise(resolve => { resolvePolicy = resolve }))
+  render(<MemoryRouter><AuthPage /></MemoryRouter>)
+
+  expect(screen.queryByRole('button', { name: '先以访客身份使用' })).toBeNull()
+  await act(async () => { resolvePolicy({ allowAnonymous: true }) })
+  expect(screen.getByRole('button', { name: '先以访客身份使用' })).toBeTruthy()
+})
+
+test.each([
+  ['unavailable', () => Promise.reject(new ApiError('policy unavailable', 503))],
+  ['missing', () => Promise.resolve({})],
+  ['malformed', () => Promise.resolve({ allowAnonymous: 'true' })],
+])('keeps sign-in available without a guest option when the policy is %s', async (_case, publicConfig) => {
+  authMocks.publicConfig.mockImplementation(publicConfig)
+  render(<MemoryRouter><AuthPage /></MemoryRouter>)
+
+  await act(async () => {})
+  expect(screen.queryByRole('button', { name: '先以访客身份使用' })).toBeNull()
+  expect(screen.getByRole('button', { name: '创建账户' })).toBeTruthy()
 })

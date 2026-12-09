@@ -7,6 +7,7 @@ const authMocks = vi.hoisted(() => ({
   identity: vi.fn(),
   sessions: vi.fn(),
   updateName: vi.fn(),
+  accountClaimAvailability: vi.fn(),
   previewAccountClaim: vi.fn(),
   confirmAccountClaim: vi.fn(),
   claimEventStatus: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('../src/features/auth/authApi', () => ({
     identity: authMocks.identity,
     sessions: authMocks.sessions,
     updateName: authMocks.updateName,
+    accountClaimAvailability: authMocks.accountClaimAvailability,
     previewAccountClaim: authMocks.previewAccountClaim,
     confirmAccountClaim: authMocks.confirmAccountClaim,
     claimEventStatus: authMocks.claimEventStatus,
@@ -32,7 +34,7 @@ afterEach(() => {
   window.sessionStorage.removeItem(CLAIM_PENDING_KEY)
   vi.useRealTimers()
   vi.restoreAllMocks()
-  vi.clearAllMocks()
+  vi.resetAllMocks()
 })
 
 function prepareRegisteredAccount(userId = 'user-1') {
@@ -42,7 +44,7 @@ function prepareRegisteredAccount(userId = 'user-1') {
   })
   authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
-  authMocks.previewAccountClaim.mockRejectedValue({ status: 404 })
+  authMocks.accountClaimAvailability.mockResolvedValue({ available: false })
 }
 
 function renderAccountPage() {
@@ -62,7 +64,7 @@ test('a registered user can change and immediately see their display name', asyn
   authMocks.updateName.mockResolvedValue({
     user: { id: 'user-1', name: 'New Name', email: 'learner@example.test', emailVerified: true },
   })
-  authMocks.previewAccountClaim.mockRejectedValue({ status: 404 })
+  authMocks.accountClaimAvailability.mockResolvedValue({ available: false })
   const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
     initialEntries: ['/account'],
   })
@@ -87,7 +89,6 @@ test('an anonymous account does not present its placeholder address as a real em
   })
   authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
-  authMocks.previewAccountClaim.mockRejectedValue({ status: 404 })
   const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
     initialEntries: ['/account'],
   })
@@ -97,6 +98,7 @@ test('an anonymous account does not present its placeholder address as a real em
   expect(screen.queryByText(/anonymous\.placeholder\.invalid/)).toBeNull()
   expect(screen.queryByRole('button', { name: '重新发送验证邮件' })).toBeNull()
   expect(screen.getByText('完成账户认领后可绑定邮箱。')).toBeTruthy()
+  expect(authMocks.accountClaimAvailability).not.toHaveBeenCalled()
 })
 
 test('account claim authorization is not read from localStorage', async () => {
@@ -106,7 +108,7 @@ test('account claim authorization is not read from localStorage', async () => {
   })
   authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
-  authMocks.previewAccountClaim.mockRejectedValue({ status: 404 })
+  authMocks.accountClaimAvailability.mockResolvedValue({ available: false })
   const getItem = vi.spyOn(Storage.prototype, 'getItem')
   const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
     initialEntries: ['/account'],
@@ -117,6 +119,16 @@ test('account claim authorization is not read from localStorage', async () => {
   expect(getItem).not.toHaveBeenCalledWith('notebuddy.account-claim-authorization')
 })
 
+test('a verified account skips claim preview when there is no available authorization', async () => {
+  prepareRegisteredAccount()
+  renderAccountPage()
+
+  expect(await screen.findByText('Learner')).toBeTruthy()
+  expect(authMocks.accountClaimAvailability).toHaveBeenCalledOnce()
+  expect(authMocks.previewAccountClaim).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: '确认迁移资源' })).toBeNull()
+})
+
 test('a verified account can preview and confirm a cookie-backed claim', async () => {
   authMocks.session.mockResolvedValue({
     user: { id: 'user-1', name: 'Learner', email: 'learner@example.test', emailVerified: true },
@@ -124,6 +136,7 @@ test('a verified account can preview and confirm a cookie-backed claim', async (
   })
   authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
+  authMocks.accountClaimAvailability.mockResolvedValue({ available: true })
   authMocks.previewAccountClaim.mockResolvedValue({
     ready: true, resource_counts: { courses: 1 }, total_bytes: 123, active_job_count: 0, conflict_codes: [],
   })
@@ -148,6 +161,7 @@ test('a verified account can preview and confirm a cookie-backed claim', async (
 
 test('claim confirmation passes displayed manifest_hash to bind confirmation to the reviewed preview', async () => {
   prepareRegisteredAccount()
+  authMocks.accountClaimAvailability.mockResolvedValue({ available: true })
   authMocks.previewAccountClaim.mockResolvedValue({
     ready: true, resource_counts: { courses: 2 }, total_bytes: 456, active_job_count: 0, conflict_codes: [],
     manifest_hash: 'c'.repeat(64), manifest_version: 1,

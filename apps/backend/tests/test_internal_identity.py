@@ -52,6 +52,10 @@ def _app() -> FastAPI:
     def private() -> dict[str, bool]:
         return {"ok": True}
 
+    @app.get("/api/v1/private/{item}")
+    def private_item(item: str) -> dict[str, str]:
+        return {"item": item}
+
     @app.get("/api/v1/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -142,6 +146,18 @@ def test_accepts_valid_request_signature_without_signing_query(request_signature
     ) == headers[REQUEST_SIGNATURE_HEADER]
     response = request_signature_client.get("/api/v1/private?view=compact", headers=headers)
     assert response.status_code == 200
+
+
+def test_request_signature_binds_encoded_transport_path(request_signature_client, monkeypatch) -> None:
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_REQUEST_SIGNATURE", "true")
+    headers = _headers()
+    timestamp = headers["x-nb-internal-timestamp"]
+    path = "/api/v1/private/%E6%A3%AE%E6%9E%97"
+    payload = f"internal-req-v2.GET.{path}.user-a.user.{timestamp}".encode()
+    headers["x-nb-internal-request-signature"] = hmac.new(SECRET.encode(), payload, hashlib.sha256).hexdigest()
+    response = request_signature_client.get(f"{path}?view=compact", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"item": "森林"}
 
 
 @pytest.mark.parametrize(("method", "path"), [

@@ -69,6 +69,10 @@ pgTest('claim outbox signs the exact event body and sends it with the authentica
     const timestamp = received.init.headers['x-nb-claim-timestamp']
     assert.equal(received.init.headers['x-nb-claim-signature'], createHmac('sha256', SECRET)
       .update(`account-claim-v1.${timestamp}.${body}`).digest('hex'))
+    const identity = received.init.headers
+    assert.equal(identity['x-nb-internal-request-signature'], createHmac('sha256', SECRET)
+      .update(`internal-req-v2.POST./api/v1/internal/account-claims/events.${identity['x-nb-internal-principal']}.user.${identity['x-nb-internal-timestamp']}`)
+      .digest('hex'))
     assert.deepEqual(verifyIdentity(SECRET, received.init.headers), {
       id: payload.target_owner_id,
       kind: 'user',

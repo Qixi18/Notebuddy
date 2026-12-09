@@ -7,9 +7,9 @@ const apiTarget = nodeProcess?.env?.NB_API_TARGET ?? 'http://127.0.0.1:8080'
 
 export default defineConfig({
   plugins: [react()],
-  // 相对基址：打包版由 Electron 以自定义协议或 file:// 加载时，根绝对路径会解析到
-  // 来源根目录而非产物目录（ADR-0018）。相对路径对 dev server 与生产部署同样成立。
-  base: './',
+  // Electron uses relative URLs. The container serves the SPA at the site root,
+  // including when a nested browser route is refreshed.
+  base: nodeProcess?.env?.NB_WEB_BASE ?? './',
   server: {
     host: '127.0.0.1',
     port: 5173,

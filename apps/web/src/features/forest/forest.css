@@ -1,6 +1,6 @@
 .app-main.app-main-forest { padding: 0; max-width: none; min-width: 0; overflow: hidden; }
 .app-shell-forest { background: #f5f7ef; }
-.forest-page { --forest-ink: #344632; --forest-green: #5b7850; --forest-line: #dce3d3; color: var(--forest-ink); display: flex; flex-direction: column; height: 100dvh; min-height: 620px; background: #f6f8f0; }
+.forest-page { --forest-ink: #344632; --forest-green: #5b7850; --forest-line: #dce3d3; color: var(--forest-ink); display: flex; flex-direction: column; height: calc(100dvh - var(--garden-mobile-nav-height, 0px)); min-height: 620px; background: #f6f8f0; }
 .forest-page button, .forest-dialog button { font: inherit; cursor: pointer; }
 .forest-page button:disabled, .forest-dialog button:disabled { cursor: default; opacity: .48; }
 .forest-page button:focus-visible, .forest-dialog button:focus-visible, .forest-dialog input:focus-visible, .forest-dialog select:focus-visible, .forest-dialog textarea:focus-visible, .forest-page a:focus-visible { outline: 2px solid #54734b; outline-offset: 4px; }
@@ -23,7 +23,7 @@
 .forest-settings-wrap { position: absolute; top: 90px; right: 20px; width: 320px; max-height: calc(100% - 120px); overflow: auto; background: #fafbf7; border: 1px solid #d7dfcb; padding: 12px; z-index: 6; }
 .forest-settings-wrap .forest-course-panel { position: static; width: auto; max-height: none; border: 0; padding: 0; }
 .forest-course-map { display: flex; flex-wrap: wrap; max-width: 300px; max-height: min(200px, 24dvh); overflow: auto; gap: 4px; }
-.forest-course-map button { padding: 7px; min-height: 44px; }
+.forest-course-map button { padding: 7px; min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
 .notebook-modes { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 760px) { .home-tree-page .forest-header { padding: 16px; flex-wrap: wrap; } .forest-settings-wrap { left: 12px; right: 12px; width: auto; } }
 .forest-search { position: absolute; top: 22px; left: 28px; z-index: 3; width: 282px; }
@@ -32,7 +32,7 @@
 .forest-search input { border: 0; outline: 0; background: transparent; font-size: 13px; color: #46623c; min-width: 0; width: 100%; padding: 1px; }
 .forest-search input::placeholder { color: #94a087; }
 .forest-search-results { padding: 6px; background: #fcfdf8; border: 1px solid #dbe4cd; border-radius: 9px; margin-top: 6px; max-height: 340px; overflow: auto; box-shadow: 0 6px 20px #4b694416; }
-.forest-search-results button { border: 0; background: transparent; display: grid; grid-template-columns: 30px 1fr; text-align: left; padding: 9px 7px; width: 100%; gap: 3px 9px; color: #445b3c; border-radius: 5px; }
+.forest-search-results button { border: 0; background: transparent; display: grid; grid-template-columns: 30px minmax(0, 1fr); text-align: left; padding: 9px 7px; width: 100%; gap: 3px 9px; color: #445b3c; border-radius: 5px; overflow-wrap: anywhere; }
 .forest-search-results button:hover { background: #eef3e5; }
 .forest-search-results button span { grid-row: span 2; font-size: 10px; align-self: center; color: #849479; }
 .forest-search-results button strong { font-size: 12px; font-weight: 500; }
@@ -44,14 +44,11 @@
 .forest-state-planned { background: #a1aea0; }
 .forest-state-learning { background: #719565; }
 .forest-state-completed { background: #326047; }
-.forest-minimap { pointer-events: auto; max-width: min(330px, 100%, calc(100vw - 112px)); padding: 8px 12px 1px; border: 1px solid #dce3d1; background: #fafcf3e6; border-radius: 8px; }
-.forest-minimap > span { color: #89977a; font-size: 10px; display: block; margin: 0 0 1px; }
-.forest-minimap circle { cursor: pointer; stroke: transparent; stroke-width: 5px; }
-.forest-minimap circle:hover, .forest-minimap circle:focus { stroke: #9ab583; }
+.forest-minimap { pointer-events: auto; max-width: min(330px, 100%); padding: 8px 12px 1px; border: 1px solid #dce3d1; background: #fafcf3e6; border-radius: 8px; }
 .forest-course-panel { position: absolute; right: 18px; top: 75px; bottom: 132px; z-index: 4; width: 314px; padding: 20px; border: 1px solid #dbe3cf; border-radius: 12px 10px 14px 10px; background: #fcfdf8f7; box-shadow: 0 8px 30px #5263400c; overflow: auto; scrollbar-width: thin; scrollbar-color: #d3dcc7 transparent; }
 .forest-course-panel > header { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
 .forest-course-panel > header small { font-size: 11px; color: #849377; }
-.forest-course-panel h2 { font-family: var(--nb-sans); font-size: 24px; margin: 6px 0 0; }
+.forest-course-panel h2 { font-family: var(--nb-sans); font-size: 24px; margin: 6px 0 0; overflow-wrap: anywhere; }
 .forest-course-panel > header > button { padding: 0; font-size: 23px; border: 0; line-height: 1; }
 .forest-course-state { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #70865f; padding: 10px 0; border-bottom: 1px dashed #dfe5d6; }
 .forest-course-state small { margin-left: auto; font-size: 11px; color: #74836a; }
@@ -62,10 +59,10 @@
 .forest-chapter { margin: 0 0 8px; }
 .forest-chapter-toggle { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; border: 0 !important; padding: 7px 0 !important; }
 .forest-chapter-toggle > span { color: #a1b38c; font-size: 14px; }
-.forest-chapter-toggle strong { font-size: 12px; font-weight: 500; flex: 1; }
+.forest-chapter-toggle strong { font-size: 12px; font-weight: 500; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .forest-chapter-toggle small { font-size: 11px; color: #74836a; }
 .forest-chapter-notes { padding: 3px 0 3px 17px; border-left: 1px solid #e0e7d5; margin-left: 5px; }
-.forest-chapter-notes button { display: flex; align-items: baseline; gap: 5px; width: 100%; text-align: left; border: 0; padding: 6px 0; font-size: 13px; color: #627a59; line-height: 1.6; }
+.forest-chapter-notes button { display: flex; align-items: baseline; gap: 5px; width: 100%; text-align: left; border: 0; padding: 6px 0; font-size: 13px; color: #627a59; line-height: 1.6; overflow-wrap: anywhere; }
 .forest-chapter-notes button:hover { color: #3b6731; }
 .forest-chapter-notes button span { color: #9aaf83; }
 .forest-chapter-notes button small { font-size: 11px; color: #74836a; flex-shrink: 0; margin-left: auto; }
@@ -172,8 +169,25 @@
 .forest-loading-seed { font-size: 40px; color: #91a977; }
 .materials-forest-start { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: #f1f6e8; color: #71865d; padding: 10px 15px; border: 1px solid #dbe6cc; border-radius: 7px; margin-bottom: 16px; font-size: 12px; }
 .materials-forest-start button { border: 0; background: #6c8758; border-radius: 5px; padding: 6px 10px; color: #fff; cursor: pointer; }
-@media (max-width: 1000px) { .forest-header { padding: 21px 24px; } .forest-heading h1 { font-size: 25px; } .forest-legend { top: 76px; left: 32px; right: auto; } .forest-course-panel { width: 286px; } }
-@media (max-width: 760px) { .forest-header { align-items: flex-start; padding: 19px 18px; gap: 12px; } .forest-heading svg { display: none; } .forest-heading h1 { font-size: 24px; } .forest-heading p { font-size: 10px; } .forest-header-actions { gap: 7px; flex-direction: column-reverse; align-items: flex-end; } .forest-header-actions button { padding: 7px 11px; font-size: 10px; } .forest-search { left: 17px; top: 16px; width: min(282px,calc(100% - 35px)); } .forest-legend { left: 21px; top: 70px; } .forest-course-panel { right: 12px; left: 12px; width: auto; top: auto; bottom: 120px; max-height: 45%; padding: 16px; } .forest-course-panel > header h2 { font-size: 21px; } .forest-minimap { padding: 5px 8px 0; } .forest-minimap svg { width: 130px; } .forest-minimap > span { font-size: 8px; } .forest-dialog-backdrop { padding: 12px; } .forest-dialog { padding: 20px 17px; max-height: calc(100dvh - 24px); } .forest-relation-toolbar { flex-wrap: wrap; } .forest-relation-toolbar > div { flex-wrap: wrap; gap: 4px; } .forest-relation-list { grid-template-columns: 1fr; } .forest-import-confirm { flex-direction: column; align-items: stretch; gap: 5px; } }
+@media (max-width: 1000px) {
+  .forest-header { padding: 21px 24px; }
+  .forest-heading h1 { font-size: 25px; }
+  .forest-course-panel { width: 286px; }
+}
+
+@media (max-width: 760px) {
+  .forest-header { align-items: flex-start; padding: 19px 18px; gap: 12px; }
+  .forest-heading h1 { font-size: 24px; }
+  .forest-course-panel { right: 12px; left: 12px; width: auto; top: auto; bottom: 120px; max-height: 45%; padding: 16px; }
+  .forest-course-panel > header h2 { font-size: 21px; }
+  .forest-course-map { max-height: min(130px, 16dvh); }
+  .forest-dialog-backdrop { padding: 12px; }
+  .forest-dialog { padding: 20px 17px; max-height: calc(100dvh - 24px); }
+  .forest-relation-toolbar { flex-wrap: wrap; }
+  .forest-relation-toolbar > div { flex-wrap: wrap; gap: 4px; }
+  .forest-relation-list { grid-template-columns: 1fr; }
+  .forest-import-confirm { flex-direction: column; align-items: stretch; gap: 5px; }
+}
 
 @media (pointer: coarse) {
   .forest-course-settings { --forest-field-height: 40px; }
@@ -214,8 +228,4 @@
   .forest-page .kt-toolbar .kt-camera-controls { margin-left: 0; }
   .forest-heading p { font-size: 12px; }
   .forest-header-actions button { min-height: 36px; font-size: 12px; }
-  .forest-minimap > span { font-size: 10px; }
-}
-@media (max-width: 600px) {
-  .app-shell-forest .kt-bottom-controls { right: 88px; }
 }

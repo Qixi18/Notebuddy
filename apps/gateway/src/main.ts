@@ -7,11 +7,12 @@
 
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node'
 
-import { consumePostgresRateLimit, createAuth, type Auth } from './auth/server.js'
+import { consumePostgresSlidingRateLimit, createAuth, startRateLimitPruning, type Auth } from './auth/server.js'
 import {
   ClaimAuthorizationError,
   confirmClaimAuthorization,
@@ -24,7 +25,7 @@ import { startClaimOutboxWorker } from './auth/claim-outbox.js'
 import { startAccountDeletionWorker, verificationIdentifiersForEmail } from './auth/account-deletion.js'
 import { checkAuthDatabase } from './auth/migrate.js'
 import { loadConfig, type GatewayConfig } from './config.js'
-import { buildIdentityHeaders, type Principal } from './identity/resolve.js'
+import { buildRequestIdentityHeaders, type Principal } from './identity/resolve.js'
 import { collectResponseHeaders, sanitizeRequestHeaders } from './proxy/backend.js'
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -121,11 +122,7 @@ function enforceExpectedUserId(req: Request, res: Response, actualUserId: string
 function trustedClientIp(req: Request, config: GatewayConfig): string {
   if (config.trustProxy) {
     const forwarded = req.headers['x-forwarded-for']
-    if (typeof forwarded === 'string' && forwarded.trim()) {
-      const first = forwarded.split(',')[0]?.trim()
-      if (first) return first
-    }
-    if (typeof req.ip === 'string' && req.ip.trim()) return req.ip.trim()
+    if (typeof forwarded === 'string' && isIP(forwarded.trim())) return forwarded.trim()
   }
   return req.socket.remoteAddress || '127.0.0.1'
 }
@@ -288,12 +285,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
   const preLimitBuckets = new Map<string, number[]>()
   const consumeWindow = async (key: string, windowMs: number, max: number): Promise<boolean> => {
     if (authDatabase) {
-      try {
-        const result = await consumePostgresRateLimit(authDatabase, `pre:${key}`, windowMs, max)
-        return result.allowed
-      } catch (error) {
-        console.error('[gateway] persistent rate-limit check fell back to memory:', error instanceof Error ? error.name : 'unknown error')
-      }
+      return consumePostgresSlidingRateLimit(authDatabase, `pre:${key}`, windowMs, max)
     }
     const now = Date.now()
     const recent = (preLimitBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs)
@@ -466,6 +458,36 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     }
   })
 
+  app.get('/api/v1/account/claims/availability', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    try {
+      const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+      if (!current?.user || !current.session) {
+        res.status(401).json({ detail: 'authentication required' })
+        return
+      }
+      if (!enforceExpectedUserId(req, res, current.user.id)) return
+      const authorizationId = readClaimAuthorizationCookie(req)
+      if (!authorizationId || (current.user as { isAnonymous?: boolean }).isAnonymous || !current.user.emailVerified) {
+        res.json({ available: false })
+        return
+      }
+      if (!authDatabase) {
+        res.status(503).json({ detail: 'claim authorization storage is unavailable' })
+        return
+      }
+      await getClaimPreviewAuthorization(authDatabase, authorizationId, current.user.id, current.session.id)
+      res.json({ available: true })
+    } catch (error) {
+      if (error instanceof ClaimAuthorizationError && [403, 404, 409].includes(error.statusCode)) {
+        res.json({ available: false })
+        return
+      }
+      const status = authSessionFailureStatus(error)
+      res.status(status).json({ detail: status === 401 ? 'session unavailable' : 'claim availability unavailable' })
+    }
+  })
+
   app.post('/api/v1/account/claims/preview', express.json({ limit: '4kb' }), async (req, res) => {
     if (!authDatabase) {
       res.status(503).json({ detail: 'claim authorization storage is unavailable' })
@@ -502,11 +524,12 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       const signature = createHmac('sha256', config.internalSecret)
         .update(`account-claim-preview-v1.${timestamp}.${body}`)
         .digest('hex')
-      const upstream = await fetch(`${config.backendUrl}/api/v1/internal/account-claims/preview`, {
+      const target = `${config.backendUrl}/api/v1/internal/account-claims/preview`
+      const upstream = await fetch(target, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          ...buildIdentityHeaders(config.internalSecret, { id: current.user.id, kind: 'user' }),
+          ...buildRequestIdentityHeaders(config.internalSecret, { id: current.user.id, kind: 'user' }, 'POST', target),
           'x-nb-claim-timestamp': timestamp,
           'x-nb-claim-signature': signature,
         },
@@ -531,7 +554,10 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         if (error.statusCode === 404 || error.statusCode === 409) {
           clearClaimAuthorizationCookie(req, res, config)
         }
-        res.status(error.statusCode).json({ detail: error.message })
+        const detail = error.statusCode === 409
+          ? { code: 'CLAIM_AUTHORIZATION_UNAVAILABLE', message: error.message }
+          : error.message
+        res.status(error.statusCode).json({ detail })
         return
       }
       if (error instanceof Error && error.name === 'TimeoutError') {
@@ -585,11 +611,12 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       const timestamp = String(Math.floor(Date.now() / 1000))
       const signature = createHmac('sha256', config.internalSecret)
         .update(`account-claim-preview-v1.${timestamp}.${body}`).digest('hex')
-      const upstream = await fetch(`${config.backendUrl}/api/v1/internal/account-claims/preview`, {
+      const target = `${config.backendUrl}/api/v1/internal/account-claims/preview`
+      const upstream = await fetch(target, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          ...buildIdentityHeaders(config.internalSecret, { id: current.user.id, kind: 'user' }),
+          ...buildRequestIdentityHeaders(config.internalSecret, { id: current.user.id, kind: 'user' }, 'POST', target),
           'x-nb-claim-timestamp': timestamp,
           'x-nb-claim-signature': signature,
         },
@@ -690,10 +717,11 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       }
       let claim: Record<string, unknown> | null = null
       try {
-        const upstream = await fetch(
-          `${config.backendUrl}/api/v1/identity/claim-events/${encodeURIComponent(eventId)}`,
-          { headers: { ...buildIdentityHeaders(config.internalSecret, principal) }, signal: AbortSignal.timeout(10_000) },
-        )
+        const target = `${config.backendUrl}/api/v1/identity/claim-events/${encodeURIComponent(eventId)}`
+        const upstream = await fetch(target, {
+          headers: buildRequestIdentityHeaders(config.internalSecret, principal, 'GET', target),
+          signal: AbortSignal.timeout(10_000),
+        })
         if (upstream.ok) {
           claim = await upstream.json() as Record<string, unknown>
         } else if (upstream.status !== 404) {
@@ -746,9 +774,10 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
         id: current.user.id,
         kind: isAnonymous ? 'anonymous' as const : 'user' as const,
       }
-      const upstream = await fetch(`${config.backendUrl}/api/v1/identity/deletion`, {
+      const target = `${config.backendUrl}/api/v1/identity/deletion`
+      const upstream = await fetch(target, {
         method: 'POST',
-        headers: { ...buildIdentityHeaders(config.internalSecret, principal) },
+        headers: buildRequestIdentityHeaders(config.internalSecret, principal, 'POST', target),
         signal: AbortSignal.timeout(10_000),
       })
       const body = await upstream.json().catch(() => ({ detail: 'account deletion could not be started' }))
@@ -792,16 +821,16 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       res.status(400).json({ detail: '请填写有效的昵称、邮箱与 8–128 位密码' })
       return
     }
-    const clientIp = trustedClientIp(req, config)
-    if (
-      !(await consumeWindow(`signup-ip:${clientIp}`, 60_000, 20))
-      || !(await consumeWindow(`signup-email:${normalizedEmail}`, 10 * 60_000, 6))
-    ) {
-      res.setHeader('Cache-Control', 'no-store')
-      res.status(429).json({ detail: '请求过于频繁，请稍后再试' })
-      return
-    }
     try {
+      const clientIp = trustedClientIp(req, config)
+      if (
+        !(await consumeWindow(`signup-ip:${clientIp}`, 60_000, 20))
+        || !(await consumeWindow(`signup-email:${normalizedEmail}`, 10 * 60_000, 6))
+      ) {
+        res.setHeader('Cache-Control', 'no-store')
+        res.status(429).json({ detail: '请求过于频繁，请稍后再试' })
+        return
+      }
       if (authDatabase) {
         const outcome = await prepareFreshEmailSignUp(authDatabase, normalizedEmail)
         if (outcome === 'already_verified') {
@@ -933,12 +962,6 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
 
   // Better Auth handles the remaining login/registration/anonymous/password flows.
   app.all('/api/auth/*', async (req: Request, res: Response, next: NextFunction) => {
-    // Resolve trusted client IP BEFORE stripping proxy headers so GATEWAY_TRUST_PROXY=true works.
-    const clientIp = trustedClientIp(req, config)
-    delete req.headers['x-forwarded-for']
-    delete req.headers['x-real-ip']
-    delete req.headers['cf-connecting-ip']
-    req.headers['x-nb-client-ip'] = clientIp
     if (req.method === 'POST' && req.path === '/api/auth/sign-in/anonymous') {
       try {
         const result = await fetchAnonymousPolicy()
@@ -974,6 +997,11 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       }
       return
     }
+    // The direct Better Auth handler needs sanitized headers on the Node request.
+    req.headers['x-nb-client-ip'] = trustedClientIp(req, config)
+    delete req.headers['x-forwarded-for']
+    delete req.headers['x-real-ip']
+    delete req.headers['cf-connecting-ip']
     next()
   }, toNodeHandler(auth))
 
@@ -1004,13 +1032,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     const target = `${config.backendUrl}${req.originalUrl}`
     const headers = sanitizeRequestHeaders(req.headers)
     headers['accept-encoding'] = 'identity'
-    Object.assign(
-      headers,
-      buildIdentityHeaders(config.internalSecret, principal, Date.now(), {
-        method: req.method,
-        path: req.path,
-      }),
-    )
+    Object.assign(headers, buildRequestIdentityHeaders(config.internalSecret, principal, req.method, target))
     const proxyAbort = new AbortController()
     const abortProxy = () => {
       if (!res.writableEnded && !proxyAbort.signal.aborted) proxyAbort.abort()
@@ -1099,6 +1121,7 @@ async function main(): Promise<void> {
   }
   const app = createApp(config, auth, authDatabase)
   app.listen(config.port, config.host, () => {
+    startRateLimitPruning(authDatabase)
     startClaimOutboxWorker(authDatabase, config)
     startAccountDeletionWorker(authDatabase, config)
     console.log(`[gateway] listening on ${config.host}:${config.port} → ${config.backendUrl}`)

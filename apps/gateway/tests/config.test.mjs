@@ -32,6 +32,14 @@ test('all deployments reject SQLite authentication storage', () => {
   assert.throws(() => loadConfig({ ...base, GATEWAY_AUTH_DATABASE_URL: 'sqlite:///.runtime/auth.sqlite3' }), /PostgreSQL/)
 })
 
+test('backend signing requires an absolute service URL without credentials or a query', () => {
+  for (const backendUrl of ['backend:18000', 'https://user@example.test', 'https://example.test?', 'https://example.test?x=1', 'https://example.test#anchor']) {
+    assert.throws(() => loadConfig({ ...base, NOTEBOOK_BACKEND_URL: backendUrl }), /NOTEBOOK_BACKEND_URL/)
+  }
+  assert.equal(loadConfig({ ...base, NOTEBOOK_BACKEND_URL: ' https://example.test/backend/ ' }).backendUrl,
+    'https://example.test/backend')
+})
+
 test('single-user identity bypass is rejected', () => {
   assert.throws(() => loadConfig({ ...base, GATEWAY_SINGLE_USER: 'true' }), /Better Auth sessions/)
 })

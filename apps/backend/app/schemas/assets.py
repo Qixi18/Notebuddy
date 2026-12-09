@@ -5,15 +5,7 @@ from typing import Self
 
 from pydantic import BaseModel, model_validator
 
-_ASSET_JOB_STAGES = {
-    "pending": ("等待处理", 0),
-    "completed": ("资料处理完成", 100),
-    "completed_with_warnings": ("处理完成（有提醒）", 100),
-    "failed": ("资料处理失败", None),
-    "cancel_requested": ("正在取消", None),
-    "cancelled": ("已取消", None),
-}
-_ASSET_PROCESSING_LABELS = {"parse": "正在解析资料", "ai_read": "AI 正在读取资料"}
+from app.services.job_progress import asset_job_progress
 
 
 class AssetRead(BaseModel):
@@ -48,11 +40,9 @@ class AssetProcessingJobRead(BaseModel):
 
     @model_validator(mode="after")
     def derive_progress(self) -> Self:
-        label, percent = _ASSET_JOB_STAGES.get(self.status, (None, None))
-        if self.status == "processing":
-            label = _ASSET_PROCESSING_LABELS.get(self.phase, "正在处理资料")
-            if self.total_pages > 0:
-                percent = min(99, max(0, self.completed_pages * 100 // self.total_pages))
+        label, percent = asset_job_progress(
+            self.status, self.phase, self.completed_pages, self.total_pages,
+        )
         if self.stage_label is None:
             self.stage_label = label
         if self.progress_percent is None:

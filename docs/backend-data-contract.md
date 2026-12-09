@@ -87,7 +87,7 @@ Notebook
 | `DocumentIR` / `DocumentParseRun` | 来源文件的解析版本、结构、位置、质量结果 | 否 |
 | `NotebookSection` | 从正文重建的目录和文本投影 | 否，可重建 |
 | `retrieval_chunks`、森林树/搜索数据 | 检索或导航派生索引 | 否，可重建/同步 |
-| 旧 `Note.content_markdown` / `NoteRevision` | 历史迁移、审计和兼容数据；当前未注册独立旧 Note API Router。Web 的旧 `api/notes.ts` 与 `useNoteEditor` 没有运行时导入方，保留为已退役代码；迁移及历史模型仍不得因该客户端退役而删除 | 否，不得作为新正文源 |
+| 旧 `Note.content_markdown` / `NoteRevision` | 服务端历史迁移、旧会话解析和备份审计继续使用。已移除无调用方的旧 Web 客户端与编辑 hook | 否，不得作为新正文源 |
 | `NotebookGenerationCandidate` | 非当前主要生成写入链；`notes/assets.py` 仍检查 pending 候选的附件引用，避免资源过早清理 | 否；清理前须审计历史行与资源保护 |
 | `NotebookEditSuggestion` | 对现有正文的待审修改及基准 revision | 否；必须通过审查/受控应用 |
 
@@ -103,7 +103,7 @@ Notebook
 | 生成 | `app/api/v1/generation.py`、`app/generation/context.py`、`app/workers/notebook_generation_worker.py` | 任务快照、质量检查、revision 合并由代码核对；真实模型质量待验证 |
 | Agent 与森林 | `app/api/v1/agent.py`、`app/ai/agent_read_tools.py`、`app/forest/`、`app/notes/index.py` | 范围与读取路径代码核对；真实模型与完整浏览器体验待验证 |
 | 路由与应用服务分层（ADR-0003/0004 Proposed） | 除 Notebook/Material 用例外，会话持久化与答疑编排、Forest 导入/读取、Knowledge 结构读取/提案审核、复杂课程概览与生命周期事务均由应用服务承接；课程简单列表查询保留路由内 ORM。复杂边界和例外均有架构测试 | 当前提交前自动回归见 [验收快照](acceptance.md)；API 路径及 schema 未改。ADR 仍待技术审查 |
-| 旧 API/迁移兼容 | `routes.py` 不注册 Note Router；Web `api/notes.ts`、`useNoteEditor` 未发现运行时调用方；旧 Note 类型中仅 `Note` 仍用于 Notebook 响应类型。旧迁移、模型与历史数据仍保留 | 运行时引用由仓库搜索核对；前端旧 URL `/courses/:courseId/notes/:noteId` 仅重定向到 `/courses`。旧 API 清单见 [API](api.md) 的历史契约说明 |
+| 旧 API/迁移兼容 | 旧迁移、模型、历史数据和仍用于响应的 `Note` 类型继续保留。旧会话、按课程备份和独立迁移工具依赖这些数据 | 前端旧 URL `/courses/:courseId/notes/:noteId` 重定向到 `/courses`。旧 API 清单见 [API](api.md) 的历史契约说明 |
 | 正文写入和旧解析器路径 | 运行时正文写入经 `notes/store.py::write_document`，由文档服务、建议服务和生成 Worker 调用；旧 Note 数据迁移/合并也经该函数写当前正文。迁移中直接构造的 `NotebookDocumentRevision.document_json` 是历史快照，不是第二个当前正文写入口。旧 `app.parsers` 仍由 Forest 培养方案导入及 Office→DocumentIR 兼容适配器调用 | 静态引用与存储调用点核对；后端正文/CAS/解析适配自动用例纳入全量测试。旧 parser 不是无引用代码，不应在本轮移除 |
 
 ## 路由与写入边界
@@ -154,6 +154,8 @@ Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用
 确认快照保存新建/已有映射及 profile 修改前后属性与 revision。撤销先备份，再在写事务内重查版本；恢复属性会继续递增 revision。新建课程仅在未改名、描述、无 Notebook/历史内容/会话等引用且未使用时软删除。确认后有后续修改则整批拒绝；旧已确认记录无快照时不提供撤销。该功能无数据库结构迁移，课程附加信息暂不作为跨方案的全局课程字段。
 
 业务数据只存储在 `DATABASE_URL` 指向的 PostgreSQL 数据库；认证与 Session 只存储在 `GATEWAY_AUTH_DATABASE_URL` 指向的独立 PostgreSQL 数据库。`NOTEBOOK_DATA_DIR` 仅保存上传文件、派生文件和备份。备份使用 PostgreSQL custom dump 并保留原始文件、Asset 与哈希清单；预览和解包不会修改活动数据库。迁移只在专用测试库验证升级、重复执行和恢复，不得触碰用户真实库。运行时数据库、原始文件、`.env`、密钥和真实会话不得提交。
+
+认证库的 `0004_rate_limit_windows` 为 `rateLimit` 增加可空的滚动窗口时间戳数组和时间索引。注册/收件人预限流按允许请求的逐条时间计数，Better Auth 按最近一次允许请求计时。过期行由 Gateway 分批清理。业务库结构无变化。[ADR-0023](architecture-decisions/ADR-0023-shared-auth-request-boundaries.md)
 
 详见 [架构说明](architecture.md)、[API](api.md)、[解析说明](parsing.md)、[迁移与恢复](migrations.md) 和 [验收矩阵](acceptance.md)。
 

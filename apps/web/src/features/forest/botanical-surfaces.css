@@ -1,5 +1,6 @@
 /* Watercolor scenery, limestone course markers, and quiet field-journal controls. */
 .app-shell-garden:is(.app-shell-home, .app-shell-forest) {
+  --garden-assistant-clearance: 96px;
   --garden-paper: var(--nb-paper);
   --garden-green: var(--nb-forest);
   --garden-muted: var(--nb-muted);
@@ -17,6 +18,16 @@
   background-image: var(--garden-grain);
 }
 .app-shell-home .home-canvas { background: transparent; }
+.app-shell-home:not(.app-shell-with-assistant) .home-course-grove {
+  margin-inline-end: max(0px, calc(var(--garden-assistant-clearance) - var(--home-canvas-inset)));
+}
+.app-shell-forest:not(.app-shell-with-assistant) .kt-bottom-controls {
+  inset-inline-end: var(--garden-assistant-clearance);
+}
+.app-shell-garden:is(.app-shell-home, .app-shell-forest) .assistant-fab-label {
+  right: 0;
+  bottom: calc(100% + 8px);
+}
 .app-shell-home .home-garden-header h1,
 .app-shell-forest .forest-heading h1 {
   font-family: var(--botanical-serif);
@@ -322,6 +333,8 @@
 .app-shell-garden :is(.app-main-home, .app-main-forest) :is(button, a, select):focus-visible,
 .forest-dialog :is(button, a, input, select, textarea):focus-visible { outline: 2px solid #698256; outline-offset: 3px; }
 @media (max-width: 760px) {
+  .app-shell-garden:is(.app-shell-home, .app-shell-forest) { --garden-assistant-clearance: 82px; }
+  .app-shell-forest .forest-page { min-height: 560px; }
   .app-shell-home .home-garden-toolbar { padding: 8px 10px; gap: 9px; }
   .app-shell-forest .kt-toolbar { margin: 8px 10px 0; padding: 9px; gap: 9px; }
   .app-shell-forest .forest-header-actions > button { min-height: 44px; padding: 8px 12px; font-size: 12px; }

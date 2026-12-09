@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from app.ai.deepseek import DeepSeekError
+from app.ai.deepseek import DeepSeekError, log_deepseek_provider_failure
 
 FILES_ENDPOINT = 'https://api.deepseek.com/files'
 FILE_TTL_SECONDS = 3600
@@ -43,14 +43,21 @@ def upload_source(client: httpx.Client, api_key: str, path: Path, *, image: bool
         payload = response.json()
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
+        log_deepseek_provider_failure("files_upload", "http_status", status)
         raise DeepSeekError(f'DeepSeek 原文件上传失败（HTTP {status}）', status_code=status,
                             code='deepseek_file_upload_failed') from exc
     except httpx.HTTPError as exc:
+        log_deepseek_provider_failure("files_upload", "provider_transport")
         raise DeepSeekError('DeepSeek 原文件上传未收到确认，重试时会先核对远端文件',
                             code='deepseek_file_upload_unconfirmed') from exc
     except ValueError as exc:
+        log_deepseek_provider_failure("files_upload", "provider_response_invalid")
         raise DeepSeekError('DeepSeek 返回了无效的文件信息', code='deepseek_file_upload_unconfirmed') from exc
-    return _file_receipt(payload)
+    try:
+        return _file_receipt(payload)
+    except DeepSeekError:
+        log_deepseek_provider_failure("files_upload", "invalid_receipt")
+        raise
 
 
 def _file_receipt(payload) -> dict:
@@ -69,6 +76,8 @@ def find_uploaded_source(client: httpx.Client, api_key: str, remote_name: str, *
         response.raise_for_status()
         data = response.json().get('data', [])
     except (httpx.HTTPError, TypeError, ValueError, AttributeError) as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        log_deepseek_provider_failure("files_lookup", "lookup_failed", status)
         raise DeepSeekError('暂时无法核对 DeepSeek 原文件上传状态', code='deepseek_file_upload_unconfirmed') from exc
     for item in data if isinstance(data, list) else []:
         if isinstance(item, dict) and item.get('filename') == remote_name:

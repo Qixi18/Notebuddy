@@ -3,7 +3,7 @@
 Gateway 是唯一签发主体的组件；Backend 只验证签名，不接受客户端自带的身份。
 签名载荷与 Gateway 实现保持一致：``<principal>.<kind>.<timestamp>``，HMAC-SHA256，
 默认 60 秒时间窗。
-请求签名 v2 额外绑定 HTTP 方法与路径。设置 ``NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true``
+请求签名 v2 额外绑定 HTTP 方法与原始编码路径。设置 ``NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true``
 后，受保护请求必须携带 v2 签名。
 
 启用方式：``NOTEBOOK_REQUIRE_IDENTITY=true`` 时，除公开路径外所有请求必须携带
@@ -278,9 +278,11 @@ class IdentityMiddleware(BaseHTTPMiddleware):
         if request_signatures:
             valid = False
             if principal is not None and len(request_signatures) == 1:
+                raw_path = request.scope.get("raw_path")
+                signed_path = raw_path.decode("latin-1") if raw_path is not None else path
                 expected = sign_internal_request(
                     internal_secret(), principal, request.headers[TIMESTAMP_HEADER],
-                    request.method, path,
+                    request.method, signed_path,
                 )
                 valid = hmac.compare_digest(expected.encode(), request_signatures[0].encode())
             if not valid:

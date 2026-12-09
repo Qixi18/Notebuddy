@@ -65,7 +65,7 @@
   .home-garden-page .home-garden-footer { display: none; }
 }
 @media (max-width: 600px) {
-  .home-garden-page .home-canvas { padding-inline: 18px; padding-bottom: 92px; }
+  .home-garden-page .home-canvas { --home-canvas-inset: 18px; padding-bottom: 92px; }
   .home-garden-toolbar { flex-wrap: wrap; gap: 0; padding-block: 5px; }
   .home-search { width: 100%; min-width: 0; }
   .home-search-field kbd { display: none; }

@@ -73,6 +73,7 @@ export function createAliyunDirectMailSender(
       await clientFactory(config).singleSendMail(request)
     } catch {
       // SDK errors can include request metadata; never echo provider credentials or payloads.
+      console.error('[gateway] provider_call_failed provider=aliyun-directmail operation=email reason=delivery_failed')
       throw new Error('Aliyun DirectMail delivery failed')
     }
   }

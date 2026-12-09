@@ -304,10 +304,10 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
       </g>
     </svg>
     {!courses.length && <p className="kt-empty">创建课程后，在树根开始第一本笔记。</p>}
-    {(mode === 'forest' ? camera.camera.k < .3 : !detailInteraction(camera.camera.k)) && courses.length > 0 && <div className="kt-overview-controls" role="group" aria-label="课程概览，选择课程放大查看">
-      {visible.map(tree => <button key={tree.course.course_id} onClick={() => { onFocusCourse?.(tree.course.course_id); focusTree(tree) }} aria-label={`聚焦课程：${tree.course.name}`}>{tree.course.name}<span>放大查看</span></button>)}
-    </div>}
     <div className="kt-bottom-controls">
+      {(mode === 'forest' ? camera.camera.k < .3 : !detailInteraction(camera.camera.k)) && courses.length > 0 && <div className="kt-overview-controls" role="group" aria-label="课程概览，选择课程放大查看">
+        {visible.map(tree => <button key={tree.course.course_id} onClick={() => { onFocusCourse?.(tree.course.course_id); focusTree(tree) }} aria-label={`聚焦课程：${tree.course.name}`}>{tree.course.name}<span>放大查看</span></button>)}
+      </div>}
       {bottomControls}
       <p className="kt-hint">根部创建或扩充 · 枝干继续阅读 · 叶片打开知识点</p>
     </div>

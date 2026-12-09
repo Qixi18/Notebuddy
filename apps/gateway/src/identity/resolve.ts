@@ -46,29 +46,21 @@ export function signInternalRequest(
     .digest('hex')
 }
 
-export function buildIdentityHeaders(
+export function buildRequestIdentityHeaders(
   secret: string,
   principal: Principal,
+  method: string,
+  target: string,
   now: number = Date.now(),
-  request?: { method: string; path: string },
 ): Record<string, string> {
   const timestamp = String(Math.floor(now / 1000))
-  const headers: Record<string, string> = {
+  return {
     [PRINCIPAL_HEADER]: principal.id,
     [KIND_HEADER]: principal.kind,
     [TIMESTAMP_HEADER]: timestamp,
     [SIGNATURE_HEADER]: signPrincipal(secret, principal, timestamp),
+    [REQUEST_SIGNATURE_HEADER]: signInternalRequest(secret, principal, timestamp, method, new URL(target).pathname),
   }
-  if (request) {
-    headers[REQUEST_SIGNATURE_HEADER] = signInternalRequest(
-      secret,
-      principal,
-      timestamp,
-      request.method,
-      request.path,
-    )
-  }
-  return headers
 }
 
 /** 与 Backend 侧实现对齐的校验，便于本仓库自测。 */

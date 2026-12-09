@@ -8,6 +8,8 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 **认证邮件（2026-12-07）**：Gateway 使用阿里云 DirectMail 投递注册验证码、免密登录验证码和密码重置验证码。验证码为 6 位，默认 5 分钟有效、最多尝试 3 次，并仅以哈希保存；邮件服务配置见 [.env.example](.env.example)。本地与共享模式默认都要求真实邮件配置，缺失或投递失败时不输出验证码或重置链接到日志。真实阿里云投递尚待配置有效 RAM 凭证后验收；邮箱变更仍使用原有邮件链接流程。
 
+**共享部署与认证**：Gateway 的 HMAC v2 绑定上游请求方法与原始编码路径，认领和注销使用相同的签名约定。认证限流规则和滚动窗口保存在独立认证库。[ADR-0023](docs/architecture-decisions/ADR-0023-shared-auth-request-boundaries.md) · [部署与备份](docs/deployment.md)
+
 **学习笔记生成（2026-11-30）**　新 DeepSeek 任务按课程线索分批写讲解，逐批对照资料审读并用编辑器的 KaTeX 验收行内和独立公式。每批最多修正一次，验收合格后再合并保存。生成仍使用 Markdown 和本地批次来源。独立部署后端时，包含公式的新版任务也需要安装 Node.js 和 Web 依赖。见 [ADR-0013](docs/architecture-decisions/ADR-0013-reviewed-notebook-generation.md)（Proposed）。
 
 **移除文件消费上限（2026-11-10）**：文件处理不再受固定 10 元额度或预估金额限制，保留历史用量和费用记录；旧耗尽/超额任务可继续重试。无数据库迁移，见 [ADR-0008](docs/architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)（Proposed）。

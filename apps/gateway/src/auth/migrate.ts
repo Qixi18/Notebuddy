@@ -10,6 +10,7 @@ const MIGRATIONS = [
   '0001_auth_baseline',
   '0002_database_rate_limits',
   '0003_account_claim_outbox',
+  '0004_rate_limit_windows',
 ] as const
 const MIGRATION_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations')
 const LATEST_MIGRATION = MIGRATIONS.at(-1)!
@@ -17,10 +18,12 @@ const BUSINESS_SENTINEL_TABLES = ['alembic_version', 'courses', 'notebooks', 'us
 
 export async function assertAuthDatabaseTarget(querier: Pick<Pool | PoolClient, 'query'>): Promise<void> {
   const result = await querier.query<{ table_schema: string; table_name: string }>(
-    `SELECT table_schema, table_name
-     FROM information_schema.tables
-     WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
-       AND table_name = ANY($1::text[])`,
+    `SELECT namespace.nspname AS table_schema, relation.relname AS table_name
+     FROM pg_catalog.pg_class AS relation
+     JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+     WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
+       AND relation.relkind IN ('r', 'p', 'f')
+       AND relation.relname = ANY($1::text[])`,
     [BUSINESS_SENTINEL_TABLES],
   )
   if (result.rows.length > 0) {

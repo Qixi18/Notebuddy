@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from typing import Any
 
 import httpx
 
 from app.core.config import Settings, settings
+
+_provider_logger = logging.getLogger("notebuddy.providers")
+
+
+def log_deepseek_provider_failure(operation: str, reason: str, status: int | None = None) -> None:
+    _provider_logger.warning(
+        "provider_call_failed provider=deepseek operation=%s reason=%s status=%s",
+        operation, reason, status if status is not None else "-",
+    )
 
 
 def _retry_after(value: str | None) -> float | None:
@@ -158,6 +168,7 @@ class DeepSeekClient:
                 raise DeepSeekError("DeepSeek 返回了空内容", code='provider_empty')
             return content if preserve_whitespace else content.strip()
         except httpx.HTTPStatusError as exc:
+            log_deepseek_provider_failure("chat", "http_status", exc.response.status_code)
             if guard is not None and reservation is not None:
                 guard.request_failed(reservation, exc)
             self.last_usage = None
@@ -170,12 +181,13 @@ class DeepSeekClient:
         except DeepSeekError:
             raise
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            reason = "provider_transport" if isinstance(exc, httpx.HTTPError) else "provider_response_invalid"
+            log_deepseek_provider_failure("chat", reason)
             if guard is not None and reservation is not None:
                 guard.request_failed(reservation, exc)
             self.last_usage = None
             self.last_finish_reason = None
-            raise DeepSeekError(f"DeepSeek 调用失败：{type(exc).__name__}",
-                                code='provider_transport' if isinstance(exc, httpx.HTTPError) else 'provider_response_invalid') from exc
+            raise DeepSeekError(f"DeepSeek 调用失败：{type(exc).__name__}", code=reason) from exc
 
     def complete_json(
         self,
@@ -289,12 +301,15 @@ class DeepSeekClient:
                         if isinstance(arguments, str):
                             slot["arguments"] += arguments
         except httpx.HTTPStatusError as exc:
+            log_deepseek_provider_failure("chat_stream", "http_status", exc.response.status_code)
             self.last_usage = None
             raise DeepSeekError(
                 f"DeepSeek 调用失败：HTTP {exc.response.status_code}",
                 status_code=exc.response.status_code,
             ) from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            reason = "provider_transport" if isinstance(exc, httpx.HTTPError) else "provider_response_invalid"
+            log_deepseek_provider_failure("chat_stream", reason)
             self.last_usage = None
             raise DeepSeekError(f"DeepSeek 调用失败：{type(exc).__name__}") from exc
 

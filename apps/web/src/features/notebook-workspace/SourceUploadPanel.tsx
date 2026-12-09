@@ -168,7 +168,8 @@ export function SourceUploadPanel({
         {busy ? '正在上传…' : '上传资料'}
       </button>
       <SourceUploadNotice status={readiness.status} onOpenSettings={onOpenSettings} />
-      {progressPhase && <NotebookProcessingProgress phase={progressPhase} batch={batch} />}
+      {progressPhase && <NotebookProcessingProgress phase={progressPhase}
+        batch={progressPhase === 'generating' && batch?.status !== 'generating' ? undefined : batch} generationJob={job} />}
       {lastFiles.length > 0 && <p className="notebook-source-files">本次上传：{lastFiles.join('、')}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {batch && (
