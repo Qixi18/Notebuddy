@@ -14,7 +14,7 @@ docker compose -p notebuddy --env-file deploy/.env.production -f deploy/docker-c
 
 `PUBLIC_ORIGIN` 填写完整 HTTPS origin，例如 `https://notes.example.com`。为两个数据库服务角色、PostgreSQL 管理员和两个 Gateway 用途分别生成随机密钥，可分别执行 `openssl rand -hex 32`。数据库密码直接填写原值，容器构建连接串时会做 URI 转义。为避免 Compose 插值，包含 `$` 的密码请使用单引号。发信配置用于 shared 模式的注册和验证流程。
 
-`backend-migrate` 和 `gateway-migrate` 分别升级业务库与认证库。迁移成功后，Backend、Worker 和 Gateway 在各自启动时核对 schema。Backend 和 Worker 均显式使用 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true` 及 `NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true`。Gateway 使用 `GATEWAY_DEPLOYMENT_MODE=shared`，向 Backend 签发与方法及路径绑定的 HMAC。容器镜像按 `uv.lock` 及两个 `package-lock.json` 安装依赖。Web 从站点根路径加载资源，Worker 使用 Web 锁文件中相同版本的 KaTeX 验收生成公式。
+`backend-migrate` 和 `gateway-migrate` 分别升级业务库与认证库。迁移成功后，Backend、Worker 和 Gateway 在各自启动时核对 schema。Backend 和 Worker 均显式使用 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true` 及 `NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true`。Gateway 使用 `GATEWAY_DEPLOYMENT_MODE=shared`，向 Backend 签发与方法及路径绑定的 HMAC。容器镜像按 `uv.lock` 及两个 `package-lock.json` 安装依赖。Web 从站点根路径加载资源，Worker 使用 Web 锁文件中相同版本的 KaTeX 验收生成公式。Backend 镜像里的 `pg_dump` 和 `pg_restore` 与 Compose 数据库服务器同为 PostgreSQL 16。
 
 数据库初始化脚本只在新的 `pg_data` 卷运行。采用旧 Compose 的单角色卷时，先备份业务库、认证库和资源卷，再在独立实例中恢复两份 PostgreSQL dump 和资源，核对各表归属与应用连接，最后安排切换。不要重建原卷来触发初始化。对后续版本升级，先完成备份，停止旧 Web、Gateway、Worker 和 Backend，再运行新版本的启动命令。保持原 PostgreSQL 在维护窗口内运行。升级失败后按经过演练的恢复流程处置。
 

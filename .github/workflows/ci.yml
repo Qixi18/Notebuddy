@@ -138,14 +138,16 @@ jobs:
       - name: Install Web dependencies
         working-directory: apps/web
         run: npm ci
-      - name: Check PostgreSQL backup tools
+      - name: Use PostgreSQL 16 backup tools
         run: |
-          if ! command -v pg_dump || ! command -v pg_restore; then
+          tools=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$tools/pg_dump" || ! -x "$tools/pg_restore" ]]; then
             sudo apt-get update
-            sudo apt-get install -y postgresql-client
+            sudo apt-get install -y postgresql-client-16
           fi
-          pg_dump --version
-          pg_restore --version
+          "$tools/pg_dump" --version
+          "$tools/pg_restore" --version
+          echo "$tools" >> "$GITHUB_PATH"
       - name: Run the full backend test suite on PostgreSQL
         working-directory: apps/backend
         run: uv run --no-sync pytest -q
