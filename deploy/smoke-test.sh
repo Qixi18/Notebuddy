@@ -46,7 +46,9 @@ stack=("${compose[@]}" -p "$project")
 "${stack[@]}" config --quiet
 "${stack[@]}" up -d --build --wait --wait-timeout 180
 "${stack[@]}" exec -T web nginx -t
-"${stack[@]}" exec -T worker python -c 'from app.generation.katex_check import invalid_formulas; assert invalid_formulas([{"latex": "x^2", "displayMode": True}]) == []'
+"${stack[@]}" exec -T worker sh /app/database-url.sh DATABASE_URL notebuddy_business_app notebuddy_business \
+    python -c 'from app.generation.katex_check import invalid_formulas; assert invalid_formulas([{"latex": "x^2", "displayMode": True}]) == []'
+printf 'Worker formula rendering passed.\n'
 base_url="http://$("${stack[@]}" port web 80)"
 http=(curl --noproxy '*' --connect-timeout 5 --max-time 30)
 "${http[@]}" -fsS "$base_url/courses/smoke/notebooks/smoke" -o "$scratch/index.html"
@@ -54,12 +56,12 @@ entry=$(sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' "$scratch/index.html")
 test -n "$entry"
 "${http[@]}" -fsS "$base_url$entry" -o /dev/null
 status=$("${http[@]}" -sS -o /dev/null -w '%{http_code}' "$base_url/api/v1/courses")
-test "$status" = 401
+if [[ $status != 401 ]]; then echo "Unauthenticated course list: expected HTTP 401, got $status" >&2; exit 1; fi
 
 origin='Origin: https://notes.invalid'
 status=$("${http[@]}" -sS -H "$origin" -H 'Content-Type: application/json' -d '{}' \
     -o /dev/null -w '%{http_code}' "$base_url/api/auth/sign-in/anonymous")
-test "$status" = 403
+if [[ $status != 403 ]]; then echo "Default guest policy: expected HTTP 403, got $status" >&2; exit 1; fi
 "${stack[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U notebuddy_business_app -d notebuddy_business \
     -c 'UPDATE user_system_policies SET allow_anonymous = true WHERE id = 1'
 # The fixture stack has no TLS. Relay only the synthetic test session cookie
@@ -80,9 +82,9 @@ authenticated=("${http[@]}" -H "$origin" -H "Cookie: $session_cookie")
 "${authenticated[@]}" -fsS -o /dev/null "$base_url/api/v1/courses"
 status=$("${authenticated[@]}" --path-as-is -sS -o /dev/null -w '%{http_code}' \
     "$base_url/api/v1/courses/%73moke/overview?validation=%2F")
-test "$status" = 404
+if [[ $status != 404 ]]; then echo "Signed encoded course path: expected HTTP 404, got $status" >&2; exit 1; fi
 status=$("${authenticated[@]}" -sS -X POST -o /dev/null -w '%{http_code}' "$base_url/api/v1/identity/deletion")
-test "$status" = 202
+if [[ $status != 202 ]]; then echo "Signed account deletion: expected HTTP 202, got $status" >&2; exit 1; fi
 
 "${stack[@]}" exec -T postgres sh -eu -c '
     export PGPASSWORD="$NOTEBUDDY_BUSINESS_PASSWORD"

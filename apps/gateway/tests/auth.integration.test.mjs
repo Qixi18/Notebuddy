@@ -587,6 +587,14 @@ pgTest('claim preview resolves the source from its authorization and signs a pri
     assertRequestSignature(backendRequest, config.internalSecret)
     const confirmationBody = await confirmation.json()
     assert.equal(typeof confirmationBody.eventId, 'string')
+    const spent = await fetch(availabilityUrl, { headers: { origin, cookie: `${targetCookie}; ${claimCookie}` } })
+    assert.deepEqual(await spent.json(), { available: false })
+    const stalePreview = await fetch(`${base}/api/v1/account/claims/preview`, {
+      method: 'POST',
+      headers: { origin, cookie: `${targetCookie}; ${claimCookie}` },
+    })
+    assert.equal(stalePreview.status, 409)
+    assert.equal((await stalePreview.json()).detail.code, 'CLAIM_AUTHORIZATION_UNAVAILABLE')
     assert.ok(confirmation.headers.getSetCookie().some((item) =>
       item.startsWith('nb_claim_authorization=') && /Expires=Thu, 01 Jan 1970/i.test(item),
     ), 'confirmation should clear the one-time authorization cookie')

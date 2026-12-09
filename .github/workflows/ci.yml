@@ -111,6 +111,7 @@ jobs:
           --health-retries 5
     env:
       NOTEBOOK_TEST_DATABASE_URL: postgresql+psycopg://notebuddy_test:notebuddy_test@localhost:5432/notebuddy_business_test
+      NOTEBOOK_TEST_PG_ADMIN_URL: postgresql+psycopg://notebuddy_test:notebuddy_test@localhost:5432/notebuddy_business_test
       NOTEBOOK_RUN_PG_TESTS: "1"
       DEEPSEEK_API_KEY: ""
       TAVILY_API_KEY: ""
@@ -137,43 +138,17 @@ jobs:
       - name: Install Web dependencies
         working-directory: apps/web
         run: npm ci
-      - name: Run PostgreSQL backend and migration checks
+      - name: Check PostgreSQL backup tools
+        run: |
+          if ! command -v pg_dump || ! command -v pg_restore; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          pg_dump --version
+          pg_restore --version
+      - name: Run the full backend test suite on PostgreSQL
         working-directory: apps/backend
-        run: >-
-          uv run --no-sync pytest -q
-          tests/test_pg_migrations.py
-          tests/test_health.py
-          tests/test_notebook_document_v2.py
-          tests/test_notebook_lifecycle.py
-          tests/test_asset_upload_service.py
-          tests/test_deepseek_files.py
-          tests/test_processing_routes.py
-          tests/test_notebook_workspace.py
-          tests/test_notebook_api_v2.py
-          tests/test_notebook_edit_suggestion_review.py
-          tests/test_material_ownership.py
-          tests/test_course_ownership.py
-          tests/test_notebook_ownership.py
-          tests/test_conversation_ownership.py
-          tests/test_document_ownership.py
-          tests/test_forest_quiz_ownership.py
-          tests/test_knowledge_generation_ownership.py
-          tests/test_resource_ownership.py
-          tests/test_account_claim_manifest.py
-          tests/test_account_claim_ledger.py
-          tests/test_account_claim_api.py
-          tests/test_account_claim_worker.py
-          tests/test_account_deletion.py
-          tests/test_claim_event_status.py
-          tests/test_user_admin_permissions.py
-          tests/test_principal_lifecycle.py
-          tests/test_identity_api.py
-          tests/test_internal_identity.py
-          tests/test_worker_fairness.py
-          tests/test_worker_database_startup.py
-          tests/test_health.py
-          tests/test_pg_migrations.py
-          tests/test_mineru_integration.py::test_model_inference_does_not_hold_database_write_lock
+        run: uv run --no-sync pytest -q
 
   gateway-postgresql:
     name: gateway-postgresql

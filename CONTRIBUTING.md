@@ -88,7 +88,7 @@ README 是官方一键准备/启动说明。浏览器访问 `http://localhost:51
 
 完整脚本负责 Ruff、pytest、Web 测试/构建与 Desktop 主进程构建；实际步骤以 `scripts/test.ps1` 为准。测试必须使用独立 `*_test` PostgreSQL 数据库和临时文件目录，禁止将开发库或真实用户库用作测试或迁移对象。真实资料/OCR/模型联调需明确材料、保密和费用授权；自动测试通过不代表真实材料验收。
 
-Pull Request 与目标分支推送会触发 `.github/workflows/ci.yml`。Windows `CI / quality` job 安装锁定依赖，运行架构边界与差异空白检查，并以 `scripts/test.ps1 -Ci -SkipBackendTests` 核对后端 Ruff、Web 导航/正文/资料上传/认证页面、Web 生产构建和 Desktop 主进程构建。Ubuntu 的 `backend-postgresql` 启动 PostgreSQL 16 并运行后端核心测试与迁移检查，`gateway-postgresql` 使用专用认证测试库运行网关集成测试，`deployment-smoke` 用合成数据验证 Compose 构建、共享模式和备份恢复。服务端门禁以仓库管理员配置的 Ruleset 和必需检查为准。PR 填写要求见 `.github/pull_request_template.md`。
+Pull Request 与目标分支推送会触发 `.github/workflows/ci.yml`。Windows `CI / quality` job 安装锁定依赖，运行架构边界与差异空白检查，并以 `scripts/test.ps1 -Ci -SkipBackendTests` 核对后端 Ruff、Web 导航/正文/资料上传/认证页面、Web 生产构建和 Desktop 主进程构建。Ubuntu 的 `backend-postgresql` 在 PostgreSQL 16 测试库运行后端全量用例，`gateway-postgresql` 使用专用认证测试库运行网关集成测试，`deployment-smoke` 用合成数据验证 Compose 构建、共享模式和备份恢复。服务端门禁以仓库管理员配置的 Ruleset 和必需检查为准。PR 填写要求见 `.github/pull_request_template.md`。
 
 ## Git 同步、合并和推送
 
