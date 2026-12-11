@@ -47,14 +47,41 @@ NoteBuddy 是以课程为中心的学习工作区。用户可以导入资料、�
 
 ## 本地启动
 
-Windows 下在仓库根目录使用 PowerShell 7 执行以下命令。先创建独立的 PostgreSQL 业务库和认证库，把连接串及 Gateway 密钥填入根目录 `.env`（参考 `.env.example`）；运行自动化测试时还需各自的专用测试库。`dev.ps1` 不会创建 PostgreSQL 实例、角色或数据库，但会对已配置的数据库执行迁移。先运行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Check` 检查依赖，再运行 `pwsh -NoProfile -File .\scripts\dev.ps1` 启动后端、Web 和后台任务执行器；访问 `http://localhost:5173`，按 `Ctrl+C` 停止。首次准备需要本机已有 `uv`、Node.js 22.22.2+（含 npm；锁定的 Web 测试依赖最低要求），或已经放好项目内的 `.runtime/bin/uv.exe` 和 `.runtime/node`。Python 会安装在项目内，不要求预先安装到系统。
+以下命令适用于 Windows PowerShell，建议使用 PowerShell 7。在自己的电脑上克隆仓库后，进入自己的仓库根目录：
 
-端口被本项目遗留进程占用时，可运行 `pwsh -NoProfile -File .\scripts\dev.ps1 -Restart`。脚本只停止经项目路径与启动命令确认属于本仓库的 API、Worker、Vite 及其子进程。根目录批处理启动器已移除。
+```powershell
+Set-Location '你的路径\Notebuddy'
+```
+
+首次使用前，准备本机的 `uv`、Node.js 22.22.2 或更新版本（含 npm），创建并启动 PostgreSQL，分别创建业务库和认证库。参考 `.env.example` 在仓库根目录创建 `.env`，填写各自的数据库连接串、Gateway 密钥和所需邮件配置。不要复制其他开发者的密钥或数据库地址。然后运行：
 
 ```powershell
 pwsh -NoProfile -File .\scripts\setup.ps1
-pwsh -NoProfile -File .\scripts\dev.ps1
+pwsh -NoProfile -File .\scripts\dev.ps1 -Check
 ```
+
+`-Check` 只检查依赖，不启动服务或执行数据库迁移。`dev.ps1` 不会创建 PostgreSQL 实例、角色或数据库；正式启动时会对 `.env` 指定的业务库和认证库执行迁移。自动化测试另需各自的专用测试库。
+
+准备完成后，在仓库根目录执行：
+
+```powershell
+.\scripts\dev.ps1 start   # 启动完整服务
+.\scripts\dev.ps1 status  # 查看进程、端口和接口状态
+.\scripts\dev.ps1 stop    # 停止本次脚本记录的服务及其子进程
+```
+
+也可以在任意 PowerShell 工作目录使用绝对路径；将下面的路径替换为自己电脑上的仓库路径：
+
+```powershell
+$script = '你的路径\Notebuddy\scripts\dev.ps1'
+& $script start
+& $script status
+& $script stop
+```
+
+`start` 会启动 Worker、Backend、Gateway 和 Web，检查接口后返回 PowerShell 提示符，服务继续在后台运行。打开 [Web 页面](http://127.0.0.1:5173)。Backend 监听 `18000`，Gateway 监听 `8080`，Web 监听 `5173`；Worker 没有独立监听端口。`status` 显示进程、端口及 HTTP 状态；停止后端口应显示 `not listening`，接口显示 `unavailable`。启动日志及进程记录位于 `data/logs/local-dev/`。
+
+若本项目已有脚本记录的遗留服务，可执行 `.\scripts\dev.ps1 start -Restart` 先停止它们再启动。其他程序占用上述端口时，脚本会报告冲突；请先确认端口归属。
 
 `setup.ps1` 可重复执行：优先使用项目内运行时，缺少时复制本机已有的 UV/Node；使用锁文件安装后端、Web 和 Desktop 依赖。后端标准环境是 `apps/backend/.venv-document`，包含 PyMuPDF、fonttools 及 CPU RapidOCR；RapidOCR 的 ONNX 模型随包留在该环境内。PaddleOCR 与 MinerU 是可选本地组件；启用 `NOTEBOOK_OCR_ENGINE=auto` 时优先使用 PaddleOCR，未安装时回退到 RapidOCR。Python 安装使用 `--no-bin --no-registry`，不改系统 PATH、Python 注册表或已有 `.env`。首次安装需要联网下载依赖。
 
@@ -66,7 +93,7 @@ pwsh -NoProfile -File .\scripts\dev.ps1
 pwsh -NoProfile -File .\scripts\dev.ps1 -Check
 ```
 
-`dev.ps1` 使用 `.venv-document` 与项目内 Node；依赖不完整时提示重新执行 setup。正式启动会先迁移数据库，再启动资料执行器、API 与 Web 服务。浏览器访问 `http://localhost:5173`；Backend 健康检查为 `http://127.0.0.1:18000/api/v1/health`，Gateway 监听 `http://127.0.0.1:8080`。启动日志在 `data/logs/dev-日期-进程号`。保持脚本运行以处理上传任务，按 `Ctrl+C` 只结束该脚本启动的服务；端口已被使用时直接退出。
+Backend 健康检查地址为 `http://127.0.0.1:18000/api/v1/health`，Gateway 健康检查地址为 `http://127.0.0.1:8080/healthz`。服务进程在后台运行，使用 `stop` 命令结束。
 
 如需打开 Electron，在上述服务运行期间另开终端执行：
 
