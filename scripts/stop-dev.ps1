@@ -2,12 +2,16 @@
 param([switch] $Check)
 $ErrorActionPreference = 'Stop'
 
+function ConvertTo-HexString([byte[]] $Bytes) {
+    return [BitConverter]::ToString($Bytes).Replace('-', '')
+}
+
 function Get-NoteBuddyServiceProcessIds {
     param([object[]] $Processes, [string] $Repo)
     $prefix = [IO.Path]::GetFullPath($Repo).TrimEnd('\') + '\'
     $webPrefix = $prefix + 'apps\web\node_modules\'
-    $gatewayRepoMarker = '--notebuddy-repo=' + [Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Repo)))
-    $owned = [Collections.Generic.HashSet[int]]::new()
+    $gatewayRepoMarker = '--notebuddy-repo=' + (ConvertTo-HexString ([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Repo))))
+    $owned = New-Object 'Collections.Generic.HashSet[int]'
     foreach ($process in $Processes) {
         $executable = [string] $process.ExecutablePath
         $command = [string] $process.CommandLine
@@ -37,15 +41,69 @@ function Get-NoteBuddyServiceProcessIds {
 # or stopping any live process.
 if ($MyInvocation.InvocationName -eq '.') { return }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$ids = @(Get-NoteBuddyServiceProcessIds -Processes @(Get-CimInstance Win32_Process) -Repo $repo)
+$stateDir = Join-Path $repo 'data\logs\local-dev'
+$stateFile = Join-Path $stateDir 'processes.json'
+$records = @()
+if (Test-Path -LiteralPath $stateFile) {
+    $records = @(Get-Content -LiteralPath $stateFile | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+}
+$allProcesses = @(Get-CimInstance Win32_Process)
+$ids = @()
+foreach ($record in $records) {
+    $process = $allProcesses | Where-Object { $_.ProcessId -eq [int]$record.Pid } | Select-Object -First 1
+    if (-not $process) { continue }
+    $created = [datetime]::Parse([string]$record.Created, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+    if ([Math]::Abs(($process.CreationDate - $created).TotalSeconds) -ge 60) { continue }
+    $ids += [int]$record.Pid
+}
+$ids = @($ids | Select-Object -Unique)
+$stopIds = New-Object 'Collections.Generic.HashSet[int]'
+$depths = @{}
+foreach ($rootId in $ids) {
+    [void]$stopIds.Add([int]$rootId)
+    $depths[[int]$rootId] = 0
+}
+$frontier = @($ids)
+while ($frontier.Count -gt 0) {
+    $next = @()
+    foreach ($parentId in $frontier) {
+        foreach ($process in $allProcesses) {
+            $childId = [int]$process.ProcessId
+            if ([int]$process.ParentProcessId -eq [int]$parentId -and $stopIds.Add($childId)) {
+                $depths[$childId] = $depths[[int]$parentId] + 1
+                $next += $childId
+            }
+        }
+    }
+    $frontier = $next
+}
+$ids = @($stopIds | Sort-Object { $depths[[int]$_] })
 if ($Check) {
     Write-Host "NoteBuddy service process IDs: $($ids -join ', ')"
     exit 0
 }
 if ($ids.Count) {
-    Write-Host "Stopping only this project's API, Worker and Vite: $($ids -join ', ')"
-    Stop-Process -Id $ids -Force -ErrorAction SilentlyContinue
-    foreach ($processId in $ids) { Wait-Process -Id $processId -Timeout 5 -ErrorAction SilentlyContinue }
+    foreach ($processId in $ids) {
+        Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+        Write-Host "已停止 NoteBuddy 服务进程 PID $processId"
+    }
 } else {
-    Write-Host 'No running NoteBuddy services found for this project.'
+    Write-Host 'No recorded NoteBuddy processes are running.'
 }
+Start-Sleep -Milliseconds 500
+foreach ($processId in $ids) {
+    if (Get-CimInstance Win32_Process -Filter "ProcessId=$processId" -ErrorAction SilentlyContinue) {
+        Write-Warning "Process PID $processId is still running; retained startup record for retry."
+        exit 1
+    }
+}
+foreach ($record in $records) {
+    $root = Get-CimInstance Win32_Process -Filter "ProcessId=$($record.Pid)" -ErrorAction SilentlyContinue
+    if (-not $root) { continue }
+    $created = [datetime]::Parse([string]$record.Created, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+    if ([Math]::Abs(($root.CreationDate - $created).TotalSeconds) -lt 60) {
+        Write-Warning "Process $($record.Name) PID $($record.Pid) is still running; retained startup record for retry."
+        exit 1
+    }
+}
+if (Test-Path -LiteralPath $stateFile) { Remove-Item -LiteralPath $stateFile -Force }
