@@ -5,7 +5,7 @@ import hashlib
 import json
 
 from sqlalchemy import select
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import ProcessingStep, new_id, utc_now
 
@@ -29,12 +29,17 @@ def get_step(db, scope: str, stage: str, key: str, identity: str):
 
 
 def put_step(db, scope: str, stage: str, key: str, identity: str, result, usage=None):
-    db.execute(insert(ProcessingStep).values(
+    inserted = db.execute(insert(ProcessingStep).values(
         id=new_id(), scope=scope, stage=stage, step_key=key, fingerprint=identity,
         result_json=json.dumps(result, ensure_ascii=False),
         usage_json=json.dumps(usage) if usage else None, created_at=utc_now(),
-    ).on_conflict_do_nothing(index_elements=['scope', 'stage', 'step_key', 'fingerprint']))
+    ).on_conflict_do_nothing(index_elements=['scope', 'stage', 'step_key', 'fingerprint'])
+      .returning(ProcessingStep.id))
+    # psycopg3 reports -1 for ``INSERT ... ON CONFLICT DO NOTHING`` rowcount, so
+    # the RETURNING row is the only reliable "did this insert win" signal.
+    won = inserted.first() is not None
     db.commit()
+    return won
 
 
 def structured_call(client, messages, *, max_tokens=8000):

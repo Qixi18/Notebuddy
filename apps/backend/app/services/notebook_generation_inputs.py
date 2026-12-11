@@ -13,14 +13,18 @@ from app.db.model_utils import new_id
 from app.db.models import (
     Asset,
     AssetProcessingJob,
+    ForestJob,
     Material,
+    Notebook,
     NotebookAsset,
     NotebookGenerationInput,
     NotebookGenerationJob,
     NotebookUploadBatch,
     ProcessingJob,
 )
+from app.document_processing.config import SOURCE_ROUTE
 from app.services.errors import ApplicationError
+from app.services.job_progress import asset_job_progress, generation_job_progress
 from app.services.resource_scopes import require_notebook
 
 BATCH_IDLE_CLOSE = timedelta(minutes=2)
@@ -42,7 +46,6 @@ def cancel_generation_inputs(db: Session, job_id: str) -> None:
 
 def ensure_upload_batch(
     db: Session, notebook_id: str, batch_id: str | None, *, close_if_new: bool = False,
-    processing_route: str | None = None,
 ) -> NotebookUploadBatch:
     now = datetime.now(UTC)
     identity = (batch_id or new_id()).strip()
@@ -54,19 +57,12 @@ def ensure_upload_batch(
             raise ApplicationError(409, "上传批次不属于当前笔记")
         if batch.closed_at is not None:
             raise ApplicationError(409, "上传批次已关闭")
-        if isinstance(processing_route, str) and processing_route != batch.processing_route:
-            raise ApplicationError(409, "同一上传批次必须使用同一处理路线")
         batch.updated_at = now
         return batch
-    from app.document_processing.config import resolve_route
-    try:
-        route = resolve_route(processing_route)
-    except ValueError as exc:
-        raise ApplicationError(422, str(exc)) from exc
     batch = NotebookUploadBatch(
         id=identity, notebook_id=notebook_id, created_at=now, updated_at=now,
         closed_at=now if close_if_new else None,
-        processing_route=route,
+        processing_route=SOURCE_ROUTE,
     )
     db.add(batch)
     db.flush()
@@ -116,6 +112,26 @@ def close_upload_batch(db: Session, notebook_id: str, batch_id: str) -> Notebook
     return batch
 
 
+def _batch_parse_progress(db: Session, row: NotebookGenerationInput) -> dict:
+    model = ProcessingJob if row.parse_kind == "material" else AssetProcessingJob
+    task = db.get(model, row.parse_job_id) if row.parse_job_id else None
+    label = percent = None
+    if task is not None:
+        label, percent = asset_job_progress(
+            task.status, task.phase, task.completed_pages, task.total_pages,
+        )
+        if isinstance(task, ProcessingJob) and task.status == "processing":
+            percent = max(0, min(99, task.progress))
+    return {
+        "material_id": task.material_id if isinstance(task, ProcessingJob) else None,
+        "phase": getattr(task, "phase", None),
+        "completed_pages": getattr(task, "completed_pages", 0),
+        "total_pages": getattr(task, "total_pages", 0),
+        "stage_label": label,
+        "progress_percent": percent,
+    }
+
+
 def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
     rows = db.scalars(select(NotebookGenerationInput).where(
         NotebookGenerationInput.batch_id == batch.id,
@@ -134,14 +150,14 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
         NotebookGenerationJob.notebook_id == batch.notebook_id,
         NotebookGenerationJob.id.in_([row.generation_job_id for row in rows if row.generation_job_id]),
     )).all() if any(row.generation_job_id for row in rows) else []
-    from app.db.models import ForestJob
     relation_jobs = [db.get(ForestJob, job.relation_job_id) for job in jobs if job.relation_job_id]
-    def reading_progress(row):
-        model = ProcessingJob if row.parse_kind == 'material' else AssetProcessingJob
-        task = db.get(model, row.parse_job_id) if row.parse_job_id else None
-        return {'phase': getattr(task, 'phase', None),
-                'completed_pages': getattr(task, 'completed_pages', 0),
-                'total_pages': getattr(task, 'total_pages', 0)}
+    generation_jobs = []
+    for job in jobs:
+        label, percent = generation_job_progress(job.status)
+        generation_jobs.append({
+            "id": job.id, "status": job.status, "stage_label": label, "progress_percent": percent,
+        })
+
     return {
         "id": batch.id, "notebook_id": batch.notebook_id, "status": status,
         "created_at": batch.created_at, "updated_at": batch.updated_at,
@@ -154,9 +170,9 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
             "error_code": row.error_code, "error_message": row.error_message,
             "retry_count": row.retry_count,
             "processing_route": db.get(Asset, row.asset_id).processing_route,
-            **reading_progress(row),
+            **_batch_parse_progress(db, row),
         } for row in rows],
-        "generation_jobs": [{"id": job.id, "status": job.status} for job in jobs],
+        "generation_jobs": generation_jobs,
         "relation_jobs": [{'id': job.id, 'status': job.status, 'error_message': job.error_message}
                           for job in relation_jobs if job],
     }
@@ -308,7 +324,7 @@ def coordinate_generation_inputs(db: Session) -> int:
                 row.error_message = message
         row.updated_at = now
 
-    db.flush()
+    db.commit()
     batches = db.scalars(select(NotebookUploadBatch).where(
         NotebookUploadBatch.closed_at.is_not(None),
         select(NotebookGenerationInput.id).where(
@@ -347,13 +363,33 @@ def _enqueue_ready_group(db, batch, ready, now) -> int:
         f'{row.asset_id}:{row.parse_result_fingerprint}' for row in ready
     ).encode()).hexdigest()
     key = f'batch-{batch.id[:20]}-{fingerprint[:48]}'
+    input_ids = [row.id for row in ready]
     try:
         from app.services.generation_jobs import create_generation_job
-        response = create_generation_job(db, batch.notebook_id,
-            asset_ids, key)
-        task_id = response['id']
-        task = db.get(NotebookGenerationJob, task_id)
+        notebook = db.get(Notebook, batch.notebook_id, populate_existing=True)
+        snapshots = set()
         for row in ready:
+            model = ProcessingJob if row.parse_kind == "material" else AssetProcessingJob
+            parse_job = db.get(model, row.parse_job_id, populate_existing=True) if row.parse_job_id else None
+            if model is ProcessingJob and parse_job is not None:
+                material = db.get(Material, parse_job.material_id, populate_existing=True)
+                matches = material is not None and material.asset_id == row.asset_id and material.notebook_id == batch.notebook_id
+            else:
+                matches = parse_job is not None and parse_job.asset_id == row.asset_id and parse_job.notebook_id == batch.notebook_id
+            if (not matches or notebook is None or parse_job.owner_id != notebook.owner_id
+                    or parse_job.status not in {"completed", "completed_with_warnings"}):
+                raise ApplicationError(409, "解析任务的归属已变化，无法启动生成")
+            snapshots.add((parse_job.owner_id, parse_job.principal_version))
+        if len(snapshots) != 1:
+            raise ApplicationError(409, "解析任务的账户版本不一致，无法启动生成")
+        response = create_generation_job(db, batch.notebook_id, asset_ids, key,
+                                         execution_principal=snapshots.pop())
+        task_id = response['id']
+        task = db.get(NotebookGenerationJob, task_id, populate_existing=True, with_for_update=True)
+        claimed_inputs = db.scalars(select(NotebookGenerationInput).where(
+            NotebookGenerationInput.id.in_(input_ids), NotebookGenerationInput.status == "ready",
+        ).with_for_update().execution_options(populate_existing=True)).all()
+        for row in claimed_inputs:
             if task and task.status in {'failed', 'conflict', 'cancelled', 'cancel_requested'}:
                 row.status = 'generation_failed'
                 row.error_code = task.error_code or task.status
@@ -371,9 +407,10 @@ def _enqueue_ready_group(db, batch, ready, now) -> int:
     except ApplicationError as exc:
         db.rollback()
         failed = db.scalars(select(NotebookGenerationInput).where(
-            NotebookGenerationInput.asset_id.in_(asset_ids), NotebookGenerationInput.status == 'ready')).all()
+            NotebookGenerationInput.id.in_(input_ids), NotebookGenerationInput.status == 'ready',
+        ).with_for_update()).all()
         for row in failed:
-            row.status = 'parse_failed'
+            row.status = 'generation_failed'
             row.error_code = 'generation_input_rejected'
             row.error_message = str(exc.detail)[:1000]
             row.updated_at = now

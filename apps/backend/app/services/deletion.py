@@ -1,4 +1,4 @@
-"""Reversible local deletion with an impact preview and pre-change checkpoint."""
+"""Deletion and recovery with a scoped impact preview."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
-from app.db.checkpoint import create_checkpoint
 from app.db.models import (
     Asset,
     AssetProcessingJob,
@@ -32,7 +30,11 @@ from app.db.models import (
 from app.notes.assets import AssetUnavailable, storage_path
 from app.notes.attachments import AttachmentRejected, attachment_path
 from app.notes.notebook import bump_order_revision
-from app.services.course_scope import material_course_id
+from app.services.course_scope import (
+    material_course_id,
+    materials_for_course,
+    notebook_ids_for_course,
+)
 from app.services.errors import ApplicationError
 
 
@@ -62,11 +64,7 @@ def restore_material(db: Session, material_id: str) -> Material:
 
 
 def _material_ids(db: Session, course_id: str) -> list[str]:
-    return list(db.scalars(
-        select(Material.id)
-        .join(Notebook, Notebook.id == Material.notebook_id)
-        .where(Notebook.course_id == course_id, Material.deleted_at.is_(None))
-    ).all())
+    return [item.id for item in materials_for_course(db, course_id)]
 
 
 def impact_preview(db: Session, *, course_id: str | None, material_id: str | None = None) -> dict:
@@ -117,13 +115,8 @@ def impact_preview(db: Session, *, course_id: str | None, material_id: str | Non
         "user_notes_protected": 0,
         "original_bytes": sum(item.size_bytes for item in materials),
         "active_jobs": (active or 0) + (image_active or 0) + (generation_active or 0) + forest_active,
-        "action": "soft_delete_with_checkpoint",
+        "action": "soft_delete",
     }
-
-
-def _checkpoint() -> None:
-    suffix = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    create_checkpoint(settings.data_dir, settings.backups_dir / f"pre-delete-{suffix}")
 
 
 def soft_delete_material(db: Session, material: Material) -> dict:
@@ -131,7 +124,6 @@ def soft_delete_material(db: Session, material: Material) -> dict:
     preview = impact_preview(db, course_id=course_id, material_id=material.id)
     if preview["active_jobs"]:
         raise DeletionConflict("资料仍有处理任务；完成或取消后再删除")
-    _checkpoint()
     material.deleted_at = datetime.now(UTC)
     bump_order_revision(db, course_id, material.notebook_id)
     db.commit()
@@ -142,11 +134,13 @@ def soft_delete_course(db: Session, course: Course) -> dict:
     preview = impact_preview(db, course_id=course.id)
     if preview["active_jobs"]:
         raise DeletionConflict("课程仍有处理任务；完成或取消后再删除")
-    _checkpoint()
-    db.execute(update(Notebook).where(Notebook.course_id == course.id).values(
-        course_id=None, tree_slot=0, display_order=0, order_revision=0, is_default=False))
-    db.execute(update(NotebookSection).where(NotebookSection.course_id == course.id).values(
-        course_id=None))
+    notebook_ids = notebook_ids_for_course(db, course.id, include_deleted=True)
+    if notebook_ids:
+        db.execute(update(Notebook).where(Notebook.id.in_(notebook_ids)).values(
+            course_id=None, tree_slot=0, display_order=0, order_revision=0, is_default=False))
+        db.execute(update(NotebookSection).where(
+            NotebookSection.notebook_id.in_(notebook_ids),
+        ).values(course_id=None))
     course.deleted_at = datetime.now(UTC)
     db.commit()
     return preview
@@ -158,7 +152,6 @@ def permanently_delete_course(db: Session, course: Course) -> None:
         raise DeletionConflict("只能彻底删除回收站中的课程")
     if impact_preview(db, course_id=course.id)["active_jobs"]:
         raise DeletionConflict("课程仍有运行中的任务")
-    _checkpoint()
     try:
         db.delete(course)
         db.commit()
@@ -195,7 +188,6 @@ def permanently_delete_notebook(db: Session, notebook: Notebook) -> None:
         AssetProcessingJob.status.in_(("pending", "processing", "cancel_requested")),
     ))):
         raise DeletionConflict("笔记仍有运行中的任务")
-    _checkpoint()
     # The legacy Note table has a nullable notebook FK without ON DELETE.
     db.execute(update(Note).where(Note.notebook_id == notebook.id).values(notebook_id=None))
     try:

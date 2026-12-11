@@ -1,0 +1,88 @@
+.modal-backdrop:has(> .forest-relation-panel) {
+  z-index: 105;
+  place-items: center;
+  background: #273e3428;
+  backdrop-filter: blur(1px);
+}
+.course-gate-modal.forest-relation-panel {
+  --relation-ink: #244838;
+  --relation-muted: #617368;
+  --relation-line: #d9dfcf;
+  --relation-paper: #fbfaf2;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(100%, 660px);
+  max-height: min(45rem, calc(100dvh - 40px));
+  padding: 0;
+  overflow: hidden;
+  border-color: #cbd4c0;
+  background: var(--relation-paper);
+  color: var(--relation-ink);
+}
+.forest-relation-panel > .botanical-dialog-header {
+  align-items: center;
+  padding: 13px 22px 13px 27px;
+  border-bottom: 1px solid var(--relation-line);
+  background: #f3f5e9;
+}
+.forest-relation-panel > .botanical-dialog-header h2 { margin: 0; font: 600 22px/1.4 var(--nb-serif); }
+.forest-relation-panel > .botanical-dialog-header .modal-close { margin: 0; color: var(--relation-ink); }
+.forest-relation-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 20px 26px 26px; scrollbar-width: thin; }
+.forest-relation-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: clamp(13px, 3vw, 23px);
+  border: 1px solid #cbd8c5;
+  border-radius: 12px;
+  background: #fffdf6;
+  overflow-wrap: anywhere;
+}
+.forest-relation-detail:focus { outline: none; }
+.forest-relation-meta { color: #536d52; font-size: 12px; font-weight: 600; }
+.forest-relation-meta::before { display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: #a27735; vertical-align: 2px; content: ''; }
+.forest-relation-detail h3 { margin: 0; color: var(--relation-ink); font: 600 21px/1.48 var(--nb-serif); }
+.forest-relation-detail h3 > span[aria-hidden] { color: #8d6e39; }
+.forest-relation-endpoints { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.forest-relation-endpoints a { display: grid; align-content: center; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid #d9e3d0; border-radius: 8px; background: #f2f5e9; color: var(--relation-ink); text-decoration: none; }
+.forest-relation-endpoints a:hover { background: #e8efdf; border-color: #a4ba99; }
+.forest-relation-endpoint-course, .forest-relation-endpoint-book { color: var(--relation-muted); font-size: 11px; line-height: 1.5; }
+.forest-relation-endpoint-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; color: var(--relation-ink); font-size: 13px; font-weight: 600; }
+.forest-relation-explanation { color: #405447; line-height: 1.75; font-size: 14px; }
+.forest-relation-explanation p, .forest-relation-detail > p { margin: 0; }
+.forest-relation-detail .katex-display { overflow-x: auto; overflow-y: hidden; }
+.forest-relation-detail .katex-display > .katex { width: max-content; min-width: 100%; }
+.forest-relation-formulas h4 { margin: 0 0 7px; font-size: 13px; }
+.forest-relation-formula-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; }
+.forest-relation-formula-grid > div { min-width: 0; padding: 8px 10px; border: 1px solid #dce3d0; border-radius: 8px; background: #f7f8ef; }
+.forest-relation-formula-grid strong, .forest-relation-math-status { color: var(--relation-muted); font-size: 12px; }
+.forest-relation-detail details { min-width: 0; padding: 8px 0; border-top: 1px solid #e4e7da; }
+.forest-relation-detail summary { width: fit-content; padding: 3px 0; cursor: pointer; color: #395f47; font-size: 13px; font-weight: 500; }
+.forest-relation-detail details p { margin: 7px 0; color: #4a5d4c; font-size: 13px; line-height: 1.6; }
+.forest-relation-detail details blockquote { margin: 8px 0; padding: 7px 11px; border-left: 2px solid #a6ba96; background: #f5f6ee; }
+.forest-relation-actions { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.forest-relation-panel .forest-relation-quiet { padding-inline: 10px; background: transparent; border-color: transparent; color: #536b56; }
+.forest-relation-panel .forest-relation-quiet:hover:not(:disabled) { background: #eef2e5; border-color: transparent; }
+.forest-relation-empty { margin: 0; padding: 14px; color: var(--relation-muted); }
+.forest-relation-panel .forest-relation-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; margin-top: 15px; }
+.forest-relation-list h4 { margin: 0 0 7px; color: var(--relation-ink); font-size: 14px; }
+.forest-relation-list h4 span { margin-left: 4px; color: var(--relation-muted); font-weight: 400; }
+.forest-relation-panel .forest-relation-list > button { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 12px; align-items: center; padding: 8px; border: 0; border-top: 1px solid var(--relation-line); border-radius: 0; background: transparent; text-align: left; }
+.forest-relation-list > button > :first-child { overflow-wrap: anywhere; }
+.forest-relation-panel .forest-relation-list small { color: var(--relation-muted); font-size: 11px; }
+.forest-relation-manual { margin-top: 9px; }
+.forest-relation-panel .forest-relation-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin-top: 6px; padding: 12px; border: 1px solid var(--relation-line); border-radius: 9px; }
+.forest-relation-form label { display: grid; gap: 5px; color: #4c6353; font-size: 12px; }
+.forest-relation-form :is(select, textarea) { min-width: 0; }
+.forest-relation-form .forest-relation-reason, .forest-relation-form .form-error { grid-column: 1/-1; }
+.forest-relation-form > button { justify-self: start; }
+@media (max-width: 520px) {
+  .course-gate-modal.forest-relation-panel { max-height: calc(100dvh - 28px); }
+  .forest-relation-panel > .botanical-dialog-header { padding: 9px 12px 9px 16px; }
+  .forest-relation-panel > .botanical-dialog-header h2 { font-size: 20px; }
+  .forest-relation-body { padding: 13px 12px 20px; }
+  .forest-relation-detail { gap: 9px; }
+  .forest-relation-detail h3 { font-size: 18px; }
+  .forest-relation-endpoints { grid-template-columns: 1fr; }
+  .forest-relation-endpoints a { padding: 8px 10px; }
+}

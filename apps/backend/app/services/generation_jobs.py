@@ -13,7 +13,9 @@ from app.core.config import settings
 from app.db.model_utils import new_id
 from app.db.models import Notebook, NotebookAsset, NotebookGenerationInput, NotebookGenerationJob
 from app.generation.context import GenerationInputError, build_snapshot
+from app.generation.markdown_review import REVIEWED_MARKDOWN_VERSION
 from app.services.errors import ApplicationError
+from app.services.principal_registry import active_principal, principal_execution_snapshot
 from app.workers.notebook_generation_worker import PROMPT_VERSION
 
 
@@ -67,9 +69,17 @@ def create_generation_job(
     notebook_id: str,
     asset_ids: list[str] | None,
     idempotency_key: str | None = None,
+    *,
+    execution_principal: tuple[str, int] | None = None,
 ):
-    notebook = db.get(Notebook, notebook_id)
+    owner_id, principal_version = execution_principal or principal_execution_snapshot(db)
+    principal = active_principal(db, owner_id, principal_version, lock=True)
+    if principal is None or principal.kind != "user":
+        raise ApplicationError(403, "principal is unavailable for new work")
+    notebook = db.get(Notebook, notebook_id, populate_existing=True, with_for_update=True)
     if notebook is None or notebook.deleted_at is not None:
+        raise ApplicationError(404, "笔记不存在")
+    if notebook.owner_id != owner_id:
         raise ApplicationError(404, "笔记不存在")
     key = (idempotency_key or str(uuid.uuid4())).strip()[:100]
     if not key:
@@ -96,7 +106,11 @@ def create_generation_job(
     if existing is not None:
         if not _same_generation_request(existing, notebook_id=notebook_id, asset_ids=asset_ids):
             raise ApplicationError(409, "幂等键已用于不同的资料")
-        return _job_read(db, existing)
+        result = _job_read(db, existing)
+        # A replay finishes the request transaction just like a new enqueue.
+        # Release the principal and Notebook locks before a worker can run.
+        db.commit()
+        return result
 
     for asset_id in asset_ids:
         owner = db.scalar(select(NotebookAsset).where(
@@ -135,13 +149,18 @@ def create_generation_job(
 
     now = datetime.now(UTC)
     generator = 'deepseek' if snapshot.get('processing_route') == 'llm' else settings.notebook_generator
+    prompt_version = PROMPT_VERSION
+    if generator == 'deepseek':
+        prompt_version = REVIEWED_MARKDOWN_VERSION
+        snapshot.update(generator=generator, generation_workflow=prompt_version)
     job = NotebookGenerationJob(
         id=new_id(), notebook_id=notebook_id, idempotency_key=key,
+        owner_id=owner_id, principal_version=principal_version,
         request_fingerprint=request_fingerprint,
         status="pending", base_document_revision=notebook.document_revision,
         input_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
         model=(snapshot.get('provider', {}).get('model') or settings.deepseek_model) if generator == "deepseek" else generator,
-        prompt_version=PROMPT_VERSION, schema_version=2, attempt_count=0,
+        prompt_version=prompt_version, schema_version=2, attempt_count=0,
         generator=generator, generator_version="1",
         parse_run_ids_json=json.dumps(
             [source["parse_run_id"] for source in snapshot["sources"]], ensure_ascii=False),
@@ -181,21 +200,56 @@ def retry_generation_job(db: Session, notebook_id: str, job_id: str) -> dict:
     if notebook is None or notebook.deleted_at is not None:
         raise ApplicationError(404, "笔记不存在")
     snapshot = json.loads(job.input_snapshot_json)
-    snapshot["base_document_revision"] = notebook.document_revision
+    try:
+        plan = json.loads(job.knowledge_plan_json or 'null')
+        units = plan['units']
+        unit_ids = {unit['unit_id'] for unit in units}
+        batched_ids = [unit_id for batch in plan['batches'] for unit_id in batch]
+        source_blocks = {
+            (source['asset_id'], source['parse_run_id'], section['section_id']):
+                {block['block_id'] for block in section['blocks']}
+            for source in snapshot['sources'] for section in source['sections']
+        }
+        # A persisted valid plan is also part of successful compose identities.
+        # Retain it and its immutable snapshot so retry only pays for missing
+        # batches. The worker rechecks source ownership and appends via CAS.
+        preserve_plan = (
+            isinstance(units, list) and bool(units) and len(unit_ids) == len(units)
+            and isinstance(plan['batches'], list)
+            and all(isinstance(batch, list) and batch and set(batch) <= unit_ids
+                    for batch in plan['batches'])
+            and len(batched_ids) == len(set(batched_ids))
+            and set(batched_ids) == {unit['unit_id'] for unit in units if unit['intent'] != 'skip'}
+            and all(unit['intent'] in {'new', 'extend', 'skip'} for unit in units)
+            and all(
+                isinstance(unit['block_ids'], list) and unit['block_ids']
+                and set(unit['block_ids']) <= (
+                    set().union(*(ids for (asset_id, run_id, _), ids in source_blocks.items()
+                                  if asset_id == unit['source_asset_id'] and run_id == unit['parse_run_id']))
+                    if unit['section_id'] == '__all__' else source_blocks.get(
+                        (unit['source_asset_id'], unit['parse_run_id'], unit['section_id']), set())
+                ) for unit in units
+            )
+        )
+    except (KeyError, TypeError, ValueError):
+        preserve_plan = False
     from app.generation.context import current_outline
     from app.notes.document import load_document
 
-    snapshot["current_document"] = load_document(notebook.document_json).content
-    snapshot["current_outline"] = current_outline(snapshot["current_document"])
+    if not preserve_plan:
+        snapshot["base_document_revision"] = notebook.document_revision
+        snapshot["current_document"] = load_document(notebook.document_json).content
+        snapshot["current_outline"] = current_outline(snapshot["current_document"])
     now = datetime.now(UTC)
     retried = db.execute(update(NotebookGenerationJob).where(
         NotebookGenerationJob.id == job.id,
         NotebookGenerationJob.status.in_(("failed", "conflict", "cancelled")),
         NotebookGenerationJob.attempt_count == job.attempt_count,
     ).values(
-        input_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
-        base_document_revision=notebook.document_revision, status="pending",
-        error_code=None, error_message=None, knowledge_plan_json=None,
+        input_snapshot_json=(job.input_snapshot_json if preserve_plan else json.dumps(snapshot, ensure_ascii=False)),
+        base_document_revision=(job.base_document_revision if preserve_plan else notebook.document_revision), status="pending",
+        error_code=None, error_message=None,
+        knowledge_plan_json=job.knowledge_plan_json if preserve_plan else None,
         source_map_json=None, finished_at=None, updated_at=now,
     ).execution_options(synchronize_session=False))
     if not retried.rowcount:

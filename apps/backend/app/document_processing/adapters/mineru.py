@@ -629,21 +629,23 @@ def _enrich_mineru_figure(
     order: int, global_order: int, bbox: list[float] | None,
 ) -> list[BlockIR]:
     """Best-effort model enrichment of a preserved local image crop."""
-    base_url = (os.getenv("NOTEBOOK_VISION_BASE_URL") or "").strip()
-    model = (os.getenv("NOTEBOOK_VISION_MODEL") or "").strip()
-    if not base_url or not model:
+    from app.document_processing.engines.vision import availability, describe
+    from app.services.processing_budget import ProcessingBudgetError, active_budget_guard
+
+    guard = active_budget_guard()
+    if guard is None or asset_id not in guard.context.asset_ids or not availability().available:
         return []
     root = settings.data_dir.resolve()
     image_path = (root / image_key).resolve()
     if not image_path.is_relative_to(root) or not image_path.is_file():
         return []
     try:
-        from app.document_processing.engines.vision import describe
-
         result = describe(image_path.read_bytes(), mime={
             ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
             ".webp": "image/webp",
         }.get(image_path.suffix.lower(), "image/png"))
+    except ProcessingBudgetError:
+        raise
     except Exception:
         return []
     if getattr(result, "warnings", None) or not (

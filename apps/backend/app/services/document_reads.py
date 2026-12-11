@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.ownership import current_owner_id
 from app.db.models import (
     Asset,
     AssetParseResult,
@@ -120,12 +121,14 @@ def get_document_page_evidence(
 
 def get_legacy_material_pages(db: Session, material_id: str) -> list[dict]:
     """Preserve the legacy Material page projection over the current DocumentIR."""
+    from app.document_processing.config import CLOUD_FILE_PARSER
+
     material = db.get(Material, material_id)
     if material is None or material.deleted_at is not None:
         raise ApplicationError(404, "资料不存在")
     asset = db.get(Asset, material.asset_id) if material.asset_id else db.get(Asset, material.id)
     run = current_parse_run(db, asset.id) if asset is not None else None
-    if run is None:
+    if run is None or run.parser_name == CLOUD_FILE_PARSER:
         return []
     document = load_ir(db, run)
     return [_legacy_page_payload(page, material_id) for page in document.pages]
@@ -134,6 +137,8 @@ def get_legacy_material_pages(db: Session, material_id: str) -> list[dict]:
 def get_legacy_material_page_evidence(
     db: Session, material_id: str, page_number: int,
 ) -> dict:
+    from app.document_processing.config import CLOUD_FILE_PARSER
+
     material = db.get(Material, material_id)
     if material is None or material.deleted_at is not None:
         raise ApplicationError(404, "资料不存在")
@@ -141,6 +146,8 @@ def get_legacy_material_page_evidence(
     run = current_parse_run(db, asset.id) if asset is not None else None
     if run is None:
         raise ApplicationError(404, "资料还没有完成的解析版本")
+    if run.parser_name == CLOUD_FILE_PARSER:
+        raise ApplicationError(404, "该解析版本提供原文件来源，请打开原件核对")
     document = load_ir(db, run)
     page = next((item for item in document.pages if item.page_number == page_number), None)
     if page is None:
@@ -217,10 +224,14 @@ def resolve_document_page_render(
     run_id: str | None = None,
 ) -> tuple[Path, str]:
     """Resolve a page render and commit any render-cache bookkeeping."""
+    from app.document_processing.config import CLOUD_FILE_PARSER
+
     asset = ensure_asset_access(db, asset_id, notebook_id)
     run = _selected_completed_run(db, asset_id, run_id)
     if run is None:
         raise ApplicationError(404, "该资料还没有完成的解析版本")
+    if run.parser_name == CLOUD_FILE_PARSER:
+        raise ApplicationError(404, "该解析版本提供原文件来源，请打开原件核对")
     if (asset.extension or "").lower() != ".pdf":
         try:
             path = storage_path(asset)
@@ -342,12 +353,24 @@ def get_document_coverage(
 def ensure_asset_access(db: Session, asset_id: str, notebook_id: str | None = None) -> Asset:
     if notebook_id:
         try:
-            return assert_notebook_asset(db, asset_id, notebook_id)
+            asset = assert_notebook_asset(db, asset_id, notebook_id)
         except AssetUnavailable as exc:
             raise ApplicationError(404, str(exc)) from exc
+        owner_id = current_owner_id()
+        if owner_id is not None:
+            from app.core.ownership import owned_notebook
+
+            owned_notebook(db, notebook_id, owner_id)
+        return asset
     asset = db.get(Asset, asset_id)
     if asset is None:
         raise ApplicationError(404, "资源不存在")
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        from app.services.resource_ownership import asset_visible_to
+
+        if not asset_visible_to(db, asset_id, owner_id):
+            raise ApplicationError(404, "资源不存在")
     return asset
 
 
@@ -361,6 +384,8 @@ def _selected_completed_run(
 
 
 def _run_payload(run: DocumentParseRun) -> dict:
+    from app.document_processing.config import CLOUD_FILE_PARSER
+
     return {
         "id": run.id,
         "asset_id": run.asset_id,
@@ -372,6 +397,7 @@ def _run_payload(run: DocumentParseRun) -> dict:
         "is_current": run.is_current,
         "fingerprint": run.fingerprint,
         "page_count": run.page_count,
+        "file_level_source": getattr(run, 'parser_name', None) == CLOUD_FILE_PARSER,
         "text_chars": run.text_chars,
         "quality_status": run.quality_status,
         "quality": QualityReport.from_dict(json.loads(run.quality_json or "{}")).to_dict(),
@@ -384,7 +410,10 @@ def _run_payload(run: DocumentParseRun) -> dict:
 
 
 def _document_payload(db: Session, run: DocumentParseRun) -> dict:
+    from app.document_processing.config import CLOUD_FILE_PARSER
+
     document = load_ir(db, run)
+    file_level_source = getattr(run, 'parser_name', None) == CLOUD_FILE_PARSER
     pages = [{
         "page_number": page.page_number,
         "status": page.status,
@@ -395,7 +424,8 @@ def _document_payload(db: Session, run: DocumentParseRun) -> dict:
         "confidence": page.confidence,
         "warnings": page.warnings,
         "text_chars": len(page.text.strip()),
-        "render_url": f"/api/v1/assets/{run.asset_id}/document/pages/{page.page_number}/render",
+        "render_url": (None if file_level_source else
+                       f"/api/v1/assets/{run.asset_id}/document/pages/{page.page_number}/render"),
     } for page in document.pages]
     sections = [{
         "section_id": section.section_id,
@@ -412,6 +442,7 @@ def _block_payload(block) -> dict:
     return {
         "block_id": block.block_id,
         "page_number": block.page_number,
+        "original_pdf_page": block.source.original_pdf_page if block.source else None,
         "type": block.type,
         "level": block.level,
         "text": block.text,

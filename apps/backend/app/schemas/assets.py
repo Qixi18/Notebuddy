@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
+
+from app.services.job_progress import asset_job_progress
 
 
 class AssetRead(BaseModel):
@@ -32,6 +35,19 @@ class AssetProcessingJobRead(BaseModel):
     error_message: str | None
     created_at: datetime
     finished_at: datetime | None
+    stage_label: str | None = None
+    progress_percent: int | None = None
+
+    @model_validator(mode="after")
+    def derive_progress(self) -> Self:
+        label, percent = asset_job_progress(
+            self.status, self.phase, self.completed_pages, self.total_pages,
+        )
+        if self.stage_label is None:
+            self.stage_label = label
+        if self.progress_percent is None:
+            self.progress_percent = percent
+        return self
 
 
 class AssetUploadRead(BaseModel):

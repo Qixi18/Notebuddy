@@ -36,12 +36,11 @@ from app.notes.attachments import (
 from app.services.errors import ApplicationError
 from app.services.image_assets import finalize_staged_image, write_staged_image
 from app.services.resource_scopes import require_notebook
+from app.services.user_usage import assert_notebook_storage_quota
 
 
 def restore_notebook_asset(db: Session, notebook_id: str, asset_id: str) -> tuple[Asset, str]:
-    notebook = db.get(Notebook, notebook_id)
-    if notebook is None or notebook.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     owner = db.scalar(select(NotebookAsset).where(
         NotebookAsset.notebook_id == notebook_id,
         NotebookAsset.asset_id == asset_id,
@@ -90,9 +89,7 @@ def list_notebook_assets(db: Session, notebook_id: str, *, detached: bool = Fals
 
 
 def mark_notebook_asset_inline(db: Session, notebook_id: str, asset_id: str) -> tuple[Asset, str]:
-    notebook = db.get(Notebook, notebook_id)
-    if notebook is None or notebook.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     try:
         asset = assert_notebook_asset(db, asset_id, notebook_id)
     except AssetUnavailable as exc:
@@ -108,6 +105,8 @@ def mark_notebook_asset_inline(db: Session, notebook_id: str, asset_id: str) -> 
     ))
     if link is not None:
         return asset, "inline_image"
+
+    assert_notebook_storage_quota(db, notebook_id, asset.byte_size)
 
     inline_id = new_id()
     extension = asset.extension.lower()
@@ -147,8 +146,7 @@ def mark_notebook_asset_inline(db: Session, notebook_id: str, asset_id: str) -> 
 
 
 def delete_notebook_asset(db: Session, notebook_id: str, asset_id: str) -> str:
-    if db.get(Notebook, notebook_id) is None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     try:
         return remove_notebook_asset(db, notebook_id, asset_id)
     except AssetUnavailable as exc:
@@ -161,6 +159,7 @@ def create_notebook_attachment(
     course_id: str | None = None, unbound: bool = False,
 ) -> NotebookAttachment:
     require_notebook(db, notebook_id, course_id=course_id, unbound=unbound)
+    assert_notebook_storage_quota(db, notebook_id, len(data))
     try:
         attachment = store_attachment(
             db, notebook_id=notebook_id, filename=filename, data=data,
@@ -205,12 +204,16 @@ def replace_notebook_cover(db: Session, notebook_id: str, *, filename: str, data
     if not data or len(data) > MAX_ATTACHMENT_BYTES or mime is None:
         raise ApplicationError(413 if len(data) > MAX_ATTACHMENT_BYTES else 422,
                             "封面需为不超过 10 MB 的 PNG、JPEG、WebP 或 GIF 图片")
+    assert_notebook_storage_quota(db, notebook_id, len(data))
     extension = {"image/png": ".png", "image/jpeg": ".jpg",
                  "image/webp": ".webp", "image/gif": ".gif"}[mime]
+    old_cover = db.get(NotebookCoverAsset, notebook_id)
+    if old_cover is not None:
+        old_asset = db.get(Asset, old_cover.asset_id)
+        assert_notebook_storage_quota(db, notebook_id, max(0, len(data) - (old_asset.byte_size if old_asset else 0)))
     asset_id = str(uuid.uuid4())
     storage_name = f"{notebook_id}-{asset_id}{extension}"
     staging_path = write_staged_image(asset_id, data)
-    old_cover = db.get(NotebookCoverAsset, notebook_id)
     asset = Asset(
         id=asset_id, source_type="user_upload", media_type="image", mime_type=mime,
         extension=extension, original_name=(filename or "cover")[:255],

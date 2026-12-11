@@ -6,12 +6,16 @@
   "main": "dist/main.js",
   "scripts": {
     "build:main": "tsc -p tsconfig.json",
+    "test": "npm run build:main && node --test tests/*.test.mjs",
     "dev": "npm run build:main && electron .",
-    "start": "npm run build:main && electron ."
+    "start": "npm run build:main && electron .",
+    "dist": "npm run build:main && electron-builder --config electron-builder.yml",
+    "dist:dir": "npm run build:main && electron-builder --dir --config electron-builder.yml"
   },
   "devDependencies": {
     "@types/node": "^24.5.0",
     "electron": "^38.1.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.2"
   }
 }

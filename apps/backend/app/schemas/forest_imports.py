@@ -64,11 +64,17 @@ class CurriculumImportRead(BaseModel):
     can_revert: bool = False
 
 
+class ForestRelationRatingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_course_id: str = Field(min_length=1, max_length=36)
+
+
 class ForestJobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     kind: Literal["curriculum_import", "notebook_relations", "cross_course_relations", "validate_legacy_relations"]
-    status: Literal["pending", "processing", "completed", "failed"]
+    status: Literal["pending", "processing", "completed", "failed", "cancelled"]
     progress: int
     error_message: str | None

@@ -2,7 +2,7 @@ import type {
   DocNode, Note, Notebook, NotebookAttachment, NotebookDocumentResponse, NotebookRead,
   NotebookEditSuggestion, NotebookRevision, NotebookRevisionSummary, NotebookSummary,
   NotebookGenerationJob, NotebookReadingPosition,
-  NotebookUploadBatch,
+  NotebookSelectionRevisionRequest, NotebookUploadBatch,
 } from '../types'
 import { request } from './http'
 
@@ -12,6 +12,10 @@ export type UnboundNotebookSummary = {
 
 export const notebookApi = {
   listNotebookEditSuggestions: (notebookId: string) => request<NotebookEditSuggestion[]>(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/edit-suggestions`),
+  createNotebookSelectionRevision: (notebookId: string, payload: NotebookSelectionRevisionRequest) =>
+    request<NotebookEditSuggestion>(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/edit-suggestions/selection`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    }),
   listCourseNotebookEditSuggestions: (courseId: string) => request<NotebookEditSuggestion[]>(`/api/v1/courses/${encodeURIComponent(courseId)}/notebook-edit-suggestions`),
   applyAllCourseNotebookEditSuggestions: (courseId: string, suggestionIds: string[]) => request<{ updated: number; notebooks: Array<{ notebook_id: string; revision: number; suggestion_count: number }> }>(`/api/v1/courses/${encodeURIComponent(courseId)}/notebook-edit-suggestions/apply-all`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ suggestion_ids: suggestionIds }),
@@ -21,7 +25,10 @@ export const notebookApi = {
     body: JSON.stringify({ decision, expected_revision: expectedRevision, ...(selectedOperationIndices ? { selected_operation_indices: selectedOperationIndices } : {}) }),
   }),
   getNotebookBlockSources: (notebookId: string, blockId: string) => request<Array<{
-    asset_name: string; quote: string; page_number: number; parse_run_id: string; status: string
+    asset_name: string; quote: string; page_number: number | null; parse_run_id: string; status: string
+    asset_id?: string
+    document_block_id?: string
+    original_url?: string | null
   }>>(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/blocks/${encodeURIComponent(blockId)}/sources`),
   getNotebookSections: (courseId: string, notebookId: string) => request<Array<{
     block_id: string; heading: string; level: number; order: number; revision: number; excerpt: string

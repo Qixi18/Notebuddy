@@ -5,6 +5,15 @@ import { AssistantMessageMarkdown, AssistantMessageSource } from '../src/feature
 
 afterEach(cleanup)
 
+test('an answer can open a file-level citation without a page number', () => {
+  render(<AssistantMessageSource source={{ source_type: 'course_material',
+    notebook_id: 'book-a', asset_id: 'asset-a', lecture_title: '实验讲义', location_label: '原文件',
+  }} />)
+  const link = screen.getByRole('link', { name: /打开原文件/ })
+  expect(link.getAttribute('href')).toBe('/api/v1/notebooks/book-a/assets/asset-a/content')
+  expect(screen.queryByText(/第 1 页/)).toBeNull()
+})
+
 test('assistant message renders math and a clickable course citation', () => {
   const openSource = vi.fn()
   render(<>

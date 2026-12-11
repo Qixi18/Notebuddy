@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import select
 
 from app.db.models import AssetProcessingJob, NotebookAsset
+from app.document_processing.config import DIRECT_FILE_POLICY
 from app.services.asset_processing import retry_asset_parse
 from app.services.errors import ApplicationError
 from tests.notebook_fixtures import make_asset, make_course, make_notebook
@@ -34,10 +37,10 @@ def test_image_retry_creates_job_against_current_owner_link(session):
 
 
 def test_image_retry_rejects_active_job_without_creating_another(session):
-    _notebook, asset, owner = _image_and_owner(session)
+    notebook, asset, owner = _image_and_owner(session)
     session.add(AssetProcessingJob(
         asset_id=asset.id, notebook_id=owner.notebook_id, owner_link_id=owner.id,
-        kind="image_parse", status="processing",
+        owner_id=notebook.owner_id, principal_version=1, kind="image_parse", status="processing",
     ))
     session.commit()
 
@@ -51,11 +54,16 @@ def test_image_retry_rejects_active_job_without_creating_another(session):
 
 
 def test_image_retry_stops_after_five_attempt_records(session):
-    _notebook, asset, owner = _image_and_owner(session)
+    notebook, asset, owner = _image_and_owner(session)
+    asset.processing_config_json = json.dumps({
+        'direct_file': DIRECT_FILE_POLICY,
+        'base_url': 'https://api.deepseek.com',
+        'model': 'deepseek-flash',
+    })
     session.add_all([
         AssetProcessingJob(
             asset_id=asset.id, notebook_id=owner.notebook_id, owner_link_id=owner.id,
-            kind="image_reparse", status="failed",
+            owner_id=notebook.owner_id, principal_version=1, kind="image_reparse", status="failed",
         )
         for _ in range(5)
     ])

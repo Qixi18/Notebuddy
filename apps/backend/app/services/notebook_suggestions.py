@@ -17,6 +17,8 @@ from app.notes.edits import EditRejected, apply_edits
 from app.notes.store import DocumentConflict, write_document
 from app.services.errors import ApplicationError
 from app.services.notebook_document import validate_document_image_ownership
+from app.services.resource_scopes import require_notebook
+from app.services.selection_revision_sources import require_current_revision_sources
 
 
 @dataclass(frozen=True)
@@ -29,9 +31,7 @@ class SuggestionReview:
 def list_notebook_edit_suggestions(
     db: Session, notebook_id: str, status: str | None = "pending",
 ) -> list[dict]:
-    book = db.get(Notebook, notebook_id)
-    if book is None or book.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    require_notebook(db, notebook_id)
     query = select(NotebookEditSuggestion).where(
         NotebookEditSuggestion.notebook_id == notebook_id,
     )
@@ -39,7 +39,7 @@ def list_notebook_edit_suggestions(
         query = query.where(NotebookEditSuggestion.status == status)
     rows = db.scalars(query.order_by(
         NotebookEditSuggestion.created_at.desc()).limit(50)).all()
-    return [_suggestion_payload(row) for row in rows]
+    return [suggestion_payload(row) for row in rows]
 
 
 def list_course_edit_suggestions(
@@ -53,10 +53,10 @@ def list_course_edit_suggestions(
         .order_by(NotebookEditSuggestion.created_at.desc())
         .limit(200)
     ).all()
-    return [_suggestion_payload(row, notebook_title=title) for row, title in rows]
+    return [suggestion_payload(row, notebook_title=title) for row, title in rows]
 
 
-def _suggestion_payload(
+def suggestion_payload(
     row: NotebookEditSuggestion, *, notebook_title: str | None = None,
 ) -> dict:
     try:
@@ -85,9 +85,7 @@ def review_edit_suggestion(
     db: Session, notebook_id: str, suggestion_id: str,
     payload: SuggestionReview,
 ) -> dict:
-    book = db.get(Notebook, notebook_id)
-    if book is None or book.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
+    book = require_notebook(db, notebook_id)
     suggestion = db.get(NotebookEditSuggestion, suggestion_id)
     if suggestion is None or suggestion.notebook_id != notebook_id:
         raise ApplicationError(404, "修改建议不存在")
@@ -122,7 +120,9 @@ def review_edit_suggestion(
                     or any(index < 0 or index >= len(operations) for index in selected)):
                 raise ValueError("所选修改操作无效")
             operations = [operations[index] for index in selected]
-        proposed = load_document(suggestion.proposed_document_json) if selected is None else None
+        require_current_revision_sources(db, notebook_id, operations)
+        has_selection = any(op.get("op") == "replace_selection" for op in operations)
+        proposed = load_document(suggestion.proposed_document_json) if selected is None and not has_selection else None
         proposed_content = proposed.content if proposed is not None else apply_edits(
             load_document(book.document_json).content, operations,
         )
@@ -201,6 +201,7 @@ def apply_course_edit_suggestions(
                 operations = json.loads(suggestion.ops_json)
                 if not isinstance(operations, list) or not operations:
                     raise ValueError("修改建议缺少有效操作")
+                require_current_revision_sources(db, book.id, operations)
                 content = apply_edits(content, operations)
             validate_document_image_ownership(db, book.id, content)
             next_revision, _ = write_document(
@@ -218,6 +219,7 @@ def apply_course_edit_suggestions(
         db.commit()
         return {"updated": sum(item["suggestion_count"] for item in results), "notebooks": results}
     except ApplicationError:
+        db.rollback()
         raise
     except (TypeError, ValueError, EditRejected, DocumentValidationError) as exc:
         db.rollback()

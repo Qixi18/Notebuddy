@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMemoryRouter, matchRoutes, RouterProvider } from 'react-router-dom'
 
-import { appRoutes } from '../src/App'
+import { appRoutes, desktopDeepLinkTarget } from '../src/App'
 import { AppLayout, WorkspaceProvider, type WorkspaceContextValue } from '../src/components/AppLayout'
 
 afterEach(cleanup)
@@ -19,6 +19,15 @@ test('data-router route tree keeps primary and legacy URLs addressable', () => {
     .toBe('/courses/:courseId/materials')
   expect(matchRoutes(appRoutes, '/courses/c/notes/n')?.at(-1)?.route.path)
     .toBe('/courses/:courseId/notes/:noteId')
+})
+
+test('desktop auth deep links resume email verification, password reset and account pages only', () => {
+  expect(desktopDeepLinkTarget('notebuddy://auth/auth/verify?token=verified')).toBe('/auth/verify?token=verified')
+  expect(desktopDeepLinkTarget('notebuddy://auth/account/reset-password?token=reset')).toBe('/account/reset-password?token=reset')
+  expect(desktopDeepLinkTarget('notebuddy://auth/account')).toBe('/account')
+  expect(desktopDeepLinkTarget('https://auth/account')).toBeNull()
+  expect(desktopDeepLinkTarget('notebuddy://other/account')).toBeNull()
+  expect(desktopDeepLinkTarget('notebuddy://auth/admin')).toBeNull()
 })
 
 function renderWorkspace(initialEntry: string, documentDirty = false, overrides: Record<string, unknown> = {}) {

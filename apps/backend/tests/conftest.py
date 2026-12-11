@@ -1,28 +1,93 @@
-"""Test environment isolation.
-
-Critical: the application resolves its SQLite database from
-``NOTEBOOK_DATA_DIR`` at import time.  Without this override, migration tests
-would create/upgrade ``<repo>/data/notebook.sqlite3`` — the user's real vault.
-This file runs before test modules import the app, so every test process gets a
-throw-away data directory.
-"""
+"""PostgreSQL-only test environment isolation."""
 
 from __future__ import annotations
 
 import os
 import tempfile
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import URL, Connection, make_url
+from sqlalchemy.exc import ArgumentError
+
+from app.db.pg_check import require_business_database
+
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ.pop("NOTEBUDDY_PG_ADMIN_URL", None)
+
+
+def _dedicated_test_url(dsn: str, variable: str) -> URL:
+    try:
+        url = make_url(dsn)
+    except (ArgumentError, ValueError):
+        raise RuntimeError(f"{variable} must be a PostgreSQL test URL") from None
+    if url.drivername not in {"postgres", "postgresql", "postgresql+psycopg"}:
+        raise RuntimeError(f"{variable} must be a PostgreSQL test URL")
+    if not (url.database or "").endswith("_test"):
+        raise RuntimeError(f"{variable} must target a dedicated *_test database")
+    if url.query.keys() & {"host", "hostaddr", "port", "dbname", "service", "servicefile"}:
+        raise RuntimeError(f"{variable} must specify its connection target in the URL authority and path")
+    return url.set(drivername="postgresql+psycopg")
+
+
+def _require_test_database(connection: Connection, url: URL, variable: str) -> None:
+    database = require_business_database(connection)
+    if database != url.database or not database.endswith("_test"):
+        raise RuntimeError(f"{variable} must connect to the dedicated *_test database named in its URL")
+
+
+def _server_endpoint(connection: Connection):
+    return connection.execute(text("""
+        SELECT pg_catalog.inet_server_addr(), pg_catalog.current_setting('port'),
+               pg_catalog.pg_postmaster_start_time()
+    """)).one()
+
+
+_TEST_DB_VARIABLE = "NOTEBOOK_TEST_DATABASE_URL"
+_test_dsn = os.environ.get(_TEST_DB_VARIABLE, "").strip()
+if not _test_dsn:
+    raise RuntimeError(f"{_TEST_DB_VARIABLE} is required; tests never borrow the development database")
+_TEST_URL = _dedicated_test_url(_test_dsn, _TEST_DB_VARIABLE)
+
+_schema_engine = create_engine(_TEST_URL)
+_RUN_SCHEMA = f"pytest_run_{uuid4().hex}"
+
+
+def _schema_url(schema: str) -> URL:
+    return _TEST_URL.update_query_dict({"options": f"-csearch_path={schema}"})
+
+
+@contextmanager
+def _isolated_schema(schema: str):
+    with _schema_engine.begin() as connection:
+        _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    try:
+        yield _schema_url(schema)
+    finally:
+        with _schema_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
 
 _TEST_DATA_DIR = Path(tempfile.gettempdir()) / f"notebuddy-tests-{os.getpid()}"
 _TEST_DATA_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["NOTEBOOK_DATA_DIR"] = str(_TEST_DATA_DIR)
+_isolated_run_url = _schema_url(_RUN_SCHEMA).render_as_string(hide_password=False)
+os.environ["DATABASE_URL"] = _isolated_run_url
+os.environ["NOTEBOOK_TEST_DATABASE_URL"] = _isolated_run_url
+os.environ["NOTEBOOK_DEPLOYMENT_MODE"] = "local"
+os.environ["NOTEBOOK_REQUIRE_IDENTITY"] = "false"
+os.environ["NOTEBOOK_REQUIRE_REQUEST_SIGNATURE"] = "false"
+os.environ["GATEWAY_INTERNAL_SECRET"] = ""
 os.environ.setdefault("NOTEBOOK_GENERATOR", "offline-extractive")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PARSER", "native")
 os.environ.setdefault("NOTEBOOK_DOCUMENT_PROCESSING_ROUTE", "standard")
 # Never let a test call a paid provider by accident.
-os.environ.setdefault("DEEPSEEK_API_KEY", "")
-os.environ.setdefault("TAVILY_API_KEY", "")
+os.environ["DEEPSEEK_API_KEY"] = ""
+os.environ["TAVILY_API_KEY"] = ""
 # Synthetic tariffs let mocked worker calls exercise the real budget guard;
 # tests that cover missing configuration override these values explicitly.
 _TEST_FX_DATE = datetime.now(UTC).date().isoformat()
@@ -44,3 +109,87 @@ for _key, _value in {
     "NOTEBOOK_BUDGET_FX_BUFFER_PERCENT": "25",
 }.items():
     os.environ[_key] = _value
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _business_schema_truncate():
+    """Migrate one schema per pytest worker and cache its qualified table list."""
+    from app.core import settings_store
+    from app.db.database import engine
+    from app.db.migrate import migrate_database
+
+    settings_store.ENV_PATH = _TEST_DATA_DIR / "test.env"
+    with _isolated_schema(_RUN_SCHEMA), pytest.MonkeyPatch.context() as environment:
+        environment.setenv("NOTEBOOK_AUTO_MIGRATE", "true")
+        migrate_database()
+        # Legacy fixtures that call migrate_database() only need a head check.
+        environment.setenv("NOTEBOOK_AUTO_MIGRATE", "false")
+        with engine.connect() as connection:
+            _require_test_database(connection, _TEST_URL, _TEST_DB_VARIABLE)
+            if connection.scalar(text("SELECT pg_catalog.current_schema()")) != _RUN_SCHEMA:
+                raise RuntimeError("test table reset must run in the isolated pytest schema")
+            tables = inspect(connection).get_table_names(schema=_RUN_SCHEMA)
+            quote = connection.dialect.identifier_preparer.quote_identifier
+            names = ", ".join(
+                f"{quote(_RUN_SCHEMA)}.{quote(name)}"
+                for name in tables if name != "alembic_version"
+            )
+        yield text(f"TRUNCATE TABLE {names} RESTART IDENTITY CASCADE")
+
+
+@pytest.fixture
+def isolated_pg_schema_url():
+    """Provide a fresh, unmigrated schema to tests that run DDL."""
+    with _isolated_schema(f"pytest_ddl_{uuid4().hex}") as url:
+        yield url.render_as_string(hide_password=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_business_tables(request, _business_schema_truncate) -> None:
+    if "isolated_pg_schema_url" in request.fixturenames or request.path.name == "test_pg_migrate_cli.py":
+        return
+
+    from app.db.database import engine
+
+    with engine.begin() as connection:
+        connection.execute(text("SET LOCAL synchronous_commit = off"))
+        connection.execute(_business_schema_truncate)
+        connection.execute(text(
+            f'INSERT INTO "{_RUN_SCHEMA}".user_system_policies (id, updated_at) VALUES (1, now())'
+        ))
+
+
+@pytest.fixture
+def course_backup_admin(monkeypatch) -> None:
+    variable = "NOTEBOOK_TEST_PG_ADMIN_URL"
+    dsn = os.environ.get(variable, "").strip()
+    if not dsn:
+        pytest.skip(f"{variable} is required for course backup database DDL")
+
+    admin_url = _dedicated_test_url(dsn, variable)
+    admin_engine = create_engine(admin_url)
+    try:
+        with _schema_engine.connect() as source, admin_engine.connect() as admin:
+            _require_test_database(source, _TEST_URL, _TEST_DB_VARIABLE)
+            _require_test_database(admin, admin_url, variable)
+            if _server_endpoint(source) != _server_endpoint(admin):
+                raise RuntimeError(f"{variable} must connect to the same PostgreSQL server as {_TEST_DB_VARIABLE}")
+    finally:
+        admin_engine.dispose()
+    monkeypatch.setenv("NOTEBUDDY_PG_ADMIN_URL", admin_url.render_as_string(hide_password=False))
+
+
+@pytest.fixture
+def local_request_principal():
+    """Bind the identity normally supplied by middleware for direct route calls."""
+    from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal
+
+    token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
+    try:
+        yield
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _schema_engine.dispose()

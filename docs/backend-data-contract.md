@@ -1,5 +1,19 @@
 # 后端调用与业务数据契约
 
+**2026-12-01 课程笔记本容量**　生命周期服务按 `Notebook.course_id` 归属及 `deleted_at IS NULL` 计算课程名额，在增加归属的写事务中检查最多三本。历史超额记录继续可读写和移出，回收站记录保留原有唯一树位。数据库结构无变化。见 [ADR-0015](architecture-decisions/ADR-0015-course-notebook-capacity.md)。
+
+**2026-11-30 审读版笔记生成**　新 DeepSeek 任务的 `input_snapshot_json.generation_workflow` 和 `prompt_version` 记录 `reviewed-markdown-v2`，成功生成后 `generator_version` 记录相同版本。消费既有 DocumentIR 与章节提纲，审读和 KaTeX 通过后才提交批次检查点，最终通过统一正文写入路径合并。审读意见仅用于当批修正，无 API 结构或数据库迁移，历史快照和检查点保持兼容。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+
+**2026-12-02 复检拦截调整**　新版审读仅阻止有对应来源和草稿引文的实质错误。审读不可用或一般建议尚未确认时，批次仍可写入通过本地检查的正文并添加待核对标记。失败类型继续通过 `error_message` 返回。快照、检查点、正文 revision 和数据库结构保持兼容。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+
+**2026-11-24 原文件直读**　新上传的 Notebook 来源在 provider 快照记录 `direct_file`。Worker 经 DeepSeek Files API 和 Flash 读取原件，解析正文和临时上传凭据各用 `ProcessingStep` 管理。临时文件使用有效期，上传回复丢失时尝试按本地请求记录找回结果。`DocumentIR` 和正文仍使用现有存储结构，内部块编号不对外当作页码。未核实页码的引用只返回原文件。旧路线的未完成任务通过现有重试入口切换至直读，已完成版本保留历史路线值。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
+
+**2026-11-24 PDF 试点补充**　`DocumentParseRun.config_json` 的 provider 快照可记录 `pdf_batch` 策略。OCR 与多图读取的已验证页使用现有 `ProcessingStep`，仍以原始 Asset 和原页号构建本地来源。用量保存在既有 `ProviderUsageReservation` 中，OCR 每次请求保留计费页数、单价版本和精确估算，累计到文件后再折算为分。响应丢失时费用为未知。公开 API、IR 格式和数据库表结构无调整。[ADR-0010](architecture-decisions/ADR-0010-deepseek-pdf-batch-reading.md)
+
+**2026-11-10 简化流程补充：**正常读页和正文生成返回文本/Markdown，本地转换为既有 IR/编辑器契约，不以模型 JSON、公式评分或计价元数据阻断。来源为实际输入批次级关联，模型批次来源置信度为 null；不冒充逐句证据核验。未知价格不虚构费用，部分 usage 保留，并发记账采用原子增量。重试保留有效计划/检查点，仍防止已完成来源重复追加与覆盖用户编辑，无数据库迁移。该说明优先于下文历史质量门禁与 B2 阻断策略，见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
+
+**2026-11-10 当前补充：**按用户要求取消每文件消费上限，exhausted/overrun 不再阻止请求；历史 B2 的固定 1000 分消费闸门已由 [ADR-0008](architecture-decisions/ADR-0008-remove-file-spending-ceiling.md) 替代。用量计价、归属及历史账本保留，不清空数据。图片读取复用主模型配置和 Token 价格，独立视觉连接配置及强制图片预检不再参与上传/读取。历史 B1 的“独立视觉配置、缓存预检门槛”描述已被该行为替代，旧 settings 字段和显式诊断接口保留兼容。DocumentIR、正文 revision/CAS 和历史计费快照不变，无数据库迁移。见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)（Proposed）。
+
 **适用范围与时效：**本文包含 2026-10-30 的 `feat/debug-integration` 历史快照、后续 `feat/overall-inspection` 整改记录和仍为 Proposed 的目标，不能整体视为单一时间点的当前契约。历史段落保留其来源背景；当前字段、路由、服务行为和错误以当前分支 `apps/backend/app/schemas/`、`api/v1/`、`services/` 及数据模型源码为准。旧分支名称只表示历史记录；当前固定分支职责见协作指南。云端多用户安全不在当前本地实现保证范围内。涉及架构目标的状态见 [ADR 索引](architecture-decisions/README.md)。
 
 **阅读顺序：**“Notebook 答疑整改提案”记录目标和按批次实施情况；“B1 视觉模型”和“双路线处理补充”是带日期的历史实施快照；从“权威数据流”起描述正文与来源的稳定边界，并汇总实现核对及其他业务契约。快照中的测试结论仅适用于其标注的基线和日期，不能证明当前分支全量回归已通过。凡出现 Proposed 的内容都是待审目标，不是已生效的实现要求。
@@ -73,7 +87,7 @@ Notebook
 | `DocumentIR` / `DocumentParseRun` | 来源文件的解析版本、结构、位置、质量结果 | 否 |
 | `NotebookSection` | 从正文重建的目录和文本投影 | 否，可重建 |
 | `retrieval_chunks`、森林树/搜索数据 | 检索或导航派生索引 | 否，可重建/同步 |
-| 旧 `Note.content_markdown` / `NoteRevision` | 历史迁移、审计和兼容数据；当前未注册独立旧 Note API Router。Web 的旧 `api/notes.ts` 与 `useNoteEditor` 没有运行时导入方，保留为已退役代码；迁移及历史模型仍不得因该客户端退役而删除 | 否，不得作为新正文源 |
+| 旧 `Note.content_markdown` / `NoteRevision` | 服务端历史迁移、旧会话解析和备份审计继续使用。已移除无调用方的旧 Web 客户端与编辑 hook | 否，不得作为新正文源 |
 | `NotebookGenerationCandidate` | 非当前主要生成写入链；`notes/assets.py` 仍检查 pending 候选的附件引用，避免资源过早清理 | 否；清理前须审计历史行与资源保护 |
 | `NotebookEditSuggestion` | 对现有正文的待审修改及基准 revision | 否；必须通过审查/受控应用 |
 
@@ -89,7 +103,7 @@ Notebook
 | 生成 | `app/api/v1/generation.py`、`app/generation/context.py`、`app/workers/notebook_generation_worker.py` | 任务快照、质量检查、revision 合并由代码核对；真实模型质量待验证 |
 | Agent 与森林 | `app/api/v1/agent.py`、`app/ai/agent_read_tools.py`、`app/forest/`、`app/notes/index.py` | 范围与读取路径代码核对；真实模型与完整浏览器体验待验证 |
 | 路由与应用服务分层（ADR-0003/0004 Proposed） | 除 Notebook/Material 用例外，会话持久化与答疑编排、Forest 导入/读取、Knowledge 结构读取/提案审核、复杂课程概览与生命周期事务均由应用服务承接；课程简单列表查询保留路由内 ORM。复杂边界和例外均有架构测试 | 当前提交前自动回归见 [验收快照](acceptance.md)；API 路径及 schema 未改。ADR 仍待技术审查 |
-| 旧 API/迁移兼容 | `routes.py` 不注册 Note Router；Web `api/notes.ts`、`useNoteEditor` 未发现运行时调用方；旧 Note 类型中仅 `Note` 仍用于 Notebook 响应类型。旧迁移、模型与历史数据仍保留 | 运行时引用由仓库搜索核对；前端旧 URL `/courses/:courseId/notes/:noteId` 仅重定向到 `/courses`。旧 API 清单见 [API](api.md) 的历史契约说明 |
+| 旧 API/迁移兼容 | 旧迁移、模型、历史数据和仍用于响应的 `Note` 类型继续保留。旧会话、按课程备份和独立迁移工具依赖这些数据 | 前端旧 URL `/courses/:courseId/notes/:noteId` 重定向到 `/courses`。旧 API 清单见 [API](api.md) 的历史契约说明 |
 | 正文写入和旧解析器路径 | 运行时正文写入经 `notes/store.py::write_document`，由文档服务、建议服务和生成 Worker 调用；旧 Note 数据迁移/合并也经该函数写当前正文。迁移中直接构造的 `NotebookDocumentRevision.document_json` 是历史快照，不是第二个当前正文写入口。旧 `app.parsers` 仍由 Forest 培养方案导入及 Office→DocumentIR 兼容适配器调用 | 静态引用与存储调用点核对；后端正文/CAS/解析适配自动用例纳入全量测试。旧 parser 不是无引用代码，不应在本轮移除 |
 
 ## 路由与写入边界
@@ -107,6 +121,8 @@ Notebook
 
 ## 生成与冲突保护
 
+Notebook 选区修订复用 `NotebookEditSuggestion`。选区由服务器按正文 revision、块 ID 与相对位置解析。选区替换操作保留目标块指纹及实际引用的当前 ParseRun，采纳或批量重放前重新校验。通过检查后仍由 `write_document` 提交新修订。无数据库迁移。[ADR-0012](architecture-decisions/ADR-0012-notebook-selection-revision.md)
+
 上传后初始/增量生成通过 `NotebookGenerationInput` 追踪每个 Asset 的幂等和恢复状态。Worker 使用持久化 ParseRun/DocumentIR 快照，先检查解析质量与来源；生成后验证结构、公式及引用，再按任务保存的 `base_document_revision` 对当前正文合并。revision 已变化时须处理冲突，不能覆盖用户新编辑。任务状态、重试和取消由持久 API/Worker 管理。实现声称的具体质量门禁以 Worker 与 generation/context 代码为准；本契约不声称真实模型输出已验收。
 
 失败任务的“未部分写入”行为应以事务边界和自动测试确认；不能从文档推定。若需要修改，应补测试覆盖截断、公式/表格/图片节点、无效来源、重试幂等、用户并发编辑和失败回滚。
@@ -117,7 +133,13 @@ Notebook
 
 Notebook 页面从 document API 读 JSON 与 revision，编辑器提交预期版本；未知/不可渲染节点及数学错误的具体表现由当前编辑器组件负责，真实浏览器边界仍待验收。`NotebookSection` 由 `document_json` 重建，供树、搜索、阅读位置等定位；稳定 block ID 用于锚定正文。
 
+首页及知识森林悬停时读取小节接口生成的短摘要。接口从小节索引保留完整公式，预览以 KaTeX 显示。[ADR-0014](architecture-decisions/ADR-0014-leaf-preview-math.md)
+
+关系端点与正文跳转使用 Notebook ID 和稳定块 ID，画布按 Notebook ID 对连接两端枝干。关系读取可返回当前端点的小节标题。正文生成和来源保存成功时，可有条件地在同一事务登记 `ForestJob`，通过 `NotebookGenerationJob.relation_job_id` 和上传批次状态暴露。关系模型独立执行，用量归入相关源文件，继续校验当前端点、正文指纹与用户隐藏决定。数据库结构无变更。[ADR-0016](architecture-decisions/ADR-0016-notebook-vines.md)
+
 知识森林读课程/Notebook 及目录和关系，不另存正文。Agent 服务端工具按会话课程及可选 Notebook 范围加载现有正文、目录、已处理资料和证据；上传解析流程由后台任务处理，Agent 不应重复解析，也不应把浏览器临时内容当作权威。来源和范围须由服务端校验。
+
+`NotebookRelation.importance` 保存模型按统一教学尺度给出的 1–5 级分值。迁移保留旧关系，评分初始为空。旧关系补评只写有效且未修改的记录，继续使用 `ForestJob`，不修改 Notebook、端点或依据。正文变化后若用户重新确认原关联，清空与旧正文对应的评分。[ADR-0017](architecture-decisions/ADR-0017-vine-importance.md)
 
 Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用会话绑定的 `notebook_id`、当前 `document_revision` 和 `Notebook.document_json` 建立正文证据，再仅从该 Notebook 当前、已完成且未解绑的 owner `NotebookAsset`/ParseRun 检索 DocumentIR。正文初稿、逐主张核验、来源补充审核、最终答案和 AnswerGate 都在服务端缓冲；核验前 SSE 仅发送阶段状态，不发送正文增量。最终主张只可关联通过白名单校验的正文/DocumentIR 块和 WebSource；未分类 Notebook 的 WebSource 以 `notebook_id` 归属且 `course_id=NULL`。普通 JSON 与 Agent SSE 入口共用同一核验服务和证据映射 helper。内部核验记录写入消息过程 JSON，但历史 API 与 SSE final 会剔除 `verification` 字段。审核输出无效、覆盖检查失败、答案 Gate 遇到冲突或上下文快照变化时不会将草稿作为成功答复发布。
 
@@ -125,11 +147,15 @@ Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用
 
 培养方案保持独立的 `CurriculumImport` → `ForestJob` → 预览确认流程，不生成 Notebook/DocumentIR。课程代码、学分（0–100）、学时（0–10000）与必选修保存在导入 `rows_json`；仅学期、层级、先修写入森林 profile。已关联课程必须提交 `expected_profile_revision`，旧预览 GET 会补充当前版本；缺失或过期确认返回409，任何错误回滚整批。
 
+新培养方案文件任务在现有 provider 快照保存原文件读取策略，上传回执和成功转写复用 `ProcessingStep`。证据位置标注为原文件转写，行号对应转写课程表。旧任务的页级证据继续可用。无数据库迁移。[ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)
+
 任务 `source_snapshot_json` 冻结处理路线、非敏感模型身份和原文件/文本哈希；成功读页与最多40行/约12000字符的提取批次复用 `ProcessingStep`。每次 Worker 最多新增3步后让出，失败重试保留进度，旧任务默认标准路线。模型必须引用该批来源，学分/学时/必选修须有对应表头证据；不推测培养要求。
 
 确认快照保存新建/已有映射及 profile 修改前后属性与 revision。撤销先备份，再在写事务内重查版本；恢复属性会继续递增 revision。新建课程仅在未改名、描述、无 Notebook/历史内容/会话等引用且未使用时软删除。确认后有后续修改则整批拒绝；旧已确认记录无快照时不提供撤销。该功能无数据库结构迁移，课程附加信息暂不作为跨方案的全局课程字段。
 
-本地默认 SQLite 位于 `<NOTEBOOK_DATA_DIR>/notebook.sqlite3`，原始资源位于数据根目录管理的存储路径。备份应保留 Notebook 正文、revision、来源映射、资产和历史可读性；恢复先预览并恢复到隔离目录。迁移只在隔离库验证升级、重复执行和恢复，不得触碰用户真实库。运行时数据库、原始文件、`.env`、密钥和真实会话不得提交。
+业务数据只存储在 `DATABASE_URL` 指向的 PostgreSQL 数据库；认证与 Session 只存储在 `GATEWAY_AUTH_DATABASE_URL` 指向的独立 PostgreSQL 数据库。`NOTEBOOK_DATA_DIR` 仅保存上传文件、派生文件和备份。备份使用 PostgreSQL custom dump 并保留原始文件、Asset 与哈希清单；预览和解包不会修改活动数据库。迁移只在专用测试库验证升级、重复执行和恢复，不得触碰用户真实库。运行时数据库、原始文件、`.env`、密钥和真实会话不得提交。
+
+认证库的 `0004_rate_limit_windows` 为 `rateLimit` 增加可空的滚动窗口时间戳数组和时间索引。注册/收件人预限流按允许请求的逐条时间计数，Better Auth 按最近一次允许请求计时。过期行由 Gateway 分批清理。业务库结构无变化。[ADR-0023](architecture-decisions/ADR-0023-shared-auth-request-boundaries.md)
 
 详见 [架构说明](architecture.md)、[API](api.md)、[解析说明](parsing.md)、[迁移与恢复](migrations.md) 和 [验收矩阵](acceptance.md)。
 
@@ -140,3 +166,8 @@ Notebook 专属答疑走 `app.ai.notebook_qa.run_notebook_answer`：服务端用
 所有付费非流式模型调用必须先用保守输入、输出及图像 Token 上界完成原子预留。调用成功且供应商返回完整 prompt/completion usage 时结算并释放差额；调用失败、超时或 usage 缺失保留未结算额度并将文件置 `uncertain`，不自动重试/退款。超过预留的实际 usage 标 `overrun`。余额不足、价格缺失、FX 日期超过 30 天或来源/模型配置不合规时不发起请求，错误码通过 Worker 任务暴露为 `budget_*`。供应商最终账单可能偏离本地 usage/维护者配置的计价规则；本契约只保证配置假设下的本地 1000 fen 闸门。
 
 共享一次调用会把整笔保守费用计到每个相关 Asset，允许保守高估，不允许事后按结果不透明分摊。上传完成后自动触发的收费关系任务暂时关闭；普通对话、单独网页搜索和显式发起的关系任务不属于本文件账本。可通过 `GET /api/v1/assets/{asset_id}/processing-budget?notebook_id=...` 查询金额、状态与预留明细；设置 API 的 `budget` 暴露脱敏价目 readiness 与快照元数据，不含密钥。
+# 用户 Worker 并发策略（2026-12 当前分支）
+
+`UserSystemPolicy` 单例行新增 `global_worker_concurrency`（默认 8）与 `per_principal_worker_concurrency`（默认 2），两者都必须大于 0。管理员 API/Web 表单负责配置。四类用户任务的 claim 在变更任务状态的同一事务中锁定策略行，统计 `processing`/`cancel_requested` 行后决定准入；策略行锁将 PostgreSQL 多 Worker 的准入判定串行化，终态提交后槽位由活动计数释放。
+
+任务计数依赖 owner 快照，额度按业务任务 owner，而非认证用户 Cookie 或客户端参数决定。饱和主体被跳过并在同队列尝试下一主体；没有跨队列 FIFO/严格公平保证。此调度护栏不替代每个任务自身的 attempt/lease/主体版本写回栅栏，也不覆盖账户认领与注销清理任务。

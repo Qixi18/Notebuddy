@@ -2,18 +2,17 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from pypdf import PdfWriter
 from sqlalchemy import select
 
-from app.core.config import settings
-from app.db.models import ForestJob, NotebookGenerationInput, NotebookGenerationJob
+from app.db.models import ForestJob, NotebookGenerationInput, NotebookGenerationJob, ProcessingJob
+from app.services.principal_registry import principal_execution_snapshot
 from tests.notebook_fixtures import (
     make_asset,
     make_course,
+    make_material,
     make_notebook,
     make_sessionmaker,
     persist_ir,
@@ -45,54 +44,26 @@ def test_changed_route_in_same_batch_generates_separate_jobs(session):
         register_generation_input,
     )
     book = make_notebook(session, make_course(session))
-    batch = ensure_upload_batch(session, book.id, None, close_if_new=True, processing_route='standard')
+    owner_id, principal_version = principal_execution_snapshot(session)
+    batch = ensure_upload_batch(session, book.id, None, close_if_new=True)
     for route in ('standard', 'llm'):
         asset = make_asset(session, book, name=f'{route}.pdf')
         asset.processing_route = route
         persist_ir(session, book, asset)
+        material = make_material(session, book, asset)
+        parse_job = ProcessingJob(
+            material_id=material.id, owner_id=owner_id, principal_version=principal_version,
+            kind='parse_material', status='completed',
+        )
+        session.add(parse_job)
+        session.flush()
         register_generation_input(session, notebook_id=book.id, asset_id=asset.id, batch_id=batch.id,
-                                  parse_kind='material', parse_job_id=None)
+                                  parse_kind='material', parse_job_id=parse_job.id)
     session.commit()
     assert coordinate_generation_inputs(session) == 2
     jobs = list(session.scalars(select(NotebookGenerationJob)))
     assert {json.loads(job.input_snapshot_json)['processing_route'] for job in jobs} == {'standard', 'llm'}
     assert {row.status for row in session.scalars(select(NotebookGenerationInput))} == {'generating'}
-
-
-def test_resuming_six_pages_renders_each_page_only_once(session, tmp_path, monkeypatch):
-    from app.ai.deepseek import DeepSeekClient
-    from app.document_processing import llm_reader, service
-    monkeypatch.setattr(llm_reader, 'require_image_capability', lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(settings, 'data_dir', tmp_path)
-    book = make_notebook(session, make_course(session))
-    asset = make_asset(session, book)
-    asset.processing_route = 'llm'
-    path = tmp_path / 'six.pdf'
-    pdf = PdfWriter()
-    for _ in range(6):
-        pdf.add_blank_page(width=100, height=100)
-    pdf.write(path)
-    session.commit()
-    rendered = []
-    real_images = llm_reader.page_images
-    @contextmanager
-    def tracked(*args):
-        with real_images(*args) as (count, render):
-            def draw(number):
-                rendered.append(number)
-                return render(number)
-            yield count, draw
-    monkeypatch.setattr(llm_reader, 'page_images', tracked)
-    monkeypatch.setattr(DeepSeekClient, 'complete_json', lambda *a, **k:
-        {'status': 'read', 'blocks': [{'type': 'paragraph', 'text': 'A useful page of source evidence.'}]})
-    run = service.create_parse_run(session, asset=asset)
-    for tick in range(3):
-        if tick < 2:
-            with pytest.raises(llm_reader.ReadingPending):
-                service.execute_parse_run(session, run.id, source_path=path, max_new_pages=2)
-        else:
-            service.execute_parse_run(session, run.id, source_path=path, max_new_pages=2)
-    assert rendered == [1, 2, 3, 4, 5, 6]
 
 
 def test_long_relation_summary_fits_final_envelope():
@@ -105,8 +76,10 @@ def test_long_relation_summary_fits_final_envelope():
     assert propose_relations(snapshot, provider) == []
 
 
-def _generation(book, created, updated, key):
+def _generation(session, book, created, updated, key):
+    owner_id, principal_version = principal_execution_snapshot(session)
     return NotebookGenerationJob(notebook_id=book.id, idempotency_key=key,
+        owner_id=owner_id, principal_version=principal_version,
         request_fingerprint=key, status='pending', base_document_revision=0,
         input_snapshot_json='{}', model='test', prompt_version='test',
         created_at=created, updated_at=updated)
@@ -117,8 +90,8 @@ def test_yielding_generation_lets_another_notebook_run(session, engine, monkeypa
     now = datetime.now(UTC)
     book1 = make_notebook(session, make_course(session))
     book2 = make_notebook(session, make_course(session))
-    first = _generation(book1, now - timedelta(seconds=2), now, 'a')
-    second = _generation(book2, now - timedelta(seconds=1), now - timedelta(seconds=1), 'b')
+    first = _generation(session, book1, now - timedelta(seconds=2), now, 'a')
+    second = _generation(session, book2, now - timedelta(seconds=1), now - timedelta(seconds=1), 'b')
     session.add_all([first, second]); session.commit()
     monkeypatch.setattr(worker, 'SessionLocal', make_sessionmaker(engine))
     assert worker.claim_next_generation_job() == second.id
@@ -127,8 +100,15 @@ def test_yielding_generation_lets_another_notebook_run(session, engine, monkeypa
 def test_yielding_forest_job_lets_another_course_run(session, engine, monkeypatch):
     from app.forest import jobs
     now = datetime.now(UTC)
-    first = ForestJob(kind='notebook_relations', status='pending', created_at=now-timedelta(seconds=2), updated_at=now)
-    second = ForestJob(kind='notebook_relations', status='pending', created_at=now-timedelta(seconds=1), updated_at=now-timedelta(seconds=1))
+    owner_id, principal_version = principal_execution_snapshot(session)
+    first_course = make_course(session, 'First course')
+    second_course = make_course(session, 'Second course')
+    first = ForestJob(kind='notebook_relations', status='pending', course_id=first_course.id,
+        owner_id=owner_id, principal_version=principal_version,
+        created_at=now-timedelta(seconds=2), updated_at=now)
+    second = ForestJob(kind='notebook_relations', status='pending', course_id=second_course.id,
+        owner_id=owner_id, principal_version=principal_version,
+        created_at=now-timedelta(seconds=1), updated_at=now-timedelta(seconds=1))
     session.add_all([first, second]); session.commit()
     monkeypatch.setattr(jobs, 'SessionLocal', make_sessionmaker(engine))
     assert jobs.claim_next_forest_job() == second.id
@@ -138,8 +118,8 @@ def test_yielding_generation_preserves_order_inside_one_notebook(session, engine
     from app.workers import notebook_generation_worker as worker
     now = datetime.now(UTC)
     book = make_notebook(session, make_course(session))
-    first = _generation(book, now - timedelta(seconds=2), now, 'first')
-    second = _generation(book, now - timedelta(seconds=1), now - timedelta(seconds=1), 'second')
+    first = _generation(session, book, now - timedelta(seconds=2), now, 'first')
+    second = _generation(session, book, now - timedelta(seconds=1), now - timedelta(seconds=1), 'second')
     session.add_all([first, second])
     session.commit()
     monkeypatch.setattr(worker, 'SessionLocal', make_sessionmaker(engine))

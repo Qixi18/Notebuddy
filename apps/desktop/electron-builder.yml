@@ -1,0 +1,50 @@
+# NoteBuddy 桌面打包配置（ADR-0018）
+#
+# 产物结构：
+#   app.asar     主进程（dist/main.js、dist/preload.js）
+#   web-dist/    Web 构建产物，由 app:// 协议处理器读取
+#
+# 打包前置：先在 apps/web 执行 `npm run build`。本配置不复制开发期 node_modules。
+
+appId: com.notebuddy.app
+productName: NoteBuddy
+copyright: Copyright © 2026 NoteBuddy
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - package.json
+
+# Web 产物在 apps/desktop 之外，必须显式带入 resources/web-dist。
+extraResources:
+  - from: ../web/dist
+    to: web-dist
+
+# 深链回调：notebuddy://auth/callback（ADR-0018 决定 4）。
+protocols:
+  - name: NoteBuddy
+    schemes:
+      - notebuddy
+
+asar: true
+asarUnpack:
+  - dist/preload.js
+
+win:
+  target:
+    - nsis
+  artifactName: ${productName}-${version}-setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: NoteBuddy
+
+# 未配置签名证书；发布前需补齐，否则 Windows SmartScreen 会告警。
+forceCodeSigning: false

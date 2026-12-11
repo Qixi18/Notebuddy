@@ -62,11 +62,11 @@ def test_validate_contrast_hard_gates() -> None:
 
 @pytest.fixture()
 def skill_db():
-    from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool
 
-    from app.db.database import Base
+    from app.core.identity import LOCAL_PRINCIPAL_ID
+    from app.db.database import engine
+    from app.db.identity_models import UserPrincipal
     from app.db.models import (
         Asset,
         Course,
@@ -79,13 +79,9 @@ def skill_db():
     )
     from app.notes.document import dump_document
 
-    engine = create_engine(
-        "sqlite+pysqlite:///:memory:",
-        connect_args={"check_same_thread": False}, poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
     with Session(engine) as db:
-        course = Course(name="软件工程")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        course = Course(name="软件工程", owner_id=LOCAL_PRINCIPAL_ID)
         node = KnowledgeNode(course_id=None, name="内聚")
         db.add(course)
         db.flush()
@@ -120,7 +116,7 @@ def skill_db():
         ))
         # 笔记内容现在存放在 Notebook 文档里（IR），技能素材从 Notebook 读取
         notebook = Notebook(
-            course_id=course.id, title="内聚与耦合", tree_slot=0,
+            course_id=course.id, owner_id=LOCAL_PRINCIPAL_ID, title="内聚与耦合", tree_slot=0,
             document_json=dump_document({
                 "type": "doc", "content": [{"type": "paragraph", "content": [
                     {"type": "text", "text": "内聚与耦合是模块设计的两个维度。"},

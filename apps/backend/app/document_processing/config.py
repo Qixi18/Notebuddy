@@ -10,6 +10,18 @@ from dataclasses import replace
 
 from app.core.config import settings
 
+DIRECT_FILE_POLICY = 'deepseek-original-file-v1'
+SOURCE_ROUTE = 'llm'  # Persisted route value used by existing jobs and clients.
+CLOUD_FILE_PARSER = 'deepseek-files'
+ORIGINAL_FILE_LABEL = '原文件'
+
+
+def uses_official_flash(config: dict) -> bool:
+    return (config.get('model') == 'deepseek-flash' and
+            str(config.get('base_url', '')).rstrip('/') in {
+                'https://api.deepseek.com', 'https://api.deepseek.com/v1',
+            })
+
 
 def resolve_route(value: str | None) -> str:
     route = value if isinstance(value, str) else settings.document_processing_route
@@ -18,51 +30,31 @@ def resolve_route(value: str | None) -> str:
     return route
 
 
+def direct_file_available(config: dict) -> bool:
+    return (uses_official_flash(config) and uses_official_flash({
+        'base_url': settings.deepseek_base_url, 'model': settings.deepseek_model,
+    }) and bool((settings.deepseek_api_key or '').strip()))
+
+
+def source_upload_limit() -> int:
+    from app.document_processing.adapters.deepseek_files import FILE_LIMIT_BYTES
+
+    return min(settings.max_upload_bytes, settings.llm_max_upload_bytes, FILE_LIMIT_BYTES)
+
+
 def route_limits(route: str) -> tuple[int, int]:
     if route == "llm":
         return settings.llm_max_upload_bytes, settings.llm_max_pages
     return settings.max_upload_bytes, settings.max_pages
 
 
-def provider_snapshot() -> dict:
+def provider_snapshot(*, for_source: bool = False) -> dict:
     from app.document_processing.engines.vision import config_snapshot
 
-    vision = config_snapshot()
-    mode = settings.llm_reading_mode
-    if mode not in {"hybrid", "vision"}:
-        raise ValueError("NOTEBOOK_LLM_READING_MODE 仅支持 hybrid 或 vision")
-    from app.document_processing.adapters.mineru import availability
-
-    return {"model": settings.deepseek_model, "base_url": settings.deepseek_base_url,
-            "timeout_seconds": settings.deepseek_timeout_seconds,
-            "vision": vision,
-            "vision_capability_fingerprint": _vision_fingerprint(vision),
-            "prompt_version": "llm-document-v1", "reading_mode": mode,
-            "local_parser": "mineru", "local_parser_version": availability()["version"],
-            "local_tier": "basic", "reading_policy": "hybrid-v1"}
-
-
-def ensure_vision_preflight() -> None:
-    from app.document_processing.engines.vision import (
-        VisionCapabilityError,
-        require_image_capability,
-    )
-
-    try:
-        require_image_capability()
-        from app.services.processing_budget import ensure_budget_ready
-        ensure_budget_ready("vision")
-        ensure_budget_ready("text")
-    except VisionCapabilityError as exc:
-        raise ValueError(str(exc)) from exc
-    except Exception as exc:
-        raise ValueError(str(exc)) from exc
-
-
-def _vision_fingerprint(config: dict) -> str:
-    from app.document_processing.engines.vision import config_fingerprint
-
-    return config_fingerprint(config)
+    provider = config_snapshot()
+    if for_source:
+        provider['direct_file'] = DIRECT_FILE_POLICY
+    return provider
 
 
 def asset_config(asset) -> dict:
@@ -81,9 +73,11 @@ def vision_client(config: dict, effective_vision: dict | None = None):
     from app.ai.deepseek import DeepSeekClient
     from app.document_processing.engines.vision import _settings
 
-    vision = effective_vision or _settings(
-        config.get("vision") if isinstance(config.get("vision"), dict) else None
-    )
+    # Old snapshots can include a separate vision identity. Only the frozen
+    # primary identity controls image requests, just as it controls text calls.
+    vision = effective_vision or _settings({
+        key: config[key] for key in ("base_url", "model", "timeout_seconds") if key in config
+    })
     return DeepSeekClient(replace(settings,
         deepseek_model=vision["model"] or "",
         deepseek_base_url=vision["base_url"] or "",

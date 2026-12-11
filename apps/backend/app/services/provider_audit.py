@@ -81,6 +81,10 @@ def estimate_token_cost(
     input_rate_per_million: float,
     output_rate_per_million: float,
 ) -> float | None:
+    from app.core.feature_flags import pricing_enabled
+
+    if not pricing_enabled():
+        return None
     if not usage or not (input_rate_per_million or output_rate_per_million):
         return None
     return round(

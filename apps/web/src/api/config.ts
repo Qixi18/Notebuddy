@@ -12,7 +12,7 @@ export type VisionCapabilityTestPayload = { base_url?: string; api_key?: string;
 export type VisionCapabilityStatus = { status: string; supports_image_input: boolean; model?: string | null; checked_at?: string | null; message?: string }
 export type OCRStatus = { enabled: boolean; available: boolean; status: string; provider: string; max_pages: number; language: string; timeout_seconds: number }
 export type ProcessingRoute = 'standard' | 'llm'
-export type Capabilities = { allowed_extensions: string[]; max_upload_bytes: number; max_pages: number; ocr: OCRStatus; default_processing_route?: ProcessingRoute; processing_routes?: Record<ProcessingRoute, { max_upload_bytes: number; max_pages: number }> }
+export type Capabilities = { allowed_extensions: string[]; max_upload_bytes: number; max_pages: number; ocr: OCRStatus; default_processing_route?: ProcessingRoute; direct_file_reading?: boolean; direct_file_max_upload_bytes?: number; processing_routes?: Record<ProcessingRoute, { max_upload_bytes: number; max_pages: number }> }
 
 export const configApi = {
   getSettings: () => request<SettingsStatus>('/api/v1/settings'),

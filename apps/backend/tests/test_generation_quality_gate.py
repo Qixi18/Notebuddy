@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.database import Base
+from app.db.database import engine
 from app.db.models import (
     Notebook,
     NotebookBlockSource,
@@ -22,17 +22,14 @@ from tests.notebook_fixtures import make_asset, make_course, make_notebook, pers
 
 
 @pytest.fixture()
-def file_db(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'quality-gate.db').as_posix()}",
-                           connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+def file_db():
+    return engine
 
 
 @pytest.fixture()
-def db(file_db):
+def db(file_db, local_request_principal):
     with Session(file_db, autoflush=False, expire_on_commit=False) as session:
+        session.commit()
         yield session
 
 

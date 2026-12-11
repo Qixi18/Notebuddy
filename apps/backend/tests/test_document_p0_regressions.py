@@ -3,6 +3,7 @@ from sqlalchemy import select
 from app.api.v1.materials import get_document_coverage
 from app.db.models import AssetProcessingJob, DocumentBlock, NotebookAsset, NotebookBlockSource
 from app.document_processing.service import create_parse_run, execute_parse_run
+from app.services.principal_registry import principal_execution_snapshot
 from tests.notebook_fixtures import make_asset, make_notebook, persist_ir
 
 pytest_plugins = ["tests.notebook_fixtures"]
@@ -67,11 +68,14 @@ def test_image_job_reuses_completed_run_and_retry_preserves_old_on_failure(
     from sqlalchemy.orm import sessionmaker
 
     from app.core.config import settings
+    from app.db import database
     from app.document_processing.service import current_run
     from app.workers import asset_worker
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(asset_worker, "SessionLocal", sessionmaker(engine, expire_on_commit=False))
+    test_sessions = sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(database, "SessionLocal", test_sessions)
+    monkeypatch.setattr(asset_worker, "SessionLocal", test_sessions)
     book = make_notebook(session, None)
     asset = make_asset(session, book, media_type="image", extension=".png")
     source = tmp_path / asset.storage_key
@@ -82,8 +86,10 @@ def test_image_job_reuses_completed_run_and_retry_preserves_old_on_failure(
     original_id = session.scalar(select(DocumentBlock.id).where(
         DocumentBlock.parse_run_id == run.id,
     ))
+    owner_id, principal_version = principal_execution_snapshot(session)
     job = AssetProcessingJob(asset_id=asset.id, notebook_id=book.id, owner_link_id=owner.id,
-                             kind="image_parse", status="processing")
+                             owner_id=owner_id, principal_version=principal_version,
+                             kind="image_parse", status="pending")
     session.add(job)
     session.commit()
 
@@ -91,15 +97,18 @@ def test_image_job_reuses_completed_run_and_retry_preserves_old_on_failure(
         raise RuntimeError("deliberate parse failure")
 
     monkeypatch.setattr(asset_worker, "execute_parse_run", fail)
+    assert asset_worker.claim_next_asset_job() == job.id
     asset_worker.process_asset_job(job.id)
     session.expire_all()
     assert session.get(AssetProcessingJob, job.id).status == "completed"
     assert current_run(session, asset.id).id == run.id
 
     retry = AssetProcessingJob(asset_id=asset.id, notebook_id=book.id, owner_link_id=owner.id,
-                               kind="image_reparse", status="processing")
+                               owner_id=owner_id, principal_version=principal_version,
+                               kind="image_reparse", status="pending")
     session.add(retry)
     session.commit()
+    assert asset_worker.claim_next_asset_job() == retry.id
     asset_worker.process_asset_job(retry.id)
     session.expire_all()
     assert session.get(AssetProcessingJob, retry.id).status == "failed"
@@ -113,19 +122,26 @@ def test_reading_pending_image_job_does_not_receive_finished_at(
     from sqlalchemy.orm import sessionmaker
 
     from app.core.config import settings
+    from app.db import database
     from app.document_processing.llm_reader import ReadingPending
     from app.workers import asset_worker
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(asset_worker, "SessionLocal", sessionmaker(engine, expire_on_commit=False))
+    test_sessions = sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(database, "SessionLocal", test_sessions)
+    monkeypatch.setattr(asset_worker, "SessionLocal", test_sessions)
     book = make_notebook(session, None)
     asset = make_asset(session, book, media_type="image", extension=".png")
     source = tmp_path / asset.storage_key
     source.parent.mkdir(parents=True)
     source.write_bytes(b"image")
+    owner_id, principal_version = principal_execution_snapshot(session)
     job = AssetProcessingJob(
-        asset_id=asset.id, notebook_id=book.id, owner_link_id="owner-probe",
-        kind="image_parse", status="processing",
+        asset_id=asset.id, notebook_id=book.id, owner_id=owner_id, principal_version=principal_version,
+        owner_link_id=session.scalar(select(NotebookAsset.id).where(
+            NotebookAsset.asset_id == asset.id,
+        )),
+        kind="image_parse", status="pending",
     )
     session.add(job)
     session.commit()
@@ -137,6 +153,7 @@ def test_reading_pending_image_job_does_not_receive_finished_at(
         ReadingPending("waiting for reading"),
     ))
 
+    assert asset_worker.claim_next_asset_job() == job.id
     asset_worker.process_asset_job(job.id)
 
     session.expire_all()

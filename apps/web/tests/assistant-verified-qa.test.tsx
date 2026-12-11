@@ -41,7 +41,6 @@ function thread(messages: ConversationMessage[], extra: { agentRun?: unknown } =
       personaName="莉艾尔"
       starters={[]}
       onStarter={() => undefined}
-      onFeedback={vi.fn(async () => true)}
       agentRun={extra.agentRun as never}
     />,
   )

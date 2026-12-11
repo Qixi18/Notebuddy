@@ -45,4 +45,4 @@ def test_model_relations_visit_all_targets_and_reject_invented_endpoint():
     assert visited == {f't{n}' for n in range(31)}
     with pytest.raises(ValueError, match='输入之外'):
         propose_relations(snapshot, lambda *a, **k: {'relations': [
-            {'source_key': 's0', 'target_key': 'foreign', 'relation_type': 'related', 'reason': 'invented'}]})
+            {'source_key': 's0', 'target_key': 'foreign', 'relation_type': 'related', 'reason': 'invented', 'importance': 4}]})

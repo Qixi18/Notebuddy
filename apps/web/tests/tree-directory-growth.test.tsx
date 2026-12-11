@@ -44,7 +44,9 @@ test.each(['home', 'forest'])('%s root creation reaches the real upload page and
   fireEvent.click(screen.getByRole('button', { name: '课程菜单：课程' }))
   // Root focus may bring the root into view before its menu opens.
   const camera = container.querySelector('.kt-canvas > g')?.getAttribute('transform')
-  fireEvent.click(screen.getByRole('button', { name: '新建笔记本' }))
+  const create = screen.getByRole('button', { name: '新建笔记本' }) as HTMLButtonElement
+  await waitFor(() => expect(create.disabled).toBe(false))
+  fireEvent.click(create)
   fireEvent.change(screen.getByLabelText('笔记本名称'), { target: { value: added.title } })
   fireEvent.click(screen.getByRole('button', { name: '创建并上传' }))
   await screen.findByRole('heading', { name: '本篇资料入口' })

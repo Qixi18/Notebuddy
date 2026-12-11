@@ -9,19 +9,18 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db.database import Base, get_db
+from app.core.identity import LOCAL_PRINCIPAL_ID
+from app.db.database import engine, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.models import Conversation, Course
 from app.main import app
 from app.services import agent_execution, assistant_execution
 from app.services.conversations import DEFAULT_CONVERSATION_TITLE, derive_conversation_title
 
 
-def _setup(tmp_path, title: str = DEFAULT_CONVERSATION_TITLE):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'naming.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def _setup(title: str = DEFAULT_CONVERSATION_TITLE):
     factory = sessionmaker(bind=engine, expire_on_commit=False)
 
     def test_db():
@@ -30,7 +29,8 @@ def _setup(tmp_path, title: str = DEFAULT_CONVERSATION_TITLE):
 
     app.dependency_overrides[get_db] = test_db
     with factory() as db:
-        course = Course(name="测试课程")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        course = Course(name="测试课程", owner_id=LOCAL_PRINCIPAL_ID)
         db.add(course)
         db.flush()
         conversation = Conversation(course_id=course.id, title=title)
@@ -65,8 +65,8 @@ def test_derive_title_prefixes_only_special_scopes_and_truncates() -> None:
     assert derive_conversation_title("  a   b  ", "course", None) == "a b"
 
 
-def test_first_message_renames_and_applies_scope(tmp_path, monkeypatch) -> None:
-    client, _factory, (course_id, conversation_id) = _setup(tmp_path)
+def test_first_message_renames_and_applies_scope(monkeypatch) -> None:
+    client, _factory, (course_id, conversation_id) = _setup()
     try:
         monkeypatch.setattr(assistant_execution, "run_answer", lambda *_a, **_k: _fake_answer())
         # 答疑页自动建的是「新对话」course 会话；首轮提问携带用户实际选择的范围
@@ -87,8 +87,8 @@ def test_first_message_renames_and_applies_scope(tmp_path, monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
-def test_second_message_keeps_title_and_ignores_scope_change(tmp_path, monkeypatch) -> None:
-    client, _factory, (course_id, conversation_id) = _setup(tmp_path)
+def test_second_message_keeps_title_and_ignores_scope_change(monkeypatch) -> None:
+    client, _factory, (course_id, conversation_id) = _setup()
     try:
         monkeypatch.setattr(assistant_execution, "run_answer", lambda *_a, **_k: _fake_answer())
         client.post(f"/api/v1/conversations/{conversation_id}/messages", json={"question": "第一问"})
@@ -107,8 +107,8 @@ def test_second_message_keeps_title_and_ignores_scope_change(tmp_path, monkeypat
         app.dependency_overrides.clear()
 
 
-def test_agent_transport_renames_too(tmp_path, monkeypatch) -> None:
-    client, _factory, (course_id, conversation_id) = _setup(tmp_path)
+def test_agent_transport_renames_too(monkeypatch) -> None:
+    client, _factory, (course_id, conversation_id) = _setup()
     try:
         def run_agent(*_a, **_k) -> Iterator[dict]:
             yield {"type": "final", **_fake_answer(), "mode": "agent", "suggestions": []}

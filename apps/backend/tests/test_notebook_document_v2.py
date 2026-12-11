@@ -5,11 +5,12 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 
-from app.db.database import Base, get_db
+from app.core.identity import LOCAL_PRINCIPAL_ID
+from app.db.database import engine, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.models import (
     Course,
     Notebook,
@@ -33,13 +34,9 @@ PNG_1PX = base64.b64decode(
 
 @pytest.fixture()
 def setup():
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
     with Session(engine, autoflush=False, expire_on_commit=False) as db:
-        course = Course(name="课程")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        course = Course(name="课程", owner_id=LOCAL_PRINCIPAL_ID)
         db.add(course)
         db.commit()
         app.dependency_overrides[get_db] = lambda: db

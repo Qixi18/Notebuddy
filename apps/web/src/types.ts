@@ -152,7 +152,13 @@ export type UploadResponse = {
   upload_batch_id?: string | null
 }
 
-export type NotebookGenerationInputStatus = {
+export type JobStageProgress = {
+  stage_label?: string | null
+  progress_percent?: number | null
+}
+
+export type NotebookGenerationInputStatus = JobStageProgress & {
+  material_id?: string | null
   processing_route?: 'standard' | 'llm'
   completed_pages?: number
   total_pages?: number
@@ -177,7 +183,7 @@ export type NotebookUploadBatch = {
   updated_at: string
   closed_at: string | null
   inputs: NotebookGenerationInputStatus[]
-  generation_jobs: Array<{ id: string; status: string }>
+  generation_jobs: Array<Pick<NotebookGenerationJob, 'id' | 'status'> & JobStageProgress>
 }
 
 export type AssetResource = {
@@ -198,15 +204,17 @@ export type AssetResource = {
 export type AssetProcessingBudget = {
   asset_id: string
   currency: 'CNY'
-  limit_fen: number
+  limit_fen: number | null
+  limit_enforced?: boolean
   settled_fen: number
   reserved_fen: number
-  remaining_fen: number
+  remaining_fen: number | null
   status: 'active' | 'exhausted' | 'uncertain' | 'overrun' | 'closed'
   reservations: Array<{ stage: string; reserved_fen: number; charged_fen: number | null; state: string }>
 }
 
 export type DocumentParseRunSummary = {
+  file_level_source?: boolean
   id: string; asset_id: string; status: string; is_current: boolean
   page_count: number; text_chars: number; quality_status: string
   quality: {
@@ -223,6 +231,7 @@ export type DocumentPage = {
   warnings: string[]; text_chars: number; render_url: string | null
 }
 export type DocumentBlock = {
+  original_pdf_page?: number | null
   block_id: string; page_number: number; type: string; level: number; text: string
   latex: string | null; confidence: number | null; extraction: string; warnings: string[]
   figure?: { kind: string; description: string | null; nodes: string[]; edges: string[];
@@ -238,7 +247,7 @@ export type DocumentCoverage = {
   blocks: Array<{ block_id: string; page_number: number; quote: string; citations: Array<{ notebook_id: string; notebook_title: string; block_id: string; page_number: number }> }>
 }
 
-export type AssetProcessingJob = {
+export type AssetProcessingJob = JobStageProgress & {
   id: string
   asset_id: string
   status: string
@@ -259,7 +268,7 @@ export type NotebookGenerationCandidate = {
   expires_at: string | null
 }
 
-export type NotebookGenerationJob = {
+export type NotebookGenerationJob = JobStageProgress & {
   processing_route?: 'standard' | 'llm'
   id: string
   notebook_id: string
@@ -396,9 +405,29 @@ export type NotebookDocumentResponse = {
   warning?: string | null
 }
 export type NotebookEditOperation = {
-  op: 'append' | 'insert_after_heading' | 'replace_section' | 'remove_section'
+  op: 'append' | 'insert_after_heading' | 'replace_section' | 'remove_section' | 'replace_selection'
   anchor?: string
   content?: string
+  before?: string
+  sources?: NotebookRevisionSource[]
+}
+export type NotebookRevisionSource = {
+  id: string
+  title: string
+  quote: string
+  page_number: number | null
+  url: string
+}
+export type NotebookRevisionIntent = 'clarify' | 'correct' | 'example' | 'custom'
+export type NotebookSelectionRevisionRequest = {
+  expected_revision: number
+  block_id: string
+  start: number | null
+  end: number | null
+  path: number[]
+  intent: NotebookRevisionIntent
+  instruction: string
+  request_id: string
 }
 export type NotebookEditSuggestion = {
   id: string
@@ -578,7 +607,7 @@ export type SettingsStatus = {
   deepseek: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null }
   embedding: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null }
   vision: { configured: boolean; masked_key: string | null; base_url: string | null; model: string | null; timeout_seconds: number | null; image_capability: { status: string; supports_image_input: boolean; model?: string | null; checked_at?: string | null } }
-  budget?: { limit_cny: string; currency: string; text: Record<string, string | number | boolean | null>; vision: Record<string, string | number | boolean | null>; fx_usd_cny: string; fx_source: string; fx_as_of: string; fx_buffer_percent: string }
+  budget?: { enabled?: boolean; limit_cny: string | null; limit_enforced?: boolean; currency: string; text?: Record<string, string | number | boolean | null>; vision?: Record<string, string | number | boolean | null>; fx_usd_cny?: string; fx_source?: string; fx_as_of?: string; fx_buffer_percent?: string }
   storage: { data_dir: string; database: string; max_upload_mb: number; processing_route?: 'standard' | 'llm' }
   limits: { allowed_extensions: string[]; editable_keys: string[]; secret_write_enabled: boolean; token_required: boolean }
   source: { env_path: string; env_exists: boolean; override_keys: string[] }

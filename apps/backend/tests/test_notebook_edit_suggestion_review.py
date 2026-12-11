@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 
 import pytest
 from sqlalchemy import select
@@ -56,16 +55,8 @@ pytest_plugins = ["tests.notebook_fixtures"]
 
 
 @pytest.fixture
-def checkpoint_ready(tmp_path, monkeypatch):
-    """删除路径会先做一次数据库检查点（备份），需要一个真实存在的 SQLite 文件。
-
-    session fixture 用内存库，与 ``settings.data_dir`` 下的文件库无关，所以这里
-    造一个临时 data_dir，让真实删除流程（含 checkpoint）跑完整，而不是把
-    ``_checkpoint`` 打桩绕过安全网。
-    """
+def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    with sqlite3.connect(tmp_path / "notebook.sqlite3") as connection:
-        connection.execute("CREATE TABLE IF NOT EXISTS _checkpoint_probe (id INTEGER PRIMARY KEY)")
     return tmp_path
 
 
@@ -271,7 +262,7 @@ def test_batch_apply_refuses_already_reviewed_suggestion(session):
     assert _body(session, book) == before
 
 
-def test_batch_apply_ignores_suggestions_of_deleted_notebook(session, checkpoint_ready):
+def test_batch_apply_ignores_suggestions_of_deleted_notebook(session, isolated_data_dir):
     course, book = _setup(session)
     suggestion_id = _propose(session, course, book, "笔记已删除。")
     delete_course_notebook(course.id, book.id, session)
@@ -288,7 +279,7 @@ def test_batch_apply_ignores_suggestions_of_deleted_notebook(session, checkpoint
     assert session.get(NotebookEditSuggestion, suggestion_id).status == "pending"
 
 
-def test_deleted_notebook_keeps_body_and_restores_into_course(session, checkpoint_ready):
+def test_deleted_notebook_keeps_body_and_restores_into_course(session, isolated_data_dir):
     course, book = _setup(session)
     document_json, revision = _body(session, book)
 
@@ -325,7 +316,7 @@ def test_deleted_notebook_keeps_body_and_restores_into_course(session, checkpoin
     assert _body(session, book) == (document_json, revision)
 
 
-def test_restored_notebook_can_still_reject_its_pending_suggestion(session, checkpoint_ready):
+def test_restored_notebook_can_still_reject_its_pending_suggestion(session, isolated_data_dir):
     course, book = _setup(session)
     suggestion_id = _propose(session, course, book, "删除再恢复后仍然可选。")
     delete_course_notebook(course.id, book.id, session)
@@ -362,6 +353,24 @@ def test_suggestion_route_adapters_preserve_service_contract(session):
         course.id, NotebookEditSuggestionBatchReview(suggestion_ids=[first, second]), session,
     )
     assert batch["updated"] == 2
+
+
+def test_suggestion_service_rejects_foreign_notebook_before_review(session, monkeypatch):
+    from app.services import notebook_suggestions, resource_scopes
+    from app.services.errors import ApplicationError
+
+    _course, book = _setup(session)
+    suggestion_id = _propose(session, _course, book, "私人建议")
+    before = _body(session, book)
+    monkeypatch.setattr(resource_scopes, "current_owner_id", lambda: "other-owner")
+    with pytest.raises(ApplicationError) as error:
+        notebook_suggestions.review_edit_suggestion(
+            session, book.id, suggestion_id,
+            notebook_suggestions.SuggestionReview("accept", before[1]),
+        )
+    assert error.value.status_code == 404
+    assert _body(session, book) == before
+    assert session.get(NotebookEditSuggestion, suggestion_id).status == "pending"
 
 
 def _other_course_with_body(session, name: str = "另一门课"):

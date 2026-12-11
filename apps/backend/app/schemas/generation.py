@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.services.job_progress import generation_job_progress
 
 
 class NotebookGenerationCreate(BaseModel):
@@ -41,3 +44,14 @@ class NotebookGenerationJobRead(BaseModel):
     parse_run_ids: list[str] = []
     plan: dict | None = None
     candidate: NotebookGenerationCandidateRead | None = None
+    stage_label: str | None = None
+    progress_percent: int | None = None
+
+    @model_validator(mode="after")
+    def derive_progress(self) -> Self:
+        label, percent = generation_job_progress(self.status)
+        if self.stage_label is None:
+            self.stage_label = label
+        if self.progress_percent is None:
+            self.progress_percent = percent
+        return self

@@ -14,6 +14,7 @@ import './features/home/home-courses.css'
 import './garden-theme.css'
 import './features/forest/botanical-surfaces.css'
 import './dialogs.css'
+import './features/auth/auth.css'
 
 const router = createBrowserRouter(appRoutes)
 

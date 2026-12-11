@@ -1,15 +1,14 @@
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.database import Base, get_db
-from app.db.models import Course, Quiz, QuizAttempt, QuizItem
+from app.db.database import engine, get_db
+from app.db.models import Quiz, QuizAttempt, QuizItem
 from app.main import app
+from tests.notebook_fixtures import make_course
 
 
-def test_quiz_api_scores_on_server_deduplicates_retries_and_scopes_courses(tmp_path) -> None:
-    engine = create_engine(f"sqlite:///{(tmp_path / 'quiz.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def test_quiz_api_scores_on_server_deduplicates_retries_and_scopes_courses() -> None:
     factory = sessionmaker(engine, expire_on_commit=False)
 
     def test_db():
@@ -19,9 +18,8 @@ def test_quiz_api_scores_on_server_deduplicates_retries_and_scopes_courses(tmp_p
     app.dependency_overrides[get_db] = test_db
     try:
         with factory() as db:
-            first_course, other_course = Course(name="First"), Course(name="Other")
-            db.add_all([first_course, other_course])
-            db.flush()
+            first_course = make_course(db, "First")
+            other_course = make_course(db, "Other")
             first_quiz = Quiz(course_id=first_course.id, title="First quiz")
             first_quiz.items.append(QuizItem(
                 seq=1, item_type="choice", stem="Choose A", options_json='["A","B"]',
@@ -72,4 +70,3 @@ def test_quiz_api_scores_on_server_deduplicates_retries_and_scopes_courses(tmp_p
                 assert db.scalar(select(func.count()).select_from(QuizAttempt)) == 1
     finally:
         app.dependency_overrides.clear()
-        engine.dispose()

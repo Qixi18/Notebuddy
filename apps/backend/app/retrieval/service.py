@@ -1,4 +1,4 @@
-﻿"""Two-path retrieval over Document IR and Notebook body.
+"""Two-path retrieval over Document IR and Notebook body.
 
 - Source-material path: current ParseRun -> DocumentChunk.
 - Notebook path: derived NotebookSection (rebuilt on every body save).
@@ -18,8 +18,10 @@ from dataclasses import dataclass
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.identity import current_principal
 from app.db.models import (
     Asset,
+    Course,
     DocumentChunk,
     DocumentParseRun,
     Material,
@@ -160,8 +162,10 @@ def _retrieve_documents(
     material_id: str | None,
     page_number: int | None,
 ) -> list[RetrievedChunk]:
+    from app.document_processing.config import CLOUD_FILE_PARSER, ORIGINAL_FILE_LABEL
+
     query = (
-        select(DocumentChunk, Asset, Notebook, Material)
+        select(DocumentChunk, Asset, Notebook, Material, DocumentParseRun.parser_name)
         .join(DocumentParseRun, DocumentParseRun.id == DocumentChunk.parse_run_id)
         .join(Asset, Asset.id == DocumentParseRun.asset_id)
         .join(NotebookAsset, and_(
@@ -179,6 +183,15 @@ def _retrieve_documents(
     )
     if course_id:
         query = query.where(Notebook.course_id == course_id)
+    # 主体存在时先按归属裁剪候选：course_id 为空（global 范围）时**不得**扫全库。
+    # 归属必须与 core.ownership.notebook_owner_id 一致：Notebook 自身 owner 优先，
+    # 为空时才继承课程 owner。用 OR 会把「Notebook 属于 A、课程属于 B」的笔记同时
+    # 暴露给 A 和 B，形成跨账户读取。
+    owner_id = _owner_id()
+    if owner_id is not None:
+        query = query.outerjoin(Course, Course.id == Notebook.course_id).where(
+            func.coalesce(Notebook.owner_id, Course.owner_id) == owner_id
+        )
     if material_id:
         material = db.get(Material, material_id)
         asset_id = material.asset_id if material is not None else material_id
@@ -199,8 +212,9 @@ def _retrieve_documents(
     query = query.limit(DOCUMENT_CHUNK_CANDIDATE_LIMIT)
     rows = db.execute(query).all()
     results: list[RetrievedChunk] = []
-    for chunk, asset, notebook, material in rows:
-        page_numbers = _json_list(chunk.page_numbers_json)
+    for chunk, asset, notebook, material, parser_name in rows:
+        original_file = parser_name == CLOUD_FILE_PARSER
+        page_numbers = [] if original_file else _json_list(chunk.page_numbers_json)
         if page_number and page_number not in page_numbers:
             continue
         lexical = _lexical_score(chunk.text, terms)
@@ -230,7 +244,8 @@ def _retrieve_documents(
             score=score,
             page_block_id=None,
             source_ref_id=None,
-            location_label=(f"第 {precise_page} 页" if precise_page else "跨页片段" if len(stable_pages) > 1 else None),
+            location_label=(ORIGINAL_FILE_LABEL if original_file else
+                            f"第 {precise_page} 页" if precise_page else "跨页片段" if len(stable_pages) > 1 else None),
             score_source="hybrid" if vector else "keyword",
             direct_support=lexical > 0 or vector >= 0.55,
             kind="document",
@@ -258,6 +273,12 @@ def _retrieve_notebooks(
         )
         .limit(NOTEBOOK_SECTION_LIMIT)
     )
+    owner_id = _owner_id()
+    if owner_id is not None:
+        # Same effective-owner rule as ``core.ownership.notebook_owner_id``.
+        query = query.outerjoin(Course, Course.id == Notebook.course_id).where(
+            func.coalesce(Notebook.owner_id, Course.owner_id) == owner_id
+        )
     rows = db.execute(query).all()
     results: list[RetrievedChunk] = []
     for section, notebook in rows:
@@ -281,6 +302,12 @@ def _retrieve_notebooks(
             notebook_revision=section.revision,
         ))
     return results
+
+
+def _owner_id() -> str | None:
+    """当前请求主体 id；Worker/单机模式下为 None（不做额外裁剪）。"""
+    principal = current_principal()
+    return principal.id if principal else None
 
 
 def _lexical_score(text: str, terms: list[str]) -> float:

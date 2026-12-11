@@ -1,16 +1,17 @@
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
-from app.db.database import Base
+from app.db.database import engine
 from app.db.models import Notebook, NotebookBlockSource, NotebookGenerationJob
-from app.document_processing.service import create_parse_run, execute_parse_run
+from app.document_processing.service import create_parse_run
 from app.notes.document import load_document
 from app.schemas.generation import NotebookGenerationCreate
 from app.workers import notebook_generation_worker as worker
+from tests.local_document_evaluation import evaluate_local_parse
 from tests.notebook_fixtures import make_asset, make_course, make_notebook
 
 
@@ -46,11 +47,10 @@ def _write_text_pdf(path: Path) -> None:
 
 
 @pytest.fixture()
-def file_db(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'e2e.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def file_db(local_request_principal):
+    with Session(engine) as db:
+        db.commit()
     yield engine
-    engine.dispose()
 
 
 def test_pdf_document_ir_flows_into_notebook_generation_with_source_citations(
@@ -77,7 +77,7 @@ def test_pdf_document_ir_flows_into_notebook_generation_with_source_citations(
         session.commit()
 
         parse_run = create_parse_run(session, asset=asset)
-        parsed = execute_parse_run(session, parse_run.id, source_path=pdf_path)
+        parsed = evaluate_local_parse(session, parse_run, asset, pdf_path)
         session.commit()
         assert parsed.run.status == "completed"
         assert parsed.ir.quality.generation_allowed is True
@@ -109,7 +109,7 @@ def test_image_ocr_flows_into_notebook_generation_with_source_citations(
 ):
     from app.api.v1.generation import create_generation_job
     from app.document_processing.engines.ocr import OcrLine, OcrResult
-    from app.document_processing.service import create_parse_run, execute_parse_run
+    from app.document_processing.service import create_parse_run
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "notebook_generator", "offline-extractive")
@@ -137,8 +137,7 @@ def test_image_ocr_flows_into_notebook_generation_with_source_citations(
         session.commit()
 
         parse_run = create_parse_run(session, asset=asset)
-        parsed = execute_parse_run(
-            session, parse_run.id, source_path=image_path,
+        parsed = evaluate_local_parse(session, parse_run, asset, image_path,
             ocr_available=True, vision_available=False, ocr_recognize=ocr,
         )
         session.commit()

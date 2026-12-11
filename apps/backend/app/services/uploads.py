@@ -24,9 +24,15 @@ from app.db.models import (
     new_id,
     utc_now,
 )
-from app.document_processing.config import provider_snapshot, resolve_route, route_limits
+from app.document_processing.config import (
+    SOURCE_ROUTE,
+    provider_snapshot,
+    source_upload_limit,
+)
 from app.notes.assets import AssetUnavailable
 from app.notes.notebook import bump_order_revision
+from app.services.principal_registry import principal_execution_snapshot
+from app.services.user_usage import assert_storage_quota
 
 logger = logging.getLogger(__name__)
 
@@ -43,12 +49,14 @@ class UploadRejected(ValueError):
         self.status_code = status_code
 
 
-def _validate_container(path: Path, extension: str, *, processing_route: str = "standard") -> None:
-    max_pages = route_limits(processing_route)[1]
+def _validate_container(path: Path, extension: str, *, direct_file: bool = False) -> None:
+    max_pages = settings.max_pages
     if extension == ".pdf":
         with path.open("rb") as source:
             if source.read(5) != b"%PDF-":
                 raise UploadRejected("文件扩展名是 PDF，但文件签名无效", 415)
+        if direct_file:
+            return  # DeepSeek validates page count and structure for the original upload.
         try:
             from pypdf import PdfReader
             page_count = len(PdfReader(str(path)).pages)
@@ -63,8 +71,8 @@ def _validate_container(path: Path, extension: str, *, processing_route: str = "
             required = {"ppt/presentation.xml"} if extension == ".pptx" else {"word/document.xml", "[Content_Types].xml"}
             if not required.issubset(names) or archive.testzip() is not None:
                 raise UploadRejected(f"文件不是可读取的 {extension[1:].upper()}", 415)
-        if processing_route == "llm":
-            return  # Office rendering validates actual page count after conversion.
+        if direct_file:
+            return
         if extension == ".pptx":
             from pptx import Presentation
 
@@ -130,7 +138,7 @@ def _fsync_directory(path: Path) -> None:
 
 
 def reconcile_staged_document_assets(db: Session, *, limit: int = 50) -> int:
-    """Finish or quarantine document uploads left between SQLite and rename."""
+    """Finish or quarantine document uploads interrupted between database and file rename."""
     assets = db.scalars(select(Asset).where(
         Asset.state == "staging", Asset.media_type == "document",
     ).order_by(Asset.created_at).limit(limit)).all()
@@ -209,19 +217,9 @@ def ingest_document(
     allow_duplicate: bool = False, idempotency_key: str | None = None,
     notebook_id: str | None = None,
     upload_batch_id: str | None = None,
-    processing_route: str | None = None,
 ) -> tuple[Material, ProcessingJob]:
-    try:
-        route = resolve_route(processing_route)
-    except ValueError as exc:
-        raise UploadRejected(str(exc), 422) from exc
-    if route == "llm":
-        from app.document_processing.config import ensure_vision_preflight
-        try:
-            ensure_vision_preflight()
-        except ValueError as exc:
-            raise UploadRejected(str(exc), 409) from exc
-    max_bytes, _ = route_limits(route)
+    route = SOURCE_ROUTE
+    max_bytes = source_upload_limit()
     extension = Path(filename).suffix.lower()
     if extension not in settings.allowed_extensions:
         raise UploadRejected("当前支持 PPTX、PDF 和 DOCX 文件", 415)
@@ -237,9 +235,14 @@ def ingest_document(
         if book.course_id != course_id:
             raise UploadRejected("所选笔记不属于该课程", 409)
     notebook_id = book.id
-    key = hashlib.sha256(f"{notebook_id}:{route}:{idempotency_key}".encode()).hexdigest() if idempotency_key else None
-    if key:
-        prior = db.scalar(select(ProcessingJob).where(ProcessingJob.idempotency_key == key))
+    keys = [hashlib.sha256(f"{notebook_id}:{item}:{idempotency_key}".encode()).hexdigest()
+            for item in (route, "standard")] if idempotency_key else []
+    key = keys[0] if keys else None
+    prior_upload = select(ProcessingJob).where(ProcessingJob.idempotency_key.in_(keys)).order_by(
+        (ProcessingJob.idempotency_key == key).desc(), ProcessingJob.created_at, ProcessingJob.id,
+    ).limit(1)
+    if keys:
+        prior = db.scalar(prior_upload)
         if prior is not None:
             if prior.material.notebook_id != notebook_id:
                 raise UploadRejected("重复请求不属于当前笔记", 409)
@@ -266,14 +269,15 @@ def ingest_document(
             os.fsync(output.fileno())
         if size == 0:
             raise UploadRejected("文件为空或无法读取", 415)
-        _validate_container(temporary, extension, processing_route=route)
+        _validate_container(temporary, extension, direct_file=True)
         content_hash = digest.hexdigest()
-        # Recheck after taking the SQLite write lock: concurrent retries may
+        owner_id, principal_version = principal_execution_snapshot(db, lock=True)
+        # Recheck after locking the notebook row: concurrent retries may
         # both have passed the early lookup while streaming their files.
         db.execute(update(Notebook).where(Notebook.id == notebook_id).values(
             order_revision=Notebook.order_revision))
-        if key:
-            prior = db.scalar(select(ProcessingJob).where(ProcessingJob.idempotency_key == key))
+        if keys:
+            prior = db.scalar(prior_upload)
             if prior is not None:
                 material = prior.material
                 db.commit()
@@ -284,6 +288,7 @@ def ingest_document(
         ))
         if duplicate is not None and not allow_duplicate:
             raise UploadRejected(f"该笔记已上传相同文件：{duplicate.lecture_title}。如需作为新讲次导入，请确认。", 409)
+        assert_storage_quota(db, owner_id, size)
         material_id = new_id()
         # Serialize chapter allocation with reorders and other uploads.
         bump_order_revision(db, book.course_id, notebook_id)
@@ -301,7 +306,7 @@ def ingest_document(
             original_name=Path(filename).name[:255], storage_key=storage_key,
             byte_size=size, sha256=content_hash, state="staging",
             created_at=created_at, verified_at=None, upload_batch_id=upload_batch_id,
-            processing_route=route, processing_config_json=json.dumps(provider_snapshot()),
+            processing_route=route, processing_config_json=json.dumps(provider_snapshot(for_source=True)),
         )
         material = Material(
             id=material_id, asset_id=material_id, course_id=None, notebook_id=notebook_id,
@@ -313,7 +318,10 @@ def ingest_document(
             processing_route=route,
             chapter_order=0 if last_order is None else last_order + 1,
         )
-        job = ProcessingJob(material_id=material_id, kind="parse_material", idempotency_key=key)
+        job = ProcessingJob(
+            material_id=material_id, kind="parse_material", idempotency_key=key,
+            owner_id=owner_id, principal_version=principal_version,
+        )
         db.add_all([
             asset,
             NotebookAsset(notebook_id=notebook_id, asset_id=material_id,
@@ -334,7 +342,7 @@ def ingest_document(
             db.rollback()
             logger.exception("Could not finalize staged document Asset %s", material_id)
         except Exception:
-            # The final rename may have succeeded while SQLite commit failed;
+            # The final rename may have succeeded while the database commit failed;
             # the reconciler checks both paths and the stored SHA-256.
             db.rollback()
             logger.exception("Could not mark document Asset %s ready", material_id)

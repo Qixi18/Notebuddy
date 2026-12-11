@@ -4,8 +4,8 @@
 
 1. 只允许写入 `EDITABLE_KEYS` 白名单内的键，其余配置（数据目录、数据库地址等）
    永远不可通过 API 修改。
-2. 本地单用户默认允许通过设置面板写入 API Key；显式设置
-   `NOTEBOOK_ALLOW_SECRET_WRITE=false` 可关闭。若配置了 `NOTEBOOK_SETTINGS_TOKEN`，
+2. 默认禁止通过设置面板写入 API Key；显式设置
+   `NOTEBOOK_ALLOW_SECRET_WRITE=true` 可开启。若配置了 `NOTEBOOK_SETTINGS_TOKEN`，
    写入必须携带匹配的 `X-Notebook-Settings-Token`。共享部署须另行配置访问控制。
 3. 写入采用「先备份、后原子替换」：`.env` 会先复制一份到 `data/backups/`，
    再通过临时文件 `os.replace` 原子落盘，失败不会破坏原文件。
@@ -89,12 +89,10 @@ def skip_key_verification() -> bool:
 
 
 def allow_secret_write() -> bool:
-    """本地单用户场景默认允许密钥写入，显式设置为 0/false/no/off 才关闭。
+    """Only an explicit opt-in permits API key writes from the settings panel."""
+    from app.core.feature_flags import enabled
 
-    远端共享场景应显式关闭密钥写入，或在独立访问控制之后启用并配置口令。
-    """
-    value = os.getenv("NOTEBOOK_ALLOW_SECRET_WRITE", "true").strip().lower()
-    return value not in {"0", "false", "no", "off"}
+    return enabled("NOTEBOOK_ALLOW_SECRET_WRITE")
 
 
 def settings_token() -> str | None:
@@ -145,7 +143,7 @@ def build_status() -> dict[str, object]:
 
     return {
         "deepseek": {
-            "configured": bool(deepseek_key),
+            "configured": bool((deepseek_key or "").strip()),
             "masked_key": mask_secret(deepseek_key),
             "base_url": settings.deepseek_base_url,
             "model": settings.deepseek_model,
@@ -172,7 +170,7 @@ def build_status() -> dict[str, object]:
         "budget": __import__("app.services.processing_budget", fromlist=["pricing_status"]).pricing_status(),
         "storage": {
             "data_dir": str(settings.data_dir),
-            "database": str(settings.data_dir / "notebook.sqlite3"),
+            "database": "PostgreSQL (DATABASE_URL)",
             "max_upload_mb": current_upload_mb(),
             "processing_route": settings.document_processing_route,
         },
@@ -437,9 +435,10 @@ def _apply_to_process(sanitized: dict[str, str]) -> None:
     for key, value in sanitized.items():
         os.environ[key] = value
 
-    env_values = read_env_values()
-    settings.deepseek_api_key = env_values.get("DEEPSEEK_API_KEY") or None
-    settings.embedding_api_key = env_values.get("EMBEDDING_API_KEY") or None
+    if "DEEPSEEK_API_KEY" in sanitized:
+        settings.deepseek_api_key = sanitized["DEEPSEEK_API_KEY"] or None
+    if "EMBEDDING_API_KEY" in sanitized:
+        settings.embedding_api_key = sanitized["EMBEDDING_API_KEY"] or None
     if "DEEPSEEK_MODEL" in sanitized:
         settings.deepseek_model = sanitized["DEEPSEEK_MODEL"] or settings.deepseek_model
     if "DEEPSEEK_BASE_URL" in sanitized:
@@ -454,4 +453,47 @@ def _apply_to_process(sanitized: dict[str, str]) -> None:
         settings.max_upload_bytes = int(sanitized["NOTEBOOK_MAX_UPLOAD_MB"]) * 1024 * 1024
     if "NOTEBOOK_DOCUMENT_PROCESSING_ROUTE" in sanitized:
         settings.document_processing_route = sanitized["NOTEBOOK_DOCUMENT_PROCESSING_ROUTE"]
+
+
+class DeepSeekWorkerSettings:
+    """Adopt changes from the settings panel between jobs in the separate worker."""
+
+    _keys = ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL", "DEEPSEEK_TIMEOUT_SECONDS")
+
+    def __init__(self) -> None:
+        self._enabled = os.getenv("PYTHON_DOTENV_DISABLED", "").lower() not in {"1", "true", "yes", "y", "t"}
+        self._stamp = self._file_stamp() if self._enabled else None
+        self._values = self._read_values() if self._stamp is not None else {}
+
+    @staticmethod
+    def _file_stamp() -> tuple[int, int, int] | None:
+        try:
+            stat = ENV_PATH.stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+    @classmethod
+    def _read_values(cls) -> dict[str, str]:
+        return {
+            key: value for key, value in read_env_values().items()
+            if key in cls._keys
+        }
+
+    def refresh(self) -> None:
+        if not self._enabled:
+            return
+        stamp = self._file_stamp()
+        if stamp == self._stamp:
+            return
+        values = self._read_values()
+        updates = {}
+        for key in self._keys:
+            if values.get(key) == self._values.get(key):
+                continue
+            if key in values or key == "DEEPSEEK_API_KEY":
+                updates[key] = _sanitize(key, values.get(key, ""))
+        _apply_to_process(updates)
+        self._stamp = stamp
+        self._values = values
 

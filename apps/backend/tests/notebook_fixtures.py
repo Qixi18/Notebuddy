@@ -6,11 +6,11 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from app.db.database import Base
+from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal, current_principal
+from app.db.database import engine as business_engine
+from app.db.identity_models import UserPrincipal
 from app.db.models import (
     Asset,
     Course,
@@ -32,32 +32,53 @@ from app.document_processing.service import persist_existing_ir
 
 @pytest.fixture()
 def engine():
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+    return business_engine
 
 
 @pytest.fixture()
 def session(engine):
-    with Session(engine, autoflush=False, expire_on_commit=False) as db:
-        yield db
+    token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
+    try:
+        with Session(engine, autoflush=False, expire_on_commit=False) as db:
+            _ensure_test_principal(db, LOCAL_PRINCIPAL_ID)
+            # The HTTP identity middleware uses its own database session.
+            db.commit()
+            yield db
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
 
 
-def make_course(db: Session, name: str = "课程") -> Course:
-    course = Course(name=name)
+def _ensure_test_principal(db: Session, principal_id: str) -> None:
+    if db.get(UserPrincipal, principal_id) is None:
+        db.add(UserPrincipal(
+            id=principal_id, kind="user", status="active", status_version=1,
+        ))
+        db.flush()
+
+
+def _test_owner_id(owner_id: str | None = None) -> str:
+    principal = current_principal()
+    return owner_id or (principal.id if principal is not None else LOCAL_PRINCIPAL_ID)
+
+
+def make_course(db: Session, name: str = "课程", *, owner_id: str | None = None) -> Course:
+    owner = _test_owner_id(owner_id)
+    _ensure_test_principal(db, owner)
+    course = Course(name=name, owner_id=owner)
     db.add(course)
     db.flush()
     return course
 
 
-def make_notebook(db: Session, course: Course | None, title: str = "笔记") -> Notebook:
+def make_notebook(
+    db: Session, course: Course | None, title: str = "笔记", *, owner_id: str | None = None,
+) -> Notebook:
+    owner = _test_owner_id(owner_id or (course.owner_id if course is not None else None))
+    _ensure_test_principal(db, owner)
 
     book = Notebook(
         id=str(uuid.uuid4()), course_id=course.id if course else None, title=title,
+        owner_id=owner,
         tree_slot=0, display_order=0, is_default=True,
         document_json='{"schema_version":2,"doc":{"type":"doc","content":[]}}',
         document_revision=0,

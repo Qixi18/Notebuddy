@@ -2,20 +2,32 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { matchPath, useLocation } from 'react-router-dom'
 
 import { api } from '../../api'
+import { getExpectedUserId } from '../../api/http'
 import { useConversation } from '../conversation/useConversation'
 import { resolveConversationCourseId } from './currentCourse'
-import type { Course, Job, KnowledgeGraph, Material, Page } from '../../types'
+import { readStorage, writeStorage } from '../../utils/safeStorage'
+import type { Course, Job, KnowledgeGraph, Material, NotebookSummary, Page } from '../../types'
 
 const emptyGraph: KnowledgeGraph = { nodes: [], edges: [] }
+const assistantCourseStorageKey = () => {
+  const ownerId = getExpectedUserId()
+  return ownerId ? `notebuddy.user.${encodeURIComponent(ownerId)}.assistant.course` : 'notebuddy.assistant.course'
+}
+type AssistantNotebook = Pick<NotebookSummary, 'id' | 'title'>
+type AssistantSelection = { page: string; courseId: string; notebook?: AssistantNotebook }
 
 export function useWorkspaceState() {
   const location = useLocation()
   const courseId = matchPath('/courses/:courseId/*', location.pathname)?.params.courseId
-  const notebookConversationId = matchPath('/courses/:courseId/notebooks/:notebookId', location.pathname)?.params.notebookId
+  const routeNotebookId = matchPath('/courses/:courseId/notebooks/:notebookId', location.pathname)?.params.notebookId
     ?? matchPath('/notebooks/unbound/:notebookId', location.pathname)?.params.notebookId
+  const isAssistantPage = Boolean(matchPath('/courses/:courseId/assistant', location.pathname))
+  const assistantPage = courseId || routeNotebookId ? location.pathname : ''
   const currentCourseId = useRef(courseId)
   currentCourseId.current = courseId
   const [courses, setCourses] = useState<Course[]>([])
+  const [assistantCourseId, setAssistantCourseId] = useState(() => readStorage(assistantCourseStorageKey()) ?? undefined)
+  const [assistantSelection, setAssistantSelection] = useState<AssistantSelection>()
   const [coursesLoading, setCoursesLoading] = useState(true)
   const [courseContentLoading, setCourseContentLoading] = useState(false)
   const [materials, setMaterials] = useState<Material[]>([])
@@ -37,17 +49,30 @@ export function useWorkspaceState() {
   const [documentDirty, setDocumentDirty] = useState(false)
 
   const course = courses.find((item) => item.id === courseId)
-  /* 悬浮球要在任何页面都能提问，所以要有一个课程落点：URL 课程优先，
-     否则落到最近访问过的课程（详见 features/workspace/currentCourse.ts） */
-  const conversationCourseId = useMemo(
-    () => resolveConversationCourseId(courseId, courses, (key) => localStorage.getItem(key)),
-    [courseId, courses],
-  )
+  const selection = !isAssistantPage && assistantSelection?.page === assistantPage
+    && courses.some((item) => item.id === assistantSelection.courseId) ? assistantSelection : undefined
+  const selectedAssistantNotebook = selection?.notebook
+  const assistantNotebookId = selection ? selectedAssistantNotebook?.id ?? null : routeNotebookId ?? null
+  // 首次打开沿用页面上下文；显式选中的范围只用于悬浮答疑，不改变页面本身。
+  const conversationCourseId = selection?.courseId ?? courseId ?? (routeNotebookId ? undefined
+    : courses.find((item) => item.id === assistantCourseId)?.id ?? resolveConversationCourseId(undefined, courses, readStorage))
+  const selectAssistantCourse = useCallback((id: string) => {
+    if (!courses.some((item) => item.id === id)) return
+    setAssistantSelection({ page: assistantPage, courseId: id })
+    if (!assistantPage) {
+      setAssistantCourseId(id)
+      writeStorage(assistantCourseStorageKey(), id)
+    }
+  }, [assistantPage, courses])
+  const selectAssistantNotebook = useCallback((notebook: AssistantNotebook | undefined, targetCourseId = conversationCourseId) => {
+    if (!targetCourseId || !courses.some((item) => item.id === targetCourseId)) return
+    setAssistantSelection({ page: assistantPage, courseId: targetCourseId, notebook })
+  }, [assistantPage, conversationCourseId, courses])
   // Notebook routes own their transcript directly. An unbound Notebook must
   // never inherit the most recently visited course as a synthetic owner.
   const conversation = useConversation(
-    notebookConversationId ? undefined : conversationCourseId,
-    notebookConversationId,
+    assistantNotebookId ? undefined : conversationCourseId,
+    assistantNotebookId ?? undefined,
   )
 
   useEffect(() => {
@@ -56,7 +81,11 @@ export function useWorkspaceState() {
     void api.visitCourse(courseId).then(({ last_opened_at }) => {
       if (!active) return
       setCourses(current => current.map(item => item.id === courseId ? { ...item, last_opened_at } : item))
-      try { localStorage.setItem(`notebuddy.course.${courseId}.lastVisited`, last_opened_at) } catch { /* Server remains the recency source. */ }
+      const ownerId = getExpectedUserId()
+      const key = ownerId
+        ? `notebuddy.user.${encodeURIComponent(ownerId)}.course.${courseId}.lastVisited`
+        : `notebuddy.course.${courseId}.lastVisited`
+      try { localStorage.setItem(key, last_opened_at) } catch { /* Server remains the recency source. */ }
     }).catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : '课程访问时间保存失败') })
     return () => { active = false }
   }, [courseId, course?.id, location.pathname])
@@ -174,12 +203,12 @@ export function useWorkspaceState() {
     return created
   }
 
-  async function uploadMaterial(file: File, lectureTitle: string, notebookId: string, topicTitle = '', allowDuplicate = false, batchId?: string, processingRoute?: 'standard' | 'llm') {
+  async function uploadMaterial(file: File, lectureTitle: string, notebookId: string, topicTitle = '', allowDuplicate = false, batchId?: string) {
     if (!courseId) throw new Error('请先选择课程')
     try {
       setBusy(true)
       setError(undefined)
-      const result = await api.uploadMaterial(courseId, file, lectureTitle, notebookId, topicTitle, allowDuplicate, undefined, batchId, processingRoute)
+      const result = await api.uploadMaterial(courseId, file, lectureTitle, notebookId, topicTitle, allowDuplicate, undefined, batchId)
       if (currentCourseId.current === courseId) {
         setJob(result.job)
         setSelectedMaterialId(result.material.id)
@@ -218,23 +247,15 @@ export function useWorkspaceState() {
     }
   }
 
-  async function requestOCR(materialId: string) {
-    try {
-      setError(undefined)
-      const nextJob = await api.requestOCR(materialId)
-      setJob(nextJob)
-      await refreshMaterials(courseId!)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'OCR 请求失败')
-    }
-  }
-
   const workspace = useMemo(() => ({
     courses,
     courseId,
     course,
-    /** 会话实际挂靠的课程：URL 课程，或没有 URL 课程时的最近访问课程 */
     conversationCourseId,
+    assistantNotebookId,
+    selectedAssistantNotebook,
+    selectAssistantCourse,
+    selectAssistantNotebook,
     coursesLoading,
     courseContentLoading,
     materials,
@@ -256,10 +277,9 @@ export function useWorkspaceState() {
     uploadMaterial,
     retryMaterial,
     reparseMaterial,
-    requestOCR,
     refreshCourses,
     refreshCurrentMaterials: () => courseId ? refreshMaterials(courseId) : Promise.resolve(),
-  }), [courses, courseId, conversationCourseId, course, coursesLoading, courseContentLoading, materials, selectedMaterialId, pages, selectedPageNumber, graph, job, conversation, busy, documentDirty, error, createCourse, uploadMaterial, retryMaterial, reparseMaterial, requestOCR, refreshCourses])
+  }), [courses, courseId, conversationCourseId, assistantNotebookId, selectedAssistantNotebook, selectAssistantCourse, selectAssistantNotebook, course, coursesLoading, courseContentLoading, materials, selectedMaterialId, pages, selectedPageNumber, graph, job, conversation, busy, documentDirty, error, createCourse, uploadMaterial, retryMaterial, reparseMaterial, refreshCourses])
 
   return workspace
 }

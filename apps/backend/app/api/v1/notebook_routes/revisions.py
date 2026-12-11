@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.core.ownership import current_owner_id, owned_course, owned_notebook
 from app.db.database import get_db
 from app.schemas.notebook import (
     NotebookDocumentRead,
@@ -22,9 +23,18 @@ from app.services.notebook_document import (
 router = APIRouter()
 
 
+def _guard(db: Session, *, notebook_id: str, course_id: str | None = None) -> None:
+    """历史与恢复同样属于核心资产，必须先确认归属（ADR-0021）。"""
+    owner_id = current_owner_id()
+    if course_id is not None:
+        owned_course(db, course_id, owner_id)
+    owned_notebook(db, notebook_id, owner_id)
+
+
 @router.get("/notebooks/{notebook_id}/revisions",
             response_model=list[NotebookRevisionSummary])
 def list_unbound_revisions(notebook_id: str, db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id)
     return list_notebook_revisions_service(db, notebook_id)
 
 
@@ -32,6 +42,7 @@ def list_unbound_revisions(notebook_id: str, db: Session = Depends(get_db)):
             response_model=NotebookRevisionRead)
 def read_unbound_revision(notebook_id: str, revision: int,
                           db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id)
     return get_notebook_revision(db, notebook_id, revision)
 
 
@@ -40,6 +51,7 @@ def read_unbound_revision(notebook_id: str, revision: int,
 def restore_unbound_revision(notebook_id: str, revision: int,
                              payload: NotebookRestoreRequest,
                              db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id)
     return restore_notebook_document_payload(
         db, notebook_id, revision, payload.expected_revision,
         refresh_relations=False,
@@ -49,6 +61,7 @@ def restore_unbound_revision(notebook_id: str, revision: int,
 @router.get("/courses/{course_id}/notebooks/{notebook_id}/revisions",
             response_model=list[NotebookRevisionSummary])
 def list_notebook_revisions(course_id: str, notebook_id: str, db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id, course_id=course_id)
     return list_notebook_revisions_service(db, notebook_id, course_id=course_id)
 
 
@@ -56,6 +69,7 @@ def list_notebook_revisions(course_id: str, notebook_id: str, db: Session = Depe
             response_model=NotebookRevisionRead)
 def read_notebook_revision(course_id: str, notebook_id: str, revision: int,
                            db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id, course_id=course_id)
     return get_notebook_revision(db, notebook_id, revision, course_id=course_id)
 
 
@@ -63,6 +77,7 @@ def read_notebook_revision(course_id: str, notebook_id: str, revision: int,
              response_model=NotebookDocumentRead)
 def restore_notebook_revision(course_id: str, notebook_id: str, revision: int,
                               payload: NotebookRestoreRequest, db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id, course_id=course_id)
     return restore_notebook_document_payload(
         db, notebook_id, revision, payload.expected_revision,
         course_id=course_id, refresh_relations=True,

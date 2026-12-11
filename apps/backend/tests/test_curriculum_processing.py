@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import time
 from contextlib import contextmanager
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +15,8 @@ from sqlalchemy import select
 from app.ai.deepseek import DeepSeekError
 from app.core.config import settings
 from app.db.database import get_db
-from app.db.models import CurriculumImport, ForestJob
+from app.db.identity_models import UserSystemPolicy
+from app.db.models import Course, CurriculumImport, ForestJob
 from app.document_processing.checkpoints import WorkPending
 from app.forest import curriculum_reading
 from app.forest.curriculum import create_import, extract_curriculum
@@ -69,6 +72,112 @@ def test_llm_route_without_model_configuration_is_rejected_before_enqueue(client
                            data={"text": "Course | 1", "processing_route": "llm"})
     assert response.status_code == 422
     assert session.scalar(select(ForestJob)) is None
+
+
+def test_curriculum_upload_enforces_account_storage_quota(client, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    document = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(300, 400)
+    writer.write(document)
+    contents = document.getvalue()
+    session.get(UserSystemPolicy, 1).registered_storage_bytes = len(contents)
+    session.commit()
+
+    def upload():
+        return client.post("/api/v1/forest/curriculum-imports", data={"processing_route": "standard"},
+                           files={"file": ("curriculum.pdf", contents)})
+
+    accepted = upload()
+    assert accepted.status_code == 201, accepted.text
+    rejected = upload()
+    assert rejected.status_code == 413, rejected.text
+    [record] = session.scalars(select(CurriculumImport)).all()
+    [job] = session.scalars(select(ForestJob)).all()
+    assert record.id == accepted.json()["id"] == job.curriculum_import_id
+    [original] = settings.originals_dir.iterdir()
+    assert original.name == record.stored_filename
+    assert original.read_bytes() == contents
+
+
+@pytest.mark.parametrize('extension', ['pdf', 'docx'])
+def test_new_file_uses_original_file_and_keeps_preview_separate_from_confirmation(
+    client, session, tmp_path, monkeypatch, extension,
+):
+    from docx import Document
+
+    monkeypatch.setattr(settings, 'data_dir', tmp_path)
+    monkeypatch.setattr(settings, 'document_processing_route', 'standard')
+    monkeypatch.setattr(settings, 'deepseek_api_key', 'test-key')
+    monkeypatch.setattr(settings, 'deepseek_base_url', 'https://api.deepseek.com')
+    monkeypatch.setattr(settings, 'deepseek_model', 'deepseek-flash')
+    file = BytesIO()
+    if extension == 'pdf':
+        writer = PdfWriter()
+        writer.add_blank_page(300, 400)
+        writer.write(file)
+    else:
+        doc = Document()
+        doc.add_paragraph('课程名称：离散数学')
+        doc.save(file)
+
+    uploads = []
+
+    def upload(_http, _key, path, **kwargs):
+        assert path.read_bytes() == file.getvalue()
+        assert kwargs['image'] is False
+        uploads.append(kwargs['remote_name'])
+        return {'id': 'file-api-curriculum', 'expires_at': time.time() + 3600}
+
+    monkeypatch.setattr(curriculum_reading, 'upload_source', upload)
+    monkeypatch.setattr(curriculum_reading, 'find_uploaded_source', lambda *_args, **_kwargs: {
+        'id': 'file-api-curriculum', 'expires_at': time.time() + 3600,
+    })
+
+    class OriginalFileModel(CurriculumModel):
+        settings = SimpleNamespace(deepseek_api_key='test-key')
+        last_finish_reason = 'stop'
+
+        def complete(self, messages, **kwargs):
+            self.reads.append(messages[-1]['content'][0])
+            return ('## 第 2 学期\n## 专业课程\n'
+                    '| 课程名称 | 学分 | 学时 | 先修课程 |\n| --- | --- | --- | --- |\n'
+                    '| 离散数学 | 3 | 48 | 线性代数 |')
+
+        def complete_json(self, messages, **kwargs):
+            units = json.loads(messages[-1]['content'])
+            self.batches.append(units)
+            row = next(unit for unit in units if unit['source_excerpt'].startswith('离散数学 |'))
+            return {'rows': [{'key': row['key'], 'name': '离散数学', 'credits': 3,
+                              'hours': 48, 'prerequisites': ['线性代数']}]}
+
+    response = client.post('/api/v1/forest/curriculum-imports',
+                           files={'file': (f'curriculum.{extension}', file.getvalue())})
+    assert response.status_code == 201, response.text
+    body = response.json()
+    job = session.get(ForestJob, body['job_id'])
+    assert json.loads(job.source_snapshot_json)['provider']['direct_file'] == 'deepseek-original-file-v1'
+    assert 'test-key' not in job.source_snapshot_json
+    record = session.get(CurriculumImport, body['id'])
+    model = OriginalFileModel()
+    with pytest.raises(WorkPending):
+        extract_curriculum(session, record, client=model, max_new_steps=1)
+    assert model.reads == []
+    extract_curriculum(session, record, client=model)
+    session.commit()
+    assert len(uploads) == 1
+    assert model.reads == [{'type': 'file', 'file_id': 'file-api-curriculum'}]
+    assert session.scalar(select(Course)) is None
+    preview_url = f'/api/v1/forest/curriculum-imports/{record.id}'
+    preview = client.get(preview_url).json()
+    [row] = preview['rows']
+    assert preview['mode'] == 'deepseek_files'
+    assert row['source_label'] == '原文件转写 · 行 2'
+    assert row['semester'] == 2 and row['credits'] == 3 and row['hours'] == 48
+    assert row['prerequisites'] == ['线性代数']
+    confirm = client.post(f'{preview_url}/confirm', json={'rows': [row]})
+    assert confirm.status_code == 200, confirm.text
+    assert session.scalar(select(Course)).name == '离散数学'
 
 
 class CurriculumModel:
@@ -200,8 +309,9 @@ def test_worker_yields_and_resumes_to_preview_without_decreasing_progress(sessio
     progress = job.progress
     assert progress > 55
     assert record.status == 'pending'
-    assert jobs.claim_next_forest_job() == job_id
-    jobs.process_forest_job(job_id)
+    resumed = jobs.claim_next_forest_job()
+    assert resumed == job_id
+    jobs.process_forest_job(resumed)
     session.expire_all()
     assert job.status == 'completed' and job.progress == 100
     assert record.status == 'preview'

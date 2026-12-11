@@ -21,6 +21,7 @@ import { loadPetPlacement, savePetPlacement } from '../features/pet/petStorage'
 import { reportQuestion } from '../features/pet/petEggs'
 import type { AskScope } from '../features/conversation/useConversation'
 import type { AgentScope } from '../api/agent'
+import type { AssistantSource } from '../types'
 
 /**
  * 答疑桌宠 · 三区工作台：
@@ -157,10 +158,14 @@ export function AssistantPage() {
     const state = location.state as { notebookScope?: unknown } | null
     const target = state?.notebookScope
     if (!target || typeof target !== 'object') return
-    const { id, title } = target as { id?: unknown; title?: unknown }
+    const { id, title, conversationId } = target as { id?: unknown; title?: unknown; conversationId?: unknown }
     if (typeof id !== 'string' || !id) return
     setScopeKind('notebook')
-    setNotebookTarget({ id, title: typeof title === 'string' && title ? title : 'Notebook' })
+    setNotebookTarget({
+      id,
+      title: typeof title === 'string' && title ? title : 'Notebook',
+      conversationId: typeof conversationId === 'string' ? conversationId : undefined,
+    })
     notebookScopeActiveRef.current = true
     navigate(location.pathname, { replace: true, state: null })
   }, [location.key, location.pathname, location.state, navigate])
@@ -303,17 +308,12 @@ export function AssistantPage() {
     composerRef.current?.focus()
   }
 
-  async function handleFeedback(messageId: string, category: 'helpful' | 'not_helpful', comment?: string): Promise<boolean> {
-    if (!courseId) return false
-    try {
-      await api.saveFeedback(courseId, { target_type: 'assistant_message', target_id: messageId, category, comment })
-      return true
-    } catch {
-      return false
+  function openMaterial(materialId: string, page?: number, source?: AssistantSource) {
+    if (courseId && source?.notebook_id && source.asset_id && source.parse_run_id && page) {
+      const params = new URLSearchParams({ asset: source.asset_id, run: source.parse_run_id, page: String(page) })
+      navigate(`/courses/${encodeURIComponent(courseId)}/notebooks/${encodeURIComponent(source.notebook_id)}?${params}`)
+      return
     }
-  }
-
-  function openMaterial(materialId: string, page?: number) {
     openMaterialSource(materialId, page)
     if (courseId) navigate(featurePath(courseId, 'materials'))
   }
@@ -333,15 +333,6 @@ export function AssistantPage() {
     : lastAssistantMessage?.status === 'failed' ? '刚才没答上来，可以再试一次'
       : hasAsked ? '刚回答完，角标可以点开原文' : '等待你的问题'
 
-  /* 能力行（WorkBuddy 式）：任务类 chips 常驻输入框上方，功能可发现不靠话术 */
-  const quickPrompts = materials.length
-    ? [
-      { label: '考考我', prompt: '考考我：针对这一讲出两道题。' },
-      { label: '复习提纲', prompt: '帮我把这一讲整理成复习提纲。' },
-      { label: '易混概念', prompt: '这一讲有哪些容易混淆的概念？请对比说明。' },
-    ]
-    : []
-
   const starterPrompts = materials.length
     ? [
       '这门课最重要的三个概念是什么？',
@@ -355,6 +346,13 @@ export function AssistantPage() {
     ]
 
   const scopeLabel = scopeKind === 'global' ? '全局可查' : '整门课程'
+
+  function switchCourse(id: string) {
+    if (!id || id === courseId) return
+    setRailDrawerOpen(false)
+    setScopeMenuOpen(false)
+    navigate(featurePath(id, 'assistant'))
+  }
 
   const retrievalSummary = useMemo(() => {
     const sources = lastAssistantMessage?.sources ?? []
@@ -442,6 +440,7 @@ export function AssistantPage() {
             >＋ 新对话</button>
           </div>
           <ConversationList
+            key={courseId}
             conversations={conversation.conversations}
             courses={courses}
             conversationId={conversation.conversationId}
@@ -460,7 +459,14 @@ export function AssistantPage() {
 
       <section className="workspace-chat" aria-label="课程答疑对话">
         <header className="workspace-topbar">
-          <h2 className="workspace-title">答疑桌宠 <span>· {course?.name ?? '当前课程'}</span></h2>
+          <h2 className="workspace-title">答疑桌宠</h2>
+          <label className="workspace-course-switch">
+            <span>切换课程</span>
+            <select value={courseId ?? ''} onChange={(event) => switchCourse(event.target.value)} disabled={!courses.length}>
+              {!courseId && <option value="" disabled>选择课程</option>}
+              {courses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
           <div className="workspace-topbar-actions">
             <button
               type="button"
@@ -512,7 +518,7 @@ export function AssistantPage() {
           onSelectCourse={(id) => {
             /* 选当前课程 = 把范围落到「整门课程」；选别的课程 = 跳到那门课的上下文 */
             if (id === courseId) changeScope({ kind: 'course' })
-            else navigate(featurePath(id, 'assistant'))
+            else switchCourse(id)
             setScopeMenuOpen(false)
           }}
           summary={retrievalSummary}          scopeMenuOpen={scopeMenuOpen}
@@ -530,10 +536,8 @@ export function AssistantPage() {
           personaName={persona.name}
           starters={starterPrompts}
           onStarter={useStarter}
-          onFeedback={handleFeedback}
           onOpenMaterial={openMaterial}
           onRetry={retryQuestion}
-          onFollowUp={useStarter}
           agentRun={agentRun}
           suggestionsByMessage={conversation.agentSuggestionsByMessage}
           skillCourseId={courseId}
@@ -580,8 +584,6 @@ export function AssistantPage() {
             onMaterialChange={setMaterialId}
             learningMode={learningMode}
             onLearningModeChange={setLearningMode}
-            quickPrompts={quickPrompts}
-            onQuickPrompt={useStarter}
           />
         </div>
           </>

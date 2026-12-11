@@ -15,6 +15,7 @@ from app.notes.document import (
     normalize_document,
     validate_document,
 )
+from app.notes.selection_edits import replace_selection
 
 MAX_EDITS = 8
 
@@ -69,6 +70,9 @@ def apply_edits(content: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
         if not isinstance(edit, dict):
             raise EditRejected("操作必须是对象")
         op = edit.get("op")
+        if op == "replace_selection":
+            replace_selection(nodes, edit)
+            continue
         if op == "append":
             nodes.extend(_markdown_nodes(str(edit.get("content") or "")))
             continue

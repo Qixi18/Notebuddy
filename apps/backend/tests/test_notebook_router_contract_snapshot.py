@@ -59,6 +59,7 @@ CONTRACT: list[tuple[str, str, str]] = [
     ('PUT', '/api/v1/notebooks/{notebook_id}/cover', '200,422'),
     ('GET', '/api/v1/notebooks/{notebook_id}/detached-assets', '200,422'),
     ('GET', '/api/v1/notebooks/{notebook_id}/edit-suggestions', '200,422'),
+    ('POST', '/api/v1/notebooks/{notebook_id}/edit-suggestions/selection', '201,404,409,422,502,503'),
     ('POST', '/api/v1/notebooks/{notebook_id}/edit-suggestions/{suggestion_id}/review', '200,422'),
     ('GET', '/api/v1/notebooks/{notebook_id}/files', '200,422'),
     ('POST', '/api/v1/notebooks/{notebook_id}/files', '201,422'),

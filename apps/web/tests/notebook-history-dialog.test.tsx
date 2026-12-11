@@ -50,14 +50,32 @@ async function mountNotebook(unbound: boolean, busy = false) {
 
 async function openHistory(unbound: boolean) {
   await mountNotebook(unbound)
-  const opener = screen.getByRole('button', { name: '历史版本', exact: true })
+  const opener = screen.getByRole('button', { name: '更多笔记操作' })
   opener.focus()
   fireEvent.click(opener)
+  fireEvent.click(screen.getByRole('menuitem', { name: '历史版本' }))
   const dialog = screen.getByRole('dialog', { name: '历史版本' })
   await within(dialog).findByText('revision 1')
   return { dialog, opener }
 }
 
+test('笔记操作默认折叠，可用方向键打开、切换选项和关闭', async () => {
+  await mountNotebook(false)
+  const trigger = screen.getByRole('button', { name: '更多笔记操作' })
+  expect(screen.queryByRole('menu')).toBeNull()
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  expect(screen.getAllByRole('menuitem')).toHaveLength(9)
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '立即保存' }))
+  fireEvent.keyDown(document.activeElement!, { key: 'End' })
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '查看本篇资料' }))
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  fireEvent.click(trigger)
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('menu')).toBeNull()
+})
 test('an assistant busy state does not change the idle upload label', async () => {
   await mountNotebook(false, true)
   expect(screen.getByRole('button', { name: '上传资料', exact: true })).toHaveProperty('disabled', true)

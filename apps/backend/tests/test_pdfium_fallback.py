@@ -4,24 +4,27 @@ import sys
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from app.document_processing.adapters.pdf import ParseContext, parse_pdf
 from app.document_processing.engines import pdf_text
 from app.document_processing.engines.ocr import OcrLine, OcrResult
 
 
-def _scan_image() -> Image.Image:
-    from PIL import ImageFont
-
+def _scan_image(*, chinese: bool = False) -> Image.Image:
     image = Image.new("RGB", (1200, 320), "white")
-    font = ImageFont.truetype("C:\\Windows\\Fonts\\msyh.ttc", 58)
-    ImageDraw.Draw(image).text((40, 80), "极限的定义 Limit", fill="black", font=font)
+    font = ImageFont.load_default(size=58)
+    text = "Definition of a limit"
+    if chinese:
+        font_path = "C:\\Windows\\Fonts\\msyh.ttc" if os.name == "nt" else "NotoSansCJK-Regular.ttc"
+        font = ImageFont.truetype(font_path, 58)
+        text = "极限的定义 Limit"
+    ImageDraw.Draw(image).text((40, 80), text, fill="black", font=font)
     return image
 
 
-def _scanned_pdf(path: Path) -> None:
-    image = _scan_image()
+def _scanned_pdf(path: Path, *, chinese: bool = False) -> None:
+    image = _scan_image(chinese=chinese)
     encoded = io.BytesIO()
     image.save(encoded, format="JPEG", quality=95)
     payload = encoded.getvalue()
@@ -114,7 +117,7 @@ def test_real_rapidocr_reads_scanned_pdf_without_pymupdf(monkeypatch, tmp_path):
     monkeypatch.setenv("NOTEBOOK_OCR_ENGINE", "rapidocr")
     monkeypatch.setattr(pdf_text, "_pymupdf", lambda: None)
     path = tmp_path / "scan-chinese.pdf"
-    _scanned_pdf(path)
+    _scanned_pdf(path, chinese=True)
 
     document = parse_pdf(
         path,
@@ -140,9 +143,9 @@ def test_real_rapidocr_reads_uploaded_image(monkeypatch, tmp_path, extension):
     monkeypatch.setenv("NOTEBOOK_DOCUMENT_PARSER", "native")
     path = tmp_path / f"scan{extension}"
     if extension == ".jpg":
-        _scan_image().save(path, quality=95)
+        _scan_image(chinese=True).save(path, quality=95)
     else:
-        _scan_image().save(path)
+        _scan_image(chinese=True).save(path)
 
     document = parse_image(
         path,

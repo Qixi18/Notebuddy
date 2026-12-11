@@ -1,5 +1,6 @@
 import type { CourseTree, NotebookRead, NotebookSection } from '../../../types'
 import type { NotebookRelation } from '../../forest/types'
+import { getExpectedUserId } from '../../../api/http'
 
 export type GrowthEvent =
   | { kind: 'course'; id: string; courseId: string }
@@ -13,6 +14,11 @@ const STORAGE_KEY = 'notebuddy.tree.growth.v2'
 const LEGACY_STORAGE_KEY = 'notebuddy.tree.growth.v1'
 const MAX_SEEN = 5000
 const MAX_EVENTS = 100
+
+function growthStorageKey(): string {
+  const ownerId = getExpectedUserId()
+  return ownerId ? `notebuddy.user.${encodeURIComponent(ownerId)}.tree.growth.v2` : STORAGE_KEY
+}
 
 const notebookKey = (id: string) => `notebook:${id}`
 const courseKey = (id: string) => `course:${id}`
@@ -54,6 +60,7 @@ export class GrowthLedger {
   private listeners = new Set<() => void>()
   private version = 0
   private raw: string | null = null
+  private activeStorageKey: string | null = null
   private unavailable = false
   private readonly storage: Storage | undefined
 
@@ -73,8 +80,10 @@ export class GrowthLedger {
   private readStorage() {
     if (!this.storage || this.unavailable) return
     try {
-      const raw = this.storage.getItem(STORAGE_KEY)
-      if (raw === this.raw) return
+      const key = growthStorageKey()
+      const raw = this.storage.getItem(key)
+      if (raw === this.raw && key === this.activeStorageKey) return
+      this.activeStorageKey = key
       this.raw = raw
       this.seen.clear()
       this.scopes.clear()
@@ -122,7 +131,11 @@ export class GrowthLedger {
     if (after === before) return
     this.raw = after
     try {
-      if (!this.unavailable) this.storage?.setItem(STORAGE_KEY, after)
+      if (!this.unavailable) {
+        const key = growthStorageKey()
+        this.storage?.setItem(key, after)
+        this.activeStorageKey = key
+      }
     } catch {
       this.unavailable = true
     }

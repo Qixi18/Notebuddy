@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api } from '../src/api'
 import { ForestPage } from '../src/pages/ForestPage'
 vi.mock('../src/components/AppLayout', () => ({ useWorkspace: () => ({ refreshCourses: vi.fn() }) }))
-vi.mock('../src/api', () => ({ api: { getForest: vi.fn(), getForestRelations: vi.fn(), getCourseTree: vi.fn(), searchForest: vi.fn(), listNotes: vi.fn(), getNote: vi.fn(), getLatestForestJob: vi.fn(), retryForestJob: vi.fn() } }))
+vi.mock('../src/api', () => ({ api: { getForest: vi.fn(), getForestRelations: vi.fn(), getCourseTree: vi.fn(), searchForest: vi.fn(), listNotebooks: vi.fn(), listNotes: vi.fn(), getNote: vi.fn(), getLatestForestJob: vi.fn(), retryForestJob: vi.fn() } }))
 const courses = Array.from({ length: 60 }, (_, i) => ({ course_id: `c${i}`, name: `课程${i}`, semester: Math.floor(i / 8) + 1, level: 'foundation', learning_state: 'learning', position: i, revision: 0, note_count: 200, material_count: 1, prerequisites: [] }))
 const book = (id: string) => ({ id: `b-${id}`, tree_slot: 0, course_id: id, title: `${id}笔记本`, order_revision: 0, chapters: [{ id: `m-${id}`, title: '第一讲', chapter_order: 0, status: 'completed', deleted_at: null, sections: Array.from({ length: 200 }, (_, i) => ({ id: `${id}-note-${i}`, block_id: `${id}-note-${i}`, notebook_id: `b-${id}`, tree_slot: i, material_id: `m-${id}`, title: `${id}知识点${i}`, section_order: i, revision_number: 1, user_locked: false, updated_at: '' })) }], historical_sections: [], removed_chapters: [] })
-function Reader() { const location = useLocation(), navigate = useNavigate(); return <><p>{location.pathname}{location.search}</p><button onClick={() => navigate('/forest')}>返回森林</button></> }
+function Reader() { const location = useLocation(), navigate = useNavigate(); return <><p data-scene-return={location.state?.sceneReturn}>{location.pathname}{location.search}</p><button onClick={() => navigate('/forest')}>返回森林</button></> }
 function renderPage(entry = '/forest') { return render(<MemoryRouter initialEntries={[entry]}><Routes><Route path="/forest" element={<ForestPage />} /><Route path="/courses/:courseId/notebooks/:notebookId" element={<Reader />} /></Routes></MemoryRouter>) }
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); vi.clearAllMocks()
@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.mocked(api.getForest).mockResolvedValue({ courses } as never)
   vi.mocked(api.getForestRelations).mockResolvedValue([])
   vi.mocked(api.getCourseTree).mockImplementation(async id => ({ course_id: id, notebooks: [book(id)] }) as never)
+  vi.mocked(api.listNotebooks).mockImplementation(async id => [book(id)] as never)
   vi.mocked(api.getLatestForestJob).mockResolvedValue(null)
 })
 afterEach(async () => { cleanup(); await new Promise(resolve => setTimeout(resolve, 0)); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -34,6 +35,7 @@ test('course settings stay separate from the root book menu and preserve multi-b
   renderPage('/forest?course=c0')
   fireEvent.click(await screen.findByRole('button', { name: '课程菜单：课程0' }))
   expect(screen.getByRole('dialog', { name: '课程0笔记本操作' })).toBeTruthy()
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '新建笔记本' }).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: '关闭笔记本菜单' }))
   fireEvent.click(screen.getByRole('button', { name: '课程设置' }))
   expect(await screen.findByLabelText('笔记本')).toBeTruthy()
@@ -41,19 +43,31 @@ test('course settings stay separate from the root book menu and preserve multi-b
   fireEvent.click(screen.getByRole('button', { name: '退出课程聚焦' }))
   expect(screen.queryByLabelText('设置课程')).toBeNull()
 })
-test('confirmed endpoints beyond overview remain visible and connected in the shared scene', async () => {
+test('connects the notebook branches and keeps endpoints beyond the overview accessible', async () => {
   vi.mocked(api.getForest).mockResolvedValue({ courses: courses.slice(0, 2) } as never)
   vi.mocked(api.getForestRelations).mockResolvedValue([{ id: 'r', source_course_id: 'c0', target_course_id: 'c1', source_notebook_id: 'b-c0', target_notebook_id: 'b-c1', source_block_id: 'c0-note-18', target_block_id: 'c1-note-18', source_title: 'c0知识点18', target_title: 'c1知识点18', relation_type: 'related', status: 'confirmed', origin: 'manual', stale: false }] as never)
   const { container } = renderPage()
-  await waitFor(() => expect(container.querySelector('[data-note-id]') && [...container.querySelectorAll('[data-note-id]')].find(node => node.getAttribute('data-note-id') === JSON.stringify(['b-c0', 'c0-note-18']))).toBeTruthy())
-  expect([...container.querySelectorAll('[data-note-id]')].find(node => node.getAttribute('data-note-id') === JSON.stringify(['b-c1', 'c1-note-18']))).toBeTruthy()
-  expect(container.querySelector('.kt-vine')).toBeTruthy()
+  await waitFor(() => expect(container.querySelector('[data-vine-members="r"]')).toBeTruthy())
+  expect(container.querySelector('.kt-branch[data-notebook-id="b-c0"]')).toBeTruthy()
+  expect(container.querySelector('.kt-branch[data-notebook-id="b-c1"]')).toBeTruthy()
+  expect(container.querySelector('[data-vine-endpoint]')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '跨课藤蔓' }))
+  const links = screen.getAllByRole('link')
+  expect(links.map(link => link.getAttribute('href'))).toEqual([
+    '/courses/c0/notebooks/b-c0?section=c0-note-18', '/courses/c1/notebooks/b-c1?section=c1-note-18',
+  ])
+  fireEvent.click(links[0])
+  expect((await screen.findByText('/courses/c0/notebooks/b-c0?section=c0-note-18')).getAttribute('data-scene-return')).toBe('/forest')
 })
 test('failed automatic relation job is visible on actual focus and remains retryable', async () => {
   vi.mocked(api.getLatestForestJob).mockResolvedValue({ id: 'automatic', status: 'failed', progress: 0, error_message: '模型未配置，请配置后重试' } as never)
   vi.mocked(api.retryForestJob).mockResolvedValue({ id: 'automatic', status: 'completed', progress: 100 } as never)
   renderPage('/forest?course=c0')
-  await screen.findByText('模型未配置，请配置后重试')
+  const toast = (await screen.findByText('模型未配置，请配置后重试')).closest('[role="status"]')
+  const minimap = screen.getByText('森林地图 · 60 门课程').closest('details')
+  const hint = screen.getByText('根部创建或扩充 · 枝干继续阅读 · 叶片打开知识点')
+  expect(minimap?.parentElement).toBe(hint.parentElement)
+  expect(toast?.parentElement).toBe(hint.parentElement)
   fireEvent.click(screen.getByRole('button', { name: '重试' }))
   await screen.findByText('关联任务已完成')
 })

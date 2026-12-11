@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.identity import current_principal
 from app.core.service_checks import check_provider, provider_status, test_connectivity
 from app.core.settings_store import (
     SettingsVerifyError,
@@ -28,6 +29,11 @@ from app.services.provider_audit import begin_call, finish_call, provider_status
 router = APIRouter()
 
 
+def _require_operator() -> None:
+    if current_principal() is not None:
+        raise HTTPException(status_code=403, detail="operator access required")
+
+
 @router.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "notebook-backend"}
@@ -35,6 +41,7 @@ def health() -> dict[str, str]:
 
 @router.get("/settings", response_model=SettingsStatus)
 def get_settings() -> SettingsStatus:
+    _require_operator()
     return SettingsStatus.model_validate(build_status())
 
 
@@ -43,6 +50,7 @@ def update_settings(
     payload: SettingsUpdate,
     x_notebook_settings_token: str | None = Header(default=None),
 ) -> SettingsUpdateResponse:
+    _require_operator()
     try:
         outcome = apply_updates(payload.model_dump(exclude_none=True), x_notebook_settings_token)
     except SettingsVerifyError as exc:
@@ -62,6 +70,7 @@ def update_settings(
 
 @router.get("/web-search/status")
 def get_web_search_status() -> dict[str, str | bool]:
+    _require_operator()
     state = provider_status("tavily")
     return {"configured": state["configured"], "provider": "Tavily", "status": state["status"]}
 
@@ -69,6 +78,7 @@ def get_web_search_status() -> dict[str, str | bool]:
 
 @router.get("/config/status")
 def get_config_status() -> dict:
+    _require_operator()
     result = {provider: provider_status(provider) for provider in ("deepseek", "embedding", "tavily")}
     result["ocr"] = ocr_status()
     return result
@@ -76,13 +86,15 @@ def get_config_status() -> dict:
 
 @router.get("/config/capabilities")
 def get_capabilities() -> dict:
-    from app.document_processing.config import route_limits
+    from app.document_processing.config import route_limits, source_upload_limit
     return {
         "allowed_extensions": list(settings.allowed_extensions),
         "max_upload_bytes": settings.max_upload_bytes,
         "max_pages": settings.max_pages,
         "ocr": ocr_status(),
         "default_processing_route": settings.document_processing_route,
+        "direct_file_reading": True,
+        "direct_file_max_upload_bytes": source_upload_limit(),
         "processing_routes": {
             route: {"max_upload_bytes": route_limits(route)[0], "max_pages": route_limits(route)[1]}
             for route in ("standard", "llm")
@@ -100,6 +112,7 @@ def get_ocr_status() -> dict:
 def check_config_provider(provider: str, db: Session = Depends(get_db)) -> dict:
     if provider == "ocr":
         return ocr_status()
+    _require_operator()
     if provider not in ("deepseek", "embedding", "tavily"):
         raise HTTPException(status_code=404, detail="服务类型不存在")
     return check_provider(provider, db)
@@ -111,6 +124,7 @@ def test_api_connectivity(
     db: Session = Depends(get_db),
 ) -> dict:
     """单项连通性测试：用请求中的草稿值（不落盘）独立验证某个 API。"""
+    _require_operator()
     api_key = payload.api_key
     base_url = payload.base_url
     model = payload.model
@@ -135,6 +149,7 @@ def test_vision_image_capability(
     db: Session = Depends(get_db),
 ) -> dict:
     """Explicitly test image input with a tiny PNG; only metadata is audited."""
+    _require_operator()
     from app.document_processing.engines.vision import preflight_image_support
 
     if payload.api_key and len(payload.api_key.strip()) < 8:
@@ -176,9 +191,10 @@ def test_vision_image_capability(
 @router.get("/config/diagnostics")
 def get_diagnostics(db: Session = Depends(get_db)) -> dict:
     """Return actionable local capability state without exposing environment secrets."""
+    _require_operator()
     return {
         "data_dir": str(settings.data_dir),
-        "database": str(settings.data_dir / "notebook.sqlite3"),
+        "database": "PostgreSQL (DATABASE_URL)",
         "originals_dir": str(settings.originals_dir),
         "providers": get_config_status(),
         "limits": {
@@ -206,6 +222,7 @@ def _provider_call_summary(db: Session, limit: int = 20) -> list[dict]:
 
 @router.get("/config/provider-calls", response_model=list[ProviderCallRead])
 def list_provider_calls(limit: int = 50, db: Session = Depends(get_db)) -> list[ProviderCall]:
+    _require_operator()
     bounded_limit = max(1, min(limit, 200))
     return list(db.scalars(
         select(ProviderCall)

@@ -170,6 +170,8 @@ def _search_forest(db: Session, *, course_id: str, arguments: dict[str, Any]) ->
 
 
 def _get_source_coverage(db: Session, *, course_id: str, arguments: dict[str, Any]) -> ToolOutcome:
+    from app.document_processing.config import CLOUD_FILE_PARSER
+
     material_id = str(arguments.get("material_id") or "")
     material = db.get(Material, material_id) if material_id else None
     if material is None or material.deleted_at is not None or material.notebook_id is None:
@@ -192,6 +194,10 @@ def _get_source_coverage(db: Session, *, course_id: str, arguments: dict[str, An
     )).all())
     if not rows:
         return ToolOutcome("解析无内容块", "这份解析版本没有可供引用的内容块。")
+    if run.parser_name == CLOUD_FILE_PARSER:
+        cited_total = sum(block_id in cited_ids for block_id, _ in rows)
+        return ToolOutcome(f"覆盖：{cited_total}/{len(rows)} 个内容块已引用",
+                           f"资料《{material.lecture_title}》按原文件记录来源，引用了 {cited_total}/{len(rows)} 个内容块。")
     totals: dict[int, int] = {}
     cited: dict[int, int] = {}
     for block_row_id, page in rows:
@@ -244,7 +250,8 @@ def _explain_term(
         if chunk.kind == "notebook":
             lines.append(f"- [课程笔记：{chunk.lecture_title} | {chunk.location_label}] {chunk.text[:300]}")
         else:
-            lines.append(f"- [课程资料：{chunk.lecture_title} | 第 {chunk.page_number} 页] {chunk.text[:300]}")
+            location = chunk.location_label or (f"第 {chunk.page_number} 页" if chunk.page_number else "页码未确认")
+            lines.append(f"- [课程资料：{chunk.lecture_title} | {location}] {chunk.text[:300]}")
     return ToolOutcome(f"定位术语「{term}」的课程原文", truncate("\n".join(lines)))
 
 
@@ -284,6 +291,7 @@ def _read_material_page(
     fixed_material_id: str | None = None,
 ) -> ToolOutcome:
     """读取课件某一页的 DocumentIR 原文（标题/公式/表格/图注）。"""
+    from app.document_processing.config import CLOUD_FILE_PARSER
 
     try:
         page_number = int(arguments.get("page_number"))
@@ -299,6 +307,8 @@ def _read_material_page(
     run = current_run(db, asset.id) if asset is not None else None
     if run is None:
         return ToolOutcome("尚无解析版本", "这份资料还没有完成的解析版本，无法读取页面原文。")
+    if run.parser_name == CLOUD_FILE_PARSER:
+        return ToolOutcome("仅可定位原文件", "这份资料的来源是原文件，请按关键词检索内容或打开原件核对。")
     page = db.scalar(select(DocumentPage).where(
         DocumentPage.parse_run_id == run.id, DocumentPage.page_number == page_number,
     ))

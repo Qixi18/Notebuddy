@@ -19,12 +19,23 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.db.account_models import (  # noqa: F401 - register tables
+    AccountClaim,
+    AccountClaimItem,
+    AccountDeletion,
+    AuthInbox,
+)
 from app.db.database import Base
 from app.db.forest_models import (
     CrossCourseRelation,  # noqa: F401 - compatibility exports
     CurriculumImport,  # noqa: F401 - compatibility exports
     ForestCourseProfile,  # noqa: F401 - compatibility exports
     ForestJob,  # noqa: F401 - compatibility exports
+)
+from app.db.identity_models import (  # noqa: F401 - register tables
+    UserDailyUsage,
+    UserPrincipal,
+    UserSystemPolicy,
 )
 from app.db.model_utils import new_id, utc_now
 
@@ -53,6 +64,7 @@ class Course(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(nullable=True)
     notebook_order_revision: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
@@ -60,9 +72,7 @@ class Course(Base):
     notebooks: Mapped[list[Notebook]] = relationship(passive_deletes=True)
     materials: Mapped[list[Material]] = relationship(back_populates="course", passive_deletes=True)
 
-    # 课程数据显式声明 ORM 级联，
-    # 这样即使引擎未开启 SQLite 外键（tests / 迁移脚本 / 换库），
-    # 删课程也不会留下孤儿知识点、笔记或检索块。
+    # 课程数据显式声明 ORM 级联，删除课程时同步清理这些已关联的依赖记录。
     conversations: Mapped[list[Conversation]] = relationship(
         back_populates="course", cascade="all, delete-orphan"
     )
@@ -94,10 +104,14 @@ class Notebook(Base):
     __tablename__ = "notebooks"
     __table_args__ = (
         UniqueConstraint("course_id", "tree_slot", name="uq_notebooks_course_slot"),
-        Index("uq_notebooks_default", "course_id", unique=True, sqlite_where=text("is_default = 1")),
+        Index(
+            "uq_notebooks_default", "course_id", unique=True,
+            postgresql_where=text("is_default IS TRUE"),
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), nullable=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     display_order: Mapped[int] = mapped_column(default=0, server_default="0")
     order_revision: Mapped[int] = mapped_column(default=0, server_default="0")
@@ -106,7 +120,7 @@ class Notebook(Base):
     cover_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     cover_mime: Mapped[str | None] = mapped_column(String(120), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    is_default: Mapped[bool] = mapped_column(default=False, server_default="0")
+    is_default: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     tree_slot: Mapped[int] = mapped_column(nullable=False)
     next_note_slot: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
@@ -146,6 +160,7 @@ class NotebookRelation(Base):
     relation_type: Mapped[str] = mapped_column(String(40), nullable=False, default="related")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_block_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    importance: Mapped[int | None] = mapped_column(nullable=True)
     target_block_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     source_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     target_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -199,7 +214,7 @@ class NotebookDocumentRevision(Base):
     revision: Mapped[int] = mapped_column(nullable=False)
     schema_version: Mapped[int] = mapped_column(default=2, server_default="2", nullable=False)
     document_json: Mapped[str] = mapped_column(Text, nullable=False)
-    origin: Mapped[str] = mapped_column(String(20), default="autosave", server_default="autosave")
+    origin: Mapped[str] = mapped_column(String(40), default="autosave", server_default="autosave")
     # Migrated legacy history keeps its original timestamp and is never trimmed
     # by the rolling autosave retention policy.
     legacy_created_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -458,11 +473,11 @@ class NotebookAsset(Base):
     __table_args__ = (
         Index(
             "uq_notebook_assets_one_active_owner_per_asset", "asset_id", unique=True,
-            sqlite_where=text("is_owner = 1 AND detached_at IS NULL"),
+            postgresql_where=text("is_owner IS TRUE AND detached_at IS NULL"),
         ),
         Index(
             "uq_notebook_assets_active_use", "notebook_id", "asset_id", "role", unique=True,
-            sqlite_where=text("detached_at IS NULL"),
+            postgresql_where=text("detached_at IS NULL"),
         ),
         Index("ix_notebook_assets_notebook", "notebook_id", "created_at"),
         UniqueConstraint("id", "notebook_id", "asset_id", name="uq_notebook_asset_owner_ref"),
@@ -472,7 +487,7 @@ class NotebookAsset(Base):
     notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), nullable=False)
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
     role: Mapped[str] = mapped_column(String(30), nullable=False)
-    is_owner: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    is_owner: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     detached_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
@@ -535,7 +550,7 @@ class AssetProcessingJob(Base):
         Index("ix_asset_processing_jobs_asset", "asset_id", "created_at"),
         Index(
             "uq_asset_processing_jobs_active", "asset_id", unique=True,
-            sqlite_where=text("status IN ('pending', 'processing')"),
+            postgresql_where=text("status IN ('pending', 'processing')"),
         ),
     )
 
@@ -543,6 +558,9 @@ class AssetProcessingJob(Base):
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
     notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), nullable=False)
     owner_link_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
+    principal_version: Mapped[int] = mapped_column(nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(30), nullable=False, default="image_parse")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     attempt_count: Mapped[int] = mapped_column(default=0, nullable=False)
@@ -582,6 +600,9 @@ class NotebookGenerationJob(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), nullable=False)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
+    principal_version: Mapped[int] = mapped_column(nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
@@ -638,7 +659,7 @@ class DocumentParseRun(Base):
     __tablename__ = "document_parse_runs"
     __table_args__ = (
         Index("uq_document_parse_runs_current", "asset_id", unique=True,
-              sqlite_where=text("is_current = 1")),
+              postgresql_where=text("is_current IS TRUE")),
         Index("ix_document_parse_runs_asset", "asset_id", "created_at"),
         Index("ix_document_parse_runs_status", "status", "created_at"),
         CheckConstraint(
@@ -657,7 +678,7 @@ class DocumentParseRun(Base):
     parser_version: Mapped[str] = mapped_column(String(80), default="0", server_default="0", nullable=False)
     config_version: Mapped[str] = mapped_column(String(80), default="v1", server_default="v1", nullable=False)
     config_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}", nullable=False)
-    is_current: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    is_current: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     page_count: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
     text_chars: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
@@ -855,13 +876,15 @@ class ProcessingJob(Base):
             "uq_processing_jobs_active_material",
             "material_id",
             unique=True,
-            sqlite_where=text("status IN ('pending', 'processing')"),
+            postgresql_where=text("status IN ('pending', 'processing')"),
         ),
         Index("uq_processing_jobs_idempotency_key", "idempotency_key", unique=True),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     material_id: Mapped[str] = mapped_column(ForeignKey("materials.id", ondelete="CASCADE"))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
+    principal_version: Mapped[int] = mapped_column(nullable=False)
     kind: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
     progress: Mapped[int] = mapped_column(default=0, nullable=False)
@@ -878,6 +901,7 @@ class ProcessingJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     material: Mapped[Material] = relationship(back_populates="jobs")
 
@@ -1372,9 +1396,9 @@ class QuizItem(Base):
     answer: Mapped[str] = mapped_column(Text, nullable=False)
     explanation: Mapped[str] = mapped_column(Text, default="", nullable=False)
     difficulty: Mapped[str | None] = mapped_column(String(30), nullable=True)
-    favorite: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
-    marked: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
-    dismissed: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    favorite: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
+    marked: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
+    dismissed: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     knowledge_node_id: Mapped[str | None] = mapped_column(
         ForeignKey("knowledge_nodes.id", ondelete="SET NULL"), nullable=True
     )
@@ -1412,8 +1436,8 @@ class ReviewArtifact(Base):
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
-    favorite: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
-    dismissed: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    favorite: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
+    dismissed: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
 
 
@@ -1472,7 +1496,8 @@ def default_notebook_id(connection, course_id: str) -> str:
     connection.execute(Course.__table__.update().where(Course.id == course_id).values(
         notebook_order_revision=Course.notebook_order_revision))
     book_id = connection.scalar(select(Notebook.id).where(
-        Notebook.course_id == course_id, Notebook.is_default.is_(True)))
+        Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
+    ).order_by(Notebook.is_default.desc(), Notebook.display_order, Notebook.id).limit(1))
     if book_id is None:
         course = connection.execute(select(Course.name, Course.notebook_order_revision).where(
             Course.id == course_id)).one()

@@ -1,62 +1,90 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { TreeRelation } from '../forest/types'
-import { ForestDialog } from '../forest/ForestDialog'
+import { Dialog } from '../../components/Dialog'
+import { compareRelationImportance, relationArrow } from '../forest/relationPresentation'
+import { NotePreviewMarkdown } from '../notebook/NotePreviewMarkdown'
 import type { Point } from './treeGeometry'
 import type { CourseCanopy } from './courseCanopyGeometry'
 import { pointAt } from './naturalBranchGeometry'
-import { groupForestVines, type VineGroup } from './vineGroups'
+import { groupForestVines, selectVineGroups, type VineGroup } from './vineGroups'
 import { VineLayer } from './VineLayer'
-import type { VineExclusionZone, VineInput } from './vineGeometry'
+import { stableHash, type VineExclusionZone, type VineInput } from './vineGeometry'
 import type { VineFlow } from './motion/vineFlow'
 import './vine.css'
 import '../home/note-preview.css'
+import '../forest/forest-relations.css'
 
-export type VineCourseGeometry = { x: number; y: number; canopy: CourseCanopy; scale?: number; grove?: number }
-type Preview = { kind: 'relation' | 'group'; id: string; target: SVGGElement }
-const EMPTY_NOTEBOOKS = new Map<string, string>()
+export type VineCourseGeometry = { x: number; y: number; scale?: number; grove?: number } &
+  ({ canopy: CourseCanopy } | { branches: ReadonlyMap<string, Point> })
+type Preview = { kind: 'relation' | 'group'; id: string; target: SVGGraphicsElement; pointer?: Point }
 
-function branchAnchor(course: VineCourseGeometry, side: number, order: number, notebookId?: string): Point | undefined {
+function branchAnchor(course: VineCourseGeometry, notebookId: string, order: number): Point | undefined {
   const size = course.scale ?? 1
-  const candidates = notebookId ? course.canopy.items.filter(item => item.book.id === notebookId) : course.canopy.items
-  const item = [...candidates].sort((a, b) => side * (pointAt(b.branch.primary.curves, .6).x - pointAt(a.branch.primary.curves, .6).x))[0]
-  // A notebook outside the overview connects to the shared course stock,
-  // rather than borrowing an unrelated visible notebook's branch.
-  if (!item) return notebookId ? { x: course.x - 8 * size, y: course.y - 180 * size } : undefined
-  const local = pointAt(item.branch.primary.curves, [.70, .57, .48, .40][order])
-  const scale = Number(item.transform?.match(/scale\(1,([^)]+)\)/)?.[1] ?? 1)
+  if ('branches' in course) {
+    const local = course.branches.get(notebookId)
+    return local && { x: course.x + local.x * size, y: course.y + local.y * size }
+  }
+  const item = course.canopy.items.find(item => item.book.id === notebookId)
+  if (!item) return undefined
+  const local = pointAt(item.branch.primary.curves, [.70, .63, .76, .84][order])
+  const scale = item.scaleY ?? 1
   const pivot = item.branch.primary.curves[0][0].y
   return { x: course.x + local.x * size, y: course.y + (pivot + (local.y - pivot) * scale) * size }
 }
 
 function GroupPreview({ preview, id, title, text, onEnter, onLeave }: { preview: Preview; id: string; title: string; text: string; onEnter: () => void; onLeave: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState({ left: 0, top: 0, ready: false })
+  const [position, setPosition] = useState({ left: 0, top: 0, maxHeight: 0, ready: false })
   useLayoutEffect(() => {
     const measure = () => {
-      const anchor = preview.target.getBoundingClientRect(), box = ref.current?.getBoundingClientRect()
-      if (!box) return
-      const top = anchor.top > box.height + 20 ? anchor.top - box.height - 12 : anchor.bottom + 12
-      setPosition({ left: Math.max(box.width / 2 + 12, Math.min(innerWidth - box.width / 2 - 12, anchor.left + anchor.width / 2)), top: Math.max(12, Math.min(innerHeight - box.height - 12, top)), ready: true })
+      const panel = ref.current
+      if (!panel) return
+      const anchor = preview.target.getBoundingClientRect()
+      const x = preview.pointer?.x ?? anchor.left + anchor.width / 2
+      const y = preview.pointer?.y ?? anchor.top + anchor.height / 2
+      if (x < 0 || x > innerWidth || y < 0 || y > innerHeight) {
+        setPosition(current => current.ready ? { ...current, ready: false } : current)
+        return
+      }
+      const inset = 12, gap = 8 + (preview.kind === 'relation' ? Math.min(anchor.height / 2, 10) : 0)
+      const width = panel.getBoundingClientRect().width
+      const above = y - inset - gap, below = innerHeight - y - inset - gap
+      const naturalHeight = Math.min(440, panel.scrollHeight + (panel.offsetHeight - panel.clientHeight))
+      const opensAbove = above >= naturalHeight || above >= below
+      const maxHeight = Math.max(0, Math.min(440, Math.floor(opensAbove ? above : below)))
+      const left = Math.max(inset + width / 2, Math.min(innerWidth - inset - width / 2, x))
+      const top = opensAbove ? y - gap - Math.min(naturalHeight, maxHeight) : y + gap
+      setPosition(current => current.ready && current.left === left && current.top === top && current.maxHeight === maxHeight
+        ? current : { left, top, maxHeight, ready: true })
     }
     measure()
     window.addEventListener('resize', measure); window.addEventListener('scroll', measure, true)
-    return () => { window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true) }
-  }, [preview.target, title, text])
-  return createPortal(<div ref={ref} role="tooltip" id={id} className="home-leaf-preview kt-vine-preview" style={{ left: position.left, top: position.top, visibility: position.ready ? 'visible' : 'hidden' }} onMouseEnter={onEnter} onMouseLeave={onLeave}><strong>{title}</strong><p>{text}</p><span className="home-leaf-preview-hint">{preview.kind === 'group' ? '点击藤茎，查看这组的全部联系' : '点击小叶子，查看依据与两端笔记'}</span></div>, document.body)
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    if (ref.current) observer?.observe(ref.current)
+    if (preview.target.ownerSVGElement) observer?.observe(preview.target.ownerSVGElement)
+    return () => { window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); observer?.disconnect() }
+  }, [preview, title, text])
+  return createPortal(
+    <div ref={ref} role="tooltip" id={id} className="home-leaf-preview kt-vine-preview" data-preview-kind={preview.kind}
+      style={{ left: position.left, top: position.top, maxHeight: position.ready ? position.maxHeight : undefined, visibility: position.ready ? 'visible' : 'hidden' }} onMouseEnter={onEnter} onMouseLeave={onLeave}>
+      <strong><NotePreviewMarkdown text={title} inline /></strong>
+      {text && <div className="home-leaf-preview-content"><NotePreviewMarkdown text={text} /></div>}
+      <span className="home-leaf-preview-hint">{preview.kind === 'group' ? '点击藤茎，查看这组的全部联系' : '点击小叶子，查看依据与两端笔记'}</span>
+    </div>, document.body,
+  )
 }
 
-export function TreeVines({ relations, endpoints, selectedId, onRelation, zoom, noteBooks = EMPTY_NOTEBOOKS, courseGeometry, viewKey, onSelectedPoint, stemHitRange, leafExclusions, layout = 'row' }: {
-  relations: TreeRelation[]; endpoints: Map<string, Point>; noteBooks?: Map<string, string>
+export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeometry, viewKey, locatedRelationId, onLocatedRoute, stemHitRange, leafExclusions, layout = 'row' }: {
+  relations: TreeRelation[]
   selectedId?: string; onRelation: (relation: TreeRelation) => void; zoom: number
-  courseGeometry?: Map<string, VineCourseGeometry>; viewKey?: string
-  onSelectedPoint?: (relationId: string, point: Point) => void
+  courseGeometry: ReadonlyMap<string, VineCourseGeometry>; viewKey?: string
+  locatedRelationId?: string; onLocatedRoute?: (relationId: string, points: Point[]) => void
   stemHitRange?: [number, number]
   leafExclusions?: VineExclusionZone[]
   layout?: 'row' | 'triangle' | 'grove'
 }) {
-  const groups = useMemo(() => groupForestVines(relations, endpoints, noteBooks), [relations, endpoints, noteBooks])
-  const groupMap = useMemo(() => new Map(groups.map(group => [group.id, group])), [groups])
+  const groups = useMemo(() => groupForestVines(relations), [relations])
   const relationMap = useMemo(() => new Map(groups.flatMap(group => group.relations.map(relation => [relation.id, relation] as const))), [groups])
   const [openGroup, setOpenGroup] = useState<string>()
   const [preview, setPreview] = useState<Preview>()
@@ -74,75 +102,105 @@ export function TreeVines({ relations, endpoints, selectedId, onRelation, zoom, 
   }, [])
   const exclusions = useMemo<VineExclusionZone[]>(() => [
     ...(leafExclusions ?? []),
-    ...[...(courseGeometry?.values() ?? [])].map(course => {
+    ...[...courseGeometry.values()].filter(course => 'canopy' in course).map(course => {
       const scale = course.scale ?? 1
       return { rect: { x: course.x - 350 * scale, y: course.y - 85 * scale, width: 700 * scale, height: 170 * scale } }
     }),
   ], [leafExclusions, courseGeometry])
-  const { inputs, flowByRelation } = useMemo(() => {
-    const counts = new Map<string, number>()
+  const { inputs, flowByRelation, routeMap, leafIdByRecord } = useMemo(() => {
     const result: VineInput[] = []
     const flows = new Map<string, VineFlow>()
+    const leafIds = new Map<string, string>()
+    const anchors = new Map<string, { a: VineCourseGeometry; b: VineCourseGeometry; first: Point; second: Point }>()
     for (const group of groups) {
-      const pair = JSON.stringify(group.courses), order = counts.get(pair) ?? 0
-      counts.set(pair, order + 1)
-      const selected = group.relations.find(relation => relation.id === selectedId)
-      const representative = selected ?? group.relations.find(relation => endpoints.has(relation.source_block_id) && endpoints.has(relation.target_block_id)) ?? group.relations[0]
-      let start = representative && endpoints.get(representative.source_block_id), end = representative && endpoints.get(representative.target_block_id)
-      let startCourseId = representative?.source_course_id
-      const a = courseGeometry?.get(group.courses[0]), b = courseGeometry?.get(group.courses[1])
-      let midpoint: Point | undefined
-      if (a && b) {
-        const left = a.x <= b.x ? a : b, right = a.x <= b.x ? b : a
-        const leftId = left === a ? group.courses[0] : group.courses[1]
-        const rightId = right === a ? group.courses[0] : group.courses[1]
-        startCourseId = leftId
-        const notebookFor = (courseId: string) => representative
-          ? noteBooks.get(representative.source_course_id === courseId ? representative.source_block_id : representative.target_block_id)
-          : undefined
-        const between = [...courseGeometry!.values()].find(course => course.x > left.x + 30 && course.x < right.x - 30)
-        // Long background vines across an intervening tree obscure its crown.
-        // Explicitly selected relations remain available and are always drawn.
-        const sameGrove = left.grove !== undefined && left.grove === right.grove
-        if ((layout === 'row' || layout === 'grove' && !sameGrove) && !selected && between) continue
-        if ((layout === 'triangle' || layout === 'grove' && sameGrove) && between && between.y < Math.min(left.y, right.y) - 30) midpoint = { x: between.x, y: between.y + 48 + order * 16 }
-        start = branchAnchor(left, 1, order, notebookFor(leftId)) ?? start; end = branchAnchor(right, -1, order, notebookFor(rightId)) ?? end
-      }
-      if (!start || !end || Math.hypot(end.x - start.x, end.y - start.y) < 30) continue
-      if (start.x > end.x) {
-        [start, end] = [end, start]
-        startCourseId = startCourseId === group.courses[0] ? group.courses[1] : group.courses[0]
-      }
-      result.push({ id: group.id, order, start, end, midpoint, routeExclusions: exclusions, relationIds: group.relations.map(relation => relation.id), leafRange: courseGeometry ? [.36,.64] : undefined, stemHitRange, startTangent: { x: 1, y: order === 0 ? -.5 : .2 }, endTangent: { x: 1, y: order === 0 ? .35 : -.3 } })
-      for (const relation of group.relations) flows.set(relation.id, { reverse: relation.source_course_id !== startCourseId,
-        source: endpoints.get(relation.source_block_id), target: endpoints.get(relation.target_block_id) })
+      const anchorSlot = stableHash(group.id) % 4
+      const a = courseGeometry.get(group.courses[0]), b = courseGeometry.get(group.courses[1])
+      if (!a || !b) continue
+      const first = branchAnchor(a, group.notebooks[0], anchorSlot), second = branchAnchor(b, group.notebooks[1], anchorSlot)
+      if (!first || !second || Math.hypot(second.x - first.x, second.y - first.y) < 30) continue
+      anchors.set(group.id, { a, b, first, second })
     }
-    return { inputs: result, flowByRelation: flows }
-  }, [groups, endpoints, noteBooks, selectedId, courseGeometry, stemHitRange, layout, exclusions])
+    const plans = selectVineGroups(groups, new Set(anchors.keys()), locatedRelationId)
+    for (const plan of plans) {
+      const { group, id, order, links } = plan
+      const { a, b, first, second } = anchors.get(group.id)!
+      const forward = first.x <= second.x
+      const start = forward ? first : second, end = forward ? second : first
+      const left = forward ? a : b, right = forward ? b : a
+      const between = [...courseGeometry.values()].filter(course => course !== a && course !== b && course.x > start.x + 30 && course.x < end.x - 30)
+      const upper = between.find(course => course.y < Math.min(left.y, right.y) - 30)
+      const sameGrove = left.grove !== undefined && left.grove === right.grove
+      let midpoint: Point | undefined
+      if (upper && (layout === 'triangle' || layout === 'grove' && sameGrove)) {
+        midpoint = { x: upper.x, y: upper.y + 48 + order * 16 }
+      }
+      const routeExclusions = [...exclusions]
+      for (const course of between) {
+        if ('canopy' in course && course !== (midpoint ? upper : undefined)) {
+          const { bounds } = course.canopy
+          const scale = course.scale ?? 1
+          const x = course.x + bounds.x * scale, width = bounds.width * scale
+          // Room on both sides lets the stem rise above an intermediate crown.
+          if (x > start.x + 120 && x + width < end.x - 120) {
+            routeExclusions.push({ rect: { x, y: course.y + bounds.y * scale, width, height: bounds.height * scale } })
+          }
+        }
+      }
+      const startCourseId = group.courses[forward ? 0 : 1]
+      const relationIds = links.map(({ records }) => {
+        const leaf = records[0]
+        for (const row of records) leafIds.set(row.id, leaf.id)
+        flows.set(leaf.id, { reverse: leaf.source_course_id !== startCourseId })
+        return leaf.id
+      })
+      result.push({ id, order, start, end, midpoint, routeExclusions, relationIds,
+        leafRange: 'canopy' in a && 'canopy' in b ? [.24,.76] : undefined, stemHitRange,
+        startTangent: { x: 1, y: order === 0 ? -.5 : .2 }, endTangent: { x: 1, y: order === 0 ? .35 : -.3 } })
+    }
+    return { inputs: result, flowByRelation: flows, routeMap: new Map(plans.map(plan => [plan.id, plan])), leafIdByRecord: leafIds }
+  }, [groups, courseGeometry, stemHitRange, layout, exclusions, locatedRelationId])
+  const reportLocatedRoute = useCallback((_leafId: string, points: Point[]) => {
+    if (locatedRelationId) onLocatedRoute?.(locatedRelationId, points)
+  }, [locatedRelationId, onLocatedRoute])
   const groupTitle = (group: VineGroup) => {
     const first = group.relations[0]
-    return `${first.source_course_name ?? group.courses[0]}与${first.target_course_name ?? group.courses[1]}`
+    const names = first.source_course_id === group.courses[0]
+      ? [first.source_course_name, first.target_course_name] : [first.target_course_name, first.source_course_name]
+    return `${names[0] ?? group.courses[0]}与${names[1] ?? group.courses[1]}`
   }
-  const relationTitle = (relation: TreeRelation) => `查看${relation.source_title}与${relation.target_title}的${relation.origin === 'ai' ? '模型推断关联' : '手动关联'}`
+  const sourceTitle = (relation: TreeRelation) => relation.source_section_title ?? relation.source_title
+  const targetTitle = (relation: TreeRelation) => relation.target_section_title ?? relation.target_title
+  const relationTitle = (relation: TreeRelation) => `查看${sourceTitle(relation)}与${targetTitle(relation)}的${relation.origin === 'ai' ? '模型推断关联' : '手动关联'}`
   const activate = (id: string) => { const relation = relationMap.get(id); if (relation) { dismiss(); setOpenGroup(undefined); onRelation(relation) } }
-  const currentGroup = openGroup ? groupMap.get(openGroup) : undefined
+  const currentGroup = openGroup ? routeMap.get(openGroup) : undefined
+  const relationshipRows = (rows: TreeRelation[]) => <div className="forest-relation-list">
+    {rows.map(relation => <button key={relation.id} onClick={() => activate(relation.id)} className={relation.id === selectedId ? 'kt-vine-list-selected' : undefined}>
+      <strong><NotePreviewMarkdown text={sourceTitle(relation)} inline /> <span aria-hidden="true">{relationArrow(relation.relation_type)}</span> <NotePreviewMarkdown text={targetTitle(relation)} inline /></strong>{' '}<small>{relation.origin === 'ai' ? '模型推断' : '手动关联'}</small>
+    </button>)}
+  </div>
   const previewRelation = preview?.kind === 'relation' ? relationMap.get(preview.id) : undefined
-  const previewGroup = preview?.kind === 'group' ? groupMap.get(preview.id) : undefined
+  const previewGroup = preview?.kind === 'group' ? routeMap.get(preview.id) : undefined
   return <g className="kt-vines">
-    <VineLayer groups={inputs} flowByRelation={flowByRelation} screenScale={zoom} leafExclusions={exclusions} leafAtlasHref="/assets/forest/leaves-atlas.webp" selectedRelationId={selectedId} selectedGroupId={groups.find(group => group.relations.some(relation => relation.id === selectedId))?.id ?? openGroup} onSelectedPoint={onSelectedPoint}
-      groupMembers={id => groupMap.get(id)!.relations.map(relation => relation.id).join('|')}
-      groupLabel={id => `查看${groupTitle(groupMap.get(id)!)}的${groupMap.get(id)!.relations.length}条知识联系`}
+    <VineLayer groups={inputs} flowByRelation={flowByRelation} leafIdByRecord={leafIdByRecord} screenScale={zoom} leafExclusions={exclusions}
+      selectedRelationId={selectedId ? leafIdByRecord.get(selectedId) : undefined} selectedGroupId={openGroup}
+      locatedRelationId={locatedRelationId ? leafIdByRecord.get(locatedRelationId) : undefined} onLocatedRoute={reportLocatedRoute}
+      groupMembers={id => routeMap.get(id)!.links.flatMap(link => link.records.map(row => row.id)).join('|')}
+      groupLabel={id => {
+        const plan = routeMap.get(id)!
+        const first = plan.links[0].records[0]
+        return `查看${groupTitle(plan.group)}的${plan.allLinks.length}条知识联系，${first.source_title}与${first.target_title}`
+      }}
       relationLabel={id => relationTitle(relationMap.get(id)!)} previewId={previewId} previewItemId={preview?.id}
       onPreview={item => { if (item) { keep(); setPreview(item) } else leave() }}
       onGroup={id => { dismiss(); setOpenGroup(id) }} onRelation={activate} />
     {preview && (previewRelation || previewGroup) && <GroupPreview id={previewId} preview={preview} onEnter={keep} onLeave={leave}
-      title={previewRelation ? `${previewRelation.source_title} ↔ ${previewRelation.target_title}` : `${groupTitle(previewGroup!)}的知识联系`}
-      text={previewRelation ? (previewRelation.reason.length > 130 ? `${previewRelation.reason.slice(0,130)}…` : previewRelation.reason) : `这根藤蔓承载 ${previewGroup!.relations.length} 条具体联系。缩小时会收起部分关系叶，完整联系保留在列表中。`} />}
-    {currentGroup && createPortal(<ForestDialog title="藤蔓上的知识联系" onClose={() => setOpenGroup(undefined)}>
-      <p className="kt-vine-group-heading">{groupTitle(currentGroup)} · {currentGroup.relations.length} 条联系</p>
-      <div className="kt-vine-group-list">{currentGroup.relations.map(relation => <button key={relation.id} onClick={() => activate(relation.id)} className={relation.id === selectedId ? 'kt-vine-list-selected' : undefined}>
-        <strong>{relation.source_title} <span aria-hidden="true">↔</span> {relation.target_title}</strong><small>{relation.origin === 'ai' ? '模型推断' : '手动关联'}</small><span>{relation.reason}</span>
-      </button>)}</div>
-    </ForestDialog>, document.body)}
+      title={previewRelation ? `${sourceTitle(previewRelation)} ${relationArrow(previewRelation.relation_type)} ${targetTitle(previewRelation)}` : `${groupTitle(previewGroup!.group)}的知识联系`}
+      text={previewRelation ? previewRelation.reason : `两门课程共有 ${previewGroup!.allLinks.length} 对相关知识点。点开可查看完整列表。`} />}
+    {currentGroup && createPortal(<Dialog title="藤蔓上的知识联系" className="forest-relation-panel" closeLabel="关闭藤蔓分组" onClose={() => setOpenGroup(undefined)}>
+      <div className="forest-relation-body">
+        <p className="kt-vine-group-heading">{groupTitle(currentGroup.group)} · {currentGroup.allLinks.length} 对相关知识点</p>
+        {relationshipRows(currentGroup.allLinks.flatMap(link => link.records).sort(compareRelationImportance))}
+      </div>
+    </Dialog>, document.body)}
   </g>
 }

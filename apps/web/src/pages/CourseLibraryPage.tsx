@@ -1,14 +1,33 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api'
+import { withApiBase } from '../api/apiBase'
 import type { UnboundNotebookSummary } from '../api/notebook'
 import { useWorkspace } from '../components/AppLayout'
+import { COURSE_NOTEBOOK_LIMIT } from '../features/notebook/capacity'
 import type { Course, DeletionPreview, NotebookSummary } from '../types'
 import './CourseLibraryPage.css'
 
 type CourseNotes = { course: Course; notes: NotebookSummary[]; error?: string }
 type LibraryNote = NotebookSummary | (UnboundNotebookSummary & { course_id: null })
+
+function positionActionMenu(trigger: HTMLButtonElement | null, menu: HTMLDivElement | null) {
+  if (!trigger || !menu) return
+  const anchor = trigger.getBoundingClientRect()
+  const { width, height } = menu.getBoundingClientRect()
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth
+  const viewportHeight = document.documentElement.clientHeight || window.innerHeight
+  const gap = 6
+  const margin = 12
+  const above = Math.max(0, anchor.top - gap - margin)
+  const below = Math.max(0, viewportHeight - anchor.bottom - gap - margin)
+  const openBelow = below >= height || below >= above
+  const space = openBelow ? below : above
+  menu.style.left = `${Math.max(margin, Math.min(anchor.right - width, viewportWidth - width - margin))}px`
+  menu.style.top = `${openBelow ? anchor.bottom + gap : anchor.top - gap - Math.min(height, space)}px`
+  menu.style.maxHeight = `${space}px`
+}
 
 function serverDate(value: string): Date {
   return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`)
@@ -66,22 +85,21 @@ export function CourseLibraryPage() {
   const [bindingNote, setBindingNote] = useState(false)
   const [bindError, setBindError] = useState<string>()
   const [libraryError, setLibraryError] = useState<string>()
+  const [libraryNotice, setLibraryNotice] = useState<{ text: string; showRecycle?: boolean }>()
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedNotebookIds, setSelectedNotebookIds] = useState<Set<string>>(() => new Set())
   const [bulkTargetCourseId, setBulkTargetCourseId] = useState('')
   const [bulkCoursePickerOpen, setBulkCoursePickerOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [activeMenu, setActiveMenu] = useState<string>()
-  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number }>()
   const [activeCourseMenu, setActiveCourseMenu] = useState<string>()
   const [courseAction, setCourseAction] = useState<{ course: Course; kind: 'rename' } | { course: Course; kind: 'delete'; impact?: DeletionPreview; notebookCount: number }>()
   const [courseActionValue, setCourseActionValue] = useState('')
   const [courseActionBusy, setCourseActionBusy] = useState(false)
   const [courseActionError, setCourseActionError] = useState<string>()
   const [courseDeletionPreviewingId, setCourseDeletionPreviewingId] = useState<string>()
-  const [activeCourseMenuPosition, setActiveCourseMenuPosition] = useState<{ left: number; top: number }>()
   const [actionNote, setActionNote] = useState<LibraryNote>()
-  const [actionKind, setActionKind] = useState<'rename' | 'move' | 'delete'>()
+  const [actionKind, setActionKind] = useState<'rename' | 'move'>()
   const [actionValue, setActionValue] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [actionError, setActionError] = useState<string>()
@@ -100,17 +118,7 @@ export function CourseLibraryPage() {
 
   function toggleCourseMenu(event: React.MouseEvent<HTMLButtonElement>, courseId: string) {
     if (activeCourseMenu === courseId) { setActiveCourseMenu(undefined); return }
-    const heading = event.currentTarget.closest('.course-notes-group-heading')?.getBoundingClientRect()
-    if (!heading) return
-    const width = 164, height = 92, gap = 8, margin = 12
-    const left = window.innerWidth - heading.right >= width + gap + margin
-      ? heading.right + gap
-      : heading.left >= width + gap + margin
-        ? heading.left - width - gap
-        : Math.min(window.innerWidth - width - margin, Math.max(margin, heading.right - width))
-    const top = Math.min(window.innerHeight - height - margin, Math.max(margin, heading.bottom - height))
     courseMenuTriggerRef.current = event.currentTarget
-    setActiveCourseMenuPosition({ left, top })
     setActiveCourseMenu(courseId)
   }
 
@@ -155,22 +163,14 @@ export function CourseLibraryPage() {
 
   function toggleCardMenu(event: React.MouseEvent<HTMLButtonElement>, noteId: string) {
     if (activeMenu === noteId) { setActiveMenu(undefined); return }
-    const card = event.currentTarget.closest('.course-note-card-menuable')?.getBoundingClientRect()
-    if (!card) return
-    const menuWidth = 164
-    const menuHeight = 158
-    const gap = 8
-    const margin = 12
-    const left = window.innerWidth - card.right >= menuWidth + gap + margin
-      ? card.right + gap
-      : card.left >= menuWidth + gap + margin
-        ? card.left - menuWidth - gap
-        : Math.min(window.innerWidth - menuWidth - margin, Math.max(margin, card.right - menuWidth))
-    const top = Math.min(window.innerHeight - menuHeight - margin, Math.max(margin, card.bottom - menuHeight))
     menuTriggerRef.current = event.currentTarget
-    setMenuPosition({ left, top })
     setActiveMenu(noteId)
   }
+
+  useLayoutEffect(() => {
+    positionActionMenu(menuTriggerRef.current, menuRef.current)
+    positionActionMenu(courseMenuTriggerRef.current, courseMenuRef.current)
+  }, [activeMenu, activeCourseMenu])
 
   useEffect(() => {
     if (!activeMenu) return
@@ -183,14 +183,17 @@ export function CourseLibraryPage() {
       if (event.key === 'Escape') { setActiveMenu(undefined); menuTriggerRef.current?.focus() }
     }
     function closeMenu() { setActiveMenu(undefined) }
+    function onScroll(event: Event) {
+      if (event.target !== menuRef.current) closeMenu()
+    }
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('scroll', closeMenu, true)
+    window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', closeMenu)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('scroll', closeMenu, true)
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', closeMenu)
     }
   }, [activeMenu])
@@ -206,14 +209,17 @@ export function CourseLibraryPage() {
       if (event.key === 'Escape') { setActiveCourseMenu(undefined); courseMenuTriggerRef.current?.focus() }
     }
     function closeMenu() { setActiveCourseMenu(undefined) }
+    function onScroll(event: Event) {
+      if (event.target !== courseMenuRef.current) closeMenu()
+    }
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('scroll', closeMenu, true)
+    window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', closeMenu)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('scroll', closeMenu, true)
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', closeMenu)
     }
   }, [activeCourseMenu])
@@ -298,7 +304,7 @@ export function CourseLibraryPage() {
   const visibleGroups = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase()
     return groups.map(({ course, notes, error }) => ({
-      course, error,
+      course, error, notebookCount: notes.length,
       notes: needle && !course.name.toLocaleLowerCase().includes(needle)
         ? notes.filter((note) => note.title.toLocaleLowerCase().includes(needle))
         : notes,
@@ -309,6 +315,15 @@ export function CourseLibraryPage() {
     const needle = query.trim().toLocaleLowerCase()
     return unboundNotes.filter((note) => !needle || note.title.toLocaleLowerCase().includes(needle))
   }, [unboundNotes, query])
+
+  function courseHasRoom(courseId: string, incoming: ReadonlySet<string> | number = 1) {
+    const group = groups.find(entry => entry.course.id === courseId)
+    if (!group || group.error) return true
+    const additions = typeof incoming === 'number'
+      ? incoming
+      : incoming.size - group.notes.filter(note => incoming.has(note.id)).length
+    return additions === 0 || group.notes.length + additions <= COURSE_NOTEBOOK_LIMIT
+  }
 
   async function handleCreateCourse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -356,7 +371,7 @@ export function CourseLibraryPage() {
 
   async function handleBindNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!bindNote || !bindCourseId || bindingNote) return
+    if (!bindNote || !bindCourseId || bindingNote || !courseHasRoom(bindCourseId)) return
     setBindingNote(true)
     setBindError(undefined)
     try {
@@ -373,6 +388,7 @@ export function CourseLibraryPage() {
   }
 
   async function createBlankNotebook(courseId: string) {
+    if (!courseHasRoom(courseId)) return
     setLibraryError(undefined)
     try {
       const notebook = await api.createNotebook(courseId, '未命名笔记')
@@ -382,57 +398,53 @@ export function CourseLibraryPage() {
 
   async function submitCardAction(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault()
-    if (!actionNote || !actionKind || actionBusy) return
+    if (!actionNote || !actionKind || actionBusy || bulkBusy) return
+    if (actionKind === 'move' && !courseHasRoom(actionValue)) return
     setActionBusy(true); setActionError(undefined)
+    setLibraryNotice(undefined)
     try {
-      if (!actionNote.course_id) {
-        if (actionKind === 'rename') {
-          const renamed = await api.renameUnboundNotebook(actionNote.id, actionValue.trim())
-          setUnboundNotes(current => current.map(note => note.id === actionNote.id ? renamed : note))
-        } else if (actionKind === 'move') {
-          const bound = await api.bindNotebook(actionNote.id, actionValue)
-          setGroups(current => current.map(group => group.course.id === actionValue ? { ...group, notes: [...group.notes, bound] } : group))
-          setUnboundNotes(current => current.filter(note => note.id !== actionNote.id))
-        } else {
-          await api.deleteUnboundNotebook(actionNote.id)
-          setUnboundNotes(current => current.filter(note => note.id !== actionNote.id))
-        }
-        setSelectedNotebookIds(current => { const next = new Set(current); next.delete(actionNote.id); return next })
-        setActionNote(undefined); setActionKind(undefined)
-        return
-      }
-      if (actionKind === 'rename') await api.renameNotebook(actionNote.course_id, actionNote.id, actionValue.trim())
-      else if (actionKind === 'move') await api.moveNotebook(actionNote.id, actionValue)
-      else {
-        await api.deleteNotebook(actionNote.course_id, actionNote.id)
-        setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.filter((note) => note.id !== actionNote.id) })))
-        setActionNote(undefined); setActionKind(undefined)
-        return
-      }
       if (actionKind === 'move') {
-        setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.filter((note) => note.id !== actionNote.id) })))
+        const moved = actionNote.course_id
+          ? await api.moveNotebook(actionNote.id, actionValue)
+          : await api.bindNotebook(actionNote.id, actionValue)
+        setGroups(current => current.map(group => {
+          if (group.course.id !== actionNote.course_id && group.course.id !== moved.course_id) return group
+          const notes = group.notes.filter(note => note.id !== moved.id)
+          if (group.course.id === moved.course_id) notes.push(moved)
+          return { ...group, notes }
+        }))
+        if (!actionNote.course_id) setUnboundNotes(current => current.filter(note => note.id !== moved.id))
         setSelectedNotebookIds(current => { const next = new Set(current); next.delete(actionNote.id); return next })
+      } else if (actionNote.course_id) {
+        const renamed = await api.renameNotebook(actionNote.course_id, actionNote.id, actionValue.trim())
+        setGroups(current => current.map(group => group.course.id === actionNote.course_id
+          ? { ...group, notes: group.notes.map(note => note.id === actionNote.id ? { ...note, title: renamed.title } : note) }
+          : group))
       } else {
-        setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.map((note) => note.id === actionNote.id ? { ...note, title: actionValue.trim() } : note) })))
+        const renamed = await api.renameUnboundNotebook(actionNote.id, actionValue.trim())
+        setUnboundNotes(current => current.map(note => note.id === actionNote.id ? renamed : note))
       }
       setActionNote(undefined); setActionKind(undefined)
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : '操作失败') }
     finally { setActionBusy(false) }
   }
 
+  function removeDeletedNotebooks(ids: ReadonlySet<string>) {
+    setGroups(current => current.map(group => ({ ...group, notes: group.notes.filter(note => !ids.has(note.id)) })))
+    setUnboundNotes(current => current.filter(note => !ids.has(note.id)))
+    setSelectedNotebookIds(current => new Set([...current].filter(id => !ids.has(id))))
+  }
+
   async function deleteCardNote(note: LibraryNote) {
-    if (actionBusy) return
+    if (actionBusy || bulkBusy) return
     setActionBusy(true); setLibraryError(undefined)
+    setLibraryNotice(undefined)
     try {
-      if (note.course_id) {
-        await api.deleteNotebook(note.course_id, note.id)
-        setGroups(current => current.map(group => ({ ...group, notes: group.notes.filter(item => item.id !== note.id) })))
-      } else {
-        await api.deleteUnboundNotebook(note.id)
-        setUnboundNotes(current => current.filter(item => item.id !== note.id))
-      }
-      setSelectedNotebookIds(current => { const next = new Set(current); next.delete(note.id); return next })
+      if (note.course_id) await api.deleteNotebook(note.course_id, note.id)
+      else await api.deleteUnboundNotebook(note.id)
+      removeDeletedNotebooks(new Set([note.id]))
       setActiveMenu(undefined)
+      setLibraryNotice({ text: `“${note.title}”已移入回收站。`, showRecycle: true })
     } catch (cause) {
       setLibraryError(cause instanceof Error ? cause.message : '笔记删除失败')
     } finally { setActionBusy(false) }
@@ -448,22 +460,32 @@ export function CourseLibraryPage() {
   }
 
   async function runBulkAction(action: 'move' | 'delete') {
-    if (!selectedNotebookIds.size || bulkBusy || (action === 'move' && bulkTargetCourseId === '')) return
+    if (!selectedNotebookIds.size || actionBusy || bulkBusy || (action === 'move' && bulkTargetCourseId === '')) return
+    if (action === 'move' && !courseHasRoom(bulkTargetCourseId, selectedNotebookIds)) return
+    const notebooks = new Set(selectedNotebookIds)
     setBulkBusy(true); setLibraryError(undefined)
+    setLibraryNotice(undefined)
     try {
       const result = await api.bulkManageNotebooks(
-        [...selectedNotebookIds], action,
+        [...notebooks], action,
         action === 'move' ? (bulkTargetCourseId === '__unbound__' ? null : bulkTargetCourseId) : null,
       )
-      const [unbound, refreshedGroups] = await Promise.all([
-        api.listUnboundNotebooks(),
-        Promise.all(courses.map(async course => ({ course, notes: await api.listNotebooks(course.id) }))),
-      ])
-      setUnboundNotes(unbound)
-      setGroups(refreshedGroups)
       setSelectedNotebookIds(new Set())
       setSelectionMode(false)
-      setLibraryError(action === 'move' ? `已移动 ${result.affected} 篇笔记。` : `已将 ${result.affected} 篇笔记移入回收站。`)
+      if (action === 'delete') {
+        removeDeletedNotebooks(notebooks)
+        setLibraryNotice({ text: `已将 ${result.affected} 篇笔记移入回收站。`, showRecycle: true })
+      } else {
+        setLibraryNotice({ text: result.affected ? `已移动 ${result.affected} 篇笔记。` : '所选笔记已在目标分类。' })
+        try {
+          const [unbound, refreshedGroups] = await Promise.all([
+            api.listUnboundNotebooks(),
+            Promise.all(courses.map(async course => ({ course, notes: await api.listNotebooks(course.id) }))),
+          ])
+          setUnboundNotes(unbound)
+          setGroups(refreshedGroups)
+        } catch { setLibraryError('笔记列表刷新失败，重新打开课程库可查看移动结果。') }
+      }
     } catch (cause) {
       setLibraryError(cause instanceof Error ? cause.message : action === 'move' ? '批量移动失败' : '批量删除失败')
     } finally { setBulkBusy(false) }
@@ -481,7 +503,7 @@ export function CourseLibraryPage() {
     if (!file || !selectedNote) return
     try {
       await api.uploadNotebookCover(selectedNote.id, file)
-      setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.map((note) => note.id === selectedNote.id ? { ...note, cover_url: `/api/v1/notebooks/${selectedNote.id}/cover?v=${Date.now()}` } : note) })))
+      setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.map((note) => note.id === selectedNote.id ? { ...note, cover_url: withApiBase(`/api/v1/notebooks/${selectedNote.id}/cover?v=${Date.now()}`) } : note) })))
     } catch (cause) { setLibraryError(cause instanceof Error ? cause.message : '封面上传失败') }
     coverNoteRef.current = undefined
   }
@@ -494,6 +516,10 @@ export function CourseLibraryPage() {
   return (
     <section className="course-notes-page page-enter" aria-label="按课程分组的笔记">
       {libraryError && <p className="course-notes-error" role="alert">{libraryError}</p>}
+      {libraryNotice && <div className="course-notes-notice">
+        <span role="status">{libraryNotice.text}</span>
+        {libraryNotice.showRecycle && <Link to="/recycle">前往回收站</Link>}
+      </div>}
       <div className="course-notes-toolbar">
         <label className="course-notes-search">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="7.1" /><path d="m16 16 5 5" /></svg>
@@ -533,12 +559,12 @@ export function CourseLibraryPage() {
             </button>
             {bulkCoursePickerOpen && <div id="course-bulk-course-options" className="course-bulk-picker-options" role="listbox" aria-label="选择目标归属">
               <button ref={bulkCourseOptionRef} type="button" role="option" aria-selected={bulkTargetCourseId === '__unbound__'} className={bulkTargetCourseId === '__unbound__' ? 'is-selected' : ''} onClick={() => { setBulkTargetCourseId('__unbound__'); setBulkCoursePickerOpen(false); bulkCoursePickerTriggerRef.current?.focus() }}><span>未分类</span>{bulkTargetCourseId === '__unbound__' && <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.5" /></svg>}</button>
-              {courses.map(course => <button key={course.id} type="button" role="option" aria-selected={bulkTargetCourseId === course.id} className={bulkTargetCourseId === course.id ? 'is-selected' : ''} onClick={() => { setBulkTargetCourseId(course.id); setBulkCoursePickerOpen(false); bulkCoursePickerTriggerRef.current?.focus() }}><span>{course.name}</span>{bulkTargetCourseId === course.id && <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.5" /></svg>}</button>)}
+              {courses.map(course => <button key={course.id} type="button" role="option" aria-selected={bulkTargetCourseId === course.id} disabled={!courseHasRoom(course.id, selectedNotebookIds)} className={bulkTargetCourseId === course.id ? 'is-selected' : ''} onClick={() => { setBulkTargetCourseId(course.id); setBulkCoursePickerOpen(false); bulkCoursePickerTriggerRef.current?.focus() }}><span>{course.name}{!courseHasRoom(course.id, selectedNotebookIds) && '（名额不足）'}</span>{bulkTargetCourseId === course.id && <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.5" /></svg>}</button>)}
             </div>}
           </div>
         </div>
-        <button type="button" className="course-bulk-move" disabled={!selectedNotebookIds.size || !bulkTargetCourseId || bulkBusy} onClick={() => void runBulkAction('move')}>{bulkBusy ? '处理中…' : '批量移动'}</button>
-        <button type="button" className="course-bulk-delete" disabled={!selectedNotebookIds.size || bulkBusy} onClick={() => void runBulkAction('delete')}>{bulkBusy ? '处理中…' : '批量删除'}</button>
+        <button type="button" className="course-bulk-move" disabled={!selectedNotebookIds.size || !bulkTargetCourseId || !courseHasRoom(bulkTargetCourseId, selectedNotebookIds) || bulkBusy || actionBusy} onClick={() => void runBulkAction('move')}>{bulkBusy ? '处理中…' : '批量移动'}</button>
+        <button type="button" className="course-bulk-delete" disabled={!selectedNotebookIds.size || bulkBusy || actionBusy} onClick={() => void runBulkAction('delete')}>{bulkBusy ? '处理中…' : '批量删除'}</button>
       </div>}
 
       {coursesLoading || notesLoading ? (
@@ -565,20 +591,20 @@ export function CourseLibraryPage() {
                   <time className="course-note-card-date" dateTime={note.updated_at}>{noteUpdatedLabel(note.updated_at)}</time>
                   <button className="course-note-menu-trigger" type="button" aria-label={`“${note.title}”的更多操作`} aria-expanded={activeMenu === note.id} aria-controls={activeMenu === note.id ? 'course-note-menu' : undefined} onClick={event => toggleCardMenu(event, note.id)}><svg aria-hidden="true" viewBox="0 0 24 24" focusable="false"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg></button>
                 </div>
-                {activeMenu === note.id && menuPosition && createPortal(<div id="course-note-menu" className="course-note-menu" role="menu" ref={menuRef} style={menuPosition}>
+                {activeMenu === note.id && createPortal(<div id="course-note-menu" className="course-note-menu" role="menu" ref={menuRef}>
                   <button type="button" role="menuitem" onClick={() => { setActionNote({ ...note, course_id: null }); setActionKind('rename'); setActionValue(note.title); setActionError(undefined); setActiveMenu(undefined) }}>重命名</button>
                   <button type="button" role="menuitem" disabled={!courses.length} onClick={() => { setActionNote({ ...note, course_id: null }); setActionKind('move'); setActionValue(''); setActionError(undefined); setActiveMenu(undefined) }}>移入课程</button>
-                  <button type="button" role="menuitem" className="course-note-menu-danger" disabled={actionBusy} onClick={() => void deleteCardNote({ ...note, course_id: null })}>删除</button>
+                  <button type="button" role="menuitem" className="course-note-menu-danger" disabled={actionBusy || bulkBusy} onClick={() => void deleteCardNote({ ...note, course_id: null })}>{actionBusy ? '正在删除…' : '删除'}</button>
                 </div>, document.body)}
               </article>)}
             </div>
           </section>}
-          {visibleGroups.map(({ course, notes, error }, groupIndex) => (
+          {visibleGroups.map(({ course, notes, error, notebookCount }, groupIndex) => (
             <section className="course-notes-group" key={course.id} aria-labelledby={`course-notes-${course.id}`}>
               <div className="course-notes-group-heading">
-                <div className="course-notes-group-title"><h2 id={`course-notes-${course.id}`}>{course.name}</h2><span>{notes.length} 篇笔记</span></div>
+                <div className="course-notes-group-title"><h2 id={`course-notes-${course.id}`}>{course.name}</h2><span>{notebookCount} 篇笔记{notebookCount >= COURSE_NOTEBOOK_LIMIT && ' · 名额已满'}</span></div>
                 <button className="course-group-menu-trigger" type="button" aria-label={`课程“${course.name}”的更多操作`} aria-expanded={activeCourseMenu === course.id} aria-controls={activeCourseMenu === course.id ? 'course-group-menu' : undefined} onClick={event => toggleCourseMenu(event, course.id)}><span aria-hidden="true"><i /><i /><i /></span></button>
-                {activeCourseMenu === course.id && activeCourseMenuPosition && createPortal(<div id="course-group-menu" className="course-note-menu course-group-menu" role="menu" ref={courseMenuRef} style={activeCourseMenuPosition}>
+                {activeCourseMenu === course.id && createPortal(<div id="course-group-menu" className="course-note-menu course-group-menu" role="menu" ref={courseMenuRef}>
                   <button type="button" role="menuitem" onClick={() => { setCourseAction({ course, kind: 'rename' }); setCourseActionValue(course.name); setCourseActionError(undefined); setActiveCourseMenu(undefined) }}>重命名课程</button>
                   <button type="button" role="menuitem" className="course-note-menu-danger" disabled={Boolean(courseDeletionPreviewingId)} onClick={() => void deleteCourseImmediately(course)}>{courseDeletionPreviewingId === course.id ? '正在删除…' : '删除课程'}</button>
                 </div>, document.body)}
@@ -598,17 +624,17 @@ export function CourseLibraryPage() {
                         <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
                       </button>
                     </div>
-                    {activeMenu === note.id && menuPosition && createPortal(<div id="course-note-menu" className="course-note-menu" role="menu" ref={menuRef} style={menuPosition}>
+                    {activeMenu === note.id && createPortal(<div id="course-note-menu" className="course-note-menu" role="menu" ref={menuRef}>
                   <button type="button" role="menuitem" onClick={() => { setActionNote(note); setActionKind('rename'); setActionValue(note.title); setActionError(undefined); setActiveMenu(undefined) }}>重命名</button>
                       <button type="button" role="menuitem" onClick={() => { setActionNote(note); setActionKind('move'); setActionValue(''); setActionError(undefined); setActiveMenu(undefined) }}>移动到其他课程</button>
                       <button type="button" role="menuitem" onClick={() => { chooseCover(note); setActiveMenu(undefined) }}>添加封面</button>
-                  <button type="button" role="menuitem" className="course-note-menu-danger" disabled={actionBusy} onClick={() => void deleteCardNote(note)}>删除</button>
+                  <button type="button" role="menuitem" className="course-note-menu-danger" disabled={actionBusy || bulkBusy} onClick={() => void deleteCardNote(note)}>{actionBusy ? '正在删除…' : '删除'}</button>
                     </div>, document.body)}
                   </article>
                 ))}
-                <button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button>
+                {notebookCount < COURSE_NOTEBOOK_LIMIT && <button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button>}
               </div>}
-              {notes.length === 0 && !error && <div className="course-notes-grid"><button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button></div>}
+              {notes.length === 0 && !error && notebookCount < COURSE_NOTEBOOK_LIMIT && <div className="course-notes-grid"><button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button></div>}
             </section>
           ))}
         </div>
@@ -622,28 +648,43 @@ export function CourseLibraryPage() {
             <form onSubmit={(event) => void handleBindNote(event)}>
               <label htmlFor="course-notes-bind-course">课程文件夹</label>
               <select id="course-notes-bind-course" value={bindCourseId} onChange={(event) => setBindCourseId(event.target.value)}>
-                {courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}
+                {courses.map((course) => <option key={course.id} value={course.id} disabled={!courseHasRoom(course.id)}>{course.name}{!courseHasRoom(course.id) && '（名额已满）'}</option>)}
               </select>
               {bindError && <p className="course-notes-error" role="alert">{bindError}</p>}
-              <button className="course-notes-dialog-submit" type="submit" disabled={!bindCourseId || bindingNote}>{bindingNote ? '正在绑定…' : '确认绑定'}</button>
+              <button className="course-notes-dialog-submit" type="submit" disabled={!bindCourseId || bindingNote || !courseHasRoom(bindCourseId)}>{bindingNote ? '正在绑定…' : '确认绑定'}</button>
             </form>
           </section>
         </div>
       )}
       <input ref={coverInputRef} className="course-note-cover-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void handleCoverChange(event)} />
-      {actionNote && actionKind && actionKind !== 'delete' && <div className="course-notes-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !actionBusy) setActionNote(undefined) }}>
+      {actionNote && actionKind && createPortal(
+        <div className="course-notes-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !actionBusy) setActionNote(undefined) }}>
           <section className="course-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="course-note-action-title">
-          <button className="course-notes-dialog-close" type="button" onClick={() => setActionNote(undefined)} disabled={actionBusy} aria-label="关闭">×</button>
-          <h2 id="course-note-action-title">{actionKind === 'rename' ? '重命名笔记' : '移动到其他课程'}</h2>
-          <p>{actionNote.title}</p>
-          <form onSubmit={(event) => void submitCardAction(event)}>
-            {actionKind === 'rename' ? <><label htmlFor="course-note-action-value">笔记名称</label><input id="course-note-action-value" autoFocus maxLength={200} value={actionValue} onChange={(event) => setActionValue(event.target.value)} /></> : <><label htmlFor="course-note-action-value">目标课程</label><select id="course-note-action-value" autoFocus value={actionValue} onChange={(event) => setActionValue(event.target.value)}><option value="">请选择课程</option>{courses.filter((course) => !actionNote.course_id || course.id !== actionNote.course_id).map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}</select></>}
-            {actionError && <p className="course-notes-error" role="alert">{actionError}</p>}
-            <button className="course-notes-dialog-submit" type="submit" disabled={actionBusy || (actionKind === 'rename' ? !actionValue.trim() : !actionValue)}>{actionBusy ? '正在保存…' : '确认'}</button>
-          </form>
-        </section>
-      </div>}
-      {courseAction?.kind === 'rename' && <div className="course-notes-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !courseActionBusy) setCourseAction(undefined) }}><section className="course-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="course-action-title"><button className="course-notes-dialog-close" type="button" onClick={() => setCourseAction(undefined)} disabled={courseActionBusy} aria-label="关闭">×</button><h2 id="course-action-title">重命名课程</h2><form onSubmit={event => void submitCourseAction(event)}><label htmlFor="course-action-name">课程名称</label><input id="course-action-name" autoFocus maxLength={200} value={courseActionValue} onChange={event => setCourseActionValue(event.target.value)} />{courseActionError && <p className="course-notes-error" role="alert">{courseActionError}</p>}<button className="course-notes-dialog-submit" type="submit" disabled={!courseActionValue.trim() || courseActionBusy}>{courseActionBusy ? '正在保存…' : '保存'}</button></form></section></div>}
+            <button className="course-notes-dialog-close" type="button" onClick={() => setActionNote(undefined)} disabled={actionBusy} aria-label="关闭">×</button>
+            <h2 id="course-note-action-title">{actionKind === 'rename' ? '重命名笔记' : '移动到其他课程'}</h2>
+            <p>{actionNote.title}</p>
+            <form onSubmit={(event) => void submitCardAction(event)}>
+              {actionKind === 'rename' ? <><label htmlFor="course-note-action-value">笔记名称</label><input id="course-note-action-value" autoFocus maxLength={200} value={actionValue} onChange={(event) => setActionValue(event.target.value)} /></> : <><label htmlFor="course-note-action-value">目标课程</label><select id="course-note-action-value" autoFocus value={actionValue} onChange={(event) => setActionValue(event.target.value)}><option value="">请选择课程</option>{courses.filter((course) => !actionNote.course_id || course.id !== actionNote.course_id).map((course) => <option key={course.id} value={course.id} disabled={!courseHasRoom(course.id)}>{course.name}{!courseHasRoom(course.id) && '（名额已满）'}</option>)}</select></>}
+              {actionError && <p className="course-notes-error" role="alert">{actionError}</p>}
+              <button className="course-notes-dialog-submit" type="submit" disabled={actionBusy || (actionKind === 'rename' ? !actionValue.trim() : !actionValue || !courseHasRoom(actionValue))}>{actionBusy ? '正在保存…' : '确认'}</button>
+            </form>
+          </section>
+        </div>, document.body,
+      )}
+      {courseAction?.kind === 'rename' && createPortal(
+        <div className="course-notes-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !courseActionBusy) setCourseAction(undefined) }}>
+          <section className="course-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="course-action-title">
+            <button className="course-notes-dialog-close" type="button" onClick={() => setCourseAction(undefined)} disabled={courseActionBusy} aria-label="关闭">×</button>
+            <h2 id="course-action-title">重命名课程</h2>
+            <form onSubmit={event => void submitCourseAction(event)}>
+              <label htmlFor="course-action-name">课程名称</label>
+              <input id="course-action-name" autoFocus maxLength={200} value={courseActionValue} onChange={event => setCourseActionValue(event.target.value)} />
+              {courseActionError && <p className="course-notes-error" role="alert">{courseActionError}</p>}
+              <button className="course-notes-dialog-submit" type="submit" disabled={!courseActionValue.trim() || courseActionBusy}>{courseActionBusy ? '正在保存…' : '保存'}</button>
+            </form>
+          </section>
+        </div>, document.body,
+      )}
     </section>
   )
 }

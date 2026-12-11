@@ -1,19 +1,15 @@
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.api.v1.terms import explain_term
-from app.db.database import Base
-from app.db.models import Course, Material, MaterialPage, PageBlock, RetrievalChunk
+from app.db.database import engine
+from app.db.models import Material, MaterialPage, PageBlock, RetrievalChunk
 from app.schemas.terms import TermExplanationRequest
+from tests.notebook_fixtures import make_course
 
 
 def test_term_explanation_uses_course_source_when_available():
-    engine = create_engine("sqlite+pysqlite:///:memory:")
-    Base.metadata.create_all(engine)
     with Session(engine) as db:
-        course = Course(name="术语课程")
-        db.add(course)
-        db.flush()
+        course = make_course(db, "术语课程")
         material = Material(
             course_id=course.id, lecture_title="第一讲", original_filename="a.pptx",
             stored_filename="a.pptx", size_bytes=1, status="completed", page_count=1,

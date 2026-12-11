@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AssistantSource } from '../../types'
-import { parseCitations, type CiteRef } from './citations'
+import { NotePreviewMarkdown } from '../notebook/NotePreviewMarkdown'
+import { originalFileHref, parseCitations, type CiteRef } from './citations'
 
 /**
  * 回答卡底部的依据行：一行来源 chips + 可展开的原文。
@@ -15,11 +16,12 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
   /** 正文角标点击请求：值变化即定位到对应 chip（连点同一个角标也会重定位） */
   focus?: { no: number; seq: number }
   onActive: (no: number) => void
-  onOpenMaterial?: (materialId: string, page: number) => void
+  onOpenMaterial?: (materialId: string, page: number, source?: AssistantSource) => void
   onOpenNotebook?: (notebookId: string, blockId?: string, assetId?: string, page?: number) => void
 }) {
   const [open, setOpen] = useState(false)
   const chipRefs = useRef(new Map<number, HTMLButtonElement>())
+  const rowRef = useRef<HTMLDivElement>(null)
 
   const refs = useMemo<CiteRef[]>(() => {
     if (sources.length === 0) return []
@@ -43,17 +45,25 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
     const raf = requestAnimationFrame(() => {
       const chip = chipRefs.current.get(focus.no)
       if (!chip) return
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      const behavior = reduce ? 'auto' : 'smooth'
+      const row = rowRef.current
+      const chipRect = chip.getBoundingClientRect()
+      if (row) {
+        const bounds = row.getBoundingClientRect()
+        if (chipRect.left < bounds.left || chipRect.right > bounds.right) {
+          row.scrollBy({ left: chipRect.left - bounds.left - 4, behavior })
+        }
+      }
       /* 只滚对话列，不用 scrollIntoView —— 它会连带滚动所有祖先，
          移动端会把整页往下拽一屏（见 AssistantThread 里的同类注释）。 */
       const thread = chip.closest('.workspace-thread')
       if (!(thread instanceof HTMLElement)) return
-      const chipRect = chip.getBoundingClientRect()
       const threadRect = thread.getBoundingClientRect()
       const delta = (chipRect.top - threadRect.top)
         - (thread.clientHeight / 2 - chipRect.height / 2)
       if (Math.abs(delta) < 4) return
-      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      thread.scrollBy({ top: delta, behavior: reduce ? 'auto' : 'smooth' })
+      thread.scrollBy({ top: delta, behavior })
     })
     return () => cancelAnimationFrame(raf)
   }, [focus])
@@ -72,7 +82,7 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
         >{open ? '收起原文' : '查看原文'} <span aria-hidden="true">→</span></button>
       </div>
 
-      <div className="workspace-source-row">
+      <div className="workspace-source-row" ref={rowRef} tabIndex={0} role="group" aria-label="横向浏览回答依据">
         {refs.map((ref) => (
           <button
             key={ref.no}
@@ -83,7 +93,7 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
             type="button"
             className={`workspace-source-chip${activeNo === ref.no ? ' is-active' : ''}`}
             aria-pressed={activeNo === ref.no}
-            onClick={() => onActive(ref.no)}
+            onClick={() => { onActive(ref.no); setOpen(true) }}
             title={`${ref.title}${ref.page ? ` · 第 ${ref.page} 页` : ''}`}
           >
             <i aria-hidden="true">{ref.no}</i>
@@ -99,13 +109,14 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
             return (
               <li key={ref.no} className={activeNo === ref.no ? 'is-active' : undefined}>
                 <span className="workspace-source-detail-no" aria-hidden="true">{ref.no}</span>
-                <div>
+                <div className="workspace-source-detail-body">
                   <strong>
                     {source?.lecture_title ?? source?.title ?? '来源'}
                     {source?.page_number ? ` · p.${source.page_number}` : ''}
                   </strong>
-                  {source?.snippet && <p>{source.snippet}</p>}
-                {source?.notebook_id && onOpenNotebook && (
+                  {source?.snippet && <div className="workspace-source-snippet"><NotePreviewMarkdown text={source.snippet} trimPartialFormula /></div>}
+                {originalFileHref(source) ? <a className="workspace-source-open" href={originalFileHref(source)}
+                  target="_blank" rel="noreferrer">打开原文件 →</a> : source?.notebook_id && onOpenNotebook && (
                   <button type="button" className="workspace-source-open"
                     onClick={() => onOpenNotebook(source.notebook_id!, source.block_id ?? undefined,
                       source.asset_id ?? undefined, source.page_number ?? undefined)}>
@@ -116,7 +127,7 @@ export function SourcesRow({ content, sources, activeNo, focus, onActive, onOpen
                     <button
                       type="button"
                       className="workspace-source-open"
-                      onClick={() => onOpenMaterial(source.material_id!, source.page_number!)}
+                      onClick={() => onOpenMaterial(source.material_id!, source.page_number!, source)}
                     >打开课件 →</button>
                   )}
                 </div>

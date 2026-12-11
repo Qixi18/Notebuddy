@@ -1,6 +1,8 @@
 # Frontend dependencies and build output
 node_modules/
 dist/
+*.tsbuildinfo
+.vite/
 
 # Python caches and virtual environments
 __pycache__/
@@ -11,6 +13,9 @@ __pycache__/
 .runtime/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
 
 # Local configuration and data
 # 密钥只允许留在本地 .env（由设置面板写入），永不提交。
@@ -22,23 +27,51 @@ data/*
 
 # 本地数据库 / 备份 / 课件原文的兜底防护
 *.sqlite
+*.sqlite-*
 *.sqlite3
+*.sqlite3-*
 *.db
+*.db-*
 *.bak
 data/backups/
+
+# Private keys and local credential bundles
+*.key
+*.p12
+*.pfx
 
 # IDE and OS files
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+Desktop.ini
 
 # Test and log output
 *.log
+.coverage
+.coverage.*
 coverage/
+htmlcov/
 .playwright-cli/
 .vitest/
-output/playwright/
+playwright-report/
+test-results/
+blob-report/
+
+# Local previews, screenshots, recordings and diagnostic artifacts
+output/
+artifacts/
+/logs/
+/tmp/
+/temp/
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+*.orig
+*.rej
 # 临时测试素材（如手工放的样例 PDF / PPTX），不进仓库
 test-*.pdf
 test-*.pptx

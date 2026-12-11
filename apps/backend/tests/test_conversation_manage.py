@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.database import Base, get_db
+from app.core.identity import LOCAL_PRINCIPAL_ID
+from app.db.database import engine, get_db
+from app.db.identity_models import UserPrincipal
 from app.db.models import Conversation, ConversationMessage, Course, MessageEvidence
 from app.main import app
 from app.services import assistant_execution
 
 
-def _setup(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'manage.sqlite3').as_posix()}")
-    Base.metadata.create_all(engine)
+def _setup():
     factory = sessionmaker(bind=engine, expire_on_commit=False)
 
     def test_db():
@@ -23,7 +23,8 @@ def _setup(tmp_path):
 
     app.dependency_overrides[get_db] = test_db
     with factory() as db:
-        course = Course(name="测试课程")
+        db.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+        course = Course(name="测试课程", owner_id=LOCAL_PRINCIPAL_ID)
         db.add(course)
         db.flush()
         conversation = Conversation(course_id=course.id, title="新对话")
@@ -33,8 +34,8 @@ def _setup(tmp_path):
     return TestClient(app), factory, ids
 
 
-def test_rename_updates_title_and_rejects_empty(tmp_path) -> None:
-    client, _factory, (course_id, conversation_id) = _setup(tmp_path)
+def test_rename_updates_title_and_rejects_empty() -> None:
+    client, _factory, (course_id, conversation_id) = _setup()
     try:
         renamed = client.patch(f"/api/v1/conversations/{conversation_id}", json={"title": "红黑树专题"}).json()
         assert renamed["title"] == "红黑树专题"
@@ -48,8 +49,8 @@ def test_rename_updates_title_and_rejects_empty(tmp_path) -> None:
         app.dependency_overrides.clear()
 
 
-def test_delete_removes_conversation_and_cascades_messages_and_evidence(tmp_path, monkeypatch) -> None:
-    client, factory, (course_id, conversation_id) = _setup(tmp_path)
+def test_delete_removes_conversation_and_cascades_messages_and_evidence(monkeypatch) -> None:
+    client, factory, (course_id, conversation_id) = _setup()
     try:
         result = {
             "answer": "有来源的回答", "chunks": [], "web_results": [
@@ -82,12 +83,12 @@ def test_delete_removes_conversation_and_cascades_messages_and_evidence(tmp_path
         app.dependency_overrides.clear()
 
 
-def test_search_course_messages_returns_hits_with_snippet(tmp_path) -> None:
+def test_search_course_messages_returns_hits_with_snippet() -> None:
     """P6 消息全文搜索：提问与回答都命中；跨课程不串；空 q 返回空。"""
-    client, factory, (course_id, conversation_id) = _setup(tmp_path)
+    client, factory, (course_id, conversation_id) = _setup()
     try:
         with factory() as db:
-            other_course = Course(name="别的课程")
+            other_course = Course(name="别的课程", owner_id=LOCAL_PRINCIPAL_ID)
             db.add(other_course)
             db.flush()
             other_conversation = Conversation(course_id=other_course.id, title="别课会话")

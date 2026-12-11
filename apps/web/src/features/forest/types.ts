@@ -31,10 +31,13 @@ export type NotebookRelation = {
   target_notebook_id: string
   source_title: string
   target_title: string
+  source_section_title?: string | null
+  target_section_title?: string | null
   source_course_name: string
   target_course_name: string
   relation_type: RelationType
   reason: string
+  importance?: number | null
   created_at: string
   source_block_id?: string | null
   target_block_id?: string | null
@@ -48,6 +51,8 @@ export type NotebookRelation = {
 export type TreeRelation = NotebookRelation & {
   source_block_id: string
   target_block_id: string
+  source_section_anchor?: boolean
+  target_section_anchor?: boolean
   status: 'confirmed'
   origin: 'manual' | 'ai'
   stale: boolean

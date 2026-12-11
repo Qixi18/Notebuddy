@@ -22,6 +22,7 @@ class DocumentQualityRead(BaseModel):
 
 
 class DocumentRunRead(BaseModel):
+    file_level_source: bool = False
     id: str
     asset_id: str
     doc_type: str
@@ -58,6 +59,7 @@ class DocumentPageRead(BaseModel):
 class DocumentBlockRead(BaseModel):
     block_id: str
     page_number: int
+    original_pdf_page: int | None = None
     type: str
     level: int = 0
     text: str = ""

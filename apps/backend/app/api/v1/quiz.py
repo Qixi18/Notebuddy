@@ -8,6 +8,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
+from app.core.ownership import (
+    current_owner_id,
+    owned_course,
+    owned_quiz,
+    owned_quiz_item,
+    owned_review_artifact,
+)
 from app.db.database import get_db
 from app.db.models import Quiz
 from app.services.quiz import (
@@ -52,6 +60,7 @@ def list_quizzes(
     status: Literal["active", "completed"] = Query(default="active"),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    owned_course(db, course_id, current_owner_id())
     ensure_course_for_quiz(db, course_id)
     return list_course_quizzes(db, course_id, status)
 
@@ -63,6 +72,7 @@ def list_mistakes(
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """复习面板·题目：最近一次仍错（或被收藏/标记）且未移出的题，按最近作答倒序。"""
+    owned_course(db, course_id, current_owner_id())
     ensure_course_for_quiz(db, course_id)
     return list_course_mistakes(db, course_id, limit)
 
@@ -70,6 +80,7 @@ def list_mistakes(
 @router.patch("/quiz-items/{item_id}/flags")
 def update_item_flags(item_id: str, payload: QuizItemFlags, db: Session = Depends(get_db)) -> dict[str, Any]:
     """收藏 / 标记 / 移出复习（dismissed）：复习面板与答题卡的题目级用户状态。"""
+    owned_quiz_item(db, item_id, current_owner_id())
     updated = set_quiz_item_flags(
         db, item_id, favorite=payload.favorite, marked=payload.marked, dismissed=payload.dismissed,
     )
@@ -87,6 +98,7 @@ def list_artifacts(
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """复习产物（复习提纲 / 易混概念），按创建时间倒序；默认不含已移出的。"""
+    owned_course(db, course_id, current_owner_id())
     ensure_course_for_quiz(db, course_id)
     return list_review_artifacts(db, course_id, kind, limit, include_dismissed=include_dismissed)
 
@@ -98,6 +110,17 @@ def list_artifacts_by_ids(
 ) -> list[dict[str, Any]]:
     """按 id 批量取产物状态：技能卡挂载时回读收藏真源（快照里的 favorite 是生成时刻旧值）。"""
     wanted = [entry.strip() for entry in ids.split(",") if entry.strip()][:200]
+    owner_id = current_owner_id()
+    if owner_id is not None:
+        # 批量按 id 读取同样要过滤：只保留本人可访问的产物。
+        allowed: list[str] = []
+        for artifact_id in wanted:
+            try:
+                owned_review_artifact(db, artifact_id, owner_id)
+            except HTTPException:
+                continue
+            allowed.append(artifact_id)
+        wanted = allowed
     if not wanted:
         return []
     return list_review_artifacts(db, ids=wanted)
@@ -106,6 +129,7 @@ def list_artifacts_by_ids(
 @router.patch("/review-artifacts/{artifact_id}")
 def update_artifact(artifact_id: str, payload: ArtifactUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
     """收藏 / 移出复习（软移除）：数据与会话卡片均保留，随时可恢复。"""
+    owned_review_artifact(db, artifact_id, current_owner_id())
     updated = update_review_artifact(db, artifact_id, favorite=payload.favorite, dismissed=payload.dismissed)
     if updated is None:
         raise HTTPException(status_code=404, detail="复习产物不存在")
@@ -115,6 +139,7 @@ def update_artifact(artifact_id: str, payload: ArtifactUpdate, db: Session = Dep
 @router.get("/quizzes/{quiz_id}")
 def get_quiz(quiz_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     """单卷直取：答题卡的建议只有卷子 id，不在 active 列表（已完成/超出窗口）时按 id 补拉。"""
+    owned_quiz(db, quiz_id, current_owner_id())
     quiz = get_quiz_for_client(db, quiz_id)
     if quiz is None:
         raise HTTPException(status_code=404, detail="自测卷不存在")
@@ -122,7 +147,9 @@ def get_quiz(quiz_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/quizzes/{quiz_id}/attempts")
+@ai_endpoint
 def submit_attempts(quiz_id: str, payload: QuizSubmission, db: Session = Depends(get_db)) -> dict[str, Any]:
+    owned_quiz(db, quiz_id, current_owner_id())
     quiz = db.get(Quiz, quiz_id)
     if quiz is None:
         raise HTTPException(status_code=404, detail="自测卷不存在")

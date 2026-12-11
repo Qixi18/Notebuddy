@@ -69,6 +69,29 @@ test('回收站是可停留页面：点击后跳转并高亮', () => {
   expect(screen.getByRole('button', { name: '回收站' }).getAttribute('aria-current')).toBe('page')
 })
 
+test('重复点击当前页只保留原有导航记录', () => {
+  const router = renderSidebar('/')
+  const original = router.state.location
+  fireEvent.click(screen.getByRole('button', { name: '首页', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: '返回首页' }))
+  expect(router.state.location).toBe(original)
+})
+
+test('页面切换保留同一侧栏和布局，森林菜单仍能返回全景', () => {
+  const router = renderSidebar('/')
+  const sidebar = screen.getByRole('complementary')
+  const classes = sidebar.className
+  fireEvent.click(screen.getByRole('button', { name: '知识森林' }))
+  expect(sidebar.className).toBe(classes)
+  expect(screen.getByRole('complementary')).toBe(sidebar)
+  expect(router.state.location.pathname).toBe('/forest')
+
+  cleanup()
+  const focused = renderSidebar('/forest?course=c1')
+  fireEvent.click(screen.getByRole('button', { name: '知识森林' }))
+  expect(focused.state.location.search).toBe('')
+})
+
 test('答疑桌宠进入当前课程的答疑页', () => {
   const router = renderSidebar('/')
   fireEvent.click(screen.getByRole('button', { name: '答疑桌宠' }))
@@ -97,13 +120,14 @@ test('新建笔记快捷入口传递正确操作', () => {
   expect(router.state.location.state).toEqual({ openCreateNote: true })
 })
 
-test('侧边栏页脚只剩设置，本地状态说明已移除', () => {
+test('侧边栏页脚显示账户和设置，本地状态说明已移除', () => {
   renderSidebar('/')
   const footer = document.querySelector('.sidebar-footer')
   expect(footer).toBeTruthy()
   expect(footer?.querySelector('.local-status-dot')).toBeNull()
-  expect(footer?.querySelectorAll('button').length).toBe(1)
-  expect(footer?.textContent).toBe('⚙设置')
+  expect(footer?.querySelectorAll('button').length).toBe(2)
+  expect(footer?.textContent).toContain('账户')
+  expect(footer?.textContent).toContain('⚙设置')
   expect(document.body.textContent).not.toContain('本地学习空间')
 })
 

@@ -52,7 +52,7 @@ export function uploadBatchFailureMessage(batch: NotebookUploadBatch): { message
  */
 export function useNotebookGeneration({
   notebookId, courseId, isUnbound, loaded, bookMaterials, refreshCurrentMaterials,
-  uploadMaterial, reloadOutline, onRefresh, refreshIfNewer, onNotice, processingRoute,
+  uploadMaterial, reloadOutline, onRefresh, refreshIfNewer, onNotice,
 }: {
   notebookId?: string
   courseId: string | null
@@ -62,14 +62,13 @@ export function useNotebookGeneration({
   refreshCurrentMaterials: () => Promise<unknown>
   uploadMaterial: (
     file: File, lectureTitle: string, notebookId: string, topicTitle?: string,
-    allowDuplicate?: boolean, batchId?: string, processingRoute?: 'standard' | 'llm',
+    allowDuplicate?: boolean, batchId?: string,
   ) => Promise<unknown>
   reloadOutline: () => Promise<void>
   onRefresh: (batchId: string) => Promise<DocumentRefreshResult>
   /** 后台生成完成后刷新正文；返回 dirty 表示有未保存修改、已保留草稿 */
   refreshIfNewer: () => Promise<'updated' | 'unchanged' | 'dirty' | 'failed'>
   onNotice: (message: string) => void
-  processingRoute?: 'standard' | 'llm'
 }) {
   const [generationJob, setGenerationJob] = useState<NotebookGenerationJob | null>(null)
   const [generationBusy, setGenerationBusy] = useState(false)
@@ -110,11 +109,12 @@ export function useNotebookGeneration({
 
   /* 进入页面时接管最近一个未结束批次：刷新页面后进度提示不能凭空消失。 */
   useEffect(() => {
-    if (!loaded || !notebookId) return
+    if (!loaded || !notebookId || isUnbound) return
     let active = true
     void api.listNotebookUploadBatches(notebookId).then((batches) => {
       if (!active || !batches.length) return
-      const activeBatch = batches.find((batch) => ['open', 'waiting_parse', 'parsing', 'generating', 'partial_failure'].includes(batch.status))
+      const activeBatch = batches.find((batch) => ['open', 'waiting_parse', 'parsing', 'generating'].includes(batch.status))
+        ?? batches.find((batch) => batch.status === 'partial_failure')
       const current = activeBatch ?? batches[0]
       setUploadBatch(current)
       setUploadBatchId(current.id)
@@ -128,10 +128,10 @@ export function useNotebookGeneration({
       }
     }).catch(() => undefined)
     return () => { active = false }
-  }, [loaded, notebookId])
+  }, [isUnbound, loaded, notebookId])
 
   useEffect(() => {
-    if (!notebookId || !uploadBatchId || uploadBatch?.status === 'completed') return
+    if (!notebookId || !uploadBatchId || (uploadBatch?.id === uploadBatchId && uploadBatch.status === 'completed')) return
     let active = true
     const refresh = async () => {
       try {
@@ -150,7 +150,7 @@ export function useNotebookGeneration({
     void refresh()
     const timer = window.setInterval(() => void refresh(), 2000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [generationJob?.id, notebookId, uploadBatch?.status, uploadBatchId])
+  }, [generationJob?.id, notebookId, uploadBatch?.id, uploadBatch?.status, uploadBatchId])
 
   useEffect(() => {
     const batch = uploadBatch
@@ -234,7 +234,7 @@ export function useNotebookGeneration({
         const lectureTitle = file.name.replace(/\.[^.]+$/, '').trim() || '新资料'
         try {
           results.push({ status: 'fulfilled', value: await uploadMaterial(
-            file, lectureTitle, notebookId, '', allowDuplicateUploads, batchId, processingRoute,
+            file, lectureTitle, notebookId, '', allowDuplicateUploads, batchId,
           ) })
         } catch (reason) {
           results.push({ status: 'rejected', reason })
@@ -242,11 +242,11 @@ export function useNotebookGeneration({
       }
       const uploadFailures = results.filter((result) => result.status === 'rejected').length
       const uploadedFiles = files.filter((_, index) => results[index]?.status === 'fulfilled')
-      await refreshCurrentMaterials()
       setAllowDuplicateUploads(false)
-      await reloadOutline()
       if (uploadFailures < files.length) {
-        const batch = await api.closeNotebookUploadBatch(notebookId, batchId)
+        const submitting = api.closeNotebookUploadBatch(notebookId, batchId)
+        const refreshing = Promise.allSettled([refreshCurrentMaterials(), reloadOutline()])
+        const batch = await submitting
         setUploadBatchId(batchId)
         setUploadBatch(batch)
         setUploadProgress({
@@ -257,6 +257,11 @@ export function useNotebookGeneration({
           ...(batch.status === 'partial_failure' ? uploadBatchFailureMessage(batch) : {}),
         })
         if (uploadFailures) setUploadError(`${uploadedFiles.length} 份资料已上传，${uploadFailures} 份上传失败。`)
+        // The batch is durable before refreshing either read-only projection.
+        const projections = await refreshing
+        if (projections.some(result => result.status === 'rejected')) {
+          onNotice('资料已提交。列表暂时未刷新，后台处理会继续。')
+        }
       } else {
         setUploadError('所选资料均未成功上传。')
         setUploadProgress({ phase: 'failed', fileNames: files.map((file) => file.name), errorKind: 'upload', message: '所选资料均未成功上传。请重新选择文件后重试。' })
@@ -344,6 +349,17 @@ export function useNotebookGeneration({
     } finally { setGenerationBusy(false) }
   }
 
+  async function cancelGenerationJob() {
+    if (!notebookId || !generationJob || generationBusy) return
+    setGenerationBusy(true)
+    setGenerationError(undefined)
+    try {
+      setGenerationJob(await api.cancelNotebookGenerationJob(notebookId, generationJob.id))
+    } catch (cause) {
+      setGenerationError(cause instanceof Error ? cause.message : '取消生成失败')
+    } finally { setGenerationBusy(false) }
+  }
+
   async function retryRelationJob(jobId: string) {
     if (!notebookId || !uploadBatch) return
     try {
@@ -354,9 +370,7 @@ export function useNotebookGeneration({
     }
   }
 
-  const aiReadingProgress = uploadBatch?.inputs.reduce((value, item) => item.processing_route === 'llm'
-    ? { count: value.count + 1, done: value.done + (item.completed_pages ?? 0), total: value.total + (item.total_pages ?? 0) }
-    : value, { count: 0, done: 0, total: 0 })
+  const pendingReadCount = uploadBatch?.inputs.filter(item => ['waiting_parse', 'parsing'].includes(item.status)).length ?? 0
 
   const generationStatusCoveredByToast = Boolean(
     uploadProgress?.batchId && generationJob?.id && uploadBatchGenerationJobIds.split('|').includes(generationJob.id),
@@ -367,7 +381,7 @@ export function useNotebookGeneration({
     uploadBatchId, setUploadBatchId, uploadBatch, setUploadBatch, uploadProgress, setUploadProgress,
     uploadError, setUploadError, allowDuplicateUploads, setAllowDuplicateUploads,
     uploadCompletionStartedRef, uploadProgressTimerRef, uploadBatchGenerationJobIds,
-    aiReadingProgress, generationStatusCoveredByToast, relationsActive,
-    finishUploadProgress, handleUploadMaterial, retryUploadProgress, retryGenerationJob, retryRelationJob,
+    pendingReadCount, generationStatusCoveredByToast, relationsActive,
+    finishUploadProgress, handleUploadMaterial, retryUploadProgress, retryGenerationJob, cancelGenerationJob, retryRelationJob,
   }
 }

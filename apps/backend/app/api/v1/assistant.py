@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.ai.orchestrator import run_answer
 from app.api.v1.shared import ensure_course
+from app.core.identity import ai_endpoint
+from app.core.ownership import current_owner_id, owned_course, owned_material
 from app.db.database import get_db
 from app.db.models import Material
 from app.schemas.api import AssistantClaim, AssistantRequest, AssistantResponse
@@ -15,7 +17,12 @@ router = APIRouter()
 
 
 def _scope(db: Session, course_id: str, material_id: str | None) -> Material | None:
+    owner_id = current_owner_id()
+    owned_course(db, course_id, owner_id)
     ensure_course(db, course_id)
+    if material_id:
+        # 资料必须属于本人；跨主体与不存在同样 404。
+        owned_material(db, material_id, owner_id)
     selected_material = db.get(Material, material_id) if material_id else None
     if material_id and selected_material is None:
         raise HTTPException(status_code=404, detail="所选资料不存在")
@@ -27,6 +34,7 @@ def _scope(db: Session, course_id: str, material_id: str | None) -> Material | N
 
 
 @router.post("/courses/{course_id}/assistant", response_model=AssistantResponse)
+@ai_endpoint
 def ask_assistant(
     course_id: str,
     payload: AssistantRequest,

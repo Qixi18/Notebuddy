@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.database import Base
+from app.core.identity import _CURRENT_PRINCIPAL, LOCAL_PRINCIPAL_ID, Principal
+from app.db.database import engine
+from app.db.identity_models import UserPrincipal
 from app.db.models import (
     Notebook,
     NotebookBlockSource,
@@ -67,18 +69,20 @@ def test_model_standalone_raw_latex_is_promoted_to_block_math():
 
 
 @pytest.fixture()
-def file_db(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
-                           connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+def file_db():
+    return engine
 
 
 @pytest.fixture()
 def db(file_db):
-    with Session(file_db, autoflush=False, expire_on_commit=False) as session:
-        yield session
+    token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
+    try:
+        with Session(file_db, autoflush=False, expire_on_commit=False) as session:
+            session.add(UserPrincipal(id=LOCAL_PRINCIPAL_ID, kind="user", status="active", status_version=1))
+            session.flush()
+            yield session
+    finally:
+        _CURRENT_PRINCIPAL.reset(token)
 
 
 def _setup(db, *, sections=None):
@@ -134,7 +138,7 @@ def test_offline_generation_appends_document_with_sources(db, file_db, monkeypat
     assert notebook.document_json.count('"type":"image"') == 0
 
 
-def test_deepseek_source_repair_completes_before_atomic_notebook_append(
+def test_deepseek_markdown_completes_before_atomic_notebook_append(
     db, file_db, monkeypatch,
 ):
     _, book, asset = _setup(db)
@@ -147,26 +151,9 @@ def test_deepseek_source_repair_completes_before_atomic_notebook_append(
         configured = True
         calls = 0
 
-        def complete_json(self, messages, **_kwargs):
+        def complete(self, messages, **_kwargs):
             self.calls += 1
-            if self.calls == 1:
-                payload = json.loads(messages[-1]["content"])
-                source_id = payload["units"][0]["blocks"][0]["block_id"]
-                return {
-                    "nodes": [{
-                        "type": "paragraph", "attrs": {"blockId": "duplicate"},
-                        "content": [{"type": "text", "text": "根据资料整理的正文。"}],
-                    }, {
-                        "type": "paragraph", "attrs": {"blockId": "duplicate"},
-                        "content": [{"type": "text", "text": "根据资料整理的补充说明。"}],
-                    }],
-                    "sources": {"duplicate": [source_id]},
-                }
-            repaired_nodes = json.loads(messages[-2]["content"])["nodes"]
-            source_id = json.loads(messages[-1]["content"])["allowed_source_block_ids"][0]
-            return {"sources": {
-                node["attrs"]["blockId"]: [source_id] for node in repaired_nodes
-            }}
+            return '根据资料整理的正文。\n\n根据资料整理的补充说明。'
 
     from app.generation import composer
 
@@ -181,7 +168,7 @@ def test_deepseek_source_repair_completes_before_atomic_notebook_append(
     sources = list(db.scalars(select(NotebookBlockSource).where(
         NotebookBlockSource.notebook_id == book.id,
     )).all())
-    assert client.calls == 2
+    assert client.calls == 1
     assert job.status == "completed", job.error_message
     assert notebook.document_revision == 1
     assert "根据资料整理的正文" in json.dumps(content, ensure_ascii=False)

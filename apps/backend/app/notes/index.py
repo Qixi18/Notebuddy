@@ -8,6 +8,7 @@ document whenever the document changes; it is never an independent body.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +17,12 @@ from sqlalchemy.orm import Session
 
 from app.db.model_utils import new_id
 from app.db.models import Notebook, NotebookSection, utc_now
+from app.notes.document import INLINE_MATH_RE, MAX_LATEX
+
+_PREVIEW_CHARS = 300
+_DISPLAY_MATH = r"^[ \t]*\$\$(?P<latex>(?:\\[\s\S]|[^\\$])+?)\$\$[ \t]*$"
+_DISPLAY_MATH_RE = re.compile(_DISPLAY_MATH, re.MULTILINE)
+_PREVIEW_MATH_RE = re.compile(f"{_DISPLAY_MATH}|{INLINE_MATH_RE.pattern}", re.MULTILINE)
 
 
 @dataclass
@@ -51,6 +58,38 @@ def node_text(node: Any) -> str:
     return separator.join(part for part in (node_text(child) for child in node.get("content") or []) if part)
 
 
+def section_preview_excerpt(text: str) -> str:
+    """Short Markdown excerpt with complete KaTeX expressions."""
+    end = _PREVIEW_CHARS
+    if len(text) > end:
+        # A stored formula can contribute up to MAX_LATEX characters and two pairs of dollars.
+        lookahead = text[:end + MAX_LATEX + 4]
+        end = next((match.end() for match in _PREVIEW_MATH_RE.finditer(lookahead)
+                    if match.start() < _PREVIEW_CHARS < match.end()), end)
+    return _DISPLAY_MATH_RE.sub(
+        lambda match: f"\n$$\n{match['latex'].strip()}\n$$\n", text[:end],
+    ).strip()
+
+
+def section_preview_excerpts(sections: list[NotebookSection]) -> list[str]:
+    """Use an empty heading's first descendant excerpt within its own branch."""
+    excerpts: list[str] = []
+    empty_ancestors: list[int] = []
+    for index, section in enumerate(sections):
+        while empty_ancestors and sections[empty_ancestors[-1]].level >= section.level:
+            empty_ancestors.pop()
+
+        excerpt = section_preview_excerpt(section.text)
+        excerpts.append(excerpt)
+        if excerpt:
+            for ancestor in empty_ancestors:
+                excerpts[ancestor] = excerpt
+            empty_ancestors.clear()
+        elif section.level > 0:
+            empty_ancestors.append(index)
+    return excerpts
+
+
 def build_sections(content: dict[str, Any]) -> list[SectionDraft]:
     sections: list[SectionDraft] = []
     current: SectionDraft | None = None
@@ -69,12 +108,13 @@ def build_sections(content: dict[str, Any]) -> list[SectionDraft]:
             )
             sections.append(current)
             continue
+        piece = node_text(node).strip()
+        if not piece:
+            continue
         if current is None:
             current = SectionDraft(block_id=block_id, order=0, level=0, heading="", text="")
             sections.append(current)
-        piece = node_text(node).strip()
-        if piece:
-            current.text = f"{current.text}\n{piece}".strip() if current.text else piece
+        current.text = f"{current.text}\n{piece}" if current.text else piece
     return sections
 
 
@@ -115,9 +155,10 @@ def rebuild_all(db: Session, *, limit: int | None = None) -> int:
 
 
 def sections_for_notebook(db: Session, notebook_id: str) -> list[NotebookSection]:
-    return list(db.scalars(select(NotebookSection).where(
+    rows = db.scalars(select(NotebookSection).where(
         NotebookSection.notebook_id == notebook_id,
-    ).order_by(NotebookSection.order)).all())
+    ).order_by(NotebookSection.order)).all()
+    return [row for row in rows if row.level > 0 or row.text.strip()]
 
 
 def search_sections(

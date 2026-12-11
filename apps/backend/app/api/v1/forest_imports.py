@@ -3,8 +3,19 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
+from app.core.ownership import (
+    current_owner_id,
+    owned_course,
+    owned_forest_job,
+)
 from app.db.database import get_db
-from app.schemas.forest_imports import CurriculumConfirm, CurriculumImportRead, ForestJobRead
+from app.schemas.forest_imports import (
+    CurriculumConfirm,
+    CurriculumImportRead,
+    ForestJobRead,
+    ForestRelationRatingRequest,
+)
 from app.services.forest_imports import (
     confirm_curriculum_import,
     create_curriculum_import,
@@ -13,6 +24,7 @@ from app.services.forest_imports import (
     latest_forest_job,
     list_curriculum_imports,
     preview_curriculum_revert,
+    rate_forest_relations,
     retry_curriculum_import,
     suggest_forest_relations,
 )
@@ -25,13 +37,17 @@ from app.services.forest_imports import (
 
 router = APIRouter()
 
+def _guard_job(db: Session, job_id: str, owner_id: str | None) -> None:
+    owned_forest_job(db, job_id, owner_id)
+
 
 @router.get("/forest/curriculum-imports", response_model=list[CurriculumImportRead])
 def list_imports(db: Session = Depends(get_db)):
-    return list_curriculum_imports(db)
+    return list_curriculum_imports(db, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports", response_model=CurriculumImportRead, status_code=201)
+@ai_endpoint
 def import_curriculum(
     file: UploadFile | None = File(default=None),
     text: str | None = Form(default=None),
@@ -46,44 +62,61 @@ def import_curriculum(
 
 @router.get("/forest/curriculum-imports/{import_id}", response_model=CurriculumImportRead)
 def get_import(import_id: str, db: Session = Depends(get_db)):
-    return get_curriculum_import(db, import_id)
+    return get_curriculum_import(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports/{import_id}/retry", response_model=CurriculumImportRead)
+@ai_endpoint
 def retry_import(import_id: str, db: Session = Depends(get_db)):
-    return retry_curriculum_import(db, import_id)
+    return retry_curriculum_import(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports/{import_id}/confirm")
 def confirm_curriculum(import_id: str, payload: CurriculumConfirm, db: Session = Depends(get_db)):
-    return confirm_curriculum_import(db, import_id, payload.rows)
+    return confirm_curriculum_import(db, import_id, payload.rows, owner_id=current_owner_id())
 
 
 @router.get("/forest/curriculum-imports/{import_id}/revert-preview")
 def preview_revert(import_id: str, db: Session = Depends(get_db)):
-    return preview_curriculum_revert(db, import_id)
+    return preview_curriculum_revert(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/curriculum-imports/{import_id}/revert", response_model=CurriculumImportRead)
 def revert_curriculum(import_id: str, db: Session = Depends(get_db)):
-    return revert_curriculum_import_use_case(db, import_id)
+    return revert_curriculum_import_use_case(db, import_id, owner_id=current_owner_id())
 
 
 @router.post("/forest/courses/{course_id}/suggest-relations", response_model=ForestJobRead)
+@ai_endpoint
 def suggest_relations(course_id: str, db: Session = Depends(get_db)):
+    owned_course(db, course_id, current_owner_id())
     return suggest_forest_relations(db, course_id)
+
+
+@router.post("/forest/courses/{course_id}/rank-relations", response_model=ForestJobRead)
+@ai_endpoint
+def rank_relations(course_id: str, payload: ForestRelationRatingRequest, db: Session = Depends(get_db)):
+    owner_id = current_owner_id()
+    owned_course(db, course_id, owner_id)
+    if payload.target_course_id:
+        # 跨课程排序的两个端点都要属于本人。
+        owned_course(db, payload.target_course_id, owner_id)
+    return rate_forest_relations(db, course_id, payload.target_course_id)
 
 
 @router.get("/forest/jobs/{job_id}", response_model=ForestJobRead)
 def get_job(job_id: str, db: Session = Depends(get_db)):
-    return get_forest_job(db, job_id)
+    return get_forest_job(db, job_id, owner_id=current_owner_id())
 
 
 @router.get("/forest/courses/{course_id}/latest-job", response_model=ForestJobRead | None)
 def get_latest_course_forest_job(course_id: str, db: Session = Depends(get_db)):
+    owned_course(db, course_id, current_owner_id())
     return latest_forest_job(db, course_id)
 
 
 @router.post("/forest/jobs/{job_id}/retry", response_model=ForestJobRead)
+@ai_endpoint
 def retry_forest_job(job_id: str, db: Session = Depends(get_db)):
+    _guard_job(db, job_id, current_owner_id())
     return retry_forest_job_use_case(db, job_id)

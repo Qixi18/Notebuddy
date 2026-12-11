@@ -1,0 +1,1106 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+
+import { ApiError, setExpectedUserId } from '../../api/http'
+import { authApi, type AuthSession, type PrincipalIdentity } from './authApi'
+
+const AUTH_ERROR_CODE_MESSAGES: Record<string, string> = {
+  INVALID_OTP: '验证码不正确，请核对邮件中的 6 位数字。',
+  OTP_EXPIRED: '验证码已过期（有效期 5 分钟），请重新发送验证码。',
+  TOO_MANY_ATTEMPTS: '验证码输错次数过多（最多 3 次），请重新获取验证码。',
+  INVALID_EMAIL_OR_PASSWORD: '邮箱或密码错误，请检查后重试。',
+  EMAIL_NOT_VERIFIED: '该邮箱尚未验证，请先完成邮箱验证码验证。',
+  USER_ALREADY_EXISTS: '该邮箱已注册，请直接登录或使用找回密码。',
+  SIGNUP_EXPIRED: '注册验证会话已变更，请重新填写注册信息并获取新验证码。',
+  REAUTH_REQUIRED: '为了账户安全，请重新登录后再注销账户。',
+}
+
+function messageOf(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403 && error.message.includes('account is frozen')) {
+      return '账户已冻结，认领或注销可能仍在处理；如果处理停止，数据会保留。'
+    }
+    if (error.code && AUTH_ERROR_CODE_MESSAGES[error.code]) {
+      return AUTH_ERROR_CODE_MESSAGES[error.code]
+    }
+    if (error.status === 429) {
+      return '请求过于频繁，请稍后再试。'
+    }
+    const lower = error.message.toLowerCase()
+    if (lower.includes('anonymous accounts are currently disabled')) return '当前暂未开放访客试用，请使用邮箱注册或登录。'
+    if (lower.includes('invalid otp')) return AUTH_ERROR_CODE_MESSAGES.INVALID_OTP
+    if (lower.includes('otp expired') || lower.includes('expired otp')) return AUTH_ERROR_CODE_MESSAGES.OTP_EXPIRED
+    if (lower.includes('too many attempts')) return AUTH_ERROR_CODE_MESSAGES.TOO_MANY_ATTEMPTS
+    if (lower.includes('invalid email or password')) return AUTH_ERROR_CODE_MESSAGES.INVALID_EMAIL_OR_PASSWORD
+    if (lower.includes('email not verified')) return AUTH_ERROR_CODE_MESSAGES.EMAIL_NOT_VERIFIED
+    return error.message
+  }
+  return error instanceof Error ? error.message : '操作失败，请稍后重试'
+}
+
+const OTP_RESEND_COOLDOWN_SECONDS = 60
+
+const CLAIM_PENDING_STORAGE_KEY = 'notebuddy:claim-pending'
+const CLAIM_IN_PROGRESS_STATUSES = ['pending', 'frozen', 'transferring', 'reconciled', 'failed_retryable']
+const CLAIM_TERMINAL_STATUSES = ['completed', 'blocked']
+const CLAIM_POLL_INTERVAL_MS = 2500
+const CLAIM_POLL_TIMEOUT_MS = 15 * 60 * 1000
+
+interface PendingClaim {
+  eventId: string
+  userId: string
+  startedAt: number
+}
+
+/**
+ * The Gateway accepts a claim before the Backend inbox creates the business
+ * claim row, so `/identity` can report no claim for a while. Remember the
+ * accepted outbox event locally, scoped to the target account, so the status
+ * poll survives a refresh without letting another account inherit it.
+ */
+function readPendingClaim(userId: string | undefined): PendingClaim | null {
+  if (!userId) return null
+  try {
+    const raw = window.sessionStorage.getItem(CLAIM_PENDING_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<PendingClaim>
+    if (
+      typeof parsed.eventId !== 'string'
+      || typeof parsed.userId !== 'string'
+      || typeof parsed.startedAt !== 'number'
+    ) {
+      window.sessionStorage.removeItem(CLAIM_PENDING_STORAGE_KEY)
+      return null
+    }
+    // Never let a different account resume another account's migration.
+    if (parsed.userId !== userId) return null
+    return { eventId: parsed.eventId, userId: parsed.userId, startedAt: parsed.startedAt }
+  } catch {
+    return null
+  }
+}
+
+function writePendingClaim(claim: PendingClaim): void {
+  try {
+    window.sessionStorage.setItem(CLAIM_PENDING_STORAGE_KEY, JSON.stringify(claim))
+  } catch {
+    // Restricted contexts may deny session storage; the in-memory state still
+    // keeps polling alive for the current page.
+  }
+}
+
+function clearPendingClaim(): void {
+  try {
+    window.sessionStorage.removeItem(CLAIM_PENDING_STORAGE_KEY)
+  } catch {
+    // Nothing to clean up when storage is unavailable.
+  }
+}
+
+function BrandLeafMark({ className = 'auth-leaf-mark' }: { className?: string }) {
+  return (
+    <span className={className} aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none">
+        <path
+          d="M19.7 3.8c-7 .3-12.4 2.4-14.6 6.8-1.5 3 .1 6.1 3.2 6.4 4.9.5 9.1-4.7 11.4-13.2Z"
+          fill="currentColor"
+          fillOpacity="0.22"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M4.6 21c1.9-5.4 5.3-8.9 10.4-11.8"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  )
+}
+
+function AuthForestArtwork() {
+  return (
+    <div className="auth-artwork" aria-hidden="true">
+      <svg viewBox="0 0 360 176" fill="none">
+        <defs>
+          <linearGradient id="nb-canopy-a" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#d8e2b2" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#89a87c" stopOpacity="0.06" />
+          </linearGradient>
+          <linearGradient id="nb-canopy-b" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#c5d19c" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="#5b7b5f" stopOpacity="0.08" />
+          </linearGradient>
+        </defs>
+        {/* Subtle field-note coordinate lines */}
+        <path d="M18 148H342" stroke="#dce4c8" strokeOpacity="0.2" strokeWidth="1" />
+        <path d="M18 112H342" stroke="#dce4c8" strokeOpacity="0.08" strokeWidth="1" strokeDasharray="3 5" />
+        <path d="M18 76H342" stroke="#dce4c8" strokeOpacity="0.08" strokeWidth="1" strokeDasharray="3 5" />
+
+        {/* Cross-tree knowledge vines */}
+        <path d="M84 96C118 68 144 64 180 76" stroke="#c5d19c" strokeOpacity="0.46" strokeWidth="1.25" strokeDasharray="4 4" />
+        <path d="M180 76C216 58 242 64 278 90" stroke="#c5d19c" strokeOpacity="0.46" strokeWidth="1.25" strokeDasharray="4 4" />
+
+        {/* Left Tree */}
+        <circle cx="84" cy="96" r="32" fill="url(#nb-canopy-a)" stroke="#c5d19c" strokeOpacity="0.35" />
+        <path d="M84 148V88M84 114L68 100M84 106L101 94" stroke="#d5deb8" strokeOpacity="0.72" strokeWidth="1.6" strokeLinecap="round" />
+        <circle cx="68" cy="100" r="3.5" fill="#d8e2b2" />
+        <circle cx="84" cy="86" r="4" fill="#edf2d6" />
+        <circle cx="101" cy="94" r="3.5" fill="#c5d19c" />
+
+        {/* Center Main Tree */}
+        <circle cx="180" cy="76" r="42" fill="url(#nb-canopy-b)" stroke="#d8e2b2" strokeOpacity="0.45" />
+        <path d="M180 148V64M180 104L154 84M180 92L206 74M180 80L164 62" stroke="#e9eed2" strokeOpacity="0.85" strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="154" cy="84" r="4" fill="#d8e2b2" />
+        <circle cx="180" cy="61" r="4.8" fill="#fcfaed" />
+        <circle cx="206" cy="74" r="4" fill="#d8e2b2" />
+        <circle cx="164" cy="62" r="3.2" fill="#c5d19c" />
+
+        {/* Right Tree */}
+        <circle cx="278" cy="92" r="30" fill="url(#nb-canopy-a)" stroke="#c5d19c" strokeOpacity="0.35" />
+        <path d="M278 148V84M278 112L262 98M278 102L294 90" stroke="#d5deb8" strokeOpacity="0.72" strokeWidth="1.6" strokeLinecap="round" />
+        <circle cx="262" cy="98" r="3.5" fill="#c5d19c" />
+        <circle cx="278" cy="82" r="4" fill="#edf2d6" />
+        <circle cx="294" cy="90" r="3.5" fill="#d8e2b2" />
+      </svg>
+    </div>
+  )
+}
+
+function EyeIcon({ open }: { open: boolean }) {
+  return open ? (
+    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+      <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <circle cx="10" cy="10" r="2.2" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+      <path d="M3 3l14 14M8.4 8.5a2.2 2.2 0 0 0 3.1 3.1M5.7 5.8C3.8 7 2.5 10 2.5 10s2.8 5 7.5 5c1.5 0 2.9-.5 4-1.2M14.6 11.9c1.6-1.1 2.9-1.9 2.9-1.9s-2.8-5-7.5-5c-.7 0-1.4.1-2 .3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+export function AuthGate({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<'loading' | 'ready' | 'signed-out' | 'error'>('loading')
+  const [error, setError] = useState('')
+  const [bootstrapEpoch, setBootstrapEpoch] = useState(0)
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    let active = true
+    setState('loading')
+    setError('')
+    void authApi.session().then(async (session) => {
+      if (!active) return
+      if (!session?.user?.id) {
+        setExpectedUserId(undefined)
+        setState('signed-out')
+        return
+      }
+      setExpectedUserId(session.user.id)
+      const identity = await authApi.identity()
+      if (!active) return
+      if (identity.id !== session.user.id || identity.status !== 'active') {
+        throw new Error(identity.status === 'frozen' ? '账户正在处理中，暂时无法访问' : '账户状态不可用')
+      }
+      setState('ready')
+    }).catch((reason: unknown) => {
+      if (!active) return
+      setError(messageOf(reason))
+      setState('error')
+    })
+    return () => { active = false }
+  }, [bootstrapEpoch])
+
+  useEffect(() => {
+    const accountChanged = () => {
+      // Remove the previous identity before bootstrapping the session now held
+      // by the browser cookie jar. This unmounts WorkspaceProvider in between.
+      setExpectedUserId(undefined)
+      setState('loading')
+      setBootstrapEpoch((epoch) => epoch + 1)
+    }
+    window.addEventListener('notebuddy:account-changed', accountChanged)
+    return () => window.removeEventListener('notebuddy:account-changed', accountChanged)
+  }, [])
+
+  useEffect(() => {
+    const expire = () => {
+      void authApi.clearDesktopSession().catch(() => undefined)
+      setExpectedUserId(undefined)
+      setState('signed-out')
+      navigate('/auth', { replace: true, state: { from: location.pathname, expired: true } })
+    }
+    window.addEventListener('notebuddy:auth-required', expire)
+    return () => window.removeEventListener('notebuddy:auth-required', expire)
+  }, [location.pathname, navigate])
+
+  if (state === 'loading') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-loading-card">
+          <BrandLeafMark className="auth-leaf-mark auth-leaf-pulse" />
+          <p role="status">正在检查登录状态…</p>
+        </div>
+      </main>
+    )
+  }
+  if (state === 'signed-out') return <Navigate to="/auth" replace state={{ from: location.pathname }} />
+  if (state === 'error') {
+    return (
+      <main className="auth-screen">
+        <section className="auth-card auth-card-standalone">
+          <div className="auth-brand-row">
+            <BrandLeafMark />
+            <span className="auth-brand">NoteBuddy</span>
+          </div>
+          <h1>暂时无法验证账户</h1>
+          <p className="auth-error" role="alert">{error}</p>
+          <div className="auth-stack-actions">
+            <button className="auth-primary" type="button" onClick={() => window.location.reload()}>重试</button>
+            <button className="auth-secondary" type="button" onClick={() => { setExpectedUserId(undefined); window.location.assign('/auth') }}>退出并重新登录</button>
+          </div>
+        </section>
+      </main>
+    )
+  }
+  return <>{children}</>
+}
+
+type AuthMode = 'signin' | 'signup' | 'forgot'
+
+export function AuthPage() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [mode, setMode] = useState<AuthMode>('signin')
+  const [signInMethod, setSignInMethod] = useState<'password' | 'code'>('password')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [otp, setOtp] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [signupCodePending, setSignupCodePending] = useState(false)
+  const [signinCodePending, setSigninCodePending] = useState(false)
+  const [resetCodePending, setResetCodePending] = useState(false)
+  const [resendCooldown, setResendCooldown] = useState(0)
+  const [allowAnonymous, setAllowAnonymous] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const from = (location.state as { from?: string } | null)?.from ?? '/'
+  const sessionExpired = Boolean((location.state as { expired?: boolean } | null)?.expired)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const config = await authApi.publicConfig()
+        if (active) setAllowAnonymous(config?.allowAnonymous === true)
+      } catch { /* Keep guest sign-in hidden when policy cannot be read. */ }
+    })()
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return
+    const timer = window.setInterval(() => {
+      setResendCooldown((seconds) => (seconds <= 1 ? 0 : seconds - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [resendCooldown])
+
+  function changeMode(next: AuthMode) {
+    setMode(next); setSignupCodePending(false); setSigninCodePending(false); setResetCodePending(false)
+    setResendCooldown(0)
+    setSignInMethod('password'); setOtp(''); setPassword(''); setNewPassword(''); setShowPassword(false); setShowNewPassword(false); setError(''); setNotice('')
+  }
+
+  function resetPendingChallenge() {
+    setSignupCodePending(false); setSigninCodePending(false); setResetCodePending(false)
+    setResendCooldown(0); setOtp(''); setError(''); setNotice('')
+  }
+
+  async function establishSession(session: AuthSession) {
+    setExpectedUserId(session.user.id)
+    const identity = await authApi.identity()
+    if (identity.id !== session.user.id || identity.status !== 'active') throw new Error('账户当前不可用')
+    navigate(from, { replace: true })
+    window.location.reload()
+  }
+
+  async function sendCode() {
+    if (mode === 'signup') await authApi.sendVerification(email.trim())
+    else if (mode === 'forgot') await authApi.requestPasswordReset(email.trim())
+    else await authApi.requestSignInCode(email.trim())
+    if (mode === 'signup') setSignupCodePending(true)
+    else if (mode === 'forgot') setResetCodePending(true)
+    else setSigninCodePending(true)
+    setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS)
+    setOtp('')
+    setNotice(mode === 'forgot' || mode === 'signin'
+      ? '如果该邮箱已注册，验证码将发送到邮箱（5 分钟内有效，最多可尝试 3 次）。'
+      : '验证码已发送，请查收邮箱（5 分钟内有效，最多可尝试 3 次）。')
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true); setError(''); setNotice('')
+    try {
+      if (mode === 'signup') {
+        if (signupCodePending) {
+          await authApi.verifyEmailCode(email.trim(), otp.trim())
+          changeMode('signin')
+          setNotice('邮箱验证成功，现在可以登录。')
+        } else {
+          await authApi.signUp(name.trim(), email.trim(), password)
+          setSignupCodePending(true)
+          setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS)
+          setNotice('验证码已发送，请查收邮箱并输入 6 位验证码（5 分钟内有效，最多可尝试 3 次）。')
+        }
+      } else if (mode === 'forgot') {
+        if (resetCodePending) {
+          await authApi.resetPasswordWithCode(email.trim(), otp.trim(), newPassword)
+          changeMode('signin')
+          setNotice('密码已重置，请使用新密码登录。')
+        } else {
+          await sendCode()
+        }
+      } else if (signInMethod === 'code') {
+        if (signinCodePending) {
+          await authApi.clearDesktopSession()
+          await establishSession(await authApi.signInWithCode(email.trim(), otp.trim()))
+        } else {
+          await sendCode()
+        }
+      } else {
+        await authApi.clearDesktopSession()
+        await establishSession(await authApi.signIn(email.trim(), password))
+      }
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setBusy(false) }
+  }
+
+  async function resendCode() {
+    setBusy(true); setError(''); setNotice('')
+    try { await sendCode() }
+    catch (reason) { setError(messageOf(reason)) }
+    finally { setBusy(false) }
+  }
+
+  async function continueAnonymously() {
+    setBusy(true); setError('')
+    try { await authApi.clearDesktopSession(); await establishSession(await authApi.anonymous()) }
+    catch (reason) { setError(messageOf(reason)) }
+    finally { setBusy(false) }
+  }
+
+  const codePending = mode === 'signup' ? signupCodePending : mode === 'forgot' ? resetCodePending : signinCodePending
+  const modeKicker = mode === 'signin'
+    ? (signInMethod === 'code' ? 'EMAIL OTP SIGN-IN' : 'ACCOUNT SIGN-IN')
+    : mode === 'signup'
+      ? (signupCodePending ? 'STEP 2 · VERIFY EMAIL' : 'STEP 1 · CREATE ACCOUNT')
+      : (resetCodePending ? 'STEP 2 · SET NEW PASSWORD' : 'STEP 1 · VERIFY IDENTITY')
+
+  return (
+    <main className="auth-screen">
+      <div className="auth-shell">
+        <aside className="auth-showcase" aria-label="NoteBuddy 简介">
+          <div className="auth-showcase-top">
+            <div className="auth-showcase-brand">
+              <BrandLeafMark className="auth-leaf-mark auth-leaf-mark-light" />
+              <div>
+                <strong>NoteBuddy</strong>
+                <span>LEARNING GARDEN</span>
+              </div>
+            </div>
+            <p className="auth-showcase-quote">让每份讲义，长成可追溯的知识森林。</p>
+            <AuthForestArtwork />
+          </div>
+          <ul className="auth-pillars">
+            <li>
+              <span className="auth-pillar-dot" aria-hidden="true" />
+              <div>
+                <strong>结构化讲解笔记</strong>
+                <p>课件解析、可编辑正文与原文证据一一锚定</p>
+              </div>
+            </li>
+            <li>
+              <span className="auth-pillar-dot" aria-hidden="true" />
+              <div>
+                <strong>知识森林与藤蔓关联</strong>
+                <p>课程成树、笔记成枝，跨章节脉络清晰可见</p>
+              </div>
+            </li>
+            <li>
+              <span className="auth-pillar-dot" aria-hidden="true" />
+              <div>
+                <strong>独立账户与安全隔离</strong>
+                <p>个人学习空间、多设备会话管理与访客无缝升级</p>
+              </div>
+            </li>
+          </ul>
+          <footer className="auth-showcase-foot">
+            <span>White Field Notes · AI 学术笔记工作台</span>
+          </footer>
+        </aside>
+
+        <section className="auth-card" aria-labelledby="auth-title">
+          <div className="auth-card-header">
+            <Link className="auth-brand" to="/">
+              <BrandLeafMark className="auth-leaf-mark auth-leaf-mark-inline" />
+              <span>NoteBuddy</span>
+            </Link>
+            <span className="auth-kicker">{modeKicker}</span>
+          </div>
+          <h1 id="auth-title">{mode === 'signin' ? '欢迎回来' : mode === 'signup' ? '创建账户' : '重置密码'}</h1>
+          <p className="auth-subtitle">{mode === 'forgot'
+            ? resetCodePending ? '输入邮件中的验证码并设置新密码。' : '输入注册邮箱，我们会发送密码重置验证码。'
+            : mode === 'signup' ? signupCodePending ? `验证码已发送至 ${email}。` : '注册后使用邮箱验证码完成验证。'
+            : signInMethod === 'code' ? '使用邮箱验证码快速登录。' : '登录后，你的课程和学习资料会安全地保存在个人账户中。'}</p>
+
+          {sessionExpired && <p className="auth-notice" role="status">登录状态已过期，请重新登录。</p>}
+
+          <form className="auth-form" onSubmit={(event) => void submit(event)}>
+            {mode === 'signup' && !signupCodePending && (
+              <div className="auth-field">
+                <label htmlFor="auth-name">昵称</label>
+                <input
+                  id="auth-name"
+                  autoComplete="name"
+                  placeholder="例如：林知行"
+                  required
+                  maxLength={100}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="auth-field">
+              <div className="auth-field-head">
+                <label htmlFor="auth-email">邮箱</label>
+                {codePending && <span className="auth-field-pill">已锁定</span>}
+              </div>
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                placeholder="name@example.com"
+                required
+                maxLength={254}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                readOnly={codePending}
+              />
+            </div>
+
+            {mode === 'signup' && !signupCodePending && (
+              <div className="auth-field">
+                <label htmlFor="auth-signup-password">密码</label>
+                <div className="auth-input-wrap">
+                  <input
+                    id="auth-signup-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder="至少 8 位字符"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="auth-eye-btn"
+                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  >
+                    <EyeIcon open={showPassword} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'signin' && signInMethod === 'password' && (
+              <div className="auth-field">
+                <label htmlFor="auth-signin-password">密码</label>
+                <div className="auth-input-wrap">
+                  <input
+                    id="auth-signin-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    placeholder="输入账户密码"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="auth-eye-btn"
+                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  >
+                    <EyeIcon open={showPassword} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {codePending && (
+              <div className="auth-field auth-otp-field">
+                <div className="auth-field-head">
+                  <label htmlFor="auth-otp">6 位邮箱验证码</label>
+                  <span className="auth-field-hint">5 分钟有效 · 限试 3 次</span>
+                </div>
+                <input
+                  id="auth-otp"
+                  className="auth-otp-input"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="• • • • • •"
+                  pattern="[0-9]{6}"
+                  minLength={6}
+                  maxLength={6}
+                  required
+                  value={otp}
+                  onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                />
+              </div>
+            )}
+
+            {mode === 'forgot' && resetCodePending && (
+              <div className="auth-field">
+                <label htmlFor="auth-reset-password">新密码</label>
+                <div className="auth-input-wrap">
+                  <input
+                    id="auth-reset-password"
+                    type={showNewPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder="至少 8 位新密码"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="auth-eye-btn"
+                    aria-label={showNewPassword ? '隐藏新密码' : '显示新密码'}
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                  >
+                    <EyeIcon open={showNewPassword} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {error && <p className="auth-error" role="alert">{error}</p>}
+            {notice && <p className="auth-notice" role="status">{notice}</p>}
+
+            <button className="auth-primary" type="submit" disabled={busy}>
+              {busy ? '处理中…' : mode === 'signup'
+                ? signupCodePending ? '验证邮箱' : '注册并发送验证码'
+                : mode === 'forgot' ? resetCodePending ? '重置密码' : '发送重置验证码'
+                : signInMethod === 'code' ? signinCodePending ? '验证码登录' : '发送登录验证码' : '登录'}
+            </button>
+          </form>
+
+          {codePending && (
+            <div className="auth-otp-actions">
+              <button className="auth-secondary" type="button" onClick={() => void resendCode()} disabled={busy || resendCooldown > 0}>
+                {resendCooldown > 0 ? `重新发送验证码（${resendCooldown}s）` : '重新发送验证码'}
+              </button>
+              <button className="auth-secondary auth-secondary-ghost" type="button" onClick={() => resetPendingChallenge()} disabled={busy}>
+                更换邮箱
+              </button>
+            </div>
+          )}
+
+          {mode === 'signin' && (
+            <div className="auth-links">
+              <button type="button" onClick={() => changeMode('forgot')}>忘记密码</button>
+              <button type="button" onClick={() => changeMode('signup')}>创建账户</button>
+            </div>
+          )}
+          {mode !== 'signin' && (
+            <div className="auth-links auth-links-center">
+              <button type="button" onClick={() => changeMode('signin')}>返回登录</button>
+            </div>
+          )}
+
+          {mode === 'signin' && (
+            <>
+              <div className="auth-divider" aria-hidden="true"><span>更多方式</span></div>
+              <div className="auth-alt-actions">
+                <button
+                  className="auth-secondary"
+                  type="button"
+                  onClick={() => { setSignInMethod(signInMethod === 'password' ? 'code' : 'password'); setSigninCodePending(false); setOtp(''); setError(''); setNotice('') }}
+                  disabled={busy}
+                >
+                  {signInMethod === 'password' ? '改用邮箱验证码登录' : '改用密码登录'}
+                </button>
+                {allowAnonymous && (
+                  <button className="auth-secondary auth-secondary-ghost" type="button" onClick={() => void continueAnonymously()} disabled={busy}>
+                    先以访客身份使用
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+    </main>
+  )
+}
+export function VerifyEmailPage() {
+  const location = useLocation()
+  const error = new URLSearchParams(location.search).has('error')
+  const message = error ? '邮箱验证未完成，请回到注册表单重新获取并输入验证码。' : '邮箱验证现已使用 6 位验证码，请返回注册表单继续。'
+  return (
+    <main className="auth-screen">
+      <section className="auth-card auth-card-standalone">
+        <div className="auth-brand-row">
+          <BrandLeafMark />
+          <span className="auth-brand">NoteBuddy</span>
+        </div>
+        <h1>邮箱验证</h1>
+        <p className={error ? 'auth-error' : 'auth-notice'} role={error ? 'alert' : 'status'}>{message}</p>
+        <Link className="auth-primary auth-link-button" to="/auth">前往登录</Link>
+      </section>
+    </main>
+  )
+}
+
+export function ResetPasswordPage() {
+  return (
+    <main className="auth-screen">
+      <section className="auth-card auth-card-standalone">
+        <div className="auth-brand-row">
+          <BrandLeafMark />
+          <span className="auth-brand">NoteBuddy</span>
+        </div>
+        <h1>重置密码</h1>
+        <p className="auth-subtitle">密码重置现使用邮箱验证码。请返回登录页，选择“忘记密码”继续。</p>
+        <Link className="auth-primary auth-link-button" to="/auth">前往登录</Link>
+      </section>
+    </main>
+  )
+}
+
+export function AccountPage() {
+  const location = useLocation()
+  const [session, setSession] = useState<AuthSession | null>(null)
+  const [identity, setIdentity] = useState<PrincipalIdentity | null>(null)
+  const [displayName, setDisplayName] = useState('')
+  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string }>>([])
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [newEmail, setNewEmail] = useState('')
+  const [emailBusy, setEmailBusy] = useState(false)
+  const [nameBusy, setNameBusy] = useState(false)
+  const [verificationBusy, setVerificationBusy] = useState(false)
+  const [claimPreview, setClaimPreview] = useState<Awaited<ReturnType<typeof authApi.previewAccountClaim>> | null>(null)
+  const [claimBusy, setClaimBusy] = useState(false)
+  const [pendingClaim, setPendingClaim] = useState<PendingClaim | null>(null)
+  const [claimWaitExpired, setClaimWaitExpired] = useState(false)
+  const [eventClaim, setEventClaim] = useState<{ status: string; errorCode: string | null } | null>(null)
+  const [claimRejected, setClaimRejected] = useState(false)
+  const claimStatusRequestInFlight = useRef(false)
+  const [deletionConfirmed, setDeletionConfirmed] = useState(false)
+  const navigate = useNavigate()
+  useEffect(() => {
+    let active = true
+    setClaimPreview(null)
+    void Promise.all([authApi.session(), authApi.sessions(), authApi.identity()]).then(async ([current, list, principal]) => {
+      if (!active) return
+      setSession(current)
+      setDisplayName(current?.user.name ?? '')
+      setSessions(list)
+      setIdentity(principal)
+      setPendingClaim(readPendingClaim(current?.user.id))
+      if (!current || current.user.isAnonymous || !current.user.emailVerified) return
+      try {
+        const availability = await authApi.accountClaimAvailability()
+        if (!active || availability?.available !== true) return
+        const preview = await authApi.previewAccountClaim()
+        if (active) setClaimPreview(preview)
+      } catch (reason) {
+        // The authorization can expire between the two requests. Older gateways
+        // also return 404 for availability, leaving the rest of the account usable.
+        if (!active) return
+        if (reason instanceof ApiError && (reason.status === 404 || reason.code === 'CLAIM_AUTHORIZATION_UNAVAILABLE')) {
+          return
+        }
+        setError(messageOf(reason))
+      }
+    }).catch((reason) => { if (active) setError(messageOf(reason)) })
+    return () => { active = false }
+  }, [location.key])
+  useEffect(() => {
+    // While an accepted event id exists it is authoritative. The newest claim
+    // recorded on the account may be an older, already completed migration, so
+    // it must not terminate polling for the new one.
+    const status = pendingClaim
+      ? (eventClaim?.status ?? null)
+      : identity?.account_claim_status
+    if (status && CLAIM_TERMINAL_STATUSES.includes(status)) {
+      setClaimWaitExpired(false)
+      return
+    }
+    const inProgress = status ? CLAIM_IN_PROGRESS_STATUSES.includes(status) : false
+    if (!pendingClaim && !inProgress) return
+    if (pendingClaim && Date.now() - pendingClaim.startedAt > CLAIM_POLL_TIMEOUT_MS) {
+      setClaimWaitExpired(true)
+      return
+    }
+    let active = true
+    const refresh = async () => {
+      if (claimStatusRequestInFlight.current) return
+      claimStatusRequestInFlight.current = true
+      try {
+        if (pendingClaim) {
+          const result = await authApi.claimEventStatus(pendingClaim.eventId)
+          if (!active) return
+          if (result.outboxStatus === 'rejected') {
+            clearPendingClaim()
+            setPendingClaim(null)
+            setEventClaim(null)
+            setClaimRejected(true)
+            setClaimWaitExpired(false)
+            return
+          }
+          if (result.claim) {
+            const nextClaim = { status: result.claim.claim_status, errorCode: result.claim.error_code }
+            setEventClaim(nextClaim)
+            if (CLAIM_TERMINAL_STATUSES.includes(nextClaim.status)) return
+          }
+        }
+        const next = await authApi.identity()
+        if (active) setIdentity(next)
+      } catch {
+        // Transient transport errors keep the last known state until timeout.
+      } finally {
+        claimStatusRequestInFlight.current = false
+      }
+    }
+    const timer = window.setInterval(() => { void refresh() }, CLAIM_POLL_INTERVAL_MS)
+    const timeoutTimer = pendingClaim
+      ? window.setTimeout(() => {
+          if (!active) return
+          setClaimWaitExpired(true)
+        }, Math.max(0, pendingClaim.startedAt + CLAIM_POLL_TIMEOUT_MS - Date.now()))
+      : undefined
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      if (timeoutTimer !== undefined) window.clearTimeout(timeoutTimer)
+    }
+  }, [identity?.account_claim_status, pendingClaim, eventClaim?.status])
+  async function refreshClaimStatus() {
+    if (!pendingClaim || claimStatusRequestInFlight.current) return
+    claimStatusRequestInFlight.current = true
+    setClaimBusy(true)
+    setError('')
+    try {
+      const result = await authApi.claimEventStatus(pendingClaim.eventId)
+      if (result.outboxStatus === 'rejected') {
+        clearPendingClaim()
+        setPendingClaim(null)
+        setEventClaim(null)
+        setClaimRejected(true)
+        setClaimWaitExpired(false)
+        return
+      }
+      if (result.claim) setEventClaim({ status: result.claim.claim_status, errorCode: result.claim.error_code })
+      setIdentity(await authApi.identity())
+      setClaimWaitExpired(false)
+    } catch (reason) { setError(messageOf(reason)) }
+    finally {
+      claimStatusRequestInFlight.current = false
+      setClaimBusy(false)
+    }
+  }
+  async function revoke(sessionId: string) {
+    try {
+      setError(''); await authApi.revokeSession(sessionId)
+      if (sessionId === session?.session.id) { clearPendingClaim(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload(); return }
+      const remaining = await authApi.sessions(); setSessions(remaining)
+    } catch (reason) { setError(messageOf(reason)) }
+  }
+  async function revokeOtherSessions() { try { await authApi.revokeOtherSessions(); setSessions(await authApi.sessions()); setNotice('其他设备的会话已退出。') } catch (reason) { setError(messageOf(reason)) } }
+  async function revokeAllSessions() { try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
+  async function changePassword(event: FormEvent) {
+    event.preventDefault(); setError(''); setNotice('')
+    try { await authApi.changePassword(currentPassword, newPassword); setCurrentPassword(''); setNewPassword(''); setSessions(await authApi.sessions()); setNotice('密码已更新，其他设备已退出。') }
+    catch (reason) { setError(messageOf(reason)) }
+  }
+  async function changeEmail(event: FormEvent) {
+    event.preventDefault(); setError(''); setNotice(''); setEmailBusy(true)
+    try {
+      await authApi.changeEmail(newEmail.trim())
+      setNewEmail('')
+      setNotice('确认邮件已发送到当前邮箱。确认后还需验证新邮箱，完成前当前邮箱不会改变。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setEmailBusy(false) }
+  }
+  async function updateName(event: FormEvent) {
+    event.preventDefault(); setError(''); setNotice(''); setNameBusy(true)
+    try {
+      const result = await authApi.updateName(displayName.trim())
+      setSession((current) => current ? { ...current, user: result.user } : current)
+      setDisplayName(result.user.name)
+      setNotice('资料已更新。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setNameBusy(false) }
+  }
+  async function resendVerification() {
+    if (!session?.user.email) return
+    setError(''); setNotice(''); setVerificationBusy(true)
+    try {
+      await authApi.sendVerification(session.user.email)
+      setNotice('邮箱验证码已发送，请检查收件箱和垃圾邮件文件夹。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setVerificationBusy(false) }
+  }
+  async function signOut() { clearPendingClaim(); await authApi.signOut(); await authApi.clearDesktopSession(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() }
+  async function beginClaim() {
+    setError(''); setNotice(''); setClaimBusy(true); setClaimWaitExpired(false); setClaimRejected(false)
+    try {
+      await authApi.startAccountClaim()
+      setNotice('升级授权已创建。保持当前账户有效，完成邮箱注册与验证后登录正式账户，再回到账户页面确认迁移。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setClaimBusy(false) }
+  }
+  async function confirmClaim() {
+    if (!claimPreview?.ready) return
+    setError(''); setNotice(''); setClaimBusy(true)
+    try {
+      const result = claimPreview.manifest_hash
+        ? await authApi.confirmAccountClaim(claimPreview.manifest_hash)
+        : await authApi.confirmAccountClaim()
+      setIdentity(await authApi.identity())
+      setNotice(result.status === 'delivered' ? '迁移已提交，正在安全转移资源。' : '迁移确认已排队，正在安全转移资源。')
+      setClaimPreview(null)
+      // The Gateway has accepted the claim and returned the outbox event id.
+      // The Backend may not have created the claim row yet, so remember the
+      // event against this account and keep the status poll running.
+      if (session?.user.id) {
+        const claim = { eventId: result.eventId, userId: session.user.id, startedAt: Date.now() }
+        writePendingClaim(claim)
+        setPendingClaim(claim)
+      }
+      setClaimWaitExpired(false)
+      setClaimRejected(false)
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setClaimBusy(false) }
+  }
+  async function deleteAccount() {
+    setError(''); setNotice(''); setClaimBusy(true)
+    try {
+      await authApi.requestAccountDeletion()
+      setExpectedUserId(undefined)
+      setNotice('账户已冻结，正在撤销会话并清理关联数据。此操作不能撤销。')
+      navigate('/auth', { replace: true })
+      window.location.reload()
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setClaimBusy(false) }
+  }
+  // Surface a Gateway-confirmed migration as pending even before the Backend
+  // inbox creates the claim row, so the screen never silently stalls.
+  const claimStatus = pendingClaim
+    ? (eventClaim?.status ?? 'pending')
+    : (identity?.account_claim_status ?? null)
+  const claimErrorCode = eventClaim?.errorCode ?? identity?.account_claim_error_code ?? null
+  const displayInitial = (session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()
+  const storagePct = identity && identity.storage_bytes_limit > 0
+    ? Math.min(100, Math.round((identity.storage_bytes_used / identity.storage_bytes_limit) * 100))
+    : 0
+
+  return (
+    <section className="account-page">
+      <header className="account-header">
+        <div>
+          <p className="auth-brand">NoteBuddy / 账户</p>
+          <h1>账户与会话</h1>
+        </div>
+        <div className="account-header-actions">
+          {identity?.role === 'admin' && identity.user_admin_enabled === true && (
+            <Link className="user-system-admin-link" to="/admin/user-system">打开用户系统管理</Link>
+          )}
+          <Link className="account-back-link" to="/">返回工作台</Link>
+        </div>
+      </header>
+
+      {error && <p className="auth-error" role="alert">{error}</p>}
+      {notice && <p className="auth-notice" role="status">{notice}</p>}
+
+      <section className="auth-card account-profile-card">
+        <div className="account-profile-hero">
+          <div className="account-avatar" aria-hidden="true">{displayInitial}</div>
+          <div className="account-profile-meta">
+            <h2>个人资料</h2>
+            <p className="account-display-name">
+              {session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}
+            </p>
+            {session?.user.email && !session.user.isAnonymous && (
+              <p className="account-email-line">
+                {session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {identity && (
+          <div className="account-quota-strip">
+            <p className="auth-subtitle">
+              {identity.daily_ai_limit_enabled === true ? `今日 AI 使用 ${identity.daily_ai_calls_used} / ${identity.daily_ai_calls_limit} 次 · ` : ''}
+              文件占用 {(identity.storage_bytes_used / 1048576).toFixed(1)} / {(identity.storage_bytes_limit / 1048576).toFixed(1)} MB
+              {identity.anonymous_retention_days ? ` · 访客数据保留 ${identity.anonymous_retention_days} 天` : ''}
+            </p>
+            <div className="account-quota-bar" aria-hidden="true">
+              <span style={{ width: `${storagePct}%` }} />
+            </div>
+          </div>
+        )}
+
+        <div className="account-forms-grid">
+          <form className="auth-form" onSubmit={(event) => void updateName(event)}>
+            <label>
+              昵称
+              <input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+            </label>
+            <button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button>
+          </form>
+
+          {session?.user.isAnonymous ? (
+            <div className="account-guest-note">
+              <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p>
+            </div>
+          ) : (
+            <form className="auth-form" onSubmit={(event) => void changeEmail(event)}>
+              <label>
+                新邮箱
+                <input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
+              </label>
+              <button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button>
+              <p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p>
+            </form>
+          )}
+        </div>
+
+        {session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && (
+          <button className="auth-secondary" type="button" disabled={verificationBusy} onClick={() => void resendVerification()}>
+            {verificationBusy ? '正在发送…' : '重新发送验证验证码'}
+          </button>
+        )}
+
+        <div className="account-signout-row">
+          <button className="auth-danger" type="button" onClick={() => void signOut()}>退出登录</button>
+        </div>
+      </section>
+
+      <div className="account-two-col">
+        <section className="auth-card">
+          <h2>登录会话</h2>
+          <ul className="auth-session-list">
+            {sessions.map((item) => (
+              <li key={item.id} className={item.id === session?.session.id ? 'auth-session-current' : undefined}>
+                <span>
+                  {item.id === session?.session.id ? '当前设备 · ' : ''}
+                  创建于 {new Date(item.createdAt).toLocaleString()}
+                  <br />
+                  到期于 {new Date(item.expiresAt).toLocaleString()}
+                </span>
+                <button type="button" onClick={() => void revoke(item.id)}>撤销</button>
+              </li>
+            ))}
+          </ul>
+          {sessions.length === 0 && <p className="auth-subtitle">暂无会话信息</p>}
+          <div className="account-session-actions">
+            <button className="auth-secondary" type="button" onClick={() => void revokeOtherSessions()}>退出其他设备</button>
+            <button className="auth-danger" type="button" onClick={() => void revokeAllSessions()}>退出所有设备</button>
+          </div>
+        </section>
+
+        <section className="auth-card">
+          <h2>修改密码</h2>
+          {session?.user.isAnonymous ? (
+            <p className="auth-subtitle">访客账户尚未设置密码。完成安全的账户认领后可设置密码。</p>
+          ) : (
+            <form className="auth-form" onSubmit={(event) => void changePassword(event)}>
+              <label>
+                当前密码
+                <input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+              </label>
+              <label>
+                新密码
+                <input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
+              </label>
+              <button className="auth-primary">更新密码并退出其他设备</button>
+            </form>
+          )}
+        </section>
+      </div>
+
+      <section className="auth-card account-security-card">
+        <h2>账户安全</h2>
+        {claimStatus && (
+          <p className={claimStatus === 'completed' ? 'auth-notice' : claimStatus === 'blocked' ? 'auth-error' : 'auth-subtitle'} role="status">
+            账户迁移状态：{({ pending: '已提交，等待处理', frozen: '访客账户已冻结', transferring: '正在转移资源', reconciled: '正在核对迁移结果', completed: '迁移完成', failed_retryable: '迁移遇到暂时问题，系统将自动重试', blocked: '迁移失败，账户已冻结，数据仍保留' } as Record<string, string>)[claimStatus] ?? claimStatus}
+            {claimErrorCode ? `（${claimErrorCode}）` : ''}
+          </p>
+        )}
+        {claimRejected && (
+          <p className="auth-error" role="status">迁移事件已被网关拒绝，未产生任何迁移。本次迁移未开始，请返回访客账户重新发起。</p>
+        )}
+        {claimWaitExpired && pendingClaim && (
+          <>
+            <p className="auth-error" role="status">迁移仍在处理中，自动查询已暂停。你可以手动重新查询服务器状态。</p>
+            <button className="auth-secondary" type="button" disabled={claimBusy} onClick={() => void refreshClaimStatus()}>重新查询迁移状态</button>
+          </>
+        )}
+        {session?.user.isAnonymous ? (
+          <>
+            <p className="auth-subtitle">这是一个独立的访客账户。课程、笔记和文件保存在此账户下；会话过期不会立即清除账户数据。</p>
+            <button className="auth-primary" type="button" disabled={claimBusy} onClick={() => void beginClaim()}>{claimBusy ? '正在创建授权…' : '升级并保留学习数据'}</button>
+          </>
+        ) : claimPreview ? (
+          <>
+            <p className="auth-subtitle">确认后，系统会冻结访客账户并将预览中的资源转移到当前已验证账户。</p>
+            <div className="account-claim-preview">
+              <p>{claimPreview.ready ? '资源已核对，可以迁移。' : '当前资源需要处理后才能迁移。'} · 共 {claimPreview.total_bytes.toLocaleString()} 字节</p>
+              <ul>
+                {Object.entries(claimPreview.resource_counts).map(([name, count]) => <li key={name}>{name}：{count}</li>)}
+              </ul>
+              {claimPreview.conflict_codes.length > 0 && <p className="auth-error">待处理事项：{claimPreview.conflict_codes.join('、')}</p>}
+              <button className="auth-primary" type="button" disabled={claimBusy || !claimPreview.ready} onClick={() => void confirmClaim()}>{claimBusy ? '正在确认…' : '确认迁移资源'}</button>
+            </div>
+          </>
+        ) : (
+          <p className="auth-subtitle">账户注销将冻结当前身份、撤销登录会话并清理归属资源。如遇无法安全清理的数据，账户将保持冻结且数据保留。</p>
+        )}
+        {session && (
+          <div className="account-danger-zone">
+            <label className="auth-delete-confirm">
+              <input type="checkbox" checked={deletionConfirmed} onChange={(event) => setDeletionConfirmed(event.target.checked)} />
+              我已了解账户数据将被清理，且无法撤销。
+            </label>
+            <button className="auth-danger" type="button" disabled={claimBusy || !deletionConfirmed} onClick={() => void deleteAccount()}>{claimBusy ? '正在提交注销…' : '注销并删除账户数据'}</button>
+          </div>
+        )}
+      </section>
+    </section>
+  )
+}

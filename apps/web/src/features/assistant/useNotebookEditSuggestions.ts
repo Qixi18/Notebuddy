@@ -31,7 +31,7 @@ export function useNotebookEditSuggestions({ target, courseId, agentFinalId }: {
       const rows = target?.notebookId
         ? (await api.listNotebookEditSuggestions(target.notebookId)).map((item) => ({ ...item, notebook_title: target.title }))
         : await api.listCourseNotebookEditSuggestions(courseId!)
-      setSuggestions(rows)
+      setSuggestions(rows.filter((item) => !item.operations.some((operation) => operation.op === 'replace_selection')))
     } catch {
       setSuggestions([])
     }

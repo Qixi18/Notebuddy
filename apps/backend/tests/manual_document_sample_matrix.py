@@ -22,7 +22,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.database import Base
-from app.document_processing.service import create_parse_run, execute_parse_run, load_ir
+from app.document_processing.service import create_parse_run, load_ir
+from tests.local_document_evaluation import evaluate_local_parse
 from tests.notebook_fixtures import make_asset, make_notebook
 
 FONT = Path("C:/Windows/Fonts/msyh.ttc")
@@ -284,7 +285,7 @@ def execute(output: Path, parser: str, tier: str) -> None:
                       "manual_assessment": "pending_human_review", "limitations": []}
             try:
                 with PeakRssMonitor() as memory:
-                    outcome = execute_parse_run(db, run.id, source_path=path)
+                    outcome = evaluate_local_parse(db, run, asset, path)
                 record["rss_peak_mb"] = round(memory.peak_mb, 1) if memory.peak_mb else None
                 db.commit()
                 doc = load_ir(db, outcome.run)

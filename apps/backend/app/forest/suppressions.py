@@ -1,7 +1,7 @@
 """Persistent user decisions about automatically inferred links."""
 import json
 
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import NotebookRelationSuppression, utc_now
 from app.document_processing.checkpoints import fingerprint

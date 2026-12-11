@@ -5,6 +5,8 @@ import remarkMath from 'remark-math'
 
 import { SourceCard } from '../../components/SourceCard'
 import type { AssistantSource } from '../../types'
+import { NotePreviewMarkdown } from '../notebook/NotePreviewMarkdown'
+import { originalFileHref } from './citations'
 
 /* 重点句标记（§7 用户反馈）：模型把重点句/结论句包在 ==…== 里，渲染成红色强调。
    手写 mdast 遍历：只拆分纯文本节点里的 ==对==，代码块/公式天然不受影响。 */
@@ -12,7 +14,7 @@ type MdastNode = { type: string; value?: string; children?: MdastNode[] }
 
 function splitKeyPointSegments(value: string): Array<{ text: string; key: boolean }> {
   const segments: Array<{ text: string; key: boolean }> = []
-  const pattern = /==([^=\n]+)==/g
+  const pattern = /(?<![=\\])==(?!=)((?:[^=\n]|=(?!=))+)==(?!=)/g
   let cursor = 0
   for (let match = pattern.exec(value); match !== null; match = pattern.exec(value)) {
     if (match.index > cursor) segments.push({ text: value.slice(cursor, match.index), key: false })
@@ -23,7 +25,7 @@ function splitKeyPointSegments(value: string): Array<{ text: string; key: boolea
   return segments
 }
 
-export function remarkKeyPoint() {
+export function remarkKeyPoint(options?: { highlight?: boolean }) {
   return (tree: MdastNode) => {
     const walk = (node: MdastNode) => {
       const children = node.children
@@ -37,7 +39,8 @@ export function remarkKeyPoint() {
             segment.key
               ? {
                   type: 'emphasis',
-                  data: { hName: 'span', hProperties: { className: ['assistant-key-point'] } },
+                  data: options?.highlight ? { hName: 'mark' }
+                    : { hName: 'span', hProperties: { className: ['assistant-key-point'] } },
                   children: [{ type: 'text', value: segment.text }],
                 }
               : { type: 'text', value: segment.text }
@@ -85,6 +88,18 @@ export function AssistantMessageSource({ source, onOpen }: {
       </a>
     )
   }
+  const originalHref = originalFileHref(source)
+  const excerpt = source.snippet && <div className="assistant-dock-source-excerpt">
+    <NotePreviewMarkdown text={source.snippet} trimPartialFormula />
+  </div>
+  if (source.location_label === '原文件') {
+    return <div className="source-citation">
+      {originalHref ? <a className="source-card" href={originalHref} target="_blank" rel="noreferrer">
+        {source.lecture_title ?? '课程资料'} · 打开原文件{statusLabel}
+      </a> : <span>{source.lecture_title ?? '课程资料'} · 原文件{statusLabel}</span>}
+      {excerpt}
+    </div>
+  }
   if (!source.material_id || !source.page_number) return null
   return (
     <div className={`source-citation${source.source_status === 'stale' ? ' is-stale' : ''}${source.source_status === 'unavailable' ? ' is-unavailable' : ''}`}>
@@ -93,9 +108,10 @@ export function AssistantMessageSource({ source, onOpen }: {
         title={source.lecture_title ?? '课程资料'}
         pageNumber={source.page_number}
         locationLabel={source.location_label}
-        quote={source.snippet}
+        quote=""
         onOpen={source.source_status === 'unavailable' ? undefined : onOpen}
       />
+      {excerpt}
     </div>
   )
 }

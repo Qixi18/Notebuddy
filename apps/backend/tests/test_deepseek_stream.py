@@ -120,7 +120,7 @@ def test_chat_stream_requires_api_key() -> None:
         list(client.chat_stream([{"role": "user", "content": "问题"}]))
 
 
-def test_chat_stream_maps_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_chat_stream_maps_http_error(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     def fake_stream(method: str, url: str, **kwargs: object):
         request = httpx.Request(method, url)
 
@@ -140,8 +140,10 @@ def test_chat_stream_maps_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
     client = DeepSeekClient(_test_settings())
 
     with pytest.raises(DeepSeekError, match="HTTP 500"):
-        list(client.chat_stream([{"role": "user", "content": "问题"}]))
+        list(client.chat_stream([{"role": "user", "content": "synthetic-private-prompt"}]))
     assert client.last_usage is None
+    assert "provider_call_failed provider=deepseek operation=chat_stream reason=http_status status=500" in caplog.text
+    assert "synthetic-private-prompt" not in caplog.text
 
 
 @pytest.mark.parametrize(

@@ -84,11 +84,11 @@ pwsh -NoProfile -File .\scripts\dev.ps1
 pwsh -NoProfile -File .\scripts\test.ps1
 ```
 
-README 是官方一键准备/启动说明。浏览器访问 `http://localhost:5173`，API 健康检查为 `http://localhost:8000/api/v1/health`；服务进程实际绑定 `127.0.0.1`。`dev.ps1` 会先迁移所选数据库，再启动 API、Vite 和 Worker；多个实例不得无控制地并发写同一 SQLite。退出脚本会结束自身子进程。手动启动仅用于调试，必须同时运行 Worker；缺少 Worker 时持久任务会滞留。
+README 是官方一键准备/启动说明。浏览器访问 `http://localhost:5173`，Backend 健康检查为 `http://127.0.0.1:18000/api/v1/health`；Gateway 监听 `http://127.0.0.1:8080`。服务进程实际绑定 `127.0.0.1`。`dev.ps1` 会先迁移所选 PostgreSQL 数据库，再启动 API、Vite 和 Worker。退出脚本会结束自身子进程。手动启动仅用于调试，必须同时运行 Worker；缺少 Worker 时持久任务会滞留。
 
-完整脚本负责 Ruff、pytest、Web 测试/构建与 Desktop 主进程构建；实际步骤以 `scripts/test.ps1` 为准。使用独立 `NOTEBOOK_DATA_DIR`/测试临时目录，禁止将用户真实 SQLite 用作测试或迁移对象。真实资料/OCR/模型联调需明确材料、保密和费用授权；自动测试通过不代表真实材料验收。
+完整脚本负责 Ruff、pytest、Web 测试/构建与 Desktop 主进程构建；实际步骤以 `scripts/test.ps1` 为准。测试必须使用独立 `*_test` PostgreSQL 数据库和临时文件目录，禁止将开发库或真实用户库用作测试或迁移对象。真实资料/OCR/模型联调需明确材料、保密和费用授权；自动测试通过不代表真实材料验收。
 
-Pull Request 与目标分支推送会触发 `.github/workflows/ci.yml` 的 `CI / quality` 检查。工作流在 Windows runner 安装锁定依赖，运行架构边界与差异空白检查，并以 `scripts/test.ps1 -Ci` 核对关键路径：后端 Ruff、健康检查、Notebook 正文读写与生命周期、资料上传；Web 导航契约、多 Notebook 未保存离开保护、Notebook 正文编辑和资料上传；以及 Web 生产构建和 Desktop 主进程构建。完整后端与 Web 测试仍由不带 `-Ci` 的 `scripts/test.ps1` 执行，CI 关键路径通过不代表所有功能已验收。CI 配置存在不代表远端分支保护已启用；只有管理员确认当前 Ruleset/branch protection 且 Required status check 指向实际成功的检查后，才可认为服务端门禁生效。PR 填写要求见 `.github/pull_request_template.md`。
+Pull Request 与目标分支推送会触发 `.github/workflows/ci.yml`。Windows `CI / quality` job 安装锁定依赖，运行架构边界与差异空白检查，并以 `scripts/test.ps1 -Ci -SkipBackendTests` 核对后端 Ruff、Web 导航/正文/资料上传/认证页面、Web 生产构建和 Desktop 主进程构建。Ubuntu 的 `backend-postgresql` 在 PostgreSQL 16 测试库运行后端全量用例，`gateway-postgresql` 使用专用认证测试库运行网关集成测试，`deployment-smoke` 用合成数据验证 Compose 构建、共享模式和备份恢复。服务端门禁以仓库管理员配置的 Ruleset 和必需检查为准。PR 填写要求见 `.github/pull_request_template.md`。
 
 ## Git 同步、合并和推送
 

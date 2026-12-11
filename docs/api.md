@@ -1,5 +1,19 @@
 # API 路由现状（2026-11-03 源码核对）
 
+DeepSeek 审读任务的 `prompt_version` 为 `reviewed-markdown-v2`。`error_code` 和 `error_message` 沿用原字段。`generation_quality_failed` 表示修订后仍存在影响写入的结构、公式或有来源证据的内容错误，消息会列出失败类型和简短原因。`math_renderer_unavailable` 表示本地公式验收依赖未就绪。审读服务不可用或仅剩优化建议时，对通过本地验收的正文标记待核对。失败任务可按现有流程重试并复用已成功的批次。见 [ADR-0013](architecture-decisions/ADR-0013-reviewed-notebook-generation.md)。
+
+2026-11-10 简化 AI 流程：页面读取和正文生成采用文本/Markdown，接口仍返回既有 DocumentIR 和编辑器文档结构。模型正文来源关联由本地按实际输入批次建立，`generator_version=markdown-batch-v1`，来源置信度为 null，不声称逐句精确核验。价格/FX 缺失或过期、usage 不完整只影响计价记录，不使有效回答失败；实际 Token、可用的部分 usage 和未知费用状态保留。重试复用有效检查点，同时重新核对已完成来源，避免重复追加。见 [ADR-0009](architecture-decisions/ADR-0009-simplify-document-ai-flow.md)。
+
+2026-11-10 消费上限移除：`GET /settings` 的 `budget.limit_cny=null`、`limit_enforced=false`；费用估算开启时，`GET /assets/{asset_id}/processing-budget` 的 `limit_fen`、`remaining_fen` 为 null，新增 `limit_enforced=false`。`NOTEBOOK_ENABLE_COST_ESTIMATES` 默认关闭；关闭时不创建新费用预留/结算记录，费用查询返回 404，但模型调用和独立的 Token 用量审计继续运行。历史费用与状态记录保留，前端不展示费用配置。详见 [ADR-0008](architecture-decisions/ADR-0008-remove-file-spending-ceiling.md)。
+
+局部识别不确定以 quality issue `content_needs_review`（warning，包含页码）返回，保留有效内容并允许继续生成；不再仅因 `uncertain=true` 返回整份解析失败。完全不可读或没有有效内容仍失败，无请求/响应结构和数据库迁移变化。
+
+## Gateway 账户认证（2026-12-07）
+
+Gateway 认证路由位于 `/api/auth`，由 Better Auth 提供；不属于下方 FastAPI `/api/v1` 路由清单。注册仍使用邮箱、昵称和密码，创建账户后通过 `POST /email-otp/verify-email` 提交邮箱与 6 位验证码。验证码发送使用 `POST /email-otp/send-verification-otp`，请求体为 `{email, type}`；`type` 支持 `email-verification` 与 `sign-in`。OTP 免密登录使用 `POST /sign-in/email-otp`，请求体 `{email, otp}`；密码重置使用 `POST /email-otp/request-password-reset` 和 `POST /email-otp/reset-password`（后者请求 `{email, otp, password}`）。发送和校验由 Gateway 限流，未知邮箱的登录/重置发送响应不泄露账户是否存在。标准邮件验证链接与密码重置链接入口已关闭；邮箱变更仍按 [ADR-0026](architecture-decisions/ADR-0026-email-otp-and-directmail.md) 保留链接确认流程。
+
+2026-11-10 图片输入调整：上传及读取不再以图片能力预检为前置条件。`GET /settings` 的 `vision` 字段保留兼容，其连接身份复用 `deepseek` 主模型；旧 `NOTEBOOK_VISION_BASE_URL/MODEL/API_KEY/TIMEOUT_SECONDS` 写入字段仍接收，但不控制请求路由。`POST /config/test-vision-capability` 仅保留为显式诊断接口，不由设置页或上传自动调用。读图计价复用主模型价格，`NOTEBOOK_VISION_MAX_IMAGE_TOKENS` 继续用于图片预算上界，留空默认 100000；预算失败仍通过既有 `budget_*` 错误报告。无数据库迁移，详见 [ADR-0007](architecture-decisions/ADR-0007-primary-model-image-input.md)。
+
 2026-11-05 标准资料处理升级保持既有路由、请求/响应字段、归属校验与错误语义；默认文档大小/页数改为 **200 MiB / 2,000 页**，已有配置仍优先。客户端应读取 `GET /api/v1/config/capabilities` 的有效限制。重新解析后的 IR 可能有更多实际来源块和矢量图证据，未解读图形继续通过既有 quality/issues 字段报告；正文、引用、revision/CAS 契约不变。详见 [标准处理说明](parsing.md) 与 [ADR-0005](architecture-decisions/ADR-0005-standard-document-completeness.md)。
 
 前缀为 `/api/v1`，路由模块以 `apps/backend/app/api/v1/routes.py` 实际注册为准。此处的主路径/兼容分类不意味着兼容 API 已废弃，也不代表每个响应字段均已完成文档化。2026-11-03 核对的已注册模块中没有旧 `notes` API Router；当前 Notebook 正文以 Notebook 路由为准。
@@ -15,33 +29,55 @@
 | 当前/兼容能力 | `GET /courses/{course_id}/knowledge-graph`、`GET /courses/{course_id}/knowledge-structure`、`GET /courses/{course_id}/knowledge-proposals`、`GET /courses/{course_id}/knowledge-changes`、`POST /knowledge-proposals/{proposal_id}/review` | `knowledge.py` 仍注册；图和结构从 NotebookSection 派生，提案 API 保留课程知识提案工作流 |
 | 当前主路径 | `/agent`、`/conversations`、`/forest`、`/quiz` 等模块 | 会话/Agent、森林、测验等接口；服务端校验课程或 Notebook 范围 |
 | 保留兼容 | `/courses/{course_id}/materials`、`/materials/{material_id}/...` | 传统资料接口仍由已注册的 `materials` 模块提供；不构成新正文源 |
-| 历史/未注册 | 历史文档中列出的旧 `/notes/...` API | 当前 `routes.py` 未注册 Note Router。Web `api/notes.ts` 标记为 retired 且无运行时导入方；`useNoteEditor` 也无运行时导入方。旧模型、迁移和类型不能据此视为已删除 |
+| 历史/未注册 | 历史文档中列出的旧 `/notes/...` API | 当前 `routes.py` 未注册 Note Router。移除了无调用方的独立 Web 客户端和编辑 hook。旧模型、迁移和部分响应类型仍用于历史数据兼容 |
 | 历史/撤销 | 本轮未发现并逐项证明的撤销路由 | 不作废弃清单推断；需有代码与调用方证据后再列 |
 
-以下历史分阶段内容含仍注册的当前/兼容 API，也含已演进的旧设计描述，不能整段视为当前 API 清单。特别是其中 `/notes/...`、`/sources/...` 和 NoteSuggestion 路径属于旧 Note API 记录，当前 backend 未注册这些接口；前端 `api/notes.ts` 与 `useNoteEditor` 没有运行时调用方。App 中旧前端地址 `/courses/:courseId/notes/:noteId` 仅重定向到 `/courses`，不是后端 API，也不代表旧笔记已恢复。Knowledge 模块仍提供课程 KnowledgeProposal 查询与审核。上述历史路径不改变 Notebook 正文以 `document_json` 为唯一权威源的契约。当前注册路由为 `config, courses, materials, jobs, knowledge, notebook, generation, assistant, conversations, agent, feedback, backup, terms, forest, forest_imports, quiz`。详细参数请对照路由 schema；此页分组尚未逐端点补全权限、响应字段和自动测试覆盖。
+上传批次查询的 `inputs[]` 与 `generation_jobs[]` 包含可空的 `stage_label` 和 `progress_percent`。百分比为 0–100，未知时返回 `null`。解析进度来自该批次来源的当前任务，生成进度来自批次关联的生成任务。
+
+## Gateway 账户认领授权（MVP）
+
+以下路径由 Gateway 处理，不属于 FastAPI `routes.py` 的直接路由，也不经普通 Backend 代理：
+
+| 方法/路径 | 权限 | 当前行为 |
+|---|---|---|
+| `POST /api/v1/account/claims/authorize` | 当前有效匿名 Better Auth Session | Gateway 从 Session 解析源用户和 Session ID，忽略客户端提交的 source ID；创建或复用一次性授权，并用最长 24 小时且不超过源 Session 有效期的 HttpOnly Cookie 承接引用。JSON 仅返回 `{expiresAt}`。正式用户为 403，无有效会话为 401 |
+| `GET /api/v1/account/claims/availability` | 当前有效 Better Auth Session | 返回 `{available: boolean}`。仅在邮箱已验证的正式会话持有仍有效的 HttpOnly 授权引用时返回 `true`。配置 `Cache-Control: no-store`，不调用 Backend 清单预览 |
+| `POST /api/v1/account/claims/preview` | 当前有效、邮箱已验证的正式 Better Auth Session | 不接收授权 ID 请求体；Gateway 从 HttpOnly Cookie 读取引用，检查目标 Session、持久授权与源 Session 后，从授权记录读取源身份并签名调用 Backend 预览；响应为不含资源 ID/内容的清单统计。缺少引用为 404，无效/过期/已消费授权拒绝 |
+| `POST /api/v1/account/claims/confirm` | 当前有效、邮箱已验证的正式 Better Auth Session | 不接收授权 ID 请求体；Gateway 重新检查 Backend Manifest，只有 `ready=true` 才在认证库事务中消费授权并写入 Outbox，返回 `202 {eventId, status}`，并清除授权 Cookie。事件由 Gateway Outbox Worker 重试投递，Backend Inbox 幂等接收 |
+
+授权 Cookie 限定在 `/api/v1/account/claims` 路径且设置 `HttpOnly`。本地同源 Web 使用 `SameSite=Lax`，shared 部署和 `app://notebuddy` 使用 `Secure; SameSite=None`。Gateway 对写请求执行 Origin 白名单校验。账户页先查询可用性，再请求清单预览。授权引用仅由 Cookie 传输。确认接口返回事件排队状态，随后使用 `GET /api/v1/account/claims/events/{eventId}` 查询迁移进度。授权和 Outbox 持久化在 Gateway 的 PostgreSQL 认证库。
+
+Gateway 携带主体调用 Backend 时，除原主体签名外还携带 HMAC v2，签名绑定 HTTP 方法和上游实际使用的原始编码路径，查询字符串排除在签名外。Backend 在 `NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true` 时要求受保护路径携带 v2。认领预览和投递还需要各自的短时请求体签名。
+
+Backend 已增加 Gateway 专用 `POST /api/v1/internal/account-claims/preview`：请求体需使用 `account-claim-preview-v1` 短时 HMAC 签名，并绑定 Gateway 注入的正式目标主体。响应包括源/目标生命周期版本、manifest 版本/hash、资源计数、总文件字节数、活动任务数及冲突代码，不返回资源 ID、文件名或正文。Manifest hash 覆盖被纳入清单的完整数据库行快照。资源清单按课程/Notebook 所有权根遍历外键后代，并显式处理无外键预算、供应商预留和资产处理 checkpoint；跨主体关系、悬空旁路记录、未分类表/复合键资源、活动任务以及仍存在的无归属 `CurriculumImport` 会使 `ready=false`。Backend 端点只提供预览，不冻结源账号、不转移数据。
+
+以下内容保存分阶段 API 契约。旧 `/notes/...`、`/sources/...` 和 NoteSuggestion 路径作为历史记录保留。Web 的旧地址 `/courses/:courseId/notes/:noteId` 重定向到 `/courses`。Knowledge 模块仍提供课程 KnowledgeProposal 查询与审核。Notebook 正文以 `document_json` 为唯一权威源，具体参数和权限以当前 Router、schema 和测试为准。
 
 下列按阶段保存的 API 表格是历史契约快照，其中涉及旧 Note API 的行不代表当前路由注册或验收；实际请求能力须以当前 Router 注册和 schema 为准。
 
 # API 契约
 
-## 双路线文件处理（2026-10-30）
+## Notebook 原文件处理（2026-11-24）
 
-2026-11-08 兼容补充：公共路线值仍为 `standard` / `llm`，Notebook 界面的 `llm` 文案变为“AI 增强”。新上传的 provider 快照冻结 `reading_mode=hybrid|vision`、本地解析器版本/档位及读取策略版本；新默认 hybrid，环境变量 `NOTEBOOK_LLM_READING_MODE=vision` 可恢复新上传的全视觉行为。该环境变量不新增设置 API 可编辑键。旧上传没有 reading_mode 时保持原全视觉方式；已失败任务普通重试不会自动切换新策略。切换已有资料仍使用现有 processing-route 端点创建新 ParseRun，付费调用继续共用原 Asset 预算。无新路由、公共枚举或数据库迁移。
+以下端点均使用 `/api/v1` 前缀。原文件读取与历史版本兼容见 [ADR-0011](architecture-decisions/ADR-0011-deepseek-original-file-reading.md)。
 
-以下地址均以 `/api/v1` 为前缀：
+- `POST /courses/{course_id}/materials`、`/notebooks/{notebook_id}/files`、`/notebooks/{notebook_id}/assets` 统一登记 DeepSeek 直读。旧客户端提交的 `processing_route` 表单项被忽略。
+- `GET /config/capabilities` 的 `direct_file_max_upload_bytes` 返回实际文档上传上限。仍返回历史 `default_processing_route` 与 `processing_routes` 以兼容旧客户端。新界面上传培养方案原文件也采用同一上传上限。
+- `POST /materials/{material_id}/retry`、`/reparse` 和 `POST /assets/{asset_id}/parse-retries` 读取原件。移除切换路线和手动 OCR 的端点。旧未完成任务返回 `processing_route_retired`，由重试入口发起直读。
+- 上传批次保留处理阶段与任务状态。输入带 `material_id` 时可使用资料重新读取 API，图片使用资源重试 API。正文生成与藤蔓分析状态分别返回。
+- `POST /assets/{asset_id}/cancel-processing` 取消活动读取。既有原件和成功版本继续可用。生成阶段使用 generation-jobs 取消接口。
+- 解析版本的 `file_level_source=true` 表示解析结果按整份资料存储。PDF 证据块在本地文字层唯一匹配时，`GET /assets/{asset_id}/document/pages/{page_number}/evidence` 的该块会带可选的 `original_pdf_page`。正文来源 API 对应返回核实的物理页码，`original_url` 带 `#page=N`。其余直读引用返回 `page_number=null` 和整份资料链接。旧页级引用继续按已核实的页码定位。
 
-- `PATCH /settings` 接受字符串键 `NOTEBOOK_DOCUMENT_PROCESSING_ROUTE`，值为 `standard` 或 `llm`。`GET /settings` 在 `storage.processing_route` 返回当前默认值。保存继续使用现有白名单、口令及原子写盘规则。
-- `GET /config/capabilities` 增加 `default_processing_route` 和 `processing_routes`，分别提供两条路线的 `max_upload_bytes`、`max_pages`。
-- `POST /courses/{course_id}/materials`、`/notebooks/{notebook_id}/files`、`/notebooks/{notebook_id}/assets` 的 multipart 表单均接受可选 `processing_route`。显式值优先，省略时使用新上传的设置默认值；后续同批文件省略值时沿用批次首个文件的路线，显式不匹配返回 409。
-- Material、Asset、上传批次与生成任务响应增加 `processing_route`；批次的输入增加 `phase`、`completed_pages`、`total_pages`。批次同时返回 `relation_jobs`（id/status/error_message），正文完成与关系分析完成分别呈现。
-- `POST /assets/{asset_id}/processing-route` 接受 JSON `{"processing_route":"llm"}`，为已有原件创建新读取任务，返回 asset_id/processing_route/job_id。活动任务存在时返回 409；保留旧成功读取版本，不自动重写已生成正文。
-- `POST /assets/{asset_id}/cancel-processing` 取消活动读取，成功返回 `{"cancelled":true}`；已成功页面保留，常规重试沿用原路线并继续读取。当前模型请求结束/超时后停止写入结果；生成阶段仍使用已有的 generation-jobs cancel 接口。
+## Notebook 选区修订（2026-11-30）
 
-旧持久记录迁移为 `standard`。模型配置、来源版本及路线在任务快照中冻结，密钥不进入快照；后续切换设置不改动活动或重试任务。
-
-三条并行开发线的调用顺序、共享约束和业务数据存储位置见 [后端调用与业务数据存储契约](backend-data-contract.md)。本页记录各接口的详细行为。
+- `POST /api/v1/notebooks/{notebook_id}/edit-suggestions/selection` 请求包含 `expected_revision`、`block_id`、`intent`、`instruction` 和 UUID `request_id`。局部文字包含 UTF-16 相对偏移 `start`、`end`，整块省略两者。列表项与表格单元格中的文本段用可选 `path` 指定从稳定块出发的节点位置。意图可选 `clarify`、`correct`、`example` 和 `custom`。同请求 ID 与参数重试返回已有建议。
+- 返回 201 和现有待审建议模型。`operations` 中 `replace_selection` 提供原文、替换 Markdown 和实际引用的资料摘录。正文或资料发生变化返回 409，选区或要求无效返回 422，模型错误返回 502，未配置返回 503。生成建议未写入正文。
+- 沿用 `GET /api/v1/notebooks/{notebook_id}/edit-suggestions` 重开待审项。确认与丢弃仍通过 `POST /api/v1/notebooks/{notebook_id}/edit-suggestions/{suggestion_id}/review`。
+- 选区修订的 Markdown 可用 `==文字==` 表示高亮。前端「高亮重点」复用 `custom` 修订意图，确认后将高亮写入正文文本标记。
 
 ## 多笔记本与续读（2026-10-15）
+
+每门课程最多容纳 3 本有效笔记。创建课程笔记、归入、移动、批量移动及恢复到课程时，超额返回 HTTP 409 和 `detail.code=course_notebook_limit`。批量移动已在目标课程的笔记不重复占名额。回收站笔记可恢复到未分类。[ADR-0015](architecture-decisions/ADR-0015-course-notebook-capacity.md)
 
 以下地址均使用 `/api/v1` 前缀。每个本、章节、笔记读写同时校验课程与笔记本归属，越界返回 404。
 
@@ -54,6 +90,7 @@
 | `GET/PUT .../notebooks/{notebook_id}/reading-position` | GET 无记录返回 null。PUT 体 `{chapter_id,note_id,mode,section_offset,expected_revision}`，mode 为 chapter/book，offset 为 0..1；首次 expected_revision=0，成功返回 notebook_id、上述位置、新 revision 与 updated_at；冲突409 |
 | `POST /courses/{course_id}/visit` | 服务端记录实际访问时间并返回 `{last_opened_at}`；课程查询包含该字段，后台生成与森林悬停不登记访问 |
 | `GET /forest/courses/{course_id}/tree` | `{course_id,notebooks: NotebookRead[]}`；首页/森林共用轻量目录，不读取正文 |
+| `GET /courses/{course_id}/notebooks/{notebook_id}/sections` | 小节的 `excerpt` 供叶子预览使用。标题没有直接正文时，可取该标题下第一个有正文的小节的摘要。前 300 字内开始的完整公式保留至闭合定界符，独立公式以 Markdown 数学块返回 |
 
 上传 multipart 增加 `notebook_id`；多本课程必须明确目标，省略时仅单本兼容（空课程需先创建本）。重复文件检查和上传幂等键均包含本 ID：同本重复须显式确认，异本可分别导入。`MaterialRead`、`NoteRead`、`SectionRead` 和森林笔记搜索结果均包含 `notebook_id`；小节还包含持久 `tree_slot`，不因重排改变。书签保存采用乐观并发，可信本地 CORS 已允许 PUT；正文保存版本与书签版本独立。
 
@@ -119,7 +156,7 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 | 能力 | 接口 | 行为 |
 |---|---|---|
 | 导出完整包 | `POST /backups/export`（可选 `course_id`） | 不传课程时导出工作区；传 `course_id` 时只保留该课程及其关联资料、原文件和哈希清单；两者均不含 `.env` 和派生索引 |
-| 导入预览 | `POST /backups/preview` | 隔离读取并校验版本、路径、数量、哈希、SQLite 完整性、数据库原文件引用，并返回当前同名文件冲突；不修改当前库 |
+| 导入预览 | `POST /backups/preview` | 校验 PostgreSQL custom dump、版本、路径、数量和文件哈希，并返回当前同名文件冲突；不修改当前库 |
 | 隔离恢复 | `POST /backups/restore`（multipart `file` + `confirmed=true`） | 仅在完成预览确认后恢复到本地隔离目录并记录状态，不替换当前数据 |
 | 备份状态 | `GET /backups/{id}`、`GET /courses/{course_id}/backups` | 返回处理状态、清单摘要和脱敏错误 |
 
@@ -135,12 +172,9 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 | 页面块级证据 | `GET /materials/{material_id}/pages/{page_number}/evidence` | 返回页面块、对象位置、提取方式、告警及当前有效关联笔记 |
 | 资料来源覆盖 | `GET /materials/{material_id}/coverage` | 返回资料位置总数、已被有效来源引用的位置数、待检查位置数、位置明细和关联笔记 |
 | 笔记来源定位 | `GET /notes/{note_id}/sources`、`GET /sources/{source_ref_id}` | 返回课件位置、来源状态和目标标签；来源状态不是 `active` 时，前端显示待核对提示 |
-| 重新解析 | `POST /materials/{material_id}/reparse` | 沿用持久化任务；新解析版本成为活动页面，旧页面和来源保留并标记 `stale`，覆盖只统计活动版本 |
-| 请求 OCR | `POST /materials/{material_id}/ocr` | 对活动 PDF 扫描候选页启动受限 OCR 任务；未启用或缺少 Tesseract/PyMuPDF 时返回明确的 `501`，不改变原有可浏览页面 |
+| 重新读取 | `POST /materials/{material_id}/reparse` | 通过持久任务重新读取原件；成功后才将新结果设为当前版本。已有页级来源仍可打开对应的历史版本 |
 
-扫描型 PDF 没有文字层时只记录 OCR 候选和待检查告警，不生成伪造的文本或来源。OCR 是独立的可选适配器，受 `NOTEBOOK_OCR_ENABLED`、`NOTEBOOK_OCR_MAX_PAGES` 和 `NOTEBOOK_OCR_LANGUAGE` 控制。
-
-课程资料上传正式接收 PDF、PPTX、DOCX；独立 Notebook 图片资源上传接收 PNG、JPEG、WebP、GIF。PDF 与图片走当前 Document Processing 质量门禁。PPTX/DOCX 为保留格式兼容，现由旧解析器转换为 DocumentIR，功能受限：嵌入图片、公式、图表和表格结构不保证完整；接口接收成功不代表这些内容达到与 PDF 相同的解析质量。生成仍须通过 IR 质量门禁。
+课程资料接收 PDF、PPTX、DOCX，Notebook 源图片接收 PNG、JPEG。文件进入 DeepSeek 直读，生成须通过 DocumentIR 质量检查。正文内联图片附件使用独立接口。
 
 ## 知识森林接口
 
@@ -151,9 +185,9 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 | 森林课程概览 | `GET /forest` | 返回轻量课程信息、学期/层级/状态/顺序/独立版本与笔记数量，不包含笔记正文 |
 | 全局标题搜索 | `GET /forest/search?q=...` | 最多40条有效课程/笔记标题命中与稳定定位ID，过滤软删除资料，不返回正文 |
 | 修改课程树信息 | `PATCH /forest/courses/{course_id}` | 提交 `expected_revision`，旧版本返回 409；不复用笔记本排序版本 |
-| 藤蔓与候选 | `GET/POST /forest/relations` | 查询状态；显式手动连接两个不同课程的真实笔记 |
-| 审核/移除关系 | `POST /forest/relations/{id}/review`、`DELETE /forest/relations/{id}` | 确认或拒绝 AI 候选；版本或来源变化时需复核；移除不改笔记正文 |
-| 培养方案导入 | `POST /forest/curriculum-imports` | multipart `file`（PDF/DOCX）或 `text`，可传 `processing_route=standard/llm`；省略时使用设置默认值，路线和非敏感模型身份随任务冻结 |
+| 藤蔓与候选 | `GET/POST /forest/relations` | 读取或手动连接两门课程。可选 `source_section_title`、`target_section_title` 返回当前小节名称，`source_title`、`target_title` 仍为笔记本名 |
+| 核对/移除关系 | `POST /forest/relations/{id}/refresh`、`DELETE /forest/relations/{id}` | 核对当前小节端点。移除后保留用户隐藏决定，模型分析时继续遵守 |
+| 培养方案导入 | `POST /forest/curriculum-imports` | multipart `file`（PDF/DOCX）或 `text`。新界面提交文件时使用 DeepSeek 原文件直读，粘贴文本另行提取。历史客户端可显式传入 `processing_route`；历史任务沿用登记时的路线和非敏感模型身份 |
 | 导入列表/预览 | `GET /forest/curriculum-imports`、`GET /forest/curriculum-imports/{id}` | 最近20条；返回路线、phase、progress、解析模式、告警、课程元数据、不可改来源及 can_revert |
 | 导入确认/重试 | `POST /forest/curriculum-imports/{id}/confirm`、`POST /forest/curriculum-imports/{id}/retry` | 确认 `{rows:[...]}` 才关联或建课；失败可重试，已有课程和笔记不删除 |
 | 撤销影响/执行 | `GET /forest/curriculum-imports/{id}/revert-preview`、`POST /forest/curriculum-imports/{id}/revert` | 展示恢复属性与回收空课程清单；创建检查点后重新检查版本/使用痕迹；冲突整批409，备份失败503；成功为 reverted |
@@ -163,8 +197,11 @@ Web 定位：`/courses/:courseId/notebook?chapter=<materialId>&section=<noteId>`
 
 详细课程树现使用 `/forest/courses/{course_id}/tree` 多本目录；叶子携带真实 notebook_id、chapter 与 section 定位原笔记。关系两端需真实笔记 ID，不能拿概念 ID 代替同一概念在各讲的具体笔记。
 
-2026-10-15 自动藤蔓更新：`CrossCourseRelationRead` 增加 `activation_mode=automatic/manual/null` 与 `evidence_fingerprint`，保留 `status=confirmed` 兼容。资料生成及笔记保存后，将受影响 Note ID、修订与来源指纹登记为持久 ForestJob；源集合每批不超过30，31个以上会连续分批处理，每批外课证据最多18。任务提交前重读当前端点、版本和真实引用；合法 AI 结果直接 confirmed/automatic，无需逐条确认，界面标记“自动关联”和“模型推断”。不承诺全量语义召回。
+当前藤蔓以 Notebook 和稳定块 ID 为端点。正文和来源成功生成后，有外课正文时会登记独立的 `notebook_relations` 任务，通过现有上传批次的 `relation_jobs` 查看状态和重试。每侧最多 24 个候选小节，按笔记本分配名额，以有限长度的一次模型请求评估。提交结果前校验两端仍有效且正文指纹匹配。关系的 `origin` 区分 `ai` 与 `manual`。过期关系可在列表核对，画布只呈现有效端点。无模型时关系任务单独失败，正文仍可阅读。[ADR-0016](architecture-decisions/ADR-0016-notebook-vines.md)
 
-旧 pending 候选由独立任务重新校验后生效，迁移不调用模型；旧 confirmed 来源快照也会补验。来源或正文变化后旧关系隐藏并登记重分析，`GET` 不执行模型。`DELETE /forest/relations/{id}` 保留 rejected 记录，自动任务和重试不会复活；用户显式重新连接（POST同端点/类型）或对有效证据显式确认可恢复，过期关系确认返回409。手动连接仍为 manual。无模型时任务 failed 并返回明确错误，不生成虚假藤蔓；配置后从原任务重试。显式重新分析去重活动任务，读取仅限轻量标题及可验证片段。
+`GET /api/v1/forest/relations` 返回模型给出的教学重要度 `importance`（1–5，未评估为 `null`）。`POST /api/v1/forest/courses/{course_id}/rank-relations` 接收 `{"target_course_id":"…"}`，为两门课之间未评估的有效关系登记补评任务，返回 `ForestJobRead`。找不到课程时返回 404，无待评估关系时返回 409。用现有森林任务接口轮询与重试。[ADR-0017](architecture-decisions/ADR-0017-vine-importance.md)
+# 用户系统管理 API（2026-12 当前分支）
 
-上表“审核/移除关系”的 pending 审核描述是2026-10-11兼容接口，当前自动生效行为以本节更新为准；培养方案的预览确认及课程内知识提案不受此更改影响。
+`/api/v1/admin/user-system/policy` 的 GET/PUT 仅管理员可用，且须显式设置 `NOTEBOOK_ENABLE_USER_ADMIN=true`；默认关闭时所有公开用户系统管理 API 返回 404，内部账户生命周期接口仍运行。策略响应除匿名开关、保留天数、AI 日配额与存储配额外，还包含 `global_worker_concurrency`（全局用户任务并发，1–1024）和 `per_principal_worker_concurrency`（每主体并发，1–128）。管理员页面会保存完整策略对象。AI 日次数限制默认关闭，须设置 `NOTEBOOK_ENABLE_DAILY_AI_LIMIT=true` 才执行。变更需 Backend PostgreSQL migration 已升级。
+
+四类持久用户任务（材料解析、Asset 解析、Notebook 生成、森林任务）在同一 PostgreSQL 策略行锁下计数和认领，达到全局容量时停止认领；达到主体容量时跳过该主体，尝试同队列的其他主体。认领/注销清理队列不占 AI 任务槽。此策略不承诺跨队列 FIFO 或严格无饥饿。

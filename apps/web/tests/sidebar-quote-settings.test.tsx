@@ -13,7 +13,7 @@ const status: SettingsStatus = {
   embedding: { configured: false, masked_key: null, base_url: null, model: null, timeout_seconds: null },
   vision: { configured: false, masked_key: null, base_url: null, model: null, timeout_seconds: 60, image_capability: { status: 'unconfigured', supports_image_input: false } },
   storage: { data_dir: 'test', database: 'test.db', max_upload_mb: 50, processing_route: 'standard' },
-  limits: { allowed_extensions: ['.pdf'], editable_keys: ['NOTEBOOK_DOCUMENT_PROCESSING_ROUTE'], secret_write_enabled: false, token_required: false },
+  limits: { allowed_extensions: ['.pdf'], editable_keys: ['DEEPSEEK_MODEL'], secret_write_enabled: false, token_required: false },
   source: { env_path: 'test.env', env_exists: true, override_keys: [] },
 }
 
@@ -87,16 +87,16 @@ test('the quote remains editable when server settings are unavailable', async ()
 
 test('a failed combined save keeps the original quote until the settings save succeeds', async () => {
   const remoteSave = vi.spyOn(api, 'updateSettings').mockRejectedValueOnce(new Error('保存失败'))
-    .mockResolvedValue({ updated: ['NOTEBOOK_DOCUMENT_PROCESSING_ROUTE'], backup_path: null, warnings: [], status: { ...status, storage: { ...status.storage, processing_route: 'llm' } } })
+    .mockResolvedValue({ updated: ['DEEPSEEK_MODEL'], backup_path: null, warnings: [], status: { ...status, deepseek: { ...status.deepseek, model: 'deepseek-flash' } } })
   renderHome()
   const field = await openQuoteEditor()
   const initial = visibleQuote()
   fireEvent.change(field, { target: { value: '新的寄语' } })
-  fireEvent.change(await screen.findByLabelText('默认文档处理路线'), { target: { value: 'llm' } })
+  fireEvent.change(await screen.findByLabelText('DeepSeek 模型'), { target: { value: 'deepseek-flash' } })
   fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
   await screen.findByText('保存失败')
   expect(visibleQuote()).toBe(initial)
   fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
   await waitFor(() => expect(visibleQuote()).toBe('新的寄语'))
-  expect(remoteSave).toHaveBeenLastCalledWith({ NOTEBOOK_DOCUMENT_PROCESSING_ROUTE: 'llm' }, undefined)
+  expect(remoteSave).toHaveBeenLastCalledWith({ DEEPSEEK_MODEL: 'deepseek-flash' }, undefined)
 })

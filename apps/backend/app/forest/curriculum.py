@@ -16,7 +16,15 @@ from app.ai.deepseek import DeepSeekClient, DeepSeekError
 from app.core.config import settings
 from app.db.models import Course, CurriculumImport, ForestCourseProfile, ForestJob, new_id
 from app.document_processing.checkpoints import structured_call
-from app.document_processing.config import resolve_route, route_limits
+from app.document_processing.config import (
+    DIRECT_FILE_POLICY,
+    SOURCE_ROUTE,
+    direct_file_available,
+    provider_snapshot,
+    resolve_route,
+    route_limits,
+    source_upload_limit,
+)
 from app.forest.curriculum_confirmation import confirm_import
 from app.forest.curriculum_processing import (
     CurriculumProcessingError,
@@ -26,7 +34,9 @@ from app.forest.curriculum_processing import (
 )
 from app.parsers.document import parse_document
 from app.schemas.forest_imports import CurriculumCourseFields, CurriculumRow
+from app.services.principal_registry import principal_execution_snapshot
 from app.services.uploads import UploadRejected, validate_upload_container
+from app.services.user_usage import assert_storage_quota
 
 __all__ = ['CurriculumError', 'confirm_import', 'create_import', 'extract_curriculum']
 
@@ -112,14 +122,21 @@ def create_import(
 ) -> CurriculumImport:
     if bool(text and text.strip()) == bool(source is not None):
         raise UploadRejected("请选择一个 PDF/DOCX 文件，或粘贴培养方案文本")
+    use_original = source is not None and processing_route is None
     try:
-        route = resolve_route(processing_route)
+        route = SOURCE_ROUTE if use_original else resolve_route(processing_route)
     except ValueError as exc:
         raise UploadRejected(str(exc), 422) from exc
-    if route == 'llm' and not settings.deepseek_api_key:
+    if use_original and not direct_file_available(provider_snapshot(for_source=True)):
+        raise UploadRejected('导入培养方案文件需要 DeepSeek 官方连接、deepseek-flash 和 API Key。请检查设置后重试。', 422)
+    if not use_original and route == 'llm' and not settings.deepseek_api_key:
         raise UploadRejected("全程 AI 需要先在设置中配置模型服务", 422)
-    max_upload_bytes = route_limits(route)[0]
-    record = CurriculumImport(id=new_id(), input_text=(text or "").strip())
+    max_upload_bytes = source_upload_limit() if use_original else route_limits(route)[0]
+    owner_id, principal_version = principal_execution_snapshot(db)
+    record = CurriculumImport(
+        id=new_id(), input_text=(text or "").strip(), owner_id=owner_id,
+        principal_version=principal_version,
+    )
     destination = temporary = None
     try:
         if source is not None:
@@ -140,6 +157,7 @@ def create_import(
             if not size:
                 raise UploadRejected("文件为空或无法读取", 415)
             validate_upload_container(temporary, suffix)
+            assert_storage_quota(db, owner_id, size)
             destination = settings.originals_dir / f"curriculum-{record.id}{suffix}"
             os.replace(temporary, destination)
             temporary = None
@@ -149,7 +167,8 @@ def create_import(
             raise UploadRejected("粘贴文本超过本地限制", 413)
         db.add(record)
         db.add(ForestJob(kind="curriculum_import", curriculum_import_id=record.id,
-                        source_snapshot_json=json.dumps(new_snapshot(record, route), ensure_ascii=False)))
+                        owner_id=owner_id, principal_version=principal_version,
+                        source_snapshot_json=json.dumps(new_snapshot(record, route, direct_file=use_original), ensure_ascii=False)))
         db.commit()
         db.refresh(record)
         return record
@@ -394,7 +413,12 @@ def extract_curriculum(db: Session, record: CurriculumImport, *, client: DeepSee
                        max_new_steps: int | None = None) -> None:
     run = CurriculumRun(db, record, client=client, max_new_steps=max_new_steps)
     document = None
-    if run.route == 'llm' and record.stored_filename:
+    direct_file = run.snapshot.get('provider', {}).get('direct_file') == DIRECT_FILE_POLICY
+    if direct_file and record.stored_filename:
+        from app.forest.curriculum_reading import read_curriculum_original
+
+        document = read_curriculum_original(run, source_path(record))
+    elif run.route == 'llm' and record.stored_filename:
         from app.forest.curriculum_reading import read_curriculum_document
 
         try:
@@ -419,7 +443,7 @@ def extract_curriculum(db: Session, record: CurriculumImport, *, client: DeepSee
                 lambda value, batch=batch: _validate_extracted(value, batch))
             extracted.extend(ExtractedCurriculum.model_validate(result).rows)
             run.progress(55 + round(40 * (index + 1) / len(batches)), 'extracting')
-        record.mode = 'llm' if run.route == 'llm' else 'ai'
+        record.mode = 'deepseek_files' if direct_file else 'llm' if run.route == 'llm' else 'ai'
     else:
         extracted = _local_rows(units)
         record.mode = 'local_rules'
@@ -434,7 +458,11 @@ def extract_curriculum(db: Session, record: CurriculumImport, *, client: DeepSee
         unit = sources[item.key]
         matches = list(
             db.scalars(
-                select(Course).where(Course.name == item.name, Course.deleted_at.is_(None))
+                select(Course).where(
+                    Course.name == item.name,
+                    Course.deleted_at.is_(None),
+                    Course.owner_id == record.owner_id,
+                )
             ).all()
         )
         if len(matches) > 1:
@@ -444,8 +472,11 @@ def extract_curriculum(db: Session, record: CurriculumImport, *, client: DeepSee
             source_label=unit["source_label"],
             source_excerpt=unit["source_excerpt"],
             existing_course_id=matches[0].id if len(matches) == 1 else None,
-            expected_profile_revision=(db.get(ForestCourseProfile, matches[0].id).revision
-                if len(matches) == 1 and db.get(ForestCourseProfile, matches[0].id) else 0) if len(matches) == 1 else None,
+            expected_profile_revision=(
+                db.scalar(select(ForestCourseProfile.revision).where(
+                    ForestCourseProfile.course_id == matches[0].id,
+                )) or 0
+            ) if len(matches) == 1 else None,
         )
         rows.append(row.model_dump())
     record.rows_json = json.dumps(rows, ensure_ascii=False)

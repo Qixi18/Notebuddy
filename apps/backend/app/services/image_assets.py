@@ -15,6 +15,8 @@ from app.core.config import settings
 from app.db.model_utils import new_id
 from app.db.models import Asset, AssetProcessingJob, Notebook, NotebookAsset, utc_now
 from app.notes.attachments import image_dimensions, sniff_image_mime
+from app.services.principal_registry import principal_execution_snapshot
+from app.services.user_usage import assert_notebook_storage_quota
 
 MAX_SOURCE_IMAGE_BYTES = 20 * 1024 * 1024
 logger = logging.getLogger(__name__)
@@ -109,9 +111,11 @@ def finalize_staged_image(db: Session, asset: Asset) -> AssetProcessingJob | Non
             AssetProcessingJob.status.in_(("pending", "processing")),
         ))
     if owner is not None and owner.role == "source_material" and job is None:
+        principal_id, principal_version = principal_execution_snapshot(db)
         job = AssetProcessingJob(
             asset_id=asset.id, notebook_id=owner.notebook_id, owner_link_id=owner.id,
-            kind="image_parse", status="pending", attempt_count=0,
+            owner_id=principal_id, principal_version=principal_version,
+            kind="image_parse", status="pending", attempt_count=0, lease_token=None,
         )
         db.add(job)
     db.commit()
@@ -122,26 +126,16 @@ def finalize_staged_image(db: Session, asset: Asset) -> AssetProcessingJob | Non
 def ingest_source_image(
     db: Session, *, notebook_id: str, filename: str, data: bytes,
     upload_batch_id: str | None = None,
-    processing_route: str | None = None,
 ) -> tuple[Asset, AssetProcessingJob | None]:
     notebook = db.get(Notebook, notebook_id)
-    from app.document_processing.config import provider_snapshot, resolve_route
-    try:
-        route = resolve_route(processing_route)
-    except ValueError as exc:
-        raise ImageUploadRejected(str(exc)) from exc
-    if route == "llm":
-        from app.document_processing.config import ensure_vision_preflight
-        try:
-            ensure_vision_preflight()
-        except ValueError as exc:
-            raise ImageUploadRejected(str(exc), 409) from exc
+    from app.document_processing.config import SOURCE_ROUTE, provider_snapshot
     if notebook is None or notebook.deleted_at is not None:
         raise ImageUploadRejected("笔记不存在", 404)
     if not data:
         raise ImageUploadRejected("图片内容为空")
     if len(data) > MAX_SOURCE_IMAGE_BYTES:
         raise ImageUploadRejected("原始图片不能超过 20 MB", 413)
+    assert_notebook_storage_quota(db, notebook_id, len(data))
     mime = sniff_image_mime(data)
     if mime not in IMAGE_EXTENSIONS:
         raise ImageUploadRejected("原始学习资料仅支持 PNG 或 JPG/JPEG")
@@ -159,7 +153,7 @@ def ingest_source_image(
         extension=extension, original_name=Path(filename or "image").name[:255],
         storage_key=storage_key, byte_size=len(data), sha256=hashlib.sha256(data).hexdigest(),
         state="staging", created_at=now, upload_batch_id=upload_batch_id,
-        processing_route=route, processing_config_json=json.dumps(provider_snapshot()),
+        processing_route=SOURCE_ROUTE, processing_config_json=json.dumps(provider_snapshot(for_source=True)),
     )
     db.add_all([asset, NotebookAsset(
         notebook_id=notebook_id, asset_id=asset_id, role="source_material",

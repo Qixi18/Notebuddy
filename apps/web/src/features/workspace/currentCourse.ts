@@ -1,4 +1,5 @@
 import type { Course } from '../../types'
+import { getExpectedUserId } from '../../api/http'
 
 /**
  * 悬浮坞的课程落点。
@@ -10,7 +11,12 @@ import type { Course } from '../../types'
  * 悬浮球在任何页面都能提问，而不是给一个点不动的输入框。
  */
 
-const visitedKey = (courseId: string) => `notebuddy.course.${courseId}.lastVisited`
+const visitedKey = (courseId: string) => {
+  const ownerId = getExpectedUserId()
+  return ownerId
+    ? `notebuddy.user.${encodeURIComponent(ownerId)}.course.${courseId}.lastVisited`
+    : `notebuddy.course.${courseId}.lastVisited`
+}
 
 /** 某门课程的最近访问时间戳；没有记录或记录损坏时返回 0（视为从未访问）。 */
 export function courseVisitedAt(courseId: string, read: (key: string) => string | null): number {

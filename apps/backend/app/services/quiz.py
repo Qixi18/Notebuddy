@@ -356,8 +356,8 @@ def grade_answers(
     if any(not str(entry.get("answer") or "").strip() for entry in answers):
         raise ApplicationError(422, "答案不能为空")
     # 幂等判定读的是「最近一次作答」，所以读与写之间必须串行。这里先对所属自测卷
-    # 做一次等价写（SET status = status）拿到写锁：SQLite 会持有 RESERVED 锁直到
-    # 本次事务 commit，并发提交因此排队，不会出现两条相同请求都读到「无历史作答」
+    # 做一次等价写（SET status = status）锁定该自测卷直到事务提交，并发提交因此排队，
+    # 不会出现两条相同请求都读到「无历史作答」
     # 再各插一行。synchronize_session=False：不改内存里的 quiz.status，后面
     # 「全部答完 → completed」的逻辑仍按 ORM 自己的状态推进。
     db.execute(
@@ -427,8 +427,8 @@ def grade_answers(
                         points.append({"point": point[:160], "hit": bool(entry.get("hit"))})
         if request_key:
             # 唯一索引兜底：并发下两个事务都通过了上面的查重时，后写的一方会撞
-            # (item_id, request_key) 唯一约束。捕获后回放已落库的结果，保证跨引擎
-            # （SQLite 的写锁串行化 / PostgreSQL 的约束报错）都得到 exactly-once。
+            # (item_id, request_key) 唯一约束。捕获后回放已落库的结果，保证并发重试
+            # 都得到 exactly-once。
             try:
                 with db.begin_nested():
                     db.add(QuizAttempt(
