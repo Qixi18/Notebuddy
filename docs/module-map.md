@@ -17,7 +17,7 @@
 | `apps/backend/app/services/` | 应用用例、跨模块编排和事务边界 | 按垂直业务用例分配文件；服务新增逻辑使用框架无关错误，不依赖 FastAPI Router/HTTP 异常。共享事务或公共服务签名变化先同步调用方 |
 | `apps/backend/app/notes/store.py` | Notebook 正文统一写入、revision/CAS 与历史维护 | 正文写入的高风险单点；不得增加平行写入路径。任何并行改动必须由技术把关者先审接口/事务方案，并指定单一主编辑者 |
 | `apps/backend/app/schemas/` | 后端请求/响应及数据校验契约 | 公共字段修改前先确定兼容窗口和调用方；协调人维护接口约定，前端 API 类型与文档应在同一切片同步 |
-| `apps/backend/app/db/models.py`、`apps/backend/migrations/versions/` | ORM 模型与数据库迁移 | 多人不得并行编辑同一个迁移文件；schema 变化先审 ADR/升级降级策略，迁移文件由一人生成并集成，其他人基于已确认字段开发 |
+| `apps/backend/app/db/`、`apps/backend/migrations_pg/versions/` | 当前 ORM 模型与 PostgreSQL 迁移 | 多人不得并行编辑同一个迁移文件；schema 变化先审 ADR/升级降级策略，迁移文件由一人生成并集成，其他人基于已确认字段开发 |
 | `apps/backend/app/document_processing/` | 原始资料解析与 DocumentIR 生成/读取能力 | 维护 Asset/ParseRun/DocumentIR 的来源契约和质量语义，不负责 Notebook 正文存储；涉及格式、质量状态或快照字段时先同步生成、检索和前端调用方 |
 | `apps/backend/app/workers/`、`generation/` | 持久任务执行、生成上下文与质量门禁 | 任务状态、重试、取消、幂等键及 revision/CAS 语义需先形成共享约定；避免 API、Worker 和生成逻辑由不同人按不同状态机并行实现 |
 | `apps/web/src/styles.css`、`redesign.css` | 全局主题和跨页面样式 | 多页面并行开发时由一人维护全局 token/基底；功能样式优先局部化，避免多个切片同时覆盖公共选择器 |
@@ -58,7 +58,7 @@
 | `workers/` | 持久任务队列的后台执行入口及 Worker 实现 | 任务创建由 API/服务契约发起，异步执行不依赖浏览器进程存活 |
 | `parsers/` | 文件格式解析器及兼容适配 | 培养方案导入和离线评估使用本地解析器。Notebook 的资料 Worker 统一使用 DeepSeek 原文件直读 |
 | `core/` | 后端共享配置、通用错误和跨模块基础能力 | 仅放多个模块确实共享的基础设施，不作为业务杂物目录 |
-| `../alembic/`（`apps/backend/alembic/`） | Alembic 迁移环境及版本 | 新迁移保持单向、可审查；在隔离数据库验证 |
+| `apps/backend/migrations_pg/`、`apps/backend/alembic_pg.ini` | 当前 PostgreSQL Alembic 迁移环境及版本 | 新迁移保持单向、可审查；在隔离数据库验证 |
 | `tests/` | 后端单元、集成、契约和边界测试 | 使用隔离临时数据；测试结果须对应明确代码基线和实际执行命令 |
 
 ### 后端请求依赖方向
@@ -101,12 +101,12 @@ Router → Page → Feature / Hook → api/ → Backend API
 - 派生数据：`NotebookSection` 目录/文本投影、检索块、知识森林导航索引；可按权威来源重建，不是正文。
 - 兼容/历史：旧 Note、NoteRevision、旧 API 和历史建议数据仅保留已明确的兼容、迁移、审计或历史用途。增加新业务前先确认当前路由与调用方。
 
-详细数据读写和兼容接口以 [后端数据契约](backend-data-contract.md)、[API 文档](api.md) 及源码为准。架构提案状态见 [ADR 索引](architecture-decisions/README.md)。
+详细数据读写和兼容接口以 [后端数据契约](backend-data-contract.md)、[API 文档](api.md) 及源码为准。现存提案见 [ADR-0023](architecture-decisions/ADR-0023-shared-auth-request-boundaries.md)，其状态仍为 Proposed。
 
 ## 新业务落点速查
 
 1. 确认业务数据的权威来源和课程/Notebook 范围，不新增第二套存储路径。
 2. 后端用例放在相应领域模块与 `services/`，路由只承担 HTTP 接入和映射；共享契约同时更新 schemas、前端 `api/` 与文档。
 3. Web 页面负责组合，对应业务状态和交互归属 Feature；通用 `components/` 仅承载跨业务 UI。
-4. 涉及数据库、正文、DocumentIR 或跨模块公共契约时，先依 [ADR 流程](architecture-decisions/README.md)记录方案并审查。
+4. 涉及数据库、正文、DocumentIR 或跨模块公共契约时，先按 [协作指南](../CONTRIBUTING.md) 的 ADR 流程记录方案并审查。
 5. 按改动范围运行检查并记录结果；涉及真实材料、模型费用、浏览器或迁移的验收须明确区分自动化与人工证据。

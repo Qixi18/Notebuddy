@@ -50,12 +50,12 @@ npm run db:migrate
 npm start
 ```
 
-`db:migrate` 使用 `apps/gateway/migrations/` 的有序 SQL 迁移；服务启动只检查 schema 版本，不自动改表。Backend 业务库使用独立的 `apps/backend/migrations_pg` 迁移线，Gateway 与 Backend 数据库不能合并或跨库建外键。当前共享环境和真实 PostgreSQL 尚未验收。
+`db:migrate` 使用 `apps/gateway/migrations/` 的有序 SQL 迁移；服务启动只检查 schema 版本，不自动改表。Backend 业务库使用独立的 `apps/backend/migrations_pg` 迁移线，Gateway 与 Backend 数据库不能合并或跨库建外键。共享环境与真实 PostgreSQL 的验收须以对应部署记录为准。
 
 ## 行为契约
 
 - Better Auth 提供访客会话、邮箱密码注册/登录、邮箱 OTP 注册验证、邮箱 OTP 免密登录、邮箱 OTP 密码重置和改密。验证码为 6 位，5 分钟过期，最多校验 3 次，数据库中只保存哈希；OTP 请求由 Gateway 限流。新注册账户须验证邮箱才能登录。更改邮箱仍沿用旧邮箱确认后再验证新邮箱的邮件链接流程。
-- 已验证用户变更邮箱时，先确认旧邮箱，再验证新邮箱；验证完成前旧邮箱仍有效。账户删除继续关闭，等待 Backend 注销/资源清理账本实现。
+- 已验证用户变更邮箱时，先确认旧邮箱，再验证新邮箱；验证完成前旧邮箱仍有效。账户注销入口由 Gateway 接收，后续清理与状态由 Backend 生命周期流程处理；真实环境恢复仍需单独验收。
 - 共享模式使用数据库限流；本地开发使用进程内限流。OTP 请求与验证也受限流保护；两种情况下都不得将客户端声明当作可信主体。
 - 没有有效会话访问 `/api/*` 返回 `401`；认证或 Backend 不可用时失败关闭。运维配置类路由和整库备份/恢复路由由 Gateway 拒绝普通账户访问；Backend 也拒绝带用户主体的备份请求。
 - 私人 Web 请求携带的 `X-Expected-User-Id` 与当前 Session 不一致时返回 `409`、`detail.code=ACCOUNT_CHANGED`；Web 丢弃旧工作区并重新核验 Session 与 Backend identity，不会在新 Cookie 下自动重放旧写请求。
@@ -64,9 +64,9 @@ npm start
 
 ## 当前限制和验证边界
 
-- 匿名用户可从有效匿名 Session 发起短期认领授权；Gateway 已有授权表、outbox schema、原子消费/outbox 服务和签名重试投递器，Backend 已有签名事件 inbox 与认领账本。目标预览/确认 HTTP 流程、完整资源 manifest、认领 Worker/对账与源会话完成处置尚未接通，不能执行完整数据认领。注销/匿名过期清理和任务停止账本也尚未实现；匿名用户不提供邮箱绑定或密码修改入口。
-- Gateway 集成测试只使用专用 `GATEWAY_AUTH_TEST_DATABASE_URL` PostgreSQL 数据库和注入的假邮件发送器，不访问阿里云。真实收件箱投递与共享部署故障恢复仍需单独验收。
-- 打包 Electron 的 Cookie、深链、会话恢复和完整用户旅程仍需在实际安装包中验证。
+- 账户认领已有授权、预览、确认、事件查询及 Gateway Outbox/Backend Inbox 链路。`confirm` 的 202 仅表示事件入队，须继续检查状态；资源冲突可能进入 `blocked`，不会自动丢弃数据。
+- 匿名账户是否可创建由策略决定；匿名主体不能调用 AI。邮箱绑定、用户管理及每日 AI 限制分别受当前角色和功能开关约束，不能由策略字段存在推断默认可用。
+- 集成测试使用专用 `GATEWAY_AUTH_TEST_DATABASE_URL` 和假邮件发送器；真实收件、共享部署故障恢复及 Electron 安装包旅程需要另行验收。
 
 ```powershell
 npm test

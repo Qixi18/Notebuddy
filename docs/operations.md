@@ -24,7 +24,7 @@ python -m app.db.pg_check
 
 Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口（`npm --prefix apps/gateway run db:migrate`）；两端迁移器在写入任何 DDL 或版本表前均会核验目标库用途，拒绝把业务 Alembic 写入认证库或把认证迁移写入业务库。默认 `alembic.ini` 也指向 PostgreSQL 迁移线。旧 `apps/backend/migrations/` SQLite revisions 仅保留历史记录，执行入口已关闭。任何 schema 变更先备份认证库、业务库与文件，再在隔离副本验证迁移和恢复。发布窗口中先阻止旧版本写入，升级 schema，再滚动 Gateway/Backend/Worker，并观测健康和任务队列。失败时停止写流量并恢复经过演练的数据库与文件备份，按兼容窗口回滚应用版本；不通过 `stamp`、手工删除版本表或自动反向迁移来伪造恢复。
 
-当前项目不读取、不导入历史 SQLite 文件；本轮确认没有需要保留的数据。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
+当前运行路径不读取或导入历史 SQLite 文件；是否存在待迁移的外部旧数据需按实际环境单独核实。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
 
 本地数据库、原文件、派生目录及浏览器视图状态的归属见 [后端调用与业务数据存储契约](backend-data-contract.md)。
 

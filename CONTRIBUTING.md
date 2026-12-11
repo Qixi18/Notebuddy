@@ -70,7 +70,7 @@
 
 从 `apps/web/src/App.tsx` 或 `apps/backend/app/api/v1/routes.py` 追踪真实入口，再追服务、schema、模型、测试和文档。共享接口变化时同步前端 API 类型、后端 schema、路由、契约、测试。不要为文档治理改正文写入、Document Processing、Worker、迁移或 AI 核心业务；发现缺陷记录位置、影响、复现和建议，另立实现任务。
 
-全局架构变化须先新增 Proposed ADR，说明分支 SHA、受影响模块/API/数据/迁移、跨 Agent 影响、兼容/回滚、测试及风险；同时更新 README 靠前架构公告、契约和测试，再交协作者审核。未审核不得标 Accepted。PR 需以“**全局架构变更（需跨 Agent 同步）**”列明影响。
+全局架构变化须先新增 Proposed ADR，说明分支 SHA、受影响模块/API/数据/迁移、跨 Agent 影响、兼容/回滚、测试及风险；同时更新相关权威架构、契约和测试文档，再交协作者审核。未审核不得标 Accepted。PR 需以“**全局架构变更（需跨 Agent 同步）**”列明影响。
 
 ## 本地运行与测试
 

@@ -40,7 +40,7 @@ location / {
 
 容器 Nginx 保留原始请求 URI、关闭 API 双向缓冲，并以解析后的客户端地址覆盖 `X-Forwarded-For`。默认使用连接对端地址，适用于本地冒烟测试。**公网开放前必须配置并验证逐访客限流。** 否则同一 TLS 代理后的全部用户会共用一个注册与登录限流桶。
 
-将实际 TLS 代理的单一地址或专用 CIDR 写入部署侧的 `deploy/trusted-proxy.conf`。这里的地址是容器看到的连接对端，可能是 Docker 网桥地址。内层端口应只有 TLS 代理能访问。
+部署时自行创建不纳入 Git 的 `deploy/trusted-proxy.conf`，写入实际 TLS 代理的单一地址或专用 CIDR。这里的地址是容器看到的连接对端，可能是 Docker 网桥地址。内层端口应只有 TLS 代理能访问。
 
 ```nginx
 set_real_ip_from 192.0.2.4/32;
