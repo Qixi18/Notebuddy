@@ -2,7 +2,7 @@
 
 ## Shared 多用户部署检查
 
-Shared 模式必须通过 Gateway 作为唯一公网入口；Gateway Auth 数据库与 Backend 业务库使用独立 PostgreSQL DSN。部署环境要求 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true`、强随机 `GATEWAY_INTERNAL_SECRET`、Backend `DATABASE_URL`、Gateway `GATEWAY_AUTH_DATABASE_URL`、明确 HTTPS `GATEWAY_ALLOWED_ORIGINS` 和已配置的邮件供应商。Gateway 与 Backend 的迁移命令分开执行；Backend 启动/Worker 在 shared 模式只检查当前 PG migration head，不自动升级 schema。
+共享部署的必填变量、Compose 注入值、TLS/Origin 与双库初始化以[部署说明](deployment.md#共享部署配置清单)为准。本页只记录本地运行、迁移、备份和恢复操作；共享环境的 Backend/Worker 启动时检查业务库 schema head，不自动升级。
 
 PostgreSQL Worker 可按部署平台横向运行多个相同版本进程；四类用户任务使用 PostgreSQL 行锁 `SKIP LOCKED`，并在同一 `UserSystemPolicy` 行锁下共享全局并发上限和每主体并发上限。策略默认全局 8 个、每主体 2 个；显式开启管理员功能后可在 `/admin/user-system` 调整。达到主体上限时，认领器会跳过该主体并尝试同队列的其他主体；当前没有跨队列严格 FIFO/优先级保证。策略修改只限制后续认领，不会中断已运行任务。升级 Worker 前先停止旧版本进程并确认 schema 已升级；旧版本不会执行新准入检查。部署需监控队列积压、任务中断恢复和不同 Worker 版本；全局/主体上限是容量护栏，不是生产容量基准。
 
@@ -24,7 +24,7 @@ python -m app.db.pg_check
 
 Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口（`npm --prefix apps/gateway run db:migrate`）；两端迁移器在写入任何 DDL 或版本表前均会核验目标库用途，拒绝把业务 Alembic 写入认证库或把认证迁移写入业务库。默认 `alembic.ini` 也指向 PostgreSQL 迁移线。旧 `apps/backend/migrations/` SQLite revisions 仅保留历史记录，执行入口已关闭。任何 schema 变更先备份认证库、业务库与文件，再在隔离副本验证迁移和恢复。发布窗口中先阻止旧版本写入，升级 schema，再滚动 Gateway/Backend/Worker，并观测健康和任务队列。失败时停止写流量并恢复经过演练的数据库与文件备份，按兼容窗口回滚应用版本；不通过 `stamp`、手工删除版本表或自动反向迁移来伪造恢复。
 
-当前项目不读取、不导入历史 SQLite 文件；本轮确认没有需要保留的数据。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
+当前运行路径不读取或导入历史 SQLite 文件；是否存在待迁移的外部旧数据需按实际环境单独核实。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
 
 本地数据库、原文件、派生目录及浏览器视图状态的归属见 [后端调用与业务数据存储契约](backend-data-contract.md)。
 
@@ -40,7 +40,7 @@ Windows 使用 PowerShell 7，先自行创建独立的 PostgreSQL 业务库和�
 
 ## 备份
 
-阶段一检查点仍可用：`pwsh -NoProfile -File .\scripts\backup.ps1`。阶段四完整包使用：
+检查点可用：`pwsh -NoProfile -File .\scripts\backup.ps1`。完整包使用：
 
 ```powershell
 pwsh -NoProfile -File .\scripts\backup.ps1 -Package
@@ -71,3 +71,13 @@ pwsh -NoProfile -File .\scripts\restore.ps1 -Package -Checkpoint <包路径> -De
 ## GitHub 分支保护（需仓库管理员执行）
 
 本地文档与 `.githooks/pre-commit` 不构成服务端保护。仓库现有 `.github/workflows/ci.yml`，包含 `CI / quality`、`backend-postgresql` 与 `gateway-postgresql` jobs；需先等待 GitHub Actions 实际运行成功，并确认 GitHub 显示的状态检查名称，再由管理员对 `main` 和 `fix/overall-debug-integration` 配置 Ruleset/branch protection。建议要求 PR review 和所有实际必需检查、禁止 force push 与分支删除，并按团队决定限制直接 push；应检查可绕过保护的主体并尽量收窄。当前未核实或更改远端设置，也未确认这些 checks 已在 GitHub 成功。提交签名、线性历史是可选项；启用线性历史前需调整本手册普通 merge 冲突整合协议，避免策略相互矛盾。
+
+## PostgreSQL 0015 回退至 0014 的专门限制
+
+`0015_partial_unique_indexes` 允许同一资料保留多次解析、任务和已解除的绑定记录。回退到 `0014_blocked_account_state` 会将五个部分唯一索引恢复为全表唯一索引；历史重复行可能使回退失败。安排维护窗口，停止 Backend API 与 Worker，备份业务库、认证库和原文件，在**隔离业务库副本**先完成恢复与回退演练。从 `apps/backend` 目录执行：
+
+```powershell
+& .\.venv-document\Scripts\python.exe -m app.db.pg_migrate downgrade 0014_blocked_account_state
+```
+
+命令读取 `DATABASE_URL`，要求当前版本为 0015 并锁定相关表。它在同一事务中预检解析记录的 Asset、Notebook/Asset 资源绑定及角色和所有者、Asset 处理任务、Material 处理任务，再执行 Alembic 回退。冲突时报告索引及重复键组数并保留 0015 和现有数据；不要手工删除记录或绕过预检。应继续运行 0015，或在隔离目标恢复已验证的 0015 升级前备份、评估恢复点后的数据差异，再安排切换。目标应用启动前分别核对业务库和认证库版本。常规迁移、检查点及恢复流程见本页对应章节。
