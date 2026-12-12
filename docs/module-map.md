@@ -2,44 +2,35 @@
 
 本文描述当前仓库源码中的主要模块职责，帮助协作者定位新代码的归属。它是导航和边界说明，不替代源码、API 契约或数据模型。若与实现不符，以当前源码为准，并在同一修改中修正文档。
 
-## 高频修改文件与协作约束
-
-以下清单只覆盖容易产生多人冲突或跨模块影响的公共入口和数据边界，不是完整文件目录。单人维护的小型改动可按常规流程处理；多人任务若涉及表中任一项，协调人应在开始前分配唯一主编辑者，或明确互不重叠的修改区段、依赖接口和集成顺序。表中“先同步”表示需要通知受影响协作者，不代表该文件由某一固定角色永久拥有。
-
-| 文件或模块 | 主要职责 | 修改注意事项与协作约束 |
-| --- | --- | --- |
-| `apps/web/src/App.tsx` | `appRoutes`、重定向、错误边界和顶层 Workspace/shell 组合 | 修改前盘点全部路由、旧路径跳转、错误边界和懒加载；router 实例由 `main.tsx` 创建。跨页面任务指定唯一主编辑者，功能页开发者通过独立组件/API提交接入补丁 |
-| `apps/web/src/pages/NotebookPage.tsx` | Notebook 页面入口及页面级业务组合 | 保持页面组合职责；先确认对应 Feature/Hook 是否已有状态和 API，避免并行开发者各自重新引入业务状态中心；Notebook 页面跨多人任务指定一名集成负责人 |
-| `apps/web/src/api/` | 前端 HTTP 契约、请求函数与类型 | 接口/schema 改动须和后端负责人先对齐路径、字段、可空性、错误及兼容策略；共享 API 类型指定一人集成，调用方同步更新 |
-| `apps/backend/app/api/v1/routes.py` | 后端顶层业务 Router 聚合注册 | 只注册模块 Router，不添加业务实现。多人新增路由时由集成负责人统一登记，避免重复注册/前缀 |
-| `apps/backend/app/api/v1/notebook.py`、`materials.py` | Notebook 兼容导出入口、Materials 路由聚合与兼容导出 | 新端点应放在对应子路由；仅在确需兼容时改聚合入口。修改前搜索测试、内部导入和外部兼容调用，聚合入口由一人集成 |
-| `apps/backend/app/api/v1/notebook_routes/`、`material_routes/` | 按业务群组织的 HTTP 路由 | 按业务域分配子模块；路径、响应模型、状态码和错误映射变化先同步前端 API 调用方及相关 Service 负责人 |
-| `apps/backend/app/services/` | 应用用例、跨模块编排和事务边界 | 按垂直业务用例分配文件；服务新增逻辑使用框架无关错误，不依赖 FastAPI Router/HTTP 异常。共享事务或公共服务签名变化先同步调用方 |
-| `apps/backend/app/notes/store.py` | Notebook 正文统一写入、revision/CAS 与历史维护 | 正文写入的高风险单点；不得增加平行写入路径。任何并行改动必须由技术把关者先审接口/事务方案，并指定单一主编辑者 |
-| `apps/backend/app/schemas/` | 后端请求/响应及数据校验契约 | 公共字段修改前先确定兼容窗口和调用方；协调人维护接口约定，前端 API 类型与文档应在同一切片同步 |
-| `apps/backend/app/db/`、`apps/backend/migrations_pg/versions/` | 当前 ORM 模型与 PostgreSQL 迁移 | 多人不得并行编辑同一个迁移文件；schema 变化先审 ADR/升级降级策略，迁移文件由一人生成并集成，其他人基于已确认字段开发 |
-| `apps/backend/app/document_processing/` | 原始资料解析与 DocumentIR 生成/读取能力 | 维护 Asset/ParseRun/DocumentIR 的来源契约和质量语义，不负责 Notebook 正文存储；涉及格式、质量状态或快照字段时先同步生成、检索和前端调用方 |
-| `apps/backend/app/workers/`、`generation/` | 持久任务执行、生成上下文与质量门禁 | 任务状态、重试、取消、幂等键及 revision/CAS 语义需先形成共享约定；避免 API、Worker 和生成逻辑由不同人按不同状态机并行实现 |
-| `apps/web/src/styles.css`、`redesign.css` | 全局主题和跨页面样式 | 多页面并行开发时由一人维护全局 token/基底；功能样式优先局部化，避免多个切片同时覆盖公共选择器 |
-
-### 多人修改这些模块时的操作约定
-
-1. 协调人在任务表记录每个切片的负责人、目标分支/worktree、允许修改的路径、验收条件和依赖方；同一文件默认只有一位主编辑者。
-2. 若切片需要共享契约，先确定 schema、错误形状、事务/状态语义和 stub，再按“领域/Service → 后端路由/schema → 前端 API/Feature → 页面/全局入口”集成。
-3. 公共文件的集成改动由指定负责人完成。其他协作者可先在自己的分支实现局部补丁，交给负责人顺序应用；不得在共享工作区互相覆盖未提交内容。
-4. 集成后由非作者交叉审查最终合并差异；协调人收集各切片验证证据，并单独记录尚未验证的跨模块行为。
-
 ## 仓库顶层
 
 | 路径 | 职责 | 边界 |
 | --- | --- | --- |
+| `apps/gateway` | Better Auth 认证、邮件、账户生命周期和签名代理 | 通过独立认证库管理会话，向 Backend 签发可信主体；不能让浏览器伪造内部身份 |
+| `deploy` | 共享部署配置与隔离验证 | 入口、数据库、网络边界及恢复以部署脚本和说明为准 |
 | `apps/backend` | FastAPI 后端、数据模型、任务执行器和后端测试 | HTTP 接入、应用编排、领域能力与基础设施按职责协作；不因目录相邻而跨层堆放业务逻辑 |
-| `apps/web` | React/TypeScript 浏览器客户端 | 页面通过 `api/` 访问后端；页面组合业务 Feature，不直接承担后端持久化或绕过 API 模块请求 |
+| `apps/web` | React/TypeScript 浏览器客户端 | 页面通过 `api/` 经 Gateway 访问 Backend；页面组合业务 Feature，不直接承担后端持久化或绕过 API 模块请求 |
 | `apps/desktop` | Electron 桌面包装 | 复用 Web 与本地服务运行契约；桌面主进程只负责桌面宿主能力 |
 | `docs` | 架构、契约、操作、决策和验收资料 | 当前实现说明、提案与历史记录应标明状态及基线 |
 | `scripts` | 本地环境、开发、检查、测试等自动化入口 | 命令副作用和数据目录以脚本实现及 README 为准 |
 | `.githooks` | 可选的本地 Git 辅助检查 | 不能替代 CI、PR 审查或服务端分支保护 |
 | `data` | 本机运行数据目录 | 数据库、上传资料和备份不纳入版本控制 |
+
+## Gateway：`apps/gateway`
+
+| 路径 | 职责 |
+| --- | --- |
+| `src/main.ts`、`src/config.ts` | HTTP 入口、路由/代理组合与部署配置 |
+| `src/auth/server.ts`、`mail.ts` | Better Auth 会话、邮箱认证、邮件发送与限流 |
+| `src/auth/account-deletion.ts`、`claim-authorization.ts`、`claim-outbox.ts` | 账户注销、认领授权与持久 Outbox 投递 |
+| `src/auth/migrate.ts`、`src/auth/migrate-cli.ts`、`migrations/` | 独立认证库迁移与版本检查 |
+| `src/identity/resolve.ts` | 解析会话和签发 Backend 请求身份 |
+| `src/proxy/backend.ts` | Backend 代理及客户端内部头过滤 |
+| `tests/` | 认证、代理、邮件、认领与认证库集成检查 |
+
+## Deploy 与 Scripts
+
+`deploy/` 管理共享模式容器、网络及部署烟测；`scripts/` 管理本地准备、启停、备份、恢复和测试。`scripts/dev.ps1` 启动 Worker、Backend、Gateway 和 Web；`scripts/test.ps1` 按选项运行静态检查、自动测试和构建。跨人修改这些公共入口的分工与集成顺序见 [协作指南](../CONTRIBUTING.md#公共文件与多人协作约束)。
 
 ## 后端：`apps/backend/app`
 
@@ -88,7 +79,7 @@ HTTP Client → api/v1 路由 → services 应用用例 → 领域模块 / db �
 ### Web 请求依赖方向
 
 ```text
-Router → Page → Feature / Hook → api/ → Backend API
+Router → Page → Feature / Hook → api/ → Gateway → Backend API
              ↘ components/（共享展示组件）
 ```
 

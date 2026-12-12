@@ -4,7 +4,7 @@ NoteBuddy 是以 Notebook 为核心实体的 AI 学习笔记系统，覆盖课�
 
 ## 开始任务
 
-1. 阅读本文件、[CONTRIBUTING.md](CONTRIBUTING.md)、[架构说明](docs/architecture.md)、[模块地图](docs/module-map.md) 与 [后端数据契约](docs/backend-data-contract.md)；按任务阅读现存相关 ADR 和 [API 契约](docs/api.md)。
+1. 阅读本文件，再按任务范围阅读文档：定位代码看[模块地图](docs/module-map.md)，接口看 [API 契约](docs/api.md)，数据与 AI 写入看[后端数据契约](docs/backend-data-contract.md)，跨模块依赖看[架构说明](docs/architecture.md)，迁移与运行看[运维](docs/operations.md)，协作与 Git 看 [CONTRIBUTING.md](CONTRIBUTING.md)；涉及架构决策时阅读相关 ADR。局部修复仅需相关源码及必要文档。
 2. 检查 `git status`、当前分支、远端差异及其他开发者的文件归属。先明确业务目标、允许及禁止修改的文件、上下游调用方、接口和验收条件；保留已有修改。
 3. 核对实际源码和测试。文档、历史报告或 Proposed ADR 不能单独证明当前实现；发现差异先记录，再按本次授权范围修订。
 4. 不恢复退役 SQLite 运行路径、旧固定文件费用硬闸门或第二套 Notebook 正文写入路径；不得绕过 Gateway 签名主体、资源归属及 revision/CAS。历史规划不作为当前需求。
@@ -20,9 +20,9 @@ NoteBuddy 是以 Notebook 为核心实体的 AI 学习笔记系统，覆盖课�
 
 ## 代码分层与修改边界
 
-Web 页面与 Feature 经 `apps/web/src/api/` 调用 FastAPI。Router 处理 HTTP 接入、参数校验、文件传输与响应；Service 负责复杂用例、跨模块编排、业务规则及事务；Domain 承载具体业务能力；Infrastructure 包含数据库、文件存储与模型客户端；Worker 执行异步任务。当前 Service 直接使用 SQLAlchemy Session，不要求 Repository。简单列表查询可留在 Router；不要为目录形式创建空 Service。新增复杂业务应有清楚的应用服务边界，服务层预期业务失败使用框架无关的 `ApplicationError`，由 HTTP 边界映射。已有例外应记录，不借当前任务扩大重构。
+Web 页面与 Feature 经 `apps/web/src/api/` 向 Gateway 发起正常业务请求，由 Gateway 认证代理到 FastAPI Backend。Router 处理 HTTP 接入、参数校验、文件传输与响应；Service 负责复杂用例、跨模块编排、业务规则及事务；Domain 承载具体业务能力；Infrastructure 包含数据库、文件存储与模型客户端；Worker 执行异步任务。当前 Service 直接使用 SQLAlchemy Session，不要求 Repository。简单列表查询可留在 Router；不要为目录形式创建空 Service。新增复杂业务应有清楚的应用服务边界，服务层预期业务失败使用框架无关的 `ApplicationError`，由 HTTP 边界映射。已有例外应记录，不借当前任务扩大重构。
 
-跨模块架构、核心数据或公共契约变更须先提出 ADR，写清现状证据、依赖关系变化、兼容与回滚、验证方案；技术审查前保持 Proposed。同步受影响的架构、数据/API 契约、调用方和检查。具体文件归属及高冲突入口见 [模块地图](docs/module-map.md)。
+跨模块架构、核心数据或公共契约变更须先提出 ADR，写清现状证据、依赖关系变化、兼容与回滚、验证方案；技术审查前保持 Proposed。同步受影响的架构、数据/API 契约、调用方和检查。代码归属见 [模块地图](docs/module-map.md)，高冲突文件的协作约束见 [协作指南](CONTRIBUTING.md#公共文件与多人协作约束)。
 
 ## 验证与交付
 

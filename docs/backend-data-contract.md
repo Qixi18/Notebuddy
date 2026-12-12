@@ -32,3 +32,12 @@ Asset 标识原件和归属；ParseRun 区分每次解析及当前版本；Docum
 ## 文件和派生数据
 
 原始上传和备份位于配置的数据根目录；`.env`、密钥和真实用户资料不进入 Git。读取来源时应绑定当前 owner、ParseRun 和版本；派生索引可重建。删除、恢复及导入均须维持归属和历史语义。具体路径与备份步骤见 [运维](operations.md)。
+
+## 当前业务准入与写入边界
+
+- `services/notebook_lifecycle.py` 对同一课程的有效 Notebook 实施最多 3 本的容量准入；创建、移动、恢复时在事务中预留名额，超限返回 HTTP 409、`course_notebook_limit`。软删除不等于清除历史，恢复仍须重新检查归属、目标课程和容量。
+- `NOTEBOOK_ENABLE_USER_ADMIN` 只控制管理能力；`NOTEBOOK_ENABLE_DAILY_AI_LIMIT` 独立控制注册用户 AI 日次数。`core/identity.py` 拒绝匿名主体的 AI 请求，匿名账户准入另由主体策略控制。`services/user_usage.py:assert_storage_quota` 在相关上传写入路径按主体类型检查实际已用量及新增字节，超限返回 413；不因管理页面关闭而停用。四类业务任务的 Worker 并发准入由 `task_scheduler.py` 执行，不能推广为认领、注销等所有后台任务的共同队列策略。
+- `services/worker_leases.py` 校验任务 ID、`attempt_count`、`lease_token`、`owner_id`、`principal_version` 及活动主体状态。任务执行器提交结果时须再次满足对应租约和主体版本条件，防止失去租约或主体已变化的旧 Worker 写入；各类任务的实际提交条件以执行器为准。
+- `services/notebook_generation_inputs.py` 将上传批次、Asset 与生成输入绑定；批次 ID 只能归属同一 Notebook，关闭后不再接收新输入，重复请求不得产生重复输入。生成任务固定输入快照及正文基准 revision，成功检查点可供恢复，质量或 CAS 失败不可部分覆盖正文。
+- Notebook 专属答疑见 `ai/notebook_qa.py`：先检查当前保存正文的 revision，仅收集当前 Notebook 及其有效来源范围内的证据。草稿保留在服务端，SSE 在来源核验完成前仅输出阶段状态；最终答案经证据检查后才发出 `verified_result`。外部搜索若启用，须另经来源审查，不能扩展到其他用户、课程或 Notebook 的私有资料。
+- 知识森林、知识关系和培养方案导入以课程、Notebook、正文和来源为依据，不另存第二套权威正文。导入的预览、确认和撤销受所属主体、版本及后续使用冲突约束；撤销前创建检查点，冲突时整批拒绝。账户认领和注销使用独立生命周期；`blocked` 保留数据与冻结状态，不自动丢弃或解冻。

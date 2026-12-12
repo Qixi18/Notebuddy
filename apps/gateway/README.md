@@ -14,7 +14,6 @@ Gateway 是 Better Auth 认证入口和 Backend 的唯一代理。所有运行�
 | `GATEWAY_PORT` | 否 | `8080` | Gateway 监听端口 |
 | `GATEWAY_ALLOWED_ORIGINS` | shared 必填 | local: `http://localhost:5173,http://127.0.0.1:5173,app://notebuddy` | 浏览器/Electron Origin 白名单；共享模式仅允许 HTTPS、`app:` 或 `notebuddy:`；固定加入 `notebuddy://auth` 回调来源 |
 | `GATEWAY_AUTH_DATABASE_URL` | 是 | — | PostgreSQL 认证库 DSN；不得与 Backend 业务库共用 |
-| `GATEWAY_AUTH_DATABASE_URL` | shared 必填 | — | Better Auth PostgreSQL 连接串；与业务数据库分离 |
 | `GATEWAY_AUTH_BASE_URL` | shared 必填 | local: `http://127.0.0.1:<port>` | Better Auth 回调与 Origin 校验所用基址；共享模式必须为 HTTPS |
 | `EMAIL_PROVIDER` | 是 | `aliyun-directmail` | 当前仅支持阿里云 DirectMail |
 | `ALIBABA_CLOUD_ACCESS_KEY_ID` | `EMAIL_REQUIRED=true` 时必填 | — | 建议使用仅有 `dm:SingleSendMail` 权限的 RAM 用户 |

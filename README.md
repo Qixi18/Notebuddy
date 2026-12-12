@@ -14,7 +14,7 @@ NoteBuddy 是围绕课程与 Notebook 的学习工作区，提供资料上传、
 
 ## Windows 本地启动
 
-需要 PowerShell 7、uv、Node.js 22.22.2 或更新版本及预先创建的业务库和认证库。参考 `.env.example` 配置本机连接、密钥和邮件服务；不要提交 `.env`。脚本不创建数据库角色或数据库。
+需要 PowerShell 7、uv、Node.js 22.22.2 或更新版本及预先创建的业务库和认证库。参考 `.env.example` 配置本机连接、密钥和邮件服务；不要提交 `.env`。最低配置入口：Backend 业务库 `DATABASE_URL`、独立认证库 `GATEWAY_AUTH_DATABASE_URL`、内部请求签名 `GATEWAY_INTERNAL_SECRET`、认证会话 `GATEWAY_AUTH_SECRET`、DirectMail 邮件配置。启用资料读取与 AI 生成等能力还需 `DEEPSEEK_API_KEY`。自动测试另用 `NOTEBOOK_TEST_DATABASE_URL` 和 `GATEWAY_AUTH_TEST_DATABASE_URL` 两个隔离测试库；具体要求及默认值以 `.env.example`、配置源码为准。脚本不创建数据库角色或数据库。
 
 ```powershell
 pwsh -NoProfile -File .\scripts\setup.ps1
