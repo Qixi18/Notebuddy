@@ -35,10 +35,10 @@ pwsh -NoProfile -File .\scripts\test.ps1
 | 正文读写、版本与冲突 | `apps/backend/tests/test_notebook_document_v2.py`、`apps/web/tests/notebook-workspace-save-conflict.test.tsx` |
 | Notebook 生命周期与容量 | `apps/backend/tests/test_notebook_lifecycle.py` |
 | 资料上传与解析 | `apps/backend/tests/test_asset_upload_service.py` |
-| PostgreSQL 迁移与归属 | `apps/backend/tests/test_pg_migrations.py`、`test_resource_ownership.py` |
-| 主体生命周期和用户管理 | `apps/backend/tests/test_principal_lifecycle.py`、`test_user_admin_permissions.py` |
+| PostgreSQL 迁移与归属 | `apps/backend/tests/test_pg_migrations.py`、`apps/backend/tests/test_resource_ownership.py` |
+| 主体生命周期和用户管理 | `apps/backend/tests/test_principal_lifecycle.py`、`apps/backend/tests/test_user_admin_permissions.py` |
 | Worker 并发 | `apps/backend/tests/test_worker_fairness.py` |
-| Gateway 认证与 Outbox | `apps/gateway/tests/email-otp.integration.test.mjs`、`claim-outbox.test.mjs` |
+| Gateway 认证与 Outbox | `apps/gateway/tests/email-otp.integration.test.mjs`、`apps/gateway/tests/claim-outbox.test.mjs` |
 | Web 认证与 Desktop Cookie | `apps/web/tests/auth-gate.test.tsx`、`apps/desktop/tests/auth-cookie-policy.test.mjs` |
 
 文件存在只说明有自动化入口；必须以本次实际执行结果记录通过、失败或跳过。CI、真实浏览器、真实资料、付费模型、真实邮件投递、Desktop 安装包和生产部署分别记录。

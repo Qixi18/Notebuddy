@@ -1,5 +1,24 @@
 # NoteBuddy 线上部署与运维
 
+## 共享部署配置清单
+
+以下表格区分 `deploy/.env.production` 的 Compose 输入和容器内实际变量；不要把本地 `.env.example` 中的注释示例直接用于公网部署。`deploy/docker-compose.yml` 是本仓库当前共享部署入口。
+
+| 配置 | Compose 输入或注入方式 | 当前要求 |
+| --- | --- | --- |
+| `PUBLIC_ORIGIN` | 必填 HTTPS 站点 origin，注入 `GATEWAY_AUTH_BASE_URL`、`GATEWAY_ALLOWED_ORIGINS`、Backend `NOTEBOOK_CORS_ORIGINS` | 必须与实际对外 TLS 地址一致；同源 Web 和认证回调使用这个基址 |
+| `POSTGRES_SUPERUSER_PASSWORD` | 必填，仅数据库初始化使用 | 与业务/认证服务密码分开；不作为应用连接身份 |
+| `NOTEBUDDY_BUSINESS_PASSWORD`、`NOTEBUDDY_AUTH_PASSWORD` | 必填；Compose 分别构造 Backend `DATABASE_URL` 与 Gateway `GATEWAY_AUTH_DATABASE_URL` | 两个角色和两个数据库独立；连接串由容器入口构造，模板不直接填 `DATABASE_URL` |
+| `GATEWAY_INTERNAL_SECRET` | 必填，同时注入 Gateway、Backend 和 Worker | 至少 16 字符；Gateway 签发主体及 HMAC v2 请求签名，Backend 校验 |
+| `GATEWAY_AUTH_SECRET` | 必填，仅注入 Gateway | 至少 32 字符，Better Auth 会话签名；不得与内部签名密钥复用 |
+| `ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALIBABA_CLOUD_ACCESS_KEY_SECRET`、`AUTH_EMAIL_FROM` | 必填，仅注入 Gateway | `EMAIL_REQUIRED=true`；发信地址须已验证；Provider 默认 `aliyun-directmail` |
+| `DEEPSEEK_API_KEY` | 可选，传给 Backend/Worker，缺省为空 | 服务可启动，但 Notebook 原文件读取及依赖它的 AI 能力不能完成 |
+| `HTTP_BIND_ADDRESS`、`HTTP_PORT` | 可选，默认 `127.0.0.1:8088` | 仅发布 Web/Nginx；Gateway、Backend 和 PostgreSQL 不直接映射到主机公网 |
+
+Compose 固定向 Backend/Worker 注入 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true`、`NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true`，向 Gateway 注入 `GATEWAY_DEPLOYMENT_MODE=shared`、`EMAIL_REQUIRED=true` 和 `GATEWAY_TRUST_PROXY=true`。Backend 的 shared 启动检查强制身份开关及至少 16 字符内部密钥；`NOTEBOOK_REQUIRE_REQUEST_SIGNATURE` 是本部署显式启用的额外请求 HMAC v2 校验，不能误称为 shared 模式启动检查自动强制。Gateway shared 启动检查强制认证库、会话密钥、HTTPS 基址、显式可信 Origin 和邮件配置，并拒绝 `GATEWAY_ALLOW_MISSING_ORIGIN=true`。
+
+`GATEWAY_AUTH_BASE_URL` 用于 Better Auth 的基础 URL 与回调，`GATEWAY_ALLOWED_ORIGINS` 用于可信请求来源；Gateway 另固定加入 `notebuddy://auth` 深链回调来源。生产 Compose 将两者设置为 `PUBLIC_ORIGIN`。修改域名时同步外层 TLS 代理、这两项及 Backend CORS，并核对客户端回调。`apps/gateway/src/identity/resolve.ts` 为代理请求绑定方法与原始编码路径签发 HMAC v2；Backend `core/identity.py` 在请求签名开关开启时验证。所有内部密钥及数据库口令只放在不提交的生产 env 文件或部署密钥服务中。
+
 ## Linux 部署
 
 准备 Docker Engine、支持 `up --wait` 的 Docker Compose v2、可签发证书的 HTTPS 域名，以及已验证发信地址的阿里云 DirectMail。安排维护窗口再部署到已有实例。Compose 使用 PostgreSQL 16，业务库和认证库由两个独立的非超级用户拥有。每个角色只允许连接和迁移自己的库。PostgreSQL 管理员密码只交给数据库容器。

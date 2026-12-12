@@ -7,8 +7,8 @@ PostgreSQL database has been migrated.
 Set `DATABASE_URL` to a dedicated NoteBuddy PostgreSQL database and run:
 
 ```powershell
-uv run python -m app.db.pg_migrate upgrade head
-uv run alembic -c alembic_pg.ini current
+& .\.venv-document\Scripts\python.exe -m app.db.pg_migrate upgrade head
+& .\.venv-document\Scripts\python.exe -m alembic -c alembic_pg.ini current
 ```
 
 `0001_pg_baseline` is the reviewed root revision. Its PostgreSQL DDL is frozen
@@ -27,5 +27,6 @@ Shared deployments must run `python -m app.db.pg_migrate upgrade head` and
 `python -m app.db.pg_check` explicitly before starting services. Do not rely on
 application startup to upgrade a shared database.
 
-Tests must use a dedicated `notebuddy_business_test` database and a restricted
-test role. Never point migration tests at ShenZhi databases or user data.
+Tests must use a dedicated PostgreSQL database whose name ends in `_test` (for example,
+`notebuddy_business_test`) and a restricted test role. `NOTEBOOK_TEST_DATABASE_URL`
+sets that database; never point it at the development or authentication database. Never point migration tests at ShenZhi databases or user data.

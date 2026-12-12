@@ -1,23 +1,23 @@
 # NoteBuddy 协作指南
 
-本文规定三名全栈协作者的 Git、审查、验证和交接流程；Agent 的简明硬性边界见 [AGENTS.md](AGENTS.md)。目录职责见 [模块职责地图](docs/module-map.md)。
+本文规定项目协作者的 Git、审查、验证和交接流程；Agent 的简明硬性边界见 [AGENTS.md](AGENTS.md)。目录职责见 [模块职责地图](docs/module-map.md)。
 
 ## 分支职责
 
 团队共享的稳定入口放在 `scripts/`，隔离且可重复的检查放在 `scripts/tests/` 或 `scripts/qa/`。个人调试脚本放在被忽略的 `scripts/local/`、`scripts/scratch/` 或 `scripts/experiments/`；个人草稿放在 `docs/_drafts/` 或仓库外，运行输出放在 `.runtime/`。新增共享脚本须说明用途、输入输出、副作用、调用方和验证方式；不要把正式资源构建工具误当个人脚本清除。
 
 - `main`：长期固定的稳定基线，仅接收共享集成分支完成联调、Debug 和回归验收后的 PR；禁止直接或强制推送。
-- `fix/overall-debug-integration`：长期固定的共享集成分支，接收三位开发者的临时功能/修复分支 PR，负责跨模块集成、冲突处理、接口联调、整体 Debug 与回归测试。它不是 `main` 的替代品；禁止强制推送。
+- `fix/overall-debug-integration`：长期固定的共享集成分支，接收临时功能、修复和文档分支的 PR，负责跨模块集成、冲突处理、接口联调、整体 Debug 与回归测试。它不是 `main` 的替代品；禁止强制推送。
 - `docs/*`：文档专项工作分支，现有规则未设直接进入 `main` 的例外，按共享集成分支流程提交和审查。
 - `feat/*`、具体任务的 `fix/*`：临时工作分支。完成后先向 `fix/overall-debug-integration` 提 PR，不直接向 `main` 提 PR。
 
-统一流程：三位开发者分别在自己的临时分支完成垂直业务切片（页面/Feature/API Client、Router/Service/Domain、测试与文档），经 PR 进入共享集成分支；统一集成验收后，再由共享集成分支向 `main` 提 PR。功能测试通过不等于整体集成验收通过。旧 `feat/debug-integration` 曾用于历史工作，现不承担固定分支职责。
+统一流程：参与者在各自临时分支完成垂直业务切片（页面/Feature/API Client、Router/Service/Domain、测试与文档），经 PR 进入共享集成分支；统一集成验收后，再由共享集成分支向 `main` 提 PR。功能测试通过不等于整体集成验收通过。旧 `feat/debug-integration` 曾用于历史工作，现不承担固定分支职责。
 
 分支用途是协作约定，仓库文档不代表 GitHub 已配置相应保护。服务端保护及必需检查须以管理员当前设置为准。
 
 ## 每项任务的协作角色
 
-三名协作者均按全栈开发者参与，不固定划分前端、后端或测试岗位。每项跨文件或完整功能任务开始时，在任务说明或 PR 中写明：
+协作者按任务能力和边界参与，不预设固定人数或前端、后端、测试岗位。每项跨文件或完整功能任务开始时，在任务说明或 PR 中写明：
 
 | 角色 | 安排 | 职责 |
 | --- | --- | --- |
@@ -28,7 +28,7 @@
 
 参与人数可随任务变化；多人协作时仍须指定一位协调人，并明确由谁做独立交叉审查。作者不能把自己的审查当作交叉审查。
 
-## 三人并行任务拆分
+## 多人并行任务拆分
 
 多人同时开发时，先由协调人把需求拆成可独立验收的垂直切片，并建立一张共享任务表（Issue、项目看板或任务说明均可）。每条至少记录：业务目标、负责人、目标分支/worktree、允许及禁止修改的目录或文件、依赖模块、API 输入/输出与错误契约、数据结构、验收条件、验证责任人和状态。不能只按“前端/后端/测试”分工；每个切片要有清楚的接口与完成定义。涉及高冲突入口时，按 [公共文件与多人协作约束](#公共文件与多人协作约束)指定主编辑者和集成顺序。
 
@@ -89,7 +89,7 @@ README 是官方一键准备/启动说明。浏览器访问 `http://localhost:51
 
 完整脚本负责 Ruff、pytest、Web 测试/构建与 Desktop 主进程构建；实际步骤以 `scripts/test.ps1` 为准。测试必须使用独立 `*_test` PostgreSQL 数据库和临时文件目录，禁止将开发库或真实用户库用作测试或迁移对象。真实资料/OCR/模型联调需明确材料、保密和费用授权；自动测试通过不代表真实材料验收。
 
-Pull Request 与目标分支推送会触发 `.github/workflows/ci.yml`。Windows `CI / quality` job 安装锁定依赖，运行架构边界与差异空白检查，并以 `scripts/test.ps1 -Ci -SkipBackendTests` 核对后端 Ruff、Web 导航/正文/资料上传/认证页面、Web 生产构建和 Desktop 主进程构建。Ubuntu 的 `backend-postgresql` 在 PostgreSQL 16 测试库运行后端全量用例，`gateway-postgresql` 使用专用认证测试库运行网关集成测试，`deployment-smoke` 用合成数据验证 Compose 构建、共享模式和备份恢复。服务端门禁以仓库管理员配置的 Ruleset 和必需检查为准。PR 填写要求见 `.github/pull_request_template.md`。
+PR 的目标分支或 push 的分支须匹配 `.github/workflows/ci.yml` 的触发配置；`docs/*` 单独 push 不会自动触发该工作流。Windows `CI / quality` job 安装锁定依赖，运行架构边界与差异空白检查，并以 `scripts/test.ps1 -Ci -SkipBackendTests` 核对后端 Ruff、Web 导航/正文/资料上传/认证页面、Web 生产构建和 Desktop 主进程构建。Ubuntu 的 `backend-postgresql` 在 PostgreSQL 16 测试库运行后端全量用例，`gateway-postgresql` 使用专用认证测试库运行网关集成测试，`deployment-smoke` 用合成数据验证 Compose 构建、共享模式和备份恢复。服务端门禁以仓库管理员配置的 Ruleset 和必需检查为准。PR 填写要求见 `.github/pull_request_template.md`。
 
 ## Git 同步、合并和推送
 
@@ -127,7 +127,7 @@ git push origin HEAD:<已授权目标分支>
 
 ## 第三方源码与资源
 
-优先通过项目现有依赖的公开接口复用。复制第三方代码或资源时记录项目、版本或提交、修改范围，并保存许可证要求的版权与归属声明；版本以各应用锁文件和实际分发包为准。安装包分发时纳入适用的第三方许可证，不能仅以锁文件代替许可证清单。森林的 D3 模块通过公开 API 使用，没有复制第三方实现源码；水彩素材的来源和制作方式见 [素材说明](apps/web/public/assets/forest/README.md)。浏览器测试工具的历史引入过程由 Git 历史保存。
+优先通过项目现有依赖的公开接口复用。复制第三方代码或资源时记录项目、版本或提交、修改范围，并保存许可证要求的版权与归属声明；版本以各应用锁文件和实际分发包为准。锁文件记录依赖许可证元数据，但不能单独证明最终安装包包含完整归属。本轮 `npm run dist:dir` 的 Windows 目录产物实际包含 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`；打包的 Web 字体/依赖没有独立的随包归属清单。正式分发前须在产物中核查各运行依赖所需通知并补齐，不能以锁文件代替；NSIS 安装包本轮未验证。森林的 D3 模块通过公开 API 使用，没有复制第三方实现源码；水彩素材的来源和制作方式见 [素材说明](apps/web/public/assets/forest/README.md)。浏览器测试工具的历史引入过程由 Git 历史保存。
 
 ## 公共文件与多人协作约束
 

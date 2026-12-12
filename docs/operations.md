@@ -2,7 +2,7 @@
 
 ## Shared 多用户部署检查
 
-Shared 模式必须通过 Gateway 作为唯一公网入口；Gateway Auth 数据库与 Backend 业务库使用独立 PostgreSQL DSN。部署环境要求 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true`、强随机 `GATEWAY_INTERNAL_SECRET`、Backend `DATABASE_URL`、Gateway `GATEWAY_AUTH_DATABASE_URL`、明确 HTTPS `GATEWAY_ALLOWED_ORIGINS` 和已配置的邮件供应商。Gateway 与 Backend 的迁移命令分开执行；Backend 启动/Worker 在 shared 模式只检查当前 PG migration head，不自动升级 schema。
+共享部署的必填变量、Compose 注入值、TLS/Origin 与双库初始化以[部署说明](deployment.md#共享部署配置清单)为准。本页只记录本地运行、迁移、备份和恢复操作；共享环境的 Backend/Worker 启动时检查业务库 schema head，不自动升级。
 
 PostgreSQL Worker 可按部署平台横向运行多个相同版本进程；四类用户任务使用 PostgreSQL 行锁 `SKIP LOCKED`，并在同一 `UserSystemPolicy` 行锁下共享全局并发上限和每主体并发上限。策略默认全局 8 个、每主体 2 个；显式开启管理员功能后可在 `/admin/user-system` 调整。达到主体上限时，认领器会跳过该主体并尝试同队列的其他主体；当前没有跨队列严格 FIFO/优先级保证。策略修改只限制后续认领，不会中断已运行任务。升级 Worker 前先停止旧版本进程并确认 schema 已升级；旧版本不会执行新准入检查。部署需监控队列积压、任务中断恢复和不同 Worker 版本；全局/主体上限是容量护栏，不是生产容量基准。
 

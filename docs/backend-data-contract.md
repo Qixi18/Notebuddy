@@ -1,6 +1,6 @@
 # 后端数据契约
 
-核验基线：`8f4747ed857172e28fae0288717e154869cbf3a8`。本文说明当前数据归属与写入约束；字段结构以 ORM 和迁移、接口字段以 Router/Schema 为准。
+核验基线：`be1034e6063cd1cf5510cbb9e8a4538180b0d7be`。本文说明当前数据归属与写入约束；字段结构以 ORM 和迁移、接口字段以 Router/Schema 为准。
 
 ## 数据库与主体
 
@@ -41,3 +41,11 @@ Asset 标识原件和归属；ParseRun 区分每次解析及当前版本；Docum
 - `services/notebook_generation_inputs.py` 将上传批次、Asset 与生成输入绑定；批次 ID 只能归属同一 Notebook，关闭后不再接收新输入，重复请求不得产生重复输入。生成任务固定输入快照及正文基准 revision，成功检查点可供恢复，质量或 CAS 失败不可部分覆盖正文。
 - Notebook 专属答疑见 `ai/notebook_qa.py`：先检查当前保存正文的 revision，仅收集当前 Notebook 及其有效来源范围内的证据。草稿保留在服务端，SSE 在来源核验完成前仅输出阶段状态；最终答案经证据检查后才发出 `verified_result`。外部搜索若启用，须另经来源审查，不能扩展到其他用户、课程或 Notebook 的私有资料。
 - 知识森林、知识关系和培养方案导入以课程、Notebook、正文和来源为依据，不另存第二套权威正文。导入的预览、确认和撤销受所属主体、版本及后续使用冲突约束；撤销前创建检查点，冲突时整批拒绝。账户认领和注销使用独立生命周期；`blocked` 保留数据与冻结状态，不自动丢弃或解冻。
+
+## 原文件读取、上传与失败语义
+
+新资料上传在 `services/uploads.py` 固定 `SOURCE_ROUTE='llm'`；`llm` 是持久化的路线值，`DIRECT_FILE_POLICY='deepseek-original-file-v1'` 是冻结在处理配置中的原文件读取策略标识，两者不是可互换的配置。Worker 仅接受该策略；旧配置缺失或不匹配时返回 `processing_route_retired`，没有自动回退到标准 OCR。此入口要求主模型及配置快照均为官方 `deepseek-flash`（`https://api.deepseek.com` 或 `/v1`），且当前 `DEEPSEEK_API_KEY` 非空；缺失时解析返回 `deepseek_file_provider_required`，不改走其他路线。服务可以在没有 AI 密钥时启动。
+
+文档原件仅支持 `.pdf`、`.pptx`、`.docx`；流式接收会检查非空、大小、PDF 签名或 Office ZIP 容器。有效上传上限为通用、LLM 与 DeepSeek Files 100 MiB 三者最小值。原文件直读不做标准路线的本地页数或 DOCX 位置数检查；PDF 来源页只有在本地文字层唯一匹配后才可精确定位。文件上传至 DeepSeek 后保留不透明的意图与回执检查点；响应丢失且远端状态未确认时返回 `deepseek_file_upload_unconfirmed`，避免盲目重传与重复计费。
+
+`Idempotency-Key` 在资料上传路径以 Notebook、路线及键组合查找既有处理任务，兼查旧 `standard` 路线键；相同键返回既有上传，不得重新读取并生成第二份资料。相同 Notebook 中内容哈希重复且未显式 `allow_duplicate` 时返回 409；显式允许才作为新讲次。`X-Upload-Batch-ID` 将上传关联到该 Notebook 的批次与生成输入；批次关闭后不再接收新输入。解析任务经历 pending/processing/completed 或 failed，批次输入据此转为 waiting_parse/parsing/ready/parse_failed；失败后通过资料/Asset 重试接口重新建解析尝试，沿用原文件读取策略。批次关闭且输入就绪后，协调器以输入指纹创建幂等生成任务；解析或生成失败保留状态供检查与显式重试，不能把失败解释为自动 OCR 回退。

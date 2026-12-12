@@ -1,51 +1,41 @@
-# 当前 HTTP 接口导航
+# 当前 HTTP 接口导航与核心契约
 
-核验基线：`8f4747ed857172e28fae0288717e154869cbf3a8`。本页是接口入口与安全边界，不复制全部字段。Backend 的实时字段以 `apps/backend/app/api/v1/routes.py` 注册的 Router、`schemas/` 和运行实例 `/openapi.json` 为准；Gateway 以 `apps/gateway/src/main.ts`、`auth/server.ts` 为准。
+核验基线：`be1034e6063cd1cf5510cbb9e8a4538180b0d7be`。Backend 在 `app/main.py` 将 `api/v1/routes.py` 注册到 `/api/v1`；本页路径均含该前缀。字段以 Router/Schema 与实际运行实例的 OpenAPI 为准。Gateway 路由以 `apps/gateway/src/main.ts` 和 Better Auth 配置为准。
 
-## Gateway 与身份
+## 身份、权限与写入
 
-| 前缀/路径 | 用途 |
+正常 Web/Electron 请求先到 Gateway：会话及 Origin 检查后，代理清除客户端伪造的内部身份头，再向 Backend 注入签名主体。Backend shared 模式校验主体和生命周期；生产 Compose 另启用绑定 HTTP 方法与原始编码路径的 HMAC v2 请求签名。除健康检查、OpenAPI 和少数内部生命周期接口外，Backend 开启强制身份时要求主体；这些内部接口另有独立签名或调用方约束，不能当作普通公开 API。所有资源操作还须检查 owner/课程/Notebook 范围。标记 `@ai_endpoint` 的写入或生成入口另拒绝匿名主体，可选的日次数限制单独控制。`GET /api/v1/config/capabilities` 也经 Gateway 会话代理，不能因 Backend 未加额外路由权限而视为匿名公网接口。
+
+`GET` 通常读取，但解析页渲染等读取路径可能写派生缓存；`POST/PUT/PATCH/DELETE` 可能直接写数据库、文件或只创建异步任务，以对应 Service 为准。认证或主体缺失通常为 401，资源越权可能以 404 隐藏存在性，冻结或禁止使用为 403；正文 revision、容量、重复上传或任务状态冲突可能为 409；文件过大为 413，格式无效为 415；功能/Provider 不可用及日次数限制另有 503/429。不要把这些概括当作每个端点的固定返回码。
+
+## Gateway 入口
+
+| 方法与路径 | 作用及状态 |
 | --- | --- |
-| `/api/auth/*` | Better Auth 会话、邮箱密码、OTP 验证/登录/重置；Gateway 另提供会话列表及撤销 |
-| `/api/v1/account/claims/*` | Gateway 持有 HttpOnly 授权引用；authorize、availability、preview、confirm、events 查询 |
-| `/api/v1/identity/deletion` | Gateway 账户注销入口 |
-| `/api/*` | 经 Gateway 会话、Origin 和身份检查后代理到 Backend；拒绝客户端伪造的内部头 |
-| `/healthz` | Gateway 进程健康，不代表数据库、Backend 或 Worker 均健康 |
+| `GET /healthz` | 仅 Gateway 进程健康，不代表数据库或 Worker 健康 |
+| `GET /api/auth/public-config`、`GET /api/auth/list-sessions`、`POST /api/auth/revoke-session` | 前者公开认证前端配置；后两者读取或修改当前会话 |
+| `POST /api/auth/sign-up/email`、`POST /api/auth/email-otp/verify-email`、`POST /api/auth/email-otp/send-verification-otp`、`POST /api/auth/email-otp/request-password-reset`、`/api/auth/*` | Gateway 显式包装与 Better Auth 的邮箱、OTP、会话路由；实际请求体和细项以 Better Auth/Gateway 为准 |
+| `POST /api/v1/account/claims/authorize`、`GET /api/v1/account/claims/availability`、`POST /api/v1/account/claims/preview`、`POST /api/v1/account/claims/confirm`、`GET /api/v1/account/claims/events/:eventId` | 认领授权与可用性检查后预览、确认、查询事件；`confirm` 的 202 仅表示 Outbox 入队，必须继续查询结果 |
+| `POST /api/v1/identity/deletion` | 接收账户注销；后续业务侧生命周期异步推进 |
+| `/api/*` 代理 | 需会话及可信 Origin；`X-Expected-User-Id` 不匹配返回 409 和 `ACCOUNT_CHANGED`，旧身份写请求不得在新 Cookie 下重放；配置写入与备份路由被 Gateway 拒绝 |
 
-认领 `confirm` 返回 202 表示事件入队，必须继续查询事件状态。内部预览与 Outbox 投递使用额外请求体签名；共享模式对受保护 Backend 请求要求绑定方法和原始编码路径的 HMAC v2。普通浏览器不得直调内部接口。
+## Backend 已注册模块
 
-## Backend `/api/v1`
+`routes.py` 注册以下全部业务 Router：`config.py`、`courses.py`、`materials.py`（含 `material_routes/`）、`jobs.py`、`knowledge.py`、`notebook.py`（含 `notebook_routes/`）、`generation.py`、`assistant.py`、`conversations.py`、`agent.py`、`feedback.py`、`backup.py`、`terms.py`、`forest.py`、`forest_imports.py`、`quiz.py`、`identity.py`、`account_claims.py`、`user_admin.py`（另含 `internal_router`）。`materials`、`knowledge` 等带旧名称的 Router 仍注册；旧 `/notes/...` Router 未注册。新功能应使用现行 Notebook 正文路径，不根据历史名称推断接口已下线。
 
-| 路由模块 | 主要能力 |
-| --- | --- |
-| `courses.py` | 课程列表、创建、概览、软删除与恢复 |
-| `notebook.py`、`notebook_routes/` | Notebook、正文、资源、历史、附件与选区建议 |
-| `materials.py`、`jobs.py`、`generation.py` | 资料、上传批次、处理与生成任务 |
-| `conversations.py`、`agent.py`、`assistant.py` | 持久会话、Agent 消息、课程答疑 |
-| `forest.py`、`forest_imports.py`、`knowledge.py` | 森林、培养方案导入、知识关系及兼容提案 |
-| `identity.py`、`account_claims.py`、`user_admin.py` | 主体、内部认领和可选管理能力 |
-| `config.py`、`backup.py` | 能力/健康/配置与受限备份操作 |
-
-当前正式正文接口位于 Notebook 路由；旧 `/notes/...` Router 未在 `routes.py` 注册。`materials` 与 `knowledge` Router 仍注册，不能仅凭旧名称推断已经下线。Web 旧 `/courses/:courseId/notes` 等地址是前端重定向，不等于旧 Backend API 可用。
-
-## 调用约束
-
-Web 的请求封装在 `apps/web/src/api/`；身份切换要处理 `ACCOUNT_CHANGED`，不能在新会话下重放旧写请求。正文 PUT 带预期 revision，409 冲突不得覆盖；生成及认领是持久异步操作。上传能力及限制读取 `/config/capabilities`，不要把配置默认值直接当成所有入口的有效限制。管理员能力需功能开关及角色检查；配置、备份等操作另有环境/主体限制。扩展接口前先核对 Router、Schema、调用方和测试，再同步本页。
-
-## 核心调用契约（路径均以 `/api/v1` 为前缀）
-
-| 场景 | 方法与路径 | 调用及错误语义 |
+| 业务 | 核心方法与路径 | 调用顺序及写入/错误语义 |
 | --- | --- | --- |
-| Notebook 正文 | `GET/PUT /courses/{course_id}/notebooks/{notebook_id}/document`；`GET/PUT /notebooks/unbound/{notebook_id}/document` | PUT 携带预期 revision；409 表示并发冲突，不得静默覆盖或在新身份下重放 |
-| 正文历史 | `GET /notebooks/{notebook_id}/revisions`、`GET /notebooks/{notebook_id}/revisions/{revision}`、`POST /notebooks/{notebook_id}/revisions/{revision}/restore` | 课程内 Notebook 另有 `/courses/{course_id}/notebooks/{notebook_id}/revisions` 同族路径；恢复仍受当前版本保护 |
-| 来源与建议 | `GET /notebooks/{notebook_id}/blocks/{block_id}/sources`；`POST /notebooks/{notebook_id}/edit-suggestions/selection`；`POST /notebooks/{notebook_id}/edit-suggestions/{suggestion_id}/review` | 建议须先审核，再由受控操作应用；不得由模型直接覆盖既有正文 |
-| 资料与批次 | `POST /notebooks/{notebook_id}/assets`；`GET /notebooks/{notebook_id}/upload-batches/{batch_id}`；`POST /notebooks/{notebook_id}/upload-batches/{batch_id}/complete` | 上传后查询批次及解析状态，关闭批次再进入生成；限制以 `/config/capabilities` 及实际处理路线为准 |
-| 生成任务 | `POST /notebooks/{notebook_id}/generation-jobs`；`GET /notebooks/{notebook_id}/generation-jobs/{job_id}`；`POST /notebooks/{notebook_id}/generation-jobs/{job_id}/cancel`、`POST /notebooks/{notebook_id}/generation-jobs/{job_id}/retry` | 持久异步任务；取消和重试仍须检查所有权、状态、租约及正文版本 |
-| Agent | `POST /conversations/{conversation_id}/agent-messages` | SSE 仅在证据核验后输出 Notebook 答疑最终结果，阶段事件不含未经核验的草稿 |
-| 培养方案 | `POST /forest/curriculum-imports`；`GET /forest/curriculum-imports/{import_id}`；`POST /forest/curriculum-imports/{import_id}/confirm`；`GET /forest/curriculum-imports/{import_id}/revert-preview`；`POST /forest/curriculum-imports/{import_id}/revert` | 先预览再确认；撤销按版本及使用冲突整批检查 |
-| 测验与复习 | `GET /courses/{course_id}/quizzes`；`POST /quizzes/{quiz_id}/attempts`；`GET /courses/{course_id}/quiz-mistakes`；`GET /courses/{course_id}/review-artifacts` | `quiz.py` 已注册；其他条目及字段以 Router/Schema 为准 |
-| 术语和反馈 | `POST /courses/{course_id}/terms/explain`；`GET/POST /courses/{course_id}/feedback`；`PATCH /courses/{course_id}/feedback/{feedback_id}` | `terms.py`、`feedback.py` 已注册，均受课程归属检查 |
+| 课程与 Notebook 生命周期 | `GET/POST /api/v1/courses`；`GET/POST /api/v1/courses/{course_id}/notebooks`；`POST /api/v1/notebooks/unbound`、`POST /api/v1/notebooks/{notebook_id}/bind`、`/unbind`、`/move`、`/restore`；`DELETE /api/v1/courses/{course_id}/notebooks/{notebook_id}` | 创建、绑定、移动、删除和恢复均写库并检查归属；课程有效 Notebook 最多 3 本，超限 409 `course_notebook_limit` |
+| 正文与历史 | `GET/PUT /api/v1/courses/{course_id}/notebooks/{notebook_id}/document`；`GET/PUT /api/v1/notebooks/unbound/{notebook_id}/document`；`GET /api/v1/notebooks/{notebook_id}/revisions`、`GET /api/v1/notebooks/{notebook_id}/revisions/{revision}`、`POST /api/v1/notebooks/{notebook_id}/revisions/{revision}/restore` | PUT 和恢复携带预期 revision；冲突 409，不得覆盖或自动重放。课程内历史另有 `/courses/{course_id}/notebooks/{notebook_id}/revisions` 同族路径 |
+| 来源与编辑建议 | `GET /api/v1/notebooks/{notebook_id}/blocks/{block_id}/sources`；`POST /api/v1/notebooks/{notebook_id}/edit-suggestions/selection`、`POST /api/v1/notebooks/{notebook_id}/edit-suggestions/{suggestion_id}/review`、`POST /api/v1/courses/{course_id}/notebook-edit-suggestions/apply-all` | 模型建议需审核，再受控应用；写入仍须版本保护 |
+| 资料上传与批次 | `POST /api/v1/notebooks/{notebook_id}/assets`、`POST /api/v1/notebooks/{notebook_id}/files`、`POST /api/v1/courses/{course_id}/materials`；`GET /api/v1/notebooks/{notebook_id}/upload-batches`、`GET /api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}`、`POST /api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}/complete` | 上传写 Asset/Material、批次输入及处理任务；`X-Upload-Batch-ID` 关联批次，资料路径可带 `Idempotency-Key`。同 Notebook 重复哈希默认 409；关闭批次后由协调器等待解析并安排生成 |
+| 资料解析与结果 | `GET /api/v1/notebooks/{notebook_id}/assets/{asset_id}/processing-jobs`、`GET /api/v1/assets/{asset_id}/parse-runs`、`GET /api/v1/assets/{asset_id}/document`、`GET /api/v1/jobs/{job_id}`；`POST /api/v1/assets/{asset_id}/parse-retries`、`/cancel-processing`；`POST /api/v1/materials/{material_id}/retry`、`/reparse` | 查询任务及 DocumentIR，重试新建尝试，取消更新任务状态；资料原文件直读失败不会自动切换标准 OCR |
+| 正文生成 | `POST /api/v1/notebooks/{notebook_id}/generation-jobs`；`GET /api/v1/notebooks/{notebook_id}/generation-jobs`、`GET /api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}`；`POST /api/v1/notebooks/{notebook_id}/generation-jobs/{job_id}/retry`、`/cancel` | 创建返回 202 并可用 `Idempotency-Key`；列表/详情读状态，重试和取消改变持久任务；正文写入受质量与 revision/CAS 保护 |
+| 森林与关系 | `GET /api/v1/forest`、`GET /api/v1/forest/courses/{course_id}/tree`、`GET/POST /api/v1/forest/relations`；`POST /api/v1/forest/courses/{course_id}/suggest-relations`、`/rank-relations`；`GET /api/v1/forest/jobs/{job_id}`、`POST /api/v1/forest/jobs/{job_id}/retry` | 关系修改写库；建议/排序创建持久任务，先查任务结果再使用；另有课程最新任务查询 |
+| 培养方案 | `POST /api/v1/forest/curriculum-imports`；`GET /api/v1/forest/curriculum-imports/{import_id}`；`POST /api/v1/forest/curriculum-imports/{import_id}/retry`、`/confirm`；`GET /api/v1/forest/curriculum-imports/{import_id}/revert-preview`、`POST /api/v1/forest/curriculum-imports/{import_id}/revert` | 创建后查询解析状态，预览再确认；撤销前查影响，版本或使用冲突时整批拒绝 |
+| 测验、术语、反馈 | `GET /api/v1/courses/{course_id}/quizzes`、`POST /api/v1/quizzes/{quiz_id}/attempts`、`GET /api/v1/courses/{course_id}/review-artifacts`；`POST /api/v1/courses/{course_id}/terms/explain`；`GET/POST /api/v1/courses/{course_id}/feedback`、`PATCH /api/v1/courses/{course_id}/feedback/{feedback_id}` | 尝试、复习更新、术语解释与反馈写入按 Router/Service 检查课程及主体范围 |
+| 会话与 Agent | `POST /api/v1/notebooks/{notebook_id}/conversations`、`GET /api/v1/conversations/{conversation_id}/messages`、`POST /api/v1/conversations/{conversation_id}/agent-messages` | Agent 返回 SSE；建流前校验会话及请求中的资料/Notebook 归属。Notebook 专属答疑在证据核验前只输出阶段状态，最终输出已核验结果；会话消息可持久化 |
+| 身份与管理 | `GET /api/v1/identity`；`GET /api/v1/identity/claim-events/{event_id}`；`GET/PUT /api/v1/admin/user-system/policy`、`GET /api/v1/admin/user-system/principals` | 管理路由需功能开关及管理员角色，关闭时 404；内部认领与主体同步接口只供可信服务调用，不应由浏览器直接请求 |
+| 配置与备份 | `GET /api/v1/config/capabilities`、`GET /api/v1/health`；`GET/PATCH /api/v1/settings`；`POST /api/v1/backups/export`、`/preview`、`/restore` | 运营设置与备份接口在 Gateway 普通会话代理处被拒绝；仅受控本地操作，恢复有隔离目标约束 |
 
-Gateway 的 `/api/auth/*` 由 Better Auth 处理；账户认领使用 `/api/v1/account/claims/*` 的授权、可用性、预览、确认、事件查询顺序，`confirm` 的 202 仅表示入队。`/api/v1/identity/deletion` 发起注销。Backend `/api/v1/admin/user-system/*` 受功能开关和管理员角色共同约束；内部认领/主体路由只供签名服务请求。Web API Client 在账户切换时报告 `ACCOUNT_CHANGED`，旧身份下的写请求不得自动重放。兼容 Router 虽仍注册，也不应据此为新功能选择旧正文路径。
-
-路由模块清单另包括 `feedback.py`、`terms.py`、`quiz.py`；精确字段、状态码和全部端点以 Router、Schema 与当前运行实例 OpenAPI 为准。
+表内用斜杠简写的同族末尾路径只为导航，精确方法、完整路径、请求体与响应码以源码和当前 OpenAPI 为准。资料来源上限以 `GET /api/v1/config/capabilities` 的当前值及服务端校验为准，不能把配置默认值当成所有路线的有效限制。
