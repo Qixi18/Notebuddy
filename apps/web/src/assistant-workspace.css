@@ -26,6 +26,8 @@
 .workspace-pet {
   grid-template-columns: 208px minmax(0, 1fr) auto;
   gap: 0;
+  /* 与总侧栏一致的列宽过渡：收起/展开平滑滑动 */
+  transition: grid-template-columns .2s ease;
 }
 
 .workspace-title {
@@ -1434,8 +1436,8 @@
 
 /* 标题：衬线 26；课程名退回无衬线小字，主次才分得开 */
 .assistant-page .workspace-title {
-  font-family: var(--ws-serif);
-  font-size: 26px;
+  font-family: var(--nb-sans);
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: 0;
   color: var(--ws-ink);
@@ -1462,7 +1464,7 @@
 /* 正文：15 / 1.85 —— 答案要比界面大一号，读起来才是「内容」 */
 .assistant-page .workspace-msg-content {
   color: #26392c;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.85;
 }
 
@@ -1875,3 +1877,265 @@
 .dismissed-list { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
 .dismissed-list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 8px; border-radius: 6px; background: var(--ws-tint-2, #f6f8f1); }
 .dismissed-title { color: var(--ws-faint, #8a9a86); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── 无会话欢迎主界面（参考图风格：居中大卡片 + 分类卡）────────────── */
+.assistant-welcome { display: flex; flex-direction: column; gap: 30px; width: min(100%, 860px); margin: 0 auto; padding: 76px 8px 40px; }
+.assistant-welcome-hero { text-align: center; }
+.assistant-welcome-eyebrow { margin: 0 0 12px; color: var(--nb-muted, #7c8a78); font-size: 14px; }
+.assistant-welcome-title { margin: 0; color: var(--nb-ink, #3d4c3e); font-size: clamp(22px, 3vw, 32px); font-weight: 600; line-height: 1.4; }
+
+.assistant-welcome-composer { position: relative; }
+.assistant-welcome-composer .workspace-composer { border: 1px solid var(--nb-line, #ddd8c8); border-radius: 16px; background: var(--nb-white, #fffefa); padding: 16px 18px 12px; }
+.assistant-welcome-composer .workspace-composer textarea { min-height: 92px; font-size: 14px; }
+.assistant-welcome-count { position: absolute; right: 18px; top: 108px; color: var(--nb-muted, #7c8a78); font-size: 11px; pointer-events: none; }
+
+.assistant-welcome-prompts-title { margin: 0 0 16px; color: var(--nb-ink, #3d4c3e); font-size: 16px; font-weight: 600; }
+.assistant-welcome-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 720px) { .assistant-welcome-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.assistant-welcome-card { --card-accent: var(--nb-sage, #7b916b); display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 16px; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 14px; background: var(--nb-white, #fffefa); text-align: left; cursor: pointer; }
+.assistant-welcome-card:hover { border-color: var(--card-accent); background: var(--blue-pale, #f7f8f3); }
+.assistant-welcome-card-mark { display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 9px; background: var(--blue-pale, #f7f8f3); color: var(--card-accent); font-size: 14px; font-weight: 600; }
+.assistant-welcome-card-title { color: var(--nb-ink, #3d4c3e); font-size: 14px; font-weight: 600; }
+.assistant-welcome-card-desc { color: var(--nb-muted, #7c8a78); font-size: 13px; line-height: 1.6; }
+.assistant-welcome-card.c-teal { --card-accent: #4f9a8a; }
+.assistant-welcome-card.c-blue { --card-accent: #5b7fae; }
+.assistant-welcome-card.c-amber { --card-accent: #b8860b; }
+.assistant-welcome-card.c-purple { --card-accent: #8a6bab; }
+
+/* ── 欢迎页双层输入区：堆叠卡片 ────────────────────────────────────── */
+/* 范围条是一张完整圆角的大卡；输入框同样是完整圆角，向上盖住它的下半部分。
+   两者等宽、都保留圆角，靠 z-index 形成层级。 */
+.assistant-welcome-compose-group { display: flex; flex-direction: column; }
+.assistant-page .workspace-context.is-scope-bar { padding: 0; border-bottom: 0; }
+.workspace-context.is-scope-bar .workspace-chip.workspace-scope {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 16px 26px;
+  border: 1px solid var(--nb-line, #ddd8c8);
+  border-radius: 16px;
+  background: var(--ws-tint, #e9eee4);
+  box-shadow: none;
+}
+.workspace-context.is-scope-bar .workspace-scope-icon { color: var(--nb-forest-deep, #2d4532); font-size: 15px; line-height: 1; }
+.workspace-context.is-scope-bar .workspace-scope-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nb-ink, #3d4c3e);
+  font-size: 14px;
+  font-weight: 600;
+}
+.workspace-context.is-scope-bar .workspace-scope-trigger strong { font-weight: 600; }
+.workspace-context.is-scope-bar .workspace-scope-course { margin-left: auto; color: var(--nb-muted, #7c8a78); font-size: 12px; }
+.workspace-context.is-scope-bar .workspace-scope-menu { top: calc(100% + 6px); left: 0; }
+
+/* 紧凑输入框：grid 把工具(chip)与发送(foot)并到同一行——欢迎页与对话底栏共用 */
+.workspace-composer.is-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 10px;
+  row-gap: 0;
+}
+.assistant-welcome-composer { position: relative; z-index: 1; margin-top: -14px; }
+.assistant-welcome-composer .workspace-composer.is-compact {
+  /* 去掉页面级 margin，让输入框与范围条等宽 */
+  margin: 0;
+  padding: 8px 16px 12px;
+  border: 1px solid var(--nb-line, #ddd8c8);
+  border-radius: 16px;
+}
+/* 无 scopeBar（兜底）时不需上盖 */
+.assistant-welcome-composer:first-child { margin-top: 0; }
+.is-compact .workspace-quick-actions { grid-column: 1; grid-row: 2; justify-content: flex-start; flex-wrap: wrap; gap: 6px; padding: 6px 0 0; }
+.is-compact textarea { grid-column: 1 / -1; grid-row: 1; min-height: 38px; font-size: 15px; }
+.is-compact .workspace-composer-foot { grid-column: 2; grid-row: 2; gap: 8px; margin-top: 6px; }
+.is-compact .workspace-composer-hint { display: none; }
+.is-compact .workspace-composer-count { color: var(--nb-muted, #7c8a78); font-size: 11px; white-space: nowrap; }
+/* ── 对话区右侧多轮历史轴：默认一条带刻度的竖线，hover 展开用户消息列表 ── */
+.assistant-page .workspace-chat { position: relative; }
+.thread-timeline {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 默认态：一列垂直堆叠的短横线（无贯穿竖线），当前一条高亮 */
+.thread-timeline-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 0;
+  background: none;
+}
+.thread-timeline-tick { width: 12px; height: 2px; border-radius: 2px; background: #c9c4ab; transition: background .15s ease, width .15s ease; }
+.thread-timeline-tick.is-active { background: var(--nb-sage, #7b916b); width: 16px; }
+/* 展开面板 */
+.thread-timeline-panel {
+  width: 0;
+  max-height: min(60vh, 420px);
+  overflow: hidden;
+  opacity: 0;
+  border-radius: 14px;
+  background: var(--nb-white, #fffefa);
+  box-shadow: 0 8px 28px #1c2b1f26;
+  transition: width .18s ease, opacity .18s ease;
+}
+.thread-timeline.is-open .thread-timeline-panel { width: 268px; opacity: 1; padding: 12px; }
+.thread-timeline-panel-title { margin: 0 0 10px; padding: 0 4px; color: var(--nb-muted, #7c8a78); font-size: 11px; text-align: right; }
+.thread-timeline-list { display: flex; flex-direction: column; gap: 6px; max-height: min(52vh, 360px); overflow-y: auto; }
+.thread-timeline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: #f5f4ee;
+  color: var(--nb-ink, #3d4c3e);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.thread-timeline-item:hover { background: var(--ws-tint, #e9eee4); }
+/* 仅当前所在的一轮带绿色高亮 */
+.thread-timeline-item.is-active { background: var(--ws-ok-bg, #e4ecd8); color: var(--nb-forest-deep, #233c2d); }
+.thread-timeline-item.is-active .thread-timeline-index { color: var(--nb-forest-deep, #233c2d); }
+.thread-timeline-index { flex: none; color: var(--nb-sage, #7b916b); font-weight: 600; }
+.thread-timeline-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── 对话区内容居中留白：对话内容与输入框同宽 ── */
+.assistant-page .workspace-thread,
+.assistant-page .workspace-chat-foot {
+  width: 100%;
+  max-width: 980px;
+  margin-inline: auto;
+  padding-inline: 8px;
+  box-sizing: border-box;
+}
+/* 底栏输入框去掉页面级 margin，真正与对话内容同宽 */
+.assistant-page .workspace-chat-foot .workspace-composer { margin-inline: 0; }
+
+/* 对话底栏：compact 的更窄变体（去掉整门课程按钮，上下更紧凑） */
+.workspace-composer.is-compact.is-dense { padding: 6px 14px 8px; }
+.is-dense textarea { min-height: 24px; }
+.is-dense .workspace-quick-actions { padding-top: 4px; }
+.is-dense .workspace-composer-foot { margin-top: 4px; }
+.is-dense .primary-button.is-round { width: 30px; height: 30px; min-height: 30px; }
+
+/* ── 会话侧栏可收起 ───────────────────────────────────────────────── */
+.assistant-page.workspace-pet.is-rail-collapsed { grid-template-columns: 44px minmax(0, 1fr) auto; }
+.assistant-page.is-rail-collapsed .workspace-rail { padding: 14px 6px 12px; align-items: center; }
+/* 收起态：头里的标签隐藏，折叠按钮保留并居中 */
+.assistant-page.is-rail-collapsed .workspace-rail-head { justify-content: center; padding: 0; }
+.assistant-page.is-rail-collapsed .workspace-rail-head .eyebrow { display: none; }
+/* 收起态：桌宠块与会话列表隐藏，只留一条竖排按钮 */
+.assistant-page.is-rail-collapsed .workspace-pet-block,
+.assistant-page.is-rail-collapsed .workspace-rail-scroll,
+.assistant-page.is-rail-collapsed .workspace-pet-anchor { display: none; }
+.workspace-rail-collapse {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  flex: none;
+  border: 1px solid var(--ws-line, #ddd8c8);
+  border-radius: 7px;
+  background: var(--nb-white, #fffefa);
+  color: var(--nb-ink, #3d4c3e);
+  font-size: 15px;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.workspace-rail-collapse:hover { border-color: var(--nb-sage, #7b916b); background: var(--blue-pale, #f7f8f3); }
+/* 与总侧栏一致：窄屏关闭过渡，避免抖动 */
+@media (max-width: 720px) {
+  .assistant-page.workspace-pet, .workspace-rail-collapse { transition: none; }
+}
+/* 栏头整行原在 ≥900px 被隐藏；这里恢复它，只为容纳折叠按钮。
+   放在文件末尾、与原规则同特异性，确保覆盖生效。 */
+.assistant-page .workspace-rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* 展开态恢复标签文字（原 ≥900px 规则只藏整行，没单独藏 eyebrow） */
+.assistant-page:not(.is-rail-collapsed) .workspace-rail-head .eyebrow { display: inline; }
+
+.is-compact .primary-button.is-round {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 15px;
+}
+
+/* 会话头：搜索靠右 */
+.assistant-page .workspace-conv-search {
+  border: 0;
+  background: none;
+  color: var(--nb-forest);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.assistant-page .workspace-conv-search:hover { background: var(--blue-light, #eef1e8); }
+/* 新对话：独立整行宽按钮 */
+.assistant-page .workspace-conv-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--nb-line, #ddd8c8);
+  border-radius: 999px;
+  background: var(--nb-white, #fffefa);
+  color: var(--nb-ink, #3d4c3e);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.assistant-page .workspace-conv-new:hover { border-color: var(--nb-sage, #7b916b); background: var(--blue-pale, #f7f8f3); }
+
+/* ── 顶栏会话标题：点击可重命名 ───────────────────────────────────── */
+.assistant-page .workspace-title-editable { cursor: pointer; border-bottom: 1px dashed transparent; }
+.assistant-page .workspace-title-editable:hover { border-bottom-color: var(--nb-sage, #7b916b); }
+.assistant-page .workspace-title-input {
+  font-family: var(--nb-sans);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ws-ink);
+  border: 0;
+  border-bottom: 2px solid var(--nb-sage, #7b916b);
+  background: transparent;
+  outline: none;
+  min-width: 0;
+  width: min(420px, 100%);
+  padding: 0;
+}
+
+/* 左栏「答疑桌宠」：用回原顶栏标题的衬线大字与深色，去掉 eyebrow 的红色 */
+.assistant-page .workspace-rail-head .eyebrow {
+  color: var(--ws-ink, #22392c);
+  font-family: var(--ws-serif);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0;
+}

@@ -73,19 +73,21 @@ async function renderReady() {
   return () => state.conv!
 }
 
-test('无历史会话时创建当前课程范围，不默认开启全局检索', async () => {
+test('无历史会话时不建空会话、不进历史，等首条消息再建', async () => {
   vi.mocked(api.listConversations).mockResolvedValueOnce([])
-  await renderReady()
-  await waitFor(() => expect(api.createConversation).toHaveBeenCalledWith('c1', '新对话', { scope: 'course' }))
+  const getConv = await renderReady()
+  expect(api.createConversation).not.toHaveBeenCalled()
+  expect(getConv().conversations).toEqual([])
+  expect(getConv().conversationId).toBeUndefined()
 })
 
-test('未分类 Notebook 会话直接按 Notebook ID 创建，不使用课程 ID', async () => {
+test('未分类 Notebook 无历史时不建会话，按 Notebook ID 读取历史', async () => {
   render(<NotebookHarness />)
   await waitFor(() => expect(state.conv?.ready).toBe(true))
   expect(api.listNotebookConversations).toHaveBeenCalledWith('book-unbound')
-  expect(api.createNotebookConversation).toHaveBeenCalledWith('book-unbound')
+  expect(api.createNotebookConversation).not.toHaveBeenCalled()
   expect(api.createConversation).not.toHaveBeenCalled()
-  expect(state.conv?.conversationId).toBe('conv-notebook')
+  expect(state.conv?.conversationId).toBeUndefined()
 })
 
 test('流式中切换会话：旧流被中止、agentRun 清空、busy 正常归还', async () => {
@@ -128,7 +130,7 @@ test('用户点停止（同会话内中断）：aborted 标记生效、busy 复�
   expect(getConv().agentRun?.aborted).toBe(true)
 })
 
-test('停止后再开新对话：agentRun 残留被清理、正常建会话', async () => {
+test('停止后再开新对话：agentRun 残留被清理、清空当前会话但不建会话不进历史', async () => {
   const getConv = await renderReady()
 
   await act(async () => {
@@ -138,10 +140,30 @@ test('停止后再开新对话：agentRun 残留被清理、正常建会话', as
   await waitFor(() => expect(getConv().busy).toBe(false))
   expect(getConv().agentRun?.aborted).toBe(true)
 
+  const createdBefore = (api.createConversation as ReturnType<typeof vi.fn>).mock.calls.length
   await act(async () => { await getConv().startNewConversation({ scope: 'global' }) })
   expect(getConv().agentRun).toBeNull()
   expect(getConv().pendingMessageId).toBeUndefined()
-  expect(getConv().conversationId).toBe('conv-b')
+  expect(getConv().conversationId).toBeUndefined()
+  expect(getConv().hasMessages).toBe(false)
+  /* 点新对话不落库：没调用 createConversation，历史仍是原来那一条 */
+  expect((api.createConversation as ReturnType<typeof vi.fn>).mock.calls.length).toBe(createdBefore)
+  expect(getConv().conversations.some((item) => item.id === 'conv-b')).toBe(false)
+})
+
+test('点新对话不建会话不进历史，发出第一条消息时才创建并加入历史', async () => {
+  const getConv = await renderReady()
+  expect(getConv().conversationId).toBe('conv-a')
+
+  await act(async () => { await getConv().startNewConversation({ scope: 'course' }) })
+  expect(getConv().conversationId).toBeUndefined()
+  expect(getConv().hasMessages).toBe(false)
+  expect(getConv().conversations.some((item) => item.id === 'conv-b')).toBe(false)
+
+  /* 首条消息发出：ensureConversation 此刻才创建会话并加入历史 */
+  await act(async () => { void getConv().askAgent('第一句', { scope: 'course' }) })
+  await waitFor(() => expect(getConv().conversationId).toBe('conv-b'))
+  expect(getConv().conversations.some((item) => item.id === 'conv-b')).toBe(true)
 })
 
 test('流式期间 startNewConversation 被单飞守门拦截（UI 同时禁用新对话按钮）', async () => {

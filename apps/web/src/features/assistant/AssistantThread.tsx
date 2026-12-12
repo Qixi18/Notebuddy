@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AssistantSource, ConversationMessage } from '../../types'
 import type { AgentSuggestion, AgentVerification } from '../../api/agentStream'
 import { modeLabels, noEvidenceLabels } from './answerMeta'
+import { ThreadTimeline } from './ThreadTimeline'
 import { AgentSteps } from './AgentSteps'
 import { AgentThinking } from './AgentThinking'
 import { AssistantMessageMarkdown } from './AssistantMessageContent'
@@ -300,6 +301,7 @@ export function AssistantThread({ ready, busy, messages, conversationId, persona
   }, [messages.length, busy, conversationId, liveLength])
 
   return (
+    <>
     <div className="workspace-thread" role="log" aria-live="polite" aria-busy={busy} aria-label="答疑对话" ref={threadRef}>
       {!ready ? <ThreadSkeleton /> : messages.length === 1 && messages[0].id === 'local-greeting' ? (
         <div className="workspace-welcome">
@@ -374,5 +376,7 @@ export function AssistantThread({ ready, busy, messages, conversationId, persona
 
       {extras}
     </div>
+    <ThreadTimeline messages={messages} threadRef={threadRef} />
+    </>
   )
 }

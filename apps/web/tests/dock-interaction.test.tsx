@@ -74,7 +74,8 @@ async function renderShell(initialEntry: string, overrides: Record<string, unkno
     { initialEntries: [initialEntry] },
   )
   render(<RouterProvider router={router} />)
-  if (initialEntry.endsWith('/assistant') === false && localStorage.getItem(DOCK_STORAGE.open) === 'true') {
+  const dockExpected = initialEntry !== '/recycle' && !initialEntry.endsWith('/assistant')
+  if (dockExpected && localStorage.getItem(DOCK_STORAGE.open) === 'true') {
     await screen.findByRole('complementary', { name: '课程学习助手' }, { timeout: 5000 })
   }
   return router
@@ -120,8 +121,8 @@ test('抽屉里的收起按钮把入口还给悬浮球，并记住收起状态',
   expect(localStorage.getItem(DOCK_STORAGE.open)).toBe('false')
 })
 
-test('悬浮球全局常驻：首页、知识森林、课程页、回收站都能唤起抽屉', async () => {
-  for (const pathname of ['/', '/forest', '/courses/c1/notebook', '/recycle']) {
+test('悬浮球全局常驻：首页、知识森林、课程页都能唤起抽屉', async () => {
+  for (const pathname of ['/', '/forest', '/courses/c1/notebook']) {
     localStorage.clear() // 每轮都从「收起」起步，否则上一轮的展开状态会让悬浮球不再渲染
     await renderShell(pathname)
     fireEvent.click(screen.getByRole('button', { name: '打开课程学习助手' }))
@@ -130,6 +131,24 @@ test('悬浮球全局常驻：首页、知识森林、课程页、回收站都�
     expect(localStorage.getItem(DOCK_STORAGE.open), pathname).toBe('true')
     cleanup()
   }
+})
+
+test('回收站不提供悬浮球与抽屉，且不改变记住的展开状态', async () => {
+  await renderShell('/recycle')
+  expect(screen.queryByRole('button', { name: '打开课程学习助手' })).toBeNull()
+  expect(document.querySelector('.assistant-dock')).toBeNull()
+  cleanup()
+
+  // 展开态进入回收站也只是不显示，不写回开关；离开后原样恢复
+  localStorage.setItem(DOCK_STORAGE.open, 'true')
+  await renderShell('/recycle')
+  expect(screen.queryByRole('button', { name: '打开课程学习助手' })).toBeNull()
+  expect(document.querySelector('.assistant-dock')).toBeNull()
+  expect(localStorage.getItem(DOCK_STORAGE.open)).toBe('true')
+  cleanup()
+
+  await renderShell('/courses/c1/notebook')
+  expect(document.querySelector('.assistant-dock')).toBeTruthy()
 })
 
 test('答疑页整页不提供悬浮球与抽屉（那一页本身就是完整助手）', async () => {

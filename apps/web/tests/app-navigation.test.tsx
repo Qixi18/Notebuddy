@@ -49,6 +49,7 @@ function renderWorkspace(initialEntry: string, documentDirty = false, overrides:
       { path: '/courses/c/notebooks/n', element: <p>Notebook 页面</p> },
       { path: '/forest', element: <p>知识森林页面</p> },
       { path: '/recycle', element: <p>回收站页面</p> },
+      { path: '/courses', element: <p>课程页面</p> },
       { path: '/courses/:courseId/assistant', element: <p>答疑页面</p> },
     ],
   }], { initialEntries: [initialEntry] })
@@ -91,4 +92,16 @@ test('侧栏「答疑桌宠」落到最近会话课程，与悬浮坞课程落�
   fireEvent.click(screen.getByRole('button', { name: '答疑桌宠' }))
   expect(await screen.findByText('答疑页面')).toBeTruthy()
   await waitFor(() => expect(router.state.location.pathname).toBe('/courses/c-visited/assistant'))
+})
+
+test('无课程时点侧栏「答疑桌宠」先确认，确认后才跳课程页', async () => {
+  const { router } = renderWorkspace('/forest', false, { courses: [] })
+
+  fireEvent.click(screen.getByRole('button', { name: '答疑桌宠' }))
+  expect(await screen.findByRole('heading', { name: '暂无课程' })).toBeTruthy()
+  expect(router.state.location.pathname).toBe('/forest')
+
+  fireEvent.click(screen.getByRole('button', { name: '前往课程' }))
+  expect(await screen.findByText('课程页面')).toBeTruthy()
+  await waitFor(() => expect(router.state.location.pathname).toBe('/courses'))
 })

@@ -15,7 +15,7 @@ export type ScopeNotebook = { id: string; title: string }
  * 学习目标不在这里设置：后端会按问题关键词自动推断（见 ai/discipline.py），
  * 界面恒定给一个默认值只会短路那条推断，已移除。
  */
-export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNotebookId, notebooks, onScopeChange, onSelectCourse, onSelectNotebook, summary, scopeMenuOpen, onScopeMenuChange, locked, lockHint, onLockedAttempt }: {
+export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNotebookId, notebooks, onScopeChange, onSelectCourse, onSelectNotebook, summary, scopeMenuOpen, onScopeMenuChange, locked, lockHint, onLockedAttempt, variant = 'inline', courseName }: {
   courses: Course[]
   scopeKind: 'global' | 'course' | 'notebook'
   scopeTargetId?: string
@@ -35,6 +35,10 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
   lockHint?: boolean
   /** 锁定态下点击范围 chip 的回调（弹出提示，而不是打开菜单） */
   onLockedAttempt?: () => void
+  /** scope-bar = 欢迎页顶部的深色课程条；inline = 对话页的普通 chip */
+  variant?: 'inline' | 'scope-bar'
+  /** scope-bar 变体右侧显示的课程名 */
+  courseName?: string
 }) {
   const [submenu, setSubmenu] = useState<'course' | 'notebook' | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -74,9 +78,9 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
   }
 
   return (
-    <div className="workspace-context" aria-label="提问上下文" ref={rootRef}>
+    <div className={`workspace-context${variant === 'scope-bar' ? ' is-scope-bar' : ''}`} aria-label="提问上下文" ref={rootRef}>
       <div className="workspace-chip workspace-scope">
-        <span>范围</span>
+        <span className="workspace-scope-icon" aria-hidden="true">{variant === 'scope-bar' ? '▤' : '范围'}</span>
         <button
           type="button"
           className={`workspace-scope-trigger${locked ? ' is-locked' : ''}`}
@@ -95,6 +99,10 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             )
             : <span className="workspace-scope-caret" aria-hidden="true">▾</span>}
         </button>
+
+        {variant === 'scope-bar' && courseName && (
+          <span className="workspace-scope-course">{courseName}</span>
+        )}
 
         {lockHint && (
           <span className="workspace-scope-lock-hint" role="status">
@@ -168,7 +176,7 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
 
       {/* 锁定预告：首条消息发出后范围就定死，把约束前置到用户做选择的那一刻，
           而不是等他自己改了范围却被后端静默忽略时才提示。 */}
-      {!locked ? (
+      {!locked && variant !== 'scope-bar' ? (
         <span className="workspace-scope-lock-tip">首条消息后范围将锁定</span>
       ) : null}
 

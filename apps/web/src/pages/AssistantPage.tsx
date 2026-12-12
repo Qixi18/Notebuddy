@@ -5,6 +5,7 @@ import { featurePath, useWorkspace } from '../components/AppLayout'
 import { TeacherCharacter, type TeacherStatus } from '../components/TeacherCharacter'
 import { api } from '../api'
 import { AssistantComposer } from '../features/assistant/AssistantComposer'
+import { AssistantWelcome, defaultWelcomeCards } from '../features/assistant/AssistantWelcome'
 import { AssistantContextBar, type ScopeNext, type ScopeNotebook } from '../features/assistant/AssistantContextBar'
 import { NotebookScopePanel, type NotebookScopeTarget } from '../features/assistant/NotebookScopePanel'
 import { NotebookEditSuggestionCards } from '../features/assistant/AgentCards'
@@ -12,16 +13,20 @@ import { useNotebookEditSuggestions } from '../features/assistant/useNotebookEdi
 import { AssistantThread } from '../features/assistant/AssistantThread'
 import { ConversationList, ConversationSearch } from '../features/assistant/ConversationList'
 import { MistakeBook } from '../features/assistant/MistakeBook'
+import { ConversationTitle } from '../features/assistant/ConversationTitle'
 import { TermDialog } from '../features/assistant/TermDialog'
 import { teacherPersonaMeta } from '../features/persona/personas'
 import { PetAvatar, type PetAvatarHandle } from '../features/pet/PetAvatar'
 import { usePetWideViewport } from '../features/pet/usePetViewport'
 import type { PetMode } from '../features/pet/petLayout'
 import { loadPetPlacement, savePetPlacement } from '../features/pet/petStorage'
+import { readStorage, writeStorage } from '../utils/safeStorage'
 import { reportQuestion } from '../features/pet/petEggs'
 import type { AskScope } from '../features/conversation/useConversation'
 import type { AgentScope } from '../api/agent'
 import type { AssistantSource } from '../types'
+
+const RAIL_COLLAPSED_KEY = 'notebuddy.assistant-rail-collapsed'
 
 /**
  * 答疑桌宠 · 三区工作台：
@@ -39,6 +44,8 @@ export function AssistantPage() {
     conversation,
   } = useWorkspace()
   const { askAgent, stopAgent, ready, busy, hasMessages, messages, renameConversation, deleteConversation, agentRun } = conversation
+  /* 当前会话对象：顶栏标题显示它，无会话时显示占位 */
+  const currentConversation = conversation.conversations.find((item) => item.id === conversation.conversationId)
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -75,6 +82,7 @@ export function AssistantPage() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [termOpen, setTermOpen] = useState(false)
   const [railDrawerOpen, setRailDrawerOpen] = useState(false)
+  const [railCollapsed, setRailCollapsed] = useState(() => readStorage(RAIL_COLLAPSED_KEY) === 'true')
   const [pendingInitialQuestion, setPendingInitialQuestion] = useState<string>()
   const [petMode, setPetMode] = useState<PetMode>(() => loadPetPlacement()?.mode ?? 'rail')
   const petWide = usePetWideViewport()
@@ -139,6 +147,8 @@ export function AssistantPage() {
     setNotebookTarget(undefined)
     notebookScopeActiveRef.current = false
   }, [courseId])
+
+  useEffect(() => { writeStorage(RAIL_COLLAPSED_KEY, String(railCollapsed)) }, [railCollapsed])
 
   useEffect(() => { void api.getWebSearchStatus().then(setWebStatus).catch(() => setWebStatus({ configured: false, status: 'unavailable' })) }, [])
 
@@ -324,6 +334,9 @@ export function AssistantPage() {
     [messages],
   )
   const hasAsked = messages.some((message) => message.role === 'user')
+  /* 空会话 = 还没有真实消息（初次进入、或点「新对话」后未输入）；agentRun 存在时保持对话视图 */
+  const isWelcome = !hasMessages && !agentRun
+  const welcomeCards = useMemo(() => defaultWelcomeCards(materials.length > 0), [materials.length])
   const teacherStatus: TeacherStatus = busy
     ? 'thinking'
     : lastAssistantMessage?.status === 'failed' ? 'error'
@@ -364,12 +377,22 @@ export function AssistantPage() {
   }, [lastAssistantMessage])
 
   return (
-    <div className="feature-page page-enter assistant-page workspace-pet">
+    <div className={`feature-page page-enter assistant-page workspace-pet${railCollapsed ? ' is-rail-collapsed' : ''}`}>
       <h1 className="workspace-sr-only">答疑桌宠</h1>
 
       <aside className={`workspace-rail${railDrawerOpen ? ' is-drawer-open' : ''}`} aria-label="桌宠与会话">
         <div className="workspace-rail-head">
-          <span className="eyebrow">DESK PET · 桌宠</span>
+          <span className="eyebrow">答疑桌宠</span>
+          <button
+            type="button"
+            className="workspace-rail-collapse"
+            aria-label={railCollapsed ? '展开会话侧栏' : '收起会话侧栏'}
+            aria-expanded={!railCollapsed}
+            title={railCollapsed ? '展开会话侧栏' : '收起会话侧栏'}
+            onClick={() => setRailCollapsed((value) => !value)}
+          >
+            <span aria-hidden="true">{railCollapsed ? '›' : '‹'}</span>
+          </button>
         </div>
 
         {/* PetAvatar 必须常挂载：浮层是它内部的 portal，放进条件分支会在切形态时连人一起卸载 */}
@@ -430,15 +453,22 @@ export function AssistantPage() {
             <span className="workspace-mini-label">会话</span>
             <button
               type="button"
-              className="workspace-conv-new"
-              disabled={busy || !courseId}
-              onClick={() => {
-                /* 新对话仅限当前课程；全局范围需要用户在上下文菜单显式选择。 */
-                changeScope({ kind: 'course' })
-                void conversation.startNewConversation({ scope: 'course' })
-              }}
-            >＋ 新对话</button>
+              className="workspace-conv-search"
+              onClick={() => setPaletteOpen(true)}
+              title="搜索会话（Ctrl+K）"
+              aria-label="搜索会话"
+            >⌕</button>
           </div>
+          <button
+            type="button"
+            className="workspace-conv-new"
+            disabled={busy || !courseId}
+            onClick={() => {
+              /* 新对话仅限当前课程；全局范围需要用户在上下文菜单显式选择。 */
+              changeScope({ kind: 'course' })
+              void conversation.startNewConversation({ scope: 'course' })
+            }}
+          >＋ 新对话</button>
           <ConversationList
             key={courseId}
             conversations={conversation.conversations}
@@ -459,7 +489,11 @@ export function AssistantPage() {
 
       <section className="workspace-chat" aria-label="课程答疑对话">
         <header className="workspace-topbar">
-          <h2 className="workspace-title">答疑桌宠</h2>
+          <ConversationTitle
+            title={currentConversation?.title ?? '新会话'}
+            canEdit={Boolean(currentConversation)}
+            onRename={(title) => currentConversation ? renameConversation(currentConversation.id, title) : false}
+          />
           <label className="workspace-course-switch">
             <span>切换课程</span>
             <select value={courseId ?? ''} onChange={(event) => switchCourse(event.target.value)} disabled={!courses.length}>
@@ -476,27 +510,11 @@ export function AssistantPage() {
             >会话</button>
             <button
               type="button"
-              className="workspace-topbar-search"
-              onClick={() => setPaletteOpen(true)}
-              title="搜索会话（Ctrl+K）"
-              aria-label="搜索会话"
-            >⌕</button>
-            <button
-              type="button"
               className="workspace-topbar-mistakes"
               onClick={() => setMistakesOpen(true)}
               title="错题本 · 本课程答错的题"
               aria-label="打开错题本"
             >复习</button>
-            <button
-              type="button"
-              className="primary-button workspace-topbar-new"
-              disabled={busy || !courseId}
-              onClick={() => {
-                changeScope({ kind: 'course' })
-                void conversation.startNewConversation({ scope: 'course' })
-              }}
-            >＋ 新对话</button>
           </div>
         </header>
 
@@ -506,6 +524,62 @@ export function AssistantPage() {
             notebook={notebookTarget}
             onExit={() => { setNotebookTarget(undefined); setScopeKind('course'); notebookScopeActiveRef.current = false }}
           />
+        ) : isWelcome ? (
+          <>
+        <AssistantWelcome
+            scopeBar={
+              <AssistantContextBar
+                courses={courses}
+                scopeKind={scopeKind}
+                scopeNotebookId={notebookTarget?.id}
+                notebooks={notebooks}
+                onScopeChange={changeScope}
+                onSelectNotebook={changeNotebook}
+                onSelectCourse={(id) => {
+                  if (id === courseId) changeScope({ kind: 'course' })
+                  else switchCourse(id)
+                  setScopeMenuOpen(false)
+                }}
+                summary={undefined}
+                scopeMenuOpen={scopeMenuOpen}
+                onScopeMenuChange={setScopeMenuOpen}
+                locked={false}
+                lockHint={false}
+                onLockedAttempt={flashScopeLockHint}
+                variant="scope-bar"
+                courseName={course?.name ?? '当前课程'}
+              />
+            }
+            courseName={course?.name ?? '当前课程'}
+            cards={welcomeCards}
+            draft={draft}
+            onDraftChange={setDraft}
+            onSubmit={send}
+            busy={busy}
+            onStop={() => stopAgent()}
+            placeholder={`问${persona.name}任何关于「${course?.name ?? '当前课程'}」的问题……`}
+            hint={`Enter 发送 · Shift+Enter 换行 · ${webStatus.configured ? '网络补充单独标注' : '只检索当前课程'}`}
+            scopeLabel={scopeLabel}
+            onScopeClick={() => setScopeMenuOpen((open) => !open)}
+            onTermClick={() => setTermOpen(true)}
+            onComposerFocus={() => petRef.current?.yieldFromRect(composerAreaRef.current?.getBoundingClientRect() ?? null)}
+            textareaRef={composerRef}
+            materials={scopeKind === 'course'
+              ? materials.filter((item) => item.status === 'completed').map((item) => ({ id: item.id, lecture_title: item.lecture_title }))
+              : undefined}
+            materialId={materialId}
+            onMaterialChange={setMaterialId}
+            learningMode={learningMode}
+            onLearningModeChange={setLearningMode}
+          >
+            {!courseContentLoading && materials.length === 0 && (
+              <div className="workspace-no-materials">
+                <span>这门课还没有可检索的资料。上传并解析课件后，回答才会引用课程内容。</span>
+                {courseId && <Link to={featurePath(courseId, 'materials')}>去上传课程资料 <span aria-hidden="true">→</span></Link>}
+              </div>
+            )}
+          </AssistantWelcome>
+          </>
         ) : (
           <>
         <AssistantContextBar
@@ -584,6 +658,9 @@ export function AssistantPage() {
             onMaterialChange={setMaterialId}
             learningMode={learningMode}
             onLearningModeChange={setLearningMode}
+            compact
+            dense
+            countLabel={`${draft.length} / 10,000`}
           />
         </div>
           </>

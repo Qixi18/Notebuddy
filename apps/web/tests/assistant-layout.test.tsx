@@ -94,7 +94,8 @@ function renderPage(overrides: {
     ],
     conversationId: 'conversationId' in overrides ? overrides.conversationId : 'conv-1' as string | undefined,
     messages: overrides.messages ?? [greeting],
-    hasMessages: overrides.hasMessages ?? false,
+    /* 与 useConversation 一致：hasMessages = 有真实历史消息（不含本地开场白） */
+    hasMessages: overrides.hasMessages ?? (overrides.messages ?? [greeting]).some((item) => item.id !== 'local-greeting'),
     busy: overrides.busy ?? false,
     ready: true,
     error: undefined as string | undefined,
@@ -232,14 +233,45 @@ test('助手页面渲染主对话区且隐藏旧的建议改动栏', () => {
   expect(screen.getByLabelText('提问上下文')).toBeTruthy()
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '切换课程' }).selectedOptions[0].text).toBe('数据结构与算法')
   expect(screen.getAllByText('整门课程').length).toBeGreaterThan(0)
-  expect(screen.getByText('可以从这里开始')).toBeTruthy()
+  /* 新会话未输入时显示欢迎主界面 */
+  expect(screen.getByText('按提示开始')).toBeTruthy()
 })
 
-test('欢迎态 starter 点击后填入输入框', () => {
-  renderPage()
+test('无会话时显示欢迎主界面，分类卡点击后填入输入框', () => {
+  renderPage({ conversationId: undefined, conversations: [] })
+  expect(screen.getByText(/问我任何关于「数据结构与算法」的问题/)).toBeTruthy()
+  expect(screen.getByText('按提示开始')).toBeTruthy()
+  /* 双层结构：顶部深色课程条（范围）+ 下方紧凑输入框 */
+  expect(document.querySelector('.workspace-context.is-scope-bar')).toBeTruthy()
+  expect(document.querySelector('.workspace-composer.is-compact')).toBeTruthy()
+  /* 范围条与输入框在同一个容器内、紧贴（不再分离在页面顶部） */
+  const group = document.querySelector('.assistant-welcome-compose-group')!
+  expect(group.querySelector('.workspace-context.is-scope-bar')).toBeTruthy()
+  expect(group.querySelector('.workspace-composer.is-compact')).toBeTruthy()
+  expect(document.querySelector('.workspace-scope-course')?.textContent).toBe('数据结构与算法')
   fireEvent.click(screen.getByRole('button', { name: /这门课最重要的三个概念是什么/ }))
   const textarea = screen.getByLabelText('课程问题') as HTMLTextAreaElement
   expect(textarea.value).toBe('这门课最重要的三个概念是什么？')
+})
+
+test('会话侧栏可收起与展开，状态持久化到 localStorage', () => {
+  localStorage.clear()
+  const { container } = renderPage()
+  const page = container.querySelector('.assistant-page')!
+  expect(page.classList.contains('is-rail-collapsed')).toBe(false)
+
+  const toggle = screen.getByRole('button', { name: '收起会话侧栏' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(toggle)
+
+  expect(page.classList.contains('is-rail-collapsed')).toBe(true)
+  expect(screen.getByRole('button', { name: '展开会话侧栏' }).getAttribute('aria-expanded')).toBe('false')
+  expect(localStorage.getItem('notebuddy.assistant-rail-collapsed')).toBe('true')
+
+  fireEvent.click(screen.getByRole('button', { name: '展开会话侧栏' }))
+  expect(page.classList.contains('is-rail-collapsed')).toBe(false)
+  expect(localStorage.getItem('notebuddy.assistant-rail-collapsed')).toBe('false')
+  localStorage.clear()
 })
 
 test('Enter 直接发送并走 agent 流式通道；Shift+Enter 只换行', async () => {
@@ -286,11 +318,64 @@ test('旧 Note 会话历史可见，但范围选择器不再提供 Note 写入�
   expect(screen.queryByText('锁定笔记', { exact: true })).toBeNull()
 })
 
+test('顶栏显示当前会话标题，点击可重命名', async () => {
+  const view = renderPage({ messages: [greeting, asked] })
+  /* 显示当前会话标题，而非写死的「答疑桌宠」 */
+  expect(screen.getByRole('button', { name: '红黑树的旋转规则' })).toBeTruthy()
+  expect(document.querySelector('.workspace-title')?.textContent).toBe('红黑树的旋转规则')
+
+  fireEvent.click(screen.getByRole('button', { name: '红黑树的旋转规则' }))
+  const input = screen.getByLabelText('会话标题') as HTMLInputElement
+  expect(input.value).toBe('红黑树的旋转规则')
+  fireEvent.change(input, { target: { value: '新的标题' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(view.conversation.renameConversation).toHaveBeenCalledWith('conv-1', '新的标题'))
+})
+
 test('「＋新对话」以当前课程范围新建，不继承全局选择', () => {
   const view = renderPage({ conversationId: undefined, conversations: [], messages: [] })
   pickGlobalScope()
   fireEvent.click(screen.getAllByRole('button', { name: /＋ 新对话/ })[0])
   expect(view.conversation.startNewConversation).toHaveBeenCalledWith({ scope: 'course' })
+})
+
+test('进入对话后底栏输入框紧凑化：无「整门课程」按钮、范围仍在顶部可选', () => {
+  renderPage({ messages: [greeting, answered] })
+  const foot = document.querySelector('.workspace-chat-foot')!
+  expect(foot.querySelector('.workspace-composer.is-compact.is-dense')).toBeTruthy()
+  /* 底栏不再有「整门课程」范围按钮 */
+  expect(foot.querySelector('.workspace-composer-tool')).toBeNull()
+  /* 顶部上下文条仍保留（有消息后范围锁定，title 会变成锁定提示） */
+  expect(document.querySelector('.workspace-context')).toBeTruthy()
+  expect(document.querySelector('.workspace-scope-trigger')).toBeTruthy()
+})
+
+test('多轮会话：右侧历史轴显示每次提问，hover 展开、点击定位到对应消息', () => {
+  const user2 = { ...asked, id: 'u2', content: '旋转的规则是什么？' }
+  renderPage({ messages: [greeting, asked, answered, user2, { ...answered, id: 'a2' }] })
+
+  const timeline = document.querySelector('.thread-timeline') as HTMLElement
+  expect(timeline).toBeTruthy()
+  /* 默认收起：只有刻度线，列表不展开 */
+  expect(timeline.classList.contains('is-open')).toBe(false)
+  expect(timeline.querySelectorAll('.thread-timeline-tick').length).toBe(2)
+  const items = timeline.querySelectorAll('.thread-timeline-item')
+  expect(items.length).toBe(2)
+  expect(items[0].textContent).toContain(asked.content)
+  expect(items[1].textContent).toContain(user2.content)
+  /* 只有当前所在的一条带绿色高亮，其余中性 */
+  expect(timeline.querySelectorAll('.thread-timeline-item.is-active').length).toBe(1)
+  expect(items[1].classList.contains('is-active')).toBe(true)
+
+  /* hover 展开 */
+  fireEvent.mouseEnter(timeline)
+  expect(timeline.classList.contains('is-open')).toBe(true)
+
+  /* 点击第二条：定位到 u2 的消息节点并闪烁高亮 */
+  fireEvent.click(items[1])
+  const target = document.querySelector('[data-message-id="u2"]') as HTMLElement
+  expect(target.classList.contains('is-flash')).toBe(true)
+  expect(timeline.classList.contains('is-open')).toBe(false)
 })
 
 test('回答正文不露出机器标记，点角标会定位并展开卡底依据', () => {
