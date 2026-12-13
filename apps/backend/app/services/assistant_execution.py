@@ -8,9 +8,11 @@ from app.ai.orchestrator import run_answer
 from app.ai.verified_answer import verify_answer
 from app.db.models import Conversation, ConversationMessage, Course
 from app.services.conversations import (
+    DEFAULT_CONVERSATION_TITLE,
     conversation_for_message,
     idempotent_assistant_message,
     material_for_conversation,
+    maybe_auto_name_conversation,
     normalize_conversation_scope,
     notebook_for_conversation,
     persist_assistant_message,
@@ -44,34 +46,50 @@ def send_conversation_message(
 
     if conversation.scope == "notebook":
         context = notebook_context or {}
-        notebook_for_conversation(db, conversation, context)
+        book = notebook_for_conversation(db, conversation, context)
         if material_id or page_number:
             raise ApplicationError(422, "Notebook 答疑不接受课程资料或页码覆盖范围")
+        was_default_title = conversation.title.strip() == DEFAULT_CONVERSATION_TITLE
         history = record_user_turn(
             db, conversation, question=question, learning_goal=learning_goal,
             idempotency_key=idempotency_key, scope=scope,
             note_id=note_id, note_title=note_title,
         )
+        fallback_title = conversation.title if was_default_title else None
         answer = execute_conversation_answer(
             db, conversation, question=question, history=history,
             learning_goal=learning_goal, allow_web=allow_web,
             notebook_revision=context["revision"],
         )
+        if fallback_title is not None and answer.status == "completed":
+            maybe_auto_name_conversation(
+                db, conversation, expected_fallback_title=fallback_title,
+                question=question, answer=answer.content, course_name=book.title,
+            )
         return conversation, answer
 
     material_for_conversation(db, conversation, material_id)
+    was_default_title = conversation.title.strip() == DEFAULT_CONVERSATION_TITLE
     history = record_user_turn(
         db, conversation, question=question, learning_goal=learning_goal,
         idempotency_key=idempotency_key,
         scope=normalize_conversation_scope(scope or conversation.scope),
         note_id=note_id, note_title=note_title,
     )
+    fallback_title = conversation.title if was_default_title else None
     answer = execute_conversation_answer(
         db, conversation, question=question, history=history,
         learning_goal=learning_goal, allow_web=allow_web,
         material_id=material_id, page_number=page_number,
         teacher_persona=teacher_persona,
     )
+    if fallback_title is not None and answer.status == "completed":
+        course = db.get(Course, conversation.course_id) if conversation.course_id else None
+        maybe_auto_name_conversation(
+            db, conversation, expected_fallback_title=fallback_title,
+            question=question, answer=answer.content,
+            course_name=course.name if course is not None else None,
+        )
     return conversation, answer
 
 

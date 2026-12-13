@@ -1,6 +1,6 @@
 import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState,
-  type ChangeEvent,
+  type ChangeEvent, type FormEvent,
 } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
@@ -14,6 +14,7 @@ import { buildExtensions } from './extensions'
 import { MathEditorDialog } from './MathEditorDialog'
 import { readRevisionSelection } from './revisionSelection'
 import { useNotebookBlockDrag } from './useNotebookBlockDrag'
+import { IconCallout, IconExample, IconMath, IconPlus, IconTable } from '../notebook-workspace/NotebookIcons'
 import './NotebookMath.css'
 import { markdownToNodes, newBlockId, type DocNode } from './document'
 
@@ -25,7 +26,7 @@ export type NotebookEditorHandle = {
   editor: Editor | null
   getContent: () => DocNode
   replaceContent: (doc: DocNode) => void
-  focusBlock: (blockId: string, alignment?: 'top') => void
+  focusBlock: (blockId: string, alignment?: 'top', highlight?: boolean) => void
   getSelection: () => SelectionAnchor | null
   getCurrentBlockId: () => string | undefined
   insertMarkdown: (text: string, position?: number) => void
@@ -72,12 +73,13 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
   onSelectionChange?: (selection: SelectionAnchor | null) => void
   onRequestAI?: (action: AIAction, text: string) => void
   onRequestRevision?: () => void
+  onViewBlockSources?: (blockId: string) => void
   onUploadImage: (file: File) => Promise<{ src: string; attachmentId?: string; assetId?: string } | null>
   onSaveShortcut?: () => void
   onReady?: (editor: Editor) => void
 }>(function NotebookEditor({
   initialContent, editable = true, onChange, onSelectionChange, onRequestAI,
-  onUploadImage, onSaveShortcut, onReady, onRequestRevision,
+  onUploadImage, onSaveShortcut, onReady, onRequestRevision, onViewBlockSources,
 }, ref) {
   const callbacks = useRef({ onChange, onSelectionChange, onRequestAI, onSaveShortcut, onReady, onUploadImage })
   callbacks.current = { onChange, onSelectionChange, onRequestAI, onSaveShortcut, onReady, onUploadImage }
@@ -93,6 +95,7 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
   const [activeNode, setActiveNode] = useState<{ pos: number; size: number } | null>(null)
   const [tableActive, setTableActive] = useState(false)
   const [math, setMath] = useState<MathTarget | null>(null)
+  const [linkDialog, setLinkDialog] = useState<{ value: string; error?: string } | null>(null)
   const [aiOpen, setAiOpen] = useState(false)
   const [aiMenuPlacement, setAiMenuPlacement] = useState({ above: false, alignStart: false })
   const [imageInsertError, setImageInsertError] = useState<string>()
@@ -300,14 +303,25 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
     const instance = editorRef.current
     if (!instance) return
     const previous = String(instance.getAttributes('link').href ?? '')
-    const href = window.prompt('链接地址（http:// 或 https://）', previous)
-    if (href === null) return
-    if (!href.trim()) { instance.chain().focus().extendMarkRange('link').unsetLink().run(); return }
-    if (!/^(https?:\/\/|mailto:)/i.test(href.trim())) {
-      window.alert('只支持 http、https 或 mailto 链接。')
+    setLinkDialog({ value: previous })
+  }
+
+  function submitLink(event: FormEvent) {
+    event.preventDefault()
+    const instance = editorRef.current
+    if (!instance || !linkDialog) return
+    const trimmed = linkDialog.value.trim()
+    if (!trimmed) {
+      instance.chain().focus().extendMarkRange('link').unsetLink().run()
+      setLinkDialog(null)
       return
     }
-    instance.chain().focus().extendMarkRange('link').setLink({ href: href.trim() }).run()
+    if (!/^(https?:\/\/|mailto:)/i.test(trimmed)) {
+      setLinkDialog({ ...linkDialog, error: '只支持 http://、https:// 或 mailto: 开头的链接。' })
+      return
+    }
+    instance.chain().focus().extendMarkRange('link').setLink({ href: trimmed }).run()
+    setLinkDialog(null)
   }
 
   function askAI(action: AIAction) {
@@ -326,7 +340,7 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
     replaceContent: (doc: DocNode) => {
       editor?.commands.setContent(doc as JSONContent, { emitUpdate: false })
     },
-    focusBlock: (blockId: string, alignment?: 'top') => {
+    focusBlock: (blockId: string, alignment?: 'top', highlight?: boolean) => {
       if (!editor) return
       let target: number | null = null
       editor.state.doc.forEach((node, offset) => {
@@ -337,6 +351,12 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
       if (target === null) return
       const position = Math.min(target, editor.state.doc.content.size)
       const block = editor.view.nodeDOM(position - 1)
+      if (highlight && block instanceof HTMLElement) {
+        block.classList.remove('nb-block-pulse')
+        void block.offsetWidth
+        block.classList.add('nb-block-pulse')
+        window.setTimeout(() => block.classList.remove('nb-block-pulse'), 2400)
+      }
       const canvas = editor.view.dom.closest<HTMLElement>('.notebook-document-canvas')
       if (alignment !== 'top' || !(block instanceof HTMLElement) || !canvas) {
         editor.chain().focus().setTextSelection(position).scrollIntoView().run()
@@ -490,7 +510,23 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
       </div>}
     </BubbleMenu>}
 
-    {editable && <div className="nb-edit-entry">
+    {editable && <div className="nb-edit-entry" role="toolbar" aria-label="快捷插入工具栏">
+      <div className="nb-quick-insert-group">
+        <button type="button" className={editor.isActive('heading', { level: 1 }) ? 'is-active' : ''}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()} title="一级标题">H1</button>
+        <button type="button" className={editor.isActive('heading', { level: 2 }) ? 'is-active' : ''}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} title="二级标题">H2</button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          onClick={() => editor.chain().focus().setCallout({ tone: 'tip', title: '重点提示' }).run()} title="插入重点卡片"><IconCallout /><span>重点</span></button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          onClick={() => editor.chain().focus().setExample({ title: '例题' }).run()} title="插入例题块"><IconExample /><span>例题</span></button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setMath({ block: true, latex: '', editing: false, pos: editor.state.selection.from, doc: editor.state.doc })} title="插入公式块"><IconMath /><span>公式</span></button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} title="插入 3×3 表格"><IconTable /><span>表格</span></button>
+      </div>
       <button ref={insertTrigger} className="nb-insert-trigger" type="button" aria-expanded={Boolean(slash && slash.from === slash.to)}
         aria-haspopup="listbox" aria-label="插入内容" title="插入内容，也可在正文输入 /"
         onMouseDown={(event) => event.preventDefault()} onClick={(event) => {
@@ -498,7 +534,7 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
           setBlockMenu(null)
           const pos = editor.state.selection.from
           setSlash({ query: '', from: pos, to: pos, index: 0, ...slashPosition(event.currentTarget.getBoundingClientRect(), filterSlashCommands('').length) })
-        }}><span aria-hidden="true">＋</span> 插入内容</button>
+        }}><IconPlus /><span>插入内容</span></button>
     </div>}
 
     {editable && <DragHandle
@@ -533,6 +569,15 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
       style={{ left: blockDrag.line.left, top: blockDrag.line.top, width: blockDrag.line.width }} />}
 
     {blockMenu && <div className="nb-block-menu" style={{ left: blockMenu.left, top: blockMenu.top }} role="menu" aria-label="内容块操作">
+      {onViewBlockSources && typeof blockMenuNode?.attrs?.blockId === 'string' && (
+        <>
+          <button type="button" role="menuitem" onClick={() => {
+            onViewBlockSources(String(blockMenuNode.attrs.blockId))
+            setBlockMenu(null)
+          }}>查看此段来源</button>
+          <span className="nb-menu-divider" aria-hidden="true" />
+        </>
+      )}
       <button type="button" role="menuitem" onClick={() => { editor.chain().focus().insertContentAt(blockMenu.pos, { type: 'paragraph' }).run(); setBlockMenu(null) }}>在上方插入</button>
       <button type="button" role="menuitem" onClick={() => { editor.chain().focus().insertContentAt(blockMenu.pos + blockMenu.size, { type: 'paragraph' }).run(); setBlockMenu(null) }}>在下方插入</button>
       <span className="nb-menu-divider" aria-hidden="true" />
@@ -576,5 +621,36 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
 
     {editable && math && <MathEditorDialog block={math.block} editing={math.editing} initialLatex={math.latex}
       onClose={closeMath} onConfirm={confirmMath} />}
+
+    {editable && linkDialog && <div className="nb-modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑链接"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) setLinkDialog(null) }}>
+      <form className="nb-modal nb-link-dialog" onSubmit={submitLink}>
+        <header className="nb-modal-head">
+          <h2>编辑链接</h2>
+          <button type="button" aria-label="关闭链接编辑" onClick={() => setLinkDialog(null)}>×</button>
+        </header>
+        <label className="nb-link-field">
+          <span>链接地址（留空则移除链接）</span>
+          <input
+            autoFocus
+            type="text"
+            value={linkDialog.value}
+            placeholder="https://example.com"
+            onChange={(event) => setLinkDialog({ value: event.target.value })}
+          />
+        </label>
+        {linkDialog.error && <p className="nb-gen-error" role="alert">{linkDialog.error}</p>}
+        <div className="nb-modal-actions">
+          <button type="button" onClick={() => setLinkDialog(null)}>取消</button>
+          {editor.isActive('link') && (
+            <button type="button" className="is-danger" onClick={() => {
+              editor.chain().focus().extendMarkRange('link').unsetLink().run()
+              setLinkDialog(null)
+            }}>移除链接</button>
+          )}
+          <button type="submit" className="primary-button">确定</button>
+        </div>
+      </form>
+    </div>}
   </div>
 })

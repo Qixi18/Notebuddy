@@ -92,6 +92,8 @@ export type ConversationState = {
   consumePendingMessage: () => void
   /** 重命名会话（右键菜单）；成功更新本地列表标题，返回是否成功 */
   renameConversation: (id: string, title: string) => Promise<boolean>
+  /** 使用 AI 根据会话内容自动命名主题；成功更新本地列表标题，返回是否成功 */
+  autoTitleConversation?: (id: string) => Promise<boolean>
   /** 删除整段会话（右键菜单）；删的是当前会话时切换到剩余最近一条，或清空等待下次新建 */
   deleteConversation: (id: string) => Promise<boolean>
   /** 开一段新对话（悬浮坞的「新建对话」）。后端没有删除接口，所以用新建代替清空 */
@@ -281,6 +283,19 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
       return true
     } catch (cause) {
       if (courseRef.current === courseId) setError(cause instanceof Error ? cause.message : '重命名失败')
+      return false
+    }
+  }, [courseId])
+
+  const autoTitleConversation = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const updated = await api.autoTitleConversation(id)
+      if (courseRef.current === courseId) {
+        setConversations((current) => current.map((item) => (item.id === id ? { ...item, title: updated.title } : item)))
+      }
+      return true
+    } catch (cause) {
+      if (courseRef.current === courseId) setError(cause instanceof Error ? cause.message : 'AI 自动命名失败')
       return false
     }
   }, [courseId])
@@ -676,5 +691,5 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     [history, conversationId, greeting],
   )
 
-  return { conversations, conversationId, messages, hasMessages: history.length > 0, busy, ready, error, agentRun, agentSuggestionsByMessage, pendingMessageId, selectConversation, consumePendingMessage, renameConversation, deleteConversation, startNewConversation, ask, askAgent, stopAgent }
+  return { conversations, conversationId, messages, hasMessages: history.length > 0, busy, ready, error, agentRun, agentSuggestionsByMessage, pendingMessageId, selectConversation, consumePendingMessage, renameConversation, autoTitleConversation, deleteConversation, startNewConversation, ask, askAgent, stopAgent }
 }

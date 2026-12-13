@@ -1,9 +1,34 @@
 import { useEffect, useState } from 'react'
 
-import { api } from '../api'
-import type { ProviderStatus } from '../api'
+import { api, ApiError } from '../api'
+import type { ProviderStatus, UserAiSettingsResponse } from '../api'
 import type { SettingsStatus } from '../types'
 import { readSidebarQuote, saveSidebarQuote } from '../features/navigation/sidebarQuote'
+
+function userSettingsToStatus(userSettings: UserAiSettingsResponse): SettingsStatus {
+  return {
+    deepseek: {
+      configured: userSettings.deepseek.configured,
+      masked_key: userSettings.deepseek.masked_key,
+      base_url: userSettings.deepseek.base_url,
+      model: userSettings.deepseek.model,
+      timeout_seconds: userSettings.deepseek.timeout_seconds,
+    },
+    embedding: { configured: false, masked_key: null, base_url: null, model: null, timeout_seconds: null },
+    vision: {
+      configured: false, masked_key: null, base_url: null, model: null, timeout_seconds: 60,
+      image_capability: { status: 'unconfigured', supports_image_input: false },
+    },
+    storage: { data_dir: '', database: '', max_upload_mb: 100, processing_route: 'llm' },
+    limits: {
+      allowed_extensions: ['.pdf', '.pptx', '.docx', '.png', '.jpg'],
+      editable_keys: ['DEEPSEEK_BASE_URL', 'DEEPSEEK_MODEL', 'DEEPSEEK_TIMEOUT_SECONDS', 'DEEPSEEK_API_KEY'],
+      secret_write_enabled: true,
+      token_required: false,
+    },
+    source: { env_path: '', env_exists: false, override_keys: [] },
+  }
+}
 
 type Draft = {
   DEEPSEEK_BASE_URL: string
@@ -64,6 +89,7 @@ export function useSettingsDraft() {
   const [testing, setTesting] = useState<ConnectiveProvider | null>(null)
   const [testResults, setTestResults] = useState<Partial<Record<ConnectiveProvider, ProviderStatus>>>({})
   const [error, setError] = useState<string>()
+  const [settingsScope, setSettingsScope] = useState<'operator' | 'user'>('operator')
   const [notice, setNotice] = useState<string>()
   const [sidebarQuote, setSidebarQuote] = useState(readSidebarQuote)
   const [originalSidebarQuote, setOriginalSidebarQuote] = useState(sidebarQuote)
@@ -76,12 +102,28 @@ export function useSettingsDraft() {
     try {
       setLoading(true)
       setError(undefined)
+      setSettingsScope('operator')
       const next = await api.getSettings()
       setStatus(next)
       const nextDraft = buildDraft(next)
       setDraft(nextDraft)
       setOriginal(nextDraft)
     } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 403 && typeof api.getUserAiSettings === 'function') {
+        try {
+          const userSettings = await api.getUserAiSettings()
+          const mapped = userSettingsToStatus(userSettings)
+          setSettingsScope('user')
+          setStatus(mapped)
+          const nextDraft = buildDraft(mapped)
+          setDraft(nextDraft)
+          setOriginal(nextDraft)
+          return
+        } catch (userError) {
+          setError(userError instanceof Error ? userError.message : '个人 AI 配置读取失败')
+          return
+        }
+      }
       setError(cause instanceof Error ? cause.message : '设置读取失败')
     } finally {
       setLoading(false)
@@ -128,16 +170,27 @@ export function useSettingsDraft() {
       let backup = ''
       let warn = ''
       if (Object.keys(updates).length > 0) {
-        const response = await api.updateSettings(updates, token || undefined)
-        setStatus(response.status)
-        const nextDraft = buildDraft(response.status)
-        setDraft(nextDraft)
-        setOriginal(nextDraft)
-        setSecrets(EMPTY_SECRETS)
-        setToken('')
-        savedCount = response.updated.length
-        backup = response.backup_path ? `，原配置已备份至 ${response.backup_path}` : ''
-        warn = response.warnings.length > 0 ? `　⚠ ${response.warnings.join('；')}` : ''
+        if (settingsScope === 'user') {
+          const response = await api.updateUserAiSettings(updates)
+          const mapped = userSettingsToStatus(response.status)
+          setStatus(mapped)
+          const nextDraft = buildDraft(mapped)
+          setDraft(nextDraft)
+          setOriginal(nextDraft)
+          setSecrets(EMPTY_SECRETS)
+          savedCount = response.updated.length
+        } else {
+          const response = await api.updateSettings(updates, token || undefined)
+          setStatus(response.status)
+          const nextDraft = buildDraft(response.status)
+          setDraft(nextDraft)
+          setOriginal(nextDraft)
+          setSecrets(EMPTY_SECRETS)
+          setToken('')
+          savedCount = response.updated.length
+          backup = response.backup_path ? `，原配置已备份至 ${response.backup_path}` : ''
+          warn = response.warnings.length > 0 ? `　⚠ ${response.warnings.join('；')}` : ''
+        }
       }
       if (quoteChanged) {
         const savedQuote = saveSidebarQuote(sidebarQuote)
@@ -170,21 +223,22 @@ export function useSettingsDraft() {
       setError(undefined)
       setNotice(undefined)
       const isDeepseek = provider === 'deepseek'
-      const result = await api.testConnectivity(
-        isDeepseek
-          ? {
-              provider,
-              api_key: secrets.DEEPSEEK_API_KEY.trim() || undefined,
-              base_url: draft?.DEEPSEEK_BASE_URL,
-              model: draft?.DEEPSEEK_MODEL,
-            }
-          : {
-              provider,
-              api_key: secrets.EMBEDDING_API_KEY.trim() || undefined,
-              base_url: draft?.EMBEDDING_BASE_URL,
-              model: draft?.EMBEDDING_MODEL,
-            },
-      )
+      const payload = isDeepseek
+        ? {
+            provider,
+            api_key: secrets.DEEPSEEK_API_KEY.trim() || undefined,
+            base_url: draft?.DEEPSEEK_BASE_URL,
+            model: draft?.DEEPSEEK_MODEL,
+          }
+        : {
+            provider,
+            api_key: secrets.EMBEDDING_API_KEY.trim() || undefined,
+            base_url: draft?.EMBEDDING_BASE_URL,
+            model: draft?.EMBEDDING_MODEL,
+          }
+      const result = settingsScope === 'user' && isDeepseek
+        ? await api.testUserAiConnectivity(payload)
+        : await api.testConnectivity(payload)
       setTestResults((current) => ({ ...current, [provider]: result }))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '连接测试失败')
@@ -195,7 +249,7 @@ export function useSettingsDraft() {
 
   return {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
-    error, setError, notice, changeCount, secretTouched,
+    error, setError, settingsScope, notice, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
     sidebarQuote, setSidebarQuote,
   }

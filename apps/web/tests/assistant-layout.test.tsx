@@ -102,6 +102,7 @@ function renderPage(overrides: {
     agentSuggestionsByMessage: (overrides.agentSuggestionsByMessage ?? {}) as never,
     selectConversation: vi.fn(async () => {}),
     renameConversation: vi.fn(async (_id: string, _title: string) => true),
+    autoTitleConversation: vi.fn(async (_id: string) => true),
     deleteConversation: vi.fn(async (_id: string) => true),
     startNewConversation: vi.fn(async () => {}),
     ask: overrides.ask ?? vi.fn(async () => true),
@@ -184,6 +185,11 @@ test('旧会话的菜单和删除确认都锚定该行，取消后恢复焦点',
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   expect(document.activeElement).toBe(trigger)
   expect(conversation.deleteConversation).not.toHaveBeenCalled()
+
+  fireEvent.contextMenu(row.querySelector('.workspace-conv-item')!)
+  fireEvent.click(screen.getByRole('menuitem', { name: 'AI 自动命名' }))
+  await waitFor(() => expect(conversation.autoTitleConversation).toHaveBeenCalledExactlyOnceWith('conv-0'))
+  expect(screen.queryByRole('menu', { name: '堆排序的时间复杂度 操作菜单' })).toBeNull()
 
   fireEvent.contextMenu(row.querySelector('.workspace-conv-item')!)
   fireEvent.click(screen.getByRole('menuitem', { name: '删除会话' }))

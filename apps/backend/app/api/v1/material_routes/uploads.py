@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Header, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.v1.material_routes.common import asset_read
@@ -14,6 +14,7 @@ from app.core.ownership import current_owner_id, owned_course, owned_notebook
 from app.db.database import get_db
 from app.schemas.api import UploadMaterialResponse
 from app.schemas.assets import AssetUploadRead
+from app.schemas.generation import NotebookUploadBatchComplete
 from app.services.asset_uploads import (
     upload_course_material,
     upload_notebook_asset,
@@ -68,10 +69,22 @@ async def upload_notebook_asset_route(
 
 @router.post("/notebooks/{notebook_id}/upload-batches/{batch_id}/complete")
 def complete_notebook_upload_batch(
-    notebook_id: str, batch_id: str, db: Session = Depends(get_db),
+    notebook_id: str,
+    batch_id: str,
+    payload: NotebookUploadBatchComplete | None = Body(default=None),
+    db: Session = Depends(get_db),
 ):
     _guard_notebook(db, notebook_id)
-    return complete_upload_batch(db, notebook_id, batch_id)
+    if payload is None:
+        return complete_upload_batch(db, notebook_id, batch_id)
+    return complete_upload_batch(
+        db,
+        notebook_id,
+        batch_id,
+        auto_generate=payload.auto_generate,
+        style=payload.style,
+        custom_instruction=payload.custom_instruction,
+    )
 
 
 @router.get("/notebooks/{notebook_id}/upload-batches/{batch_id}")

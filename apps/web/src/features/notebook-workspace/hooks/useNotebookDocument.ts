@@ -14,9 +14,31 @@ import type { NotebookIdentity } from '../adapters/notebookApiAdapter'
 
 /** 上传完成后刷新正文的结果：进度提示由生成侧根据它决定，避免两处互相调用。 */
 export type DocumentRefreshResult =
-  | { status: 'updated'; message: string }
+  | { status: 'updated'; message: string; firstNewBlockId?: string; addedBlockCount?: number }
   | { status: 'protected'; message: string }
   | { status: 'failed'; message: string }
+
+function collectTopLevelBlockIds(doc: DocNode): Set<string> {
+  const ids = new Set<string>()
+  for (const node of doc.content ?? []) {
+    const id = node.attrs?.blockId
+    if (typeof id === 'string' && id) ids.add(id)
+  }
+  return ids
+}
+
+function findFirstNewBlock(previousIds: Set<string>, nextDoc: DocNode): { firstNewBlockId?: string; addedBlockCount: number } {
+  const added = (nextDoc.content ?? []).filter((node) => {
+    const id = node.attrs?.blockId
+    return typeof id === 'string' && id && !previousIds.has(id)
+  })
+  const firstHeading = added.find((node) => node.type === 'heading')
+  const first = firstHeading ?? added[0]
+  return {
+    firstNewBlockId: typeof first?.attrs?.blockId === 'string' ? first.attrs.blockId : undefined,
+    addedBlockCount: added.length,
+  }
+}
 
 type NotebookDocumentApi = ReturnType<typeof import('../adapters/notebookApiAdapter').notebookApiAdapter>
 
@@ -152,6 +174,9 @@ export function useNotebookDocument({
     setOutline(await notebookApi.getNotebook())
   }
 
+  const contentRef = useRef<DocNode>(content)
+  contentRef.current = content
+
   /** 替换编辑器正文并同步 revision：所有「服务端正文变了」的路径都必须走这里。 */
   const applyServerDocument = useCallback((document: NotebookDocumentResponse) => {
     const normalized = normalizeDocument(document.content)
@@ -160,6 +185,7 @@ export function useNotebookDocument({
     setEditVersion((value) => value + 1)
     setDocumentWarning(document.warning ?? undefined)
     save.reset(normalized, document.revision, document.updated_at)
+    return normalized
   }, [editorRef, save.reset])
 
   /**
@@ -175,6 +201,7 @@ export function useNotebookDocument({
       return { status: 'protected', message: dirtyMessage }
     }
     try {
+      const previousIds = collectTopLevelBlockIds(contentRef.current)
       const latest = await notebookApi.getDocument()
       if (!pageActiveRef.current) return { status: 'failed', message: '页面已离开。' }
       if (save.isDirty()) {
@@ -182,7 +209,9 @@ export function useNotebookDocument({
         return { status: 'protected', message: dirtyMessage }
       }
       if (latest.revision > save.revision) {
-        applyServerDocument(latest)
+        const normalized = applyServerDocument(latest)
+        const diff = findFirstNewBlock(previousIds, normalized)
+        return { status: 'updated', message: '正文已更新。', ...diff }
       }
       return { status: 'updated', message: '正文已更新。' }
     } catch (cause) {

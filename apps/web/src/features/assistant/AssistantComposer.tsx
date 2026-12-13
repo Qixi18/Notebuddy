@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
  * - 课件收窄（P3）仅「整门课程」档由页面传入 materials 时显示——消息级参数，
  *   收窄不写会话 scope、不触发锁定，切档/切会话由页面负责复位。
  */
-export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange }: {
+export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange }: {
   draft: string
   onDraftChange: (draft: string) => void
   /** 返回 false 表示未发出（ busy / 空文本），调用方不清空草稿 */
@@ -17,9 +17,7 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
   onStop?: () => void
   placeholder: string
   hint: string
-  scopeLabel: string
-  onScopeClick: () => void
-  onTermClick: () => void
+  onTermClick?: () => void
   onComposerFocus: () => void
   textareaRef?: RefObject<HTMLTextAreaElement | null>
   /** 当前课程可选课件；不传（非 course 档 / 无课件）就不显示收窄控件 */
@@ -71,12 +69,14 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
 
   const pickedMaterial = materials?.find((item) => item.id === materialId)
   const showMaterialPicker = Boolean(materials?.length && onMaterialChange)
+  const hasQuickActions = Boolean(onLearningModeChange || showMaterialPicker || onTermClick)
 
   return (
     <form
       className="workspace-composer"
       onSubmit={handleSubmit}
     >
+      {hasQuickActions && (
       <div className="workspace-quick-actions">
           {onLearningModeChange && (
             <button
@@ -127,8 +127,11 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
               )}
             </div>
           )}
-          <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
+          {onTermClick && (
+            <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
+          )}
       </div>
+      )}
       <textarea
         ref={textareaRef}
         value={draft}
@@ -140,9 +143,6 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
         aria-label="课程问题"
       />
       <div className="workspace-composer-foot">
-        <button type="button" className="workspace-composer-tool" onClick={onScopeClick} title="修改提问范围">
-          {scopeLabel}
-        </button>
         <span className="workspace-composer-hint">{hint}</span>
         {busy && onStop ? (
           <button className="primary-button workspace-composer-stop" type="button" onClick={onStop}>

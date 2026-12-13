@@ -29,7 +29,7 @@ function isFailure(status: string | undefined): boolean {
 export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
-    error, setError, notice, changeCount, secretTouched,
+    error, setError, settingsScope, notice, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
     sidebarQuote, setSidebarQuote,
   } = useSettingsDraft()
@@ -71,7 +71,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             <section className="settings-section">
               <div className="settings-section-heading">
                 <span>DeepSeek</span>
-                <small>{status.deepseek.configured ? '已配置' : '未配置'}</small>
+                <small>{settingsScope === 'user' ? `仅当前账户生效 · ${status.deepseek.configured ? '已配置' : '未配置'}` : (status.deepseek.configured ? '已配置' : '未配置')}</small>
               </div>
               <label className="field">
                 <span>DeepSeek 服务地址</span>
@@ -166,7 +166,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             <p className="field-hint" id="sidebar-quote-hint">最多 {SIDEBAR_QUOTE_MAX_LENGTH} 个字符。留空恢复默认寄语。</p>
           </section>
 
-          {status && draft && (
+          {status && draft && settingsScope !== 'user' && (
             <details className="settings-details">
               <summary>高级设置</summary>
               {status.budget?.enabled === true && <section className="settings-section">

@@ -345,8 +345,6 @@ export function AssistantPage() {
       '我该怎么开始整理第一份课件？',
     ]
 
-  const scopeLabel = scopeKind === 'global' ? '全局可查' : '整门课程'
-
   function switchCourse(id: string) {
     if (!id || id === courseId) return
     setRailDrawerOpen(false)
@@ -389,19 +387,26 @@ export function AssistantPage() {
                 <TeacherCharacter status={teacherStatus} compact />
               </span>
               <div className="workspace-pet-identity-text">
-                <h2>{persona.name}</h2>
+                <div className="workspace-pet-identity-head">
+                  <h2>{persona.name}</h2>
+                  <button
+                    type="button"
+                    className="workspace-pet-floatout"
+                    onClick={() => changePetMode('float')}
+                    title="让桌宠浮到页面上，可任意拖动"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9.5 2.5h4v4M13.5 2.5L8 8M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
+                    </svg>
+                    <span>浮出</span>
+                  </button>
+                </div>
                 <p>{persona.title} · 教学助手</p>
               </div>
               <div className="workspace-pet-identity-foot">
                 <span className={`workspace-pet-status${busy ? ' is-busy' : ''}`} role="status" aria-live="polite">
-                  <i aria-hidden="true" />{statusCopy}
+                  <i aria-hidden="true" /><span>{statusCopy}</span>
                 </span>
-                <button
-                  type="button"
-                  className="workspace-pet-floatout"
-                  onClick={() => changePetMode('float')}
-                  title="让桌宠浮到页面上，可任意拖动"
-                >浮出 ⤢</button>
               </div>
             </div>
           )}
@@ -431,13 +436,19 @@ export function AssistantPage() {
             <button
               type="button"
               className="workspace-conv-new"
+              aria-label="＋ 新对话"
               disabled={busy || !courseId}
               onClick={() => {
                 /* 新对话仅限当前课程；全局范围需要用户在上下文菜单显式选择。 */
                 changeScope({ kind: 'course' })
                 void conversation.startNewConversation({ scope: 'course' })
               }}
-            >＋ 新对话</button>
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+              <span>新对话</span>
+            </button>
           </div>
           <ConversationList
             key={courseId}
@@ -447,6 +458,7 @@ export function AssistantPage() {
             busy={busy}
             error={conversation.error}
             onSelect={(id) => { setRailDrawerOpen(false); void conversation.selectConversation(id) }}
+            onAutoTitle={conversation.autoTitleConversation ? (id) => conversation.autoTitleConversation!(id) : undefined}
             onRename={(id, title) => conversation.renameConversation(id, title)}
             onDelete={(id) => conversation.deleteConversation(id)}
           />
@@ -480,7 +492,13 @@ export function AssistantPage() {
               onClick={() => setPaletteOpen(true)}
               title="搜索会话（Ctrl+K）"
               aria-label="搜索会话"
-            >⌕</button>
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="7.25" cy="7.25" r="4.75" />
+                <path d="m10.75 10.75 3 3" />
+              </svg>
+              <span>搜索</span>
+            </button>
             <button
               type="button"
               className="workspace-topbar-mistakes"
@@ -491,12 +509,18 @@ export function AssistantPage() {
             <button
               type="button"
               className="primary-button workspace-topbar-new"
+              aria-label="＋ 新对话"
               disabled={busy || !courseId}
               onClick={() => {
                 changeScope({ kind: 'course' })
                 void conversation.startNewConversation({ scope: 'course' })
               }}
-            >＋ 新对话</button>
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+              <span>新对话</span>
+            </button>
           </div>
         </header>
 
@@ -504,6 +528,8 @@ export function AssistantPage() {
           <NotebookScopePanel
             courseId={courseId}
             notebook={notebookTarget}
+            notebooks={notebooks}
+            onSelectNotebook={changeNotebook}
             onExit={() => { setNotebookTarget(undefined); setScopeKind('course'); notebookScopeActiveRef.current = false }}
           />
         ) : (
@@ -572,8 +598,6 @@ export function AssistantPage() {
             onStop={() => stopAgent()}
             placeholder={`问${persona.name}任何关于「${course?.name ?? '当前课程'}」的问题……`}
             hint={`Enter 发送 · Shift+Enter 换行 · ${webStatus.configured ? '网络补充单独标注' : '只检索当前课程'}`}
-            scopeLabel={scopeLabel}
-            onScopeClick={() => setScopeMenuOpen((open) => !open)}
             onTermClick={() => setTermOpen(true)}
             onComposerFocus={() => petRef.current?.yieldFromRect(composerAreaRef.current?.getBoundingClientRect() ?? null)}
             textareaRef={composerRef}

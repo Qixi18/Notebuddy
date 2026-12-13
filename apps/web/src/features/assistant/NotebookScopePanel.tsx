@@ -16,9 +16,11 @@ export type NotebookScopeTarget = { id: string; title: string; conversationId?: 
  * 课程/Notebook 绑定是 hook 级参数。这里用第二个 hook 实例挂到选中的 Notebook 上，
  * 复用同一套会话、SSE 与核验后发布链路，不复活旧 Note 会话，也不用伪 courseId。
  */
-export function NotebookScopePanel({ courseId, notebook, onExit }: {
+export function NotebookScopePanel({ courseId, notebook, notebooks = [], onSelectNotebook, onExit }: {
   courseId: string
   notebook: NotebookScopeTarget
+  notebooks?: Array<{ id: string; title: string }>
+  onSelectNotebook?: (notebookId: string) => void
   /** 退出 Notebook 范围，回到整门课程范围 */
   onExit: () => void
 }) {
@@ -80,15 +82,29 @@ export function NotebookScopePanel({ courseId, notebook, onExit }: {
 
   return (
     <>
-      <div className="workspace-context" aria-label="Notebook 提问上下文">
+      <div className="workspace-context workspace-context-notebook" aria-label="Notebook 提问上下文">
         <span className="workspace-chip workspace-scope">
           <span>范围</span>
-          <strong>Notebook《{notebook.title}》</strong>
+          <strong>笔记 · 《{notebook.title}》</strong>
         </span>
-        <span className="workspace-context-summary">
-          先读已保存正文（revision {revision ?? '读取中'}），再用该 Notebook 的原始资料核验；核验完成前不显示草稿。
+        <span className="workspace-scope-rev" title="只基于该笔记本已保存正文及其原始资料核验作答，不会修改正文">
+          已保存 · revision {revision ?? '…'}
         </span>
-        <button type="button" className="text-button" onClick={onExit}>切回整门课程</button>
+        <div className="workspace-context-actions">
+          {notebooks.length > 1 && onSelectNotebook ? (
+            <select
+              className="workspace-notebook-switch"
+              aria-label="切换笔记本"
+              value={notebook.id}
+              onChange={(event) => onSelectNotebook(event.target.value)}
+            >
+              {notebooks.map((item) => (
+                <option key={item.id} value={item.id}>{item.title}</option>
+              ))}
+            </select>
+          ) : null}
+          <button type="button" className="workspace-scope-exit" onClick={onExit}>切回整门课程</button>
+        </div>
       </div>
 
       {error ? <p className="workspace-error" role="alert">{error}</p> : null}
@@ -106,11 +122,6 @@ export function NotebookScopePanel({ courseId, notebook, onExit }: {
         suggestionsByMessage={conversation.agentSuggestionsByMessage}
         highlightMessageId={conversation.pendingMessageId}
         onHighlightConsumed={conversation.consumePendingMessage}
-        extras={(
-          <p className="workspace-inline-status" role="status">
-            本范围只读这本 Notebook：不会检索课程其他资料，也不会修改正文。
-          </p>
-        )}
       />
 
       <div className="workspace-chat-foot">
@@ -121,10 +132,7 @@ export function NotebookScopePanel({ courseId, notebook, onExit }: {
           busy={busy}
           onStop={() => stopAgent()}
           placeholder={`问这本《${notebook.title}》的问题……`}
-          hint="Enter 发送 · Shift+Enter 换行 · 回答经过证据核验后才显示"
-          scopeLabel={`Notebook《${notebook.title}》`}
-          onScopeClick={onExit}
-          onTermClick={() => undefined}
+          hint="Enter 发送 · Shift+Enter 换行 · 基于已保存正文与原资料核验"
           onComposerFocus={() => undefined}
           textareaRef={composerRef}
         />

@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { api } from '../api'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useWorkspace } from '../components/AppLayout'
-import type { AssetResource, Material } from '../types'
+import type { NotebookGenerationOptions } from '../types'
 import type { AIAction, NotebookEditorHandle, SelectionAnchor } from '../features/notebook-editor/NotebookEditor'
 import {
   countText, docToMarkdown, excerptAroundSelection, extractOutline, normalizeDocument, type DocNode,
@@ -24,7 +24,26 @@ import { useNotebookResources } from '../features/notebook-workspace/hooks/useNo
 import { SourceUploadPanel } from '../features/notebook-workspace/SourceUploadPanel'
 import { NotebookProcessingProgress } from '../features/notebook-workspace/NotebookProcessingProgress'
 import { SourceUploadNotice, useSourceUploadReadiness } from '../features/notebook-workspace/SourceUploadReadiness'
+import { NotebookGenerationModal, type GenerationModalMode } from '../features/notebook-workspace/NotebookGenerationModal'
+import { NotebookEmptyState } from '../features/notebook-workspace/NotebookEmptyState'
+import {
+  IconPlus, IconSidebarCollapse, IconSidebarExpand, IconSparkles, IconSplitView,
+} from '../features/notebook-workspace/NotebookIcons'
 import './NotebookPage.css'
+
+function fileTypeBadge(filename: string): string {
+  const ext = filename.split('.').pop()?.toUpperCase() ?? 'DOC'
+  return ext.slice(0, 4)
+}
+
+function isDocumentEmpty(doc: DocNode): boolean {
+  const blocks = doc.content ?? []
+  if (blocks.length === 0) return true
+  if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
+    return countText(doc) === 0
+  }
+  return false
+}
 
 const NotebookEditor = lazy(() => import('../features/notebook-editor/NotebookEditor').then(
   (module) => ({ default: module.NotebookEditor }),
@@ -78,15 +97,23 @@ function NotebookPageBody() {
   const resourcesRef = useRef<HTMLElement>(null)
   const resourcesToggle = useRef<HTMLButtonElement>(null)
   const [directoryOpen, setDirectoryOpen] = useState(true)
+  const [sidebarFocus, setSidebarFocus] = useState<'all' | 'directory' | 'materials'>('directory')
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false)
   const [activeBlockId, setActiveBlockId] = useState<string>()
   const [sourceBlockId, setSourceBlockId] = useState<string>()
+  const [sourcePreviewMode, setSourcePreviewMode] = useState<'split' | 'modal'>('split')
   const [revisionTarget, setRevisionTarget] = useState<{ selection: RevisionSelection; document: ProseMirrorNode } | 'pending'>()
+  const [pendingRevisionCount, setPendingRevisionCount] = useState(0)
   const [selection, setSelection] = useState<SelectionAnchor | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [generationModal, setGenerationModal] = useState<{ mode: GenerationModalMode; files?: File[] } | null>(null)
+  const [emptyDismissed, setEmptyDismissed] = useState(false)
+  const [canvasDragOver, setCanvasDragOver] = useState(false)
+  const [syncingProtected, setSyncingProtected] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const sourceImageInput = useRef<HTMLInputElement>(null)
   const editorRef = useRef<NotebookEditorHandle>(null)
+  const canvasRef = useRef<HTMLElement>(null)
 
   const doc = useNotebookDocument({
     notebookId, courseId, notebookApi, editorRef, onNotice: setNotice,
@@ -118,10 +145,11 @@ function NotebookPageBody() {
     restoreNotebookAsset, insertSourceAsset, uploadImage,
   } = resources
   const {
-    uploadBatch, setUploadBatch, uploadBatchId, setUploadBatchId, generationJob, setGenerationJob,
+    uploadBatch, uploadBatchId, setUploadBatchId, generationJob, setGenerationJob,
     generationBusy, generationError, setGenerationError, uploadProgress, setUploadProgress,
     uploadError, allowDuplicateUploads, setAllowDuplicateUploads,
-    pendingReadCount, generationStatusCoveredByToast, handleUploadMaterial: runUploadMaterial,
+    pendingReadCount, generationStatusCoveredByToast, uploadFilesWithOptions, startManualGeneration,
+    handleUploadMaterial: runUploadMaterial,
     retryUploadProgress: runRetryUploadProgress, retryGenerationJob, cancelGenerationJob,
   } = generation
 
@@ -131,8 +159,50 @@ function NotebookPageBody() {
 
   const retryUploadProgress = async () => {
     const outcome = await runRetryUploadProgress()
-    if (outcome === 'pick-file') void checkUploadReadiness(() => fileInput.current?.click())
+    if (outcome === 'pick-file') setGenerationModal({ mode: 'upload' })
   }
+
+  const refreshPendingRevisions = useCallback(async () => {
+    if (!notebookId || typeof api.listNotebookEditSuggestions !== 'function') return
+    try {
+      const rows = await api.listNotebookEditSuggestions(notebookId)
+      if (Array.isArray(rows)) {
+        const count = rows.filter((row) =>
+          row.status === 'pending' && row.operations.some((item) => item.op === 'replace_selection'),
+        ).length
+        setPendingRevisionCount(count)
+      }
+    } catch {
+      // Non-blocking badge fetch; ignore silently if endpoint unavailable.
+    }
+  }, [notebookId])
+
+  useEffect(() => {
+    if (!loaded || !notebookId) return
+    void refreshPendingRevisions()
+  }, [loaded, notebookId, refreshPendingRevisions])
+
+  /* 点击外部关闭资料项原生 details 操作菜单 */
+  useEffect(() => {
+    const dismissMaterialMenus = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      document.querySelectorAll<HTMLDetailsElement>('.notebook-document-material-actions[open]').forEach((menu) => {
+        if (!target || !menu.contains(target)) menu.open = false
+      })
+    }
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      document.querySelectorAll<HTMLDetailsElement>('.notebook-document-material-actions[open]').forEach((menu) => {
+        menu.open = false
+      })
+    }
+    document.addEventListener('mousedown', dismissMaterialMenus)
+    window.addEventListener('keydown', onEscape)
+    return () => {
+      document.removeEventListener('mousedown', dismissMaterialMenus)
+      window.removeEventListener('keydown', onEscape)
+    }
+  }, [])
 
   function openSelectionRevision() {
     const editor = editorRef.current?.editor
@@ -196,19 +266,119 @@ function NotebookPageBody() {
     return () => window.clearTimeout(timeout)
   }, [actionFeedback])
 
-  /* 从课程页首次进入时提前检查，文件选择仍由笔记页的按钮触发。 */
+  /* 从课程页「创建并上传」或「上传课程资料」进入时，自动打开上传与生成工作台。 */
   useEffect(() => {
     if (!uploadRequested || !loaded) return
     if (!isUnbound) void checkUploadReadiness()
+    setGenerationModal({ mode: 'upload' })
     const next = new URLSearchParams(searchParams)
     next.delete('upload')
     setSearchParams(next, { replace: true, state: navigationState })
   }, [checkUploadReadiness, isUnbound, loaded, navigationState, searchParams, setSearchParams, uploadRequested])
 
+  /* 正文滚动时自动联动高亮左侧目录当前章节（scroll-spy）。 */
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !editorReady || headings.length === 0) return
+    let frame = 0
+    const updateActiveHeading = () => {
+      frame = 0
+      const editorDom = editorRef.current?.editor?.view?.dom
+      if (!editorDom) return
+      const canvasTop = canvas.getBoundingClientRect().top
+      let currentId: string | undefined
+      for (const heading of headings) {
+        const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(heading.id)
+          : heading.id.replace(/["\\]/g, '\\$&')
+        const element = editorDom.querySelector<HTMLElement>(`[data-block-id="${escapedId}"]`)
+        if (!element) continue
+        const top = element.getBoundingClientRect().top - canvasTop
+        if (top <= 110) currentId = heading.id
+        else break
+      }
+      if (currentId) setActiveBlockId((previous) => (previous === currentId ? previous : currentId))
+    }
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(updateActiveHeading)
+    }
+    canvas.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      canvas.removeEventListener('scroll', onScroll)
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [editorReady, headings])
+
   const closeAssetPreview = () => {
     const next = new URLSearchParams(searchParams)
     next.delete('asset'); next.delete('page'); next.delete('run')
     setSearchParams(next, { replace: true, state: navigationState })
+  }
+
+  const openFirstSourcePreview = () => {
+    if (linkedAssetId) {
+      closeAssetPreview()
+      return
+    }
+    const firstAssetId = bookMaterials.find((item) => item.asset_id)?.asset_id
+      ?? assetResources.find((item) => item.role === 'source_material')?.id
+    if (!firstAssetId) {
+      showNotebookResources()
+      return
+    }
+    const next = new URLSearchParams(searchParams)
+    next.set('asset', firstAssetId)
+    next.delete('run')
+    next.set('page', '1')
+    setSourcePreviewMode('split')
+    setSearchParams(next, { replace: true, state: navigationState })
+  }
+
+  async function saveAndLoadGeneratedContent() {
+    if (syncingProtected) return
+    setSyncingProtected(true)
+    try {
+      const saved = await save.saveNow()
+      if (!saved) return
+      const outcome = await doc.refreshIfNewer()
+      if (outcome === 'updated') {
+        void doc.reloadOutline().catch(() => undefined)
+        setUploadProgress(null)
+        setNotice('已保存你的修改并载入最新生成的笔记内容。')
+      } else if (outcome === 'unchanged') {
+        setUploadProgress(null)
+        setNotice('已保存当前修改，正文已是最新版本。')
+      } else {
+        setNotice('已保存修改，但载入最新正文失败，请刷新页面核对。')
+      }
+    } finally {
+      setSyncingProtected(false)
+    }
+  }
+
+  async function handleModalSubmitUpload(
+    files: File[],
+    options: NotebookGenerationOptions & { allowDuplicate: boolean },
+  ) {
+    const ok = await uploadFilesWithOptions(files, options)
+    if (ok) setResourcesOpen(true)
+    return ok
+  }
+
+  async function handleModalSubmitExisting(
+    assetIds: string[],
+    options: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'>,
+    fileNames: string[],
+  ) {
+    return startManualGeneration(assetIds, options, fileNames)
+  }
+
+  function handleCanvasDrop(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    setCanvasDragOver(false)
+    const dropped = Array.from(event.dataTransfer.files ?? [])
+    if (dropped.length) setGenerationModal({ mode: 'upload', files: dropped })
   }
 
   const bridgeValue = useMemo<NotebookBridgeValue | null>(() => notebookId && loaded ? {
@@ -267,6 +437,7 @@ function NotebookPageBody() {
 
   function showNotebookResources() {
     setLeftPanelCollapsed(false)
+    setSidebarFocus((current) => (current === 'directory' ? 'all' : current))
     setResourcesOpen(true)
     const count = bookMaterials.length + sourceImages.length
     setActionFeedback({ message: count ? `已展开本篇资料，共 ${count} 项。` : '这篇笔记还没有上传原始资料。' })
@@ -299,6 +470,16 @@ function NotebookPageBody() {
         : displaySaveState === 'unsaved' ? titleDirty ? '名称待保存' : '待保存'
           : `已保存${lastEditedAt ? ` ${clock(lastEditedAt)}` : ''}`
 
+  const sourceMaterialCount = bookMaterials.length || assetResources.filter((item) => item.role === 'source_material').length
+  const showEmptyLaunchpad = loaded && !emptyDismissed && isDocumentEmpty(content) && !uploadProgress && !['pending', 'processing'].includes(generationJob?.status ?? '')
+  const activeLinkedAsset = linkedAssetId && assetResourcesLoaded && notebookId
+    ? assetResources.find((item) => item.id === linkedAssetId && item.role === 'source_material')
+    : undefined
+  const showSplitSourcePreview = Boolean(linkedAssetId && assetResourcesLoaded && notebookId && activeLinkedAsset && sourcePreviewMode === 'split')
+  const showModalSourcePreview = Boolean(linkedAssetId && assetResourcesLoaded && notebookId && (!activeLinkedAsset || sourcePreviewMode === 'modal'))
+  const hasReadySources = bookMaterials.some((item) => item.status === 'completed' && Boolean(item.asset_id))
+    || assetResources.some((item) => item.role === 'source_material' && item.state === 'ready')
+
   return <div className="notebook-document-page">
     <header className="notebook-document-topbar">
       <Link className="notebook-document-back" to={back.path} aria-label={`返回${back.title}`}>← <span>{back.title}</span></Link>
@@ -314,24 +495,44 @@ function NotebookPageBody() {
         <span className={`notebook-document-save-status notebook-document-save-${displaySaveState}`} role="status" aria-live="polite">
           <span aria-hidden="true" />{saveLabel}
         </span>
+        {sourceMaterialCount > 0 && (
+          <button
+            type="button"
+            className={`notebook-document-top-pill${linkedAssetId ? ' is-active' : ''}`}
+            onClick={openFirstSourcePreview}
+            title={linkedAssetId ? '关闭资料对照面板' : '分屏对照原始资料'}
+          >
+            <IconSplitView /> 资料对照
+          </button>
+        )}
+        {pendingRevisionCount > 0 && (
+          <button
+            type="button"
+            className="notebook-document-top-pill is-highlight"
+            onClick={() => setRevisionTarget('pending')}
+            title={`有 ${pendingRevisionCount} 条待审 AI 修订`}
+          >
+            待审修订 <span className="notebook-document-badge">{pendingRevisionCount}</span>
+          </button>
+        )}
         <div className="notebook-document-history-actions" role="group" aria-label="撤销与重做">
           <button type="button" onClick={() => editorRef.current?.undo()} title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
           <button type="button" onClick={() => editorRef.current?.redo()} title="重做（Ctrl+Shift+Z）" aria-label="重做">↷</button>
         </div>
         <NotebookActionsMenu key={notebookId} actions={[
-          { label: '立即保存', run: () => void save.saveNow() },
-          { label: '历史版本', run: () => setHistoryOpen(true) },
-          { label: 'AI 修订', run: openSelectionRevision, disabled: !editorReady },
-          { label: '待审修订', run: () => setRevisionTarget('pending') },
-          { label: '导出 Markdown', run: exportMarkdown },
-          { label: '导出 PDF', run: exportPdf, disabled: !editorReady },
-          { label: '复制笔记链接', run: copyNotebookLink },
-          { label: '查看此段来源', disabled: !editorReady, run: () => {
+          { label: '立即保存', group: '文档', shortcut: 'Ctrl+S', run: () => void save.saveNow() },
+          { label: '历史版本', group: '文档', run: () => setHistoryOpen(true) },
+          { label: 'AI 修订', group: 'AI 与溯源', run: openSelectionRevision, disabled: !editorReady },
+          { label: '待审修订', group: 'AI 与溯源', run: () => setRevisionTarget('pending') },
+          { label: '导出 Markdown', group: '导出与分享', run: exportMarkdown },
+          { label: '导出 PDF', group: '导出与分享', run: exportPdf, disabled: !editorReady },
+          { label: '复制笔记链接', group: '导出与分享', run: copyNotebookLink },
+          { label: '查看此段来源', group: '来源与资料', disabled: !editorReady, run: () => {
             const blockId = editorRef.current?.getCurrentBlockId()
             if (blockId) setSourceBlockId(blockId)
             else setNotice('请先在正文点选要核对的段落。')
           } },
-          { label: '查看本篇资料', run: showNotebookResources },
+          { label: '查看本篇资料', group: '来源与资料', run: showNotebookResources },
         ]} />
       </div>
       {actionFeedback && <div className="notebook-document-action-toast" role="status">
@@ -343,27 +544,39 @@ function NotebookPageBody() {
       </div>}
     </header>
 
-    {notice && <div className="notebook-document-notice" role="status">{notice}<button type="button" onClick={() => setNotice(undefined)} aria-label="关闭提示">×</button></div>}
-    {uploadBatch?.relation_jobs?.map(item => <div className="notebook-document-notice" role="status" key={item.id}>知识联系：{item.status === 'completed' ? '藤蔓分析完成' : item.status === 'failed' ? item.error_message ?? '分析失败，笔记已保留' : '正在分析藤蔓关系'}{item.status === 'failed' && <button type="button" onClick={() => {
-      void api.retryForestJob(item.id).then(() => api.getNotebookUploadBatch(notebookId!, uploadBatch.id)).then(setUploadBatch).catch(cause => setMaterialActionError(String(cause)))
-    }}>重试联系分析</button>}</div>)}
-    {save.error && <div className="notebook-document-banner is-error" role="alert">
-      <span>{save.error}</span>
-      {save.state === 'conflict'
-        ? <div><button type="button" onClick={() => save.setConflictOpen(true)}>处理冲突</button><button type="button" onClick={() => void showServerVersion()}>查看服务器版本</button><button type="button" onClick={() => void copyDraft()}>复制本地草稿</button></div>
-        : <button type="button" onClick={() => save.retry()}>重试保存</button>}
-    </div>}
-    {draftFound && <div className="notebook-document-banner" role="status">
-      <span>发现 {clock(draftFound.updatedAt)} 的本地草稿，与服务器版本不同。</span>
-      <div><button type="button" onClick={restoreDraft}>恢复草稿</button><button type="button" onClick={() => void discardDraft()}>忽略</button></div>
-    </div>}
-    {documentWarning && <div className="notebook-document-banner" role="alert">{documentWarning}</div>}
-    {imageError && <div className="notebook-document-banner is-error" role="alert">{imageError}<button type="button" onClick={() => setImageError(undefined)}>关闭</button></div>}
+    {(notice || save.error || draftFound || documentWarning || imageError) && (
+      <div className="notebook-document-alerts">
+        {notice && <div className="notebook-document-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice(undefined)} aria-label="关闭提示">×</button></div>}
+        {save.error && <div className="notebook-document-banner is-error" role="alert">
+          <span>{save.error}</span>
+          {save.state === 'conflict'
+            ? <div><button type="button" onClick={() => save.setConflictOpen(true)}>处理冲突</button><button type="button" onClick={() => void showServerVersion()}>查看服务器版本</button><button type="button" onClick={() => void copyDraft()}>复制本地草稿</button></div>
+            : <button type="button" onClick={() => save.retry()}>重试保存</button>}
+        </div>}
+        {draftFound && <div className="notebook-document-banner" role="status">
+          <span>发现 {clock(draftFound.updatedAt)} 的本地草稿，与服务器版本不同。</span>
+          <div><button type="button" onClick={restoreDraft}>恢复草稿</button><button type="button" onClick={() => void discardDraft()}>忽略</button></div>
+        </div>}
+        {documentWarning && <div className="notebook-document-banner" role="alert">{documentWarning}</div>}
+        {imageError && <div className="notebook-document-banner is-error" role="alert"><span>{imageError}</span><button type="button" onClick={() => setImageError(undefined)}>关闭</button></div>}
+      </div>
+    )}
 
-    <div className={`notebook-document-workspace${leftPanelCollapsed ? ' is-left-panel-collapsed' : ''}`}>
+    <div className={`notebook-document-workspace${leftPanelCollapsed ? ' is-left-panel-collapsed' : ''}${showSplitSourcePreview ? ' has-source-split' : ''}`}>
       <aside className="notebook-document-sidebar" aria-label="资料与目录">
-        <div className="notebook-document-sidebar-heading"><span>资料与目录</span><button type="button" aria-label={leftPanelCollapsed ? '展开资料与目录' : '收起资料与目录'} aria-expanded={!leftPanelCollapsed} onClick={() => setLeftPanelCollapsed((value) => !value)}>{leftPanelCollapsed ? '»' : '«'}</button></div>
-        <section className="notebook-document-sidebar-section notebook-document-sidebar-directory">
+        <div className="notebook-document-sidebar-heading">
+          <span>资料与目录</span>
+          <button type="button" aria-label={leftPanelCollapsed ? '展开资料与目录' : '收起资料与目录'} aria-expanded={!leftPanelCollapsed} onClick={() => setLeftPanelCollapsed((value) => !value)}>
+            {leftPanelCollapsed ? <IconSidebarExpand /> : <IconSidebarCollapse />}
+          </button>
+        </div>
+        <div className="notebook-sidebar-filter" role="group" aria-label="侧栏视图切换">
+          <button type="button" className={sidebarFocus === 'all' ? 'is-active' : ''} onClick={() => { setSidebarFocus('all'); setDirectoryOpen(true); setResourcesOpen(true) }}>全部</button>
+          <button type="button" className={sidebarFocus === 'directory' ? 'is-active' : ''} onClick={() => { setSidebarFocus('directory'); setDirectoryOpen(true) }}>目录{headings.length ? ` ${headings.length}` : ''}</button>
+          <button type="button" className={sidebarFocus === 'materials' ? 'is-active' : ''} onClick={() => { setSidebarFocus('materials'); setResourcesOpen(true) }}>资料{sourceMaterialCount ? ` ${sourceMaterialCount}` : ''}</button>
+        </div>
+
+        <section className={`notebook-document-sidebar-section notebook-document-sidebar-directory${sidebarFocus === 'materials' ? ' is-hidden-by-filter' : ''}${sidebarFocus === 'directory' ? ' is-expanded-focus' : ''}`}>
           <button className="notebook-document-section-toggle" type="button" aria-expanded={directoryOpen} onClick={() => setDirectoryOpen((value) => !value)}>
             <strong>笔记目录</strong><small>{headings.length ? `${headings.length} 个标题` : '随标题更新'}</small><span className={`notebook-document-section-chevron${directoryOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
           </button>
@@ -381,62 +594,90 @@ function NotebookPageBody() {
             >{heading.text}</button>) : <p className="notebook-document-sidebar-empty">正文标题会显示在这里</p>}
           </nav>}
         </section>
+
         {isUnbound ? <SourceUploadPanel notebookId={notebookId} onOpenSettings={openSettings ?? undefined}
-          onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <>
+          onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <div className="notebook-sidebar-upload-card">
         <input ref={fileInput} className="notebook-document-file-input" type="file" accept=".pptx,.pdf,.docx" multiple onChange={(event) => void handleUploadMaterial(event)} aria-label="选择课程资料" />
+        <input ref={sourceImageInput} className="notebook-document-file-input" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={(event) => void handleUploadSourceImage(event)} aria-label="选择原始图片资料" />
 
         {pendingReadCount > 0 && !uploadProgress && <NotebookProcessingProgress phase="parsing" batch={uploadBatch} />}
-        <input ref={sourceImageInput} className="notebook-document-file-input" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={(event) => void handleUploadSourceImage(event)} aria-label="选择原始图片资料" />
         <button className="notebook-document-upload" type="button" disabled={busy || uploadReadiness === 'checking'}
-          onClick={() => void checkUploadReadiness(() => fileInput.current?.click())}>
-          <span aria-hidden="true">＋</span>{uploadProgress?.phase === 'uploading' ? '上传中…' : '上传资料'}
+          onClick={() => setGenerationModal({ mode: 'upload' })}>
+          <IconPlus width={16} height={16} />{uploadProgress?.phase === 'uploading' ? '上传中…' : '上传资料'}
         </button>
-        <SourceUploadNotice status={uploadReadiness} onOpenSettings={openSettings ?? undefined} />
-        <label className="notebook-document-duplicate-option">
-          <input type="checkbox" checked={allowDuplicateUploads}
-            onChange={(event) => setAllowDuplicateUploads(event.target.checked)} />
-          相同文件也作为新资料导入
-        </label>
-        </>}
+        {hasReadySources && (
+          <button type="button" className="notebook-sidebar-mini-btn is-full" disabled={busy || generationBusy}
+            title="基于本篇已解析资料重新或补充生成笔记"
+            onClick={() => setGenerationModal({ mode: 'existing' })}>
+            <IconSparkles /><span>生成笔记</span>
+          </button>
+        )}
+        <SourceUploadNotice compact status={uploadReadiness} onOpenSettings={openSettings ?? undefined} />
+        <details className="notebook-upload-advanced">
+          <summary>高级上传选项</summary>
+          <label className="notebook-document-duplicate-option">
+            <input type="checkbox" checked={allowDuplicateUploads}
+              onChange={(event) => setAllowDuplicateUploads(event.target.checked)} />
+            相同文件也作为新资料导入
+          </label>
+        </details>
+        </div>}
+
         {uploadError && <p className="notebook-document-sidebar-error" role="alert">{uploadError}</p>}
         {assetUploadError && <p className="notebook-document-sidebar-error" role="alert">{assetUploadError}</p>}
         {generationError && <p className="notebook-document-sidebar-error" role="alert">{generationError}</p>}
         {!generationStatusCoveredByToast && generationJob && ['pending', 'processing', 'cancel_requested'].includes(generationJob.status) && <p className="notebook-document-sidebar-empty" role="status">{generationJob.status === 'pending' ? '等待 AI 补充正文…' : generationJob.status === 'cancel_requested' ? '正在取消…' : 'AI 正在补充正文…'}</p>}
-        {!isUnbound && generationJob && ['pending', 'processing'].includes(generationJob.status) && <>
+        {!isUnbound && !generationStatusCoveredByToast && generationJob && ['pending', 'processing'].includes(generationJob.status) && <>
           {!uploadProgress && <NotebookProcessingProgress phase="generating" generationJob={generationJob} />}
           <button className="notebook-document-import" type="button" disabled={generationBusy}
             onClick={() => void cancelGenerationJob()}>取消生成</button>
         </>}
         {!generationStatusCoveredByToast && generationJob?.status === 'failed' && <button className="notebook-document-import" type="button" disabled={generationBusy} onClick={() => void retryGenerationJob()}>重试 AI 整理</button>}
         {!generationStatusCoveredByToast && generationJob?.status === 'completed' && <p className="notebook-document-sidebar-empty" role="status">AI 补充内容已写入正式正文</p>}
-        <section ref={resourcesRef} className="notebook-document-sidebar-section notebook-document-materials-section">
+
+        <section ref={resourcesRef} className={`notebook-document-sidebar-section notebook-document-materials-section${sidebarFocus === 'directory' ? ' is-hidden-by-filter' : ''}`}>
           <button ref={resourcesToggle} className="notebook-document-section-toggle" type="button" aria-expanded={resourcesOpen} onClick={() => setResourcesOpen((value) => !value)}>
-            <strong>本篇资料</strong><span className={`notebook-document-section-chevron${resourcesOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
+            <strong>本篇资料</strong>
+            {sourceMaterialCount > 0 && <small aria-hidden="true">{sourceMaterialCount}</small>}
+            <span className={`notebook-document-section-chevron${resourcesOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
           </button>
           {resourcesOpen && <div className="notebook-document-section-body">
             {materialActionError && <p className="notebook-document-sidebar-error" role="alert">{materialActionError}</p>}
             {bookMaterials.length ? <ul className="notebook-document-material-list">{bookMaterials.map((material) => <li className="notebook-document-material-row" key={material.id}>
-              <Link className="notebook-document-material"
+              <Link className={`notebook-document-material${linkedAssetId && linkedAssetId === material.asset_id ? ' is-active' : ''}`}
                 to={courseId
                   ? `/courses/${courseId}/notebooks/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`
                   : `/notebooks/unbound/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`} title={material.original_filename}>
-                <span><strong>{material.original_filename}</strong><small>{material.status === 'completed' ? '已整理' : material.status === 'failed' ? `处理失败${material.document_warning ? ` · ${material.document_warning}` : ''}` : '正在整理'}</small></span>
+                <span className="notebook-document-file-icon" aria-hidden="true">{fileTypeBadge(material.original_filename)}</span>
+                <span><strong>{material.original_filename}</strong><small className={`is-${material.status}`}>{material.status === 'completed' ? '已整理' : material.status === 'failed' ? `处理失败${material.document_warning ? ` · ${material.document_warning}` : ''}` : '正在整理'}</small></span>
               </Link>
               <details className="notebook-document-material-actions"><summary aria-label={`管理${material.original_filename}`}>⋯</summary>
-
-                {['pending', 'processing'].includes(material.status) && material.asset_id && <button type="button" onClick={() => {
-                  void api.cancelAssetProcessing(material.asset_id!).then(() => refreshCurrentMaterials()).catch(cause => setMaterialActionError(String(cause)))
-                }}>取消读取</button>}
-                <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void prepareMaterialRemoval(material)}>移除资料</button>
-                {material.status === 'failed'
-                  ? <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'retry')}>用 DeepSeek 重试</button>
-                  : <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'reparse')}>用 DeepSeek 重新读取</button>}
+                <div className="notebook-document-material-popover">
+                  {['pending', 'processing'].includes(material.status) && material.asset_id && <button type="button" onClick={() => {
+                    void api.cancelAssetProcessing(material.asset_id!).then(() => refreshCurrentMaterials()).catch(cause => setMaterialActionError(String(cause)))
+                  }}>取消读取</button>}
+                  {material.status === 'completed' && material.asset_id && (
+                    <button type="button" disabled={generationBusy} onClick={() => setGenerationModal({ mode: 'existing' })}>
+                      基于此资料生成笔记
+                    </button>
+                  )}
+                  <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void prepareMaterialRemoval(material)}>移除资料</button>
+                  {material.status === 'failed'
+                    ? <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'retry')}>用 DeepSeek 重试</button>
+                    : <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'reparse')}>用 DeepSeek 重新读取</button>}
+                </div>
               </details>
             </li>)}</ul> : <p className="notebook-document-sidebar-empty">尚未上传资料</p>}
             {sourceImages.length > 0 && <div className="notebook-document-image-resources" aria-label="图片资源">
               <strong>图片资源</strong>
               {sourceImages.map((asset) => <div className="notebook-document-image-resource" key={asset.id}>
-                <span title={asset.original_name}>{asset.original_name}</span>
+                <Link
+                  className={`notebook-document-image-link${linkedAssetId === asset.id ? ' is-active' : ''}`}
+                  to={courseId
+                    ? `/courses/${courseId}/notebooks/${notebookId}?asset=${encodeURIComponent(asset.id)}`
+                    : `/notebooks/unbound/${notebookId}?asset=${encodeURIComponent(asset.id)}`}
+                  title={`预览 ${asset.original_name}`}
+                >{asset.original_name}</Link>
                 <button type="button" disabled={Boolean(materialBusyId)}
                   onClick={() => void insertSourceAsset(asset)}>插入正文</button>
                 <button type="button" disabled={Boolean(materialBusyId)}
@@ -465,56 +706,140 @@ function NotebookPageBody() {
         </section>
       </aside>
 
-      <main className="notebook-document-canvas" aria-label="笔记正文">
-        {uploadProgress && <aside className={`notebook-document-progress-toast is-${uploadProgress.phase}`} role="status" aria-live="polite">
+      <main
+        ref={canvasRef}
+        className={`notebook-document-canvas${canvasDragOver ? ' is-dragover' : ''}`}
+        aria-label="笔记正文"
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          setCanvasDragOver(true)
+        }}
+        onDragLeave={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+          setCanvasDragOver(false)
+        }}
+        onDrop={handleCanvasDrop}
+      >
+        {uploadProgress && <aside className={`notebook-document-progress-bar is-${uploadProgress.phase}`} role="status" aria-live="polite">
           <span className="notebook-document-progress-indicator" aria-hidden="true">{['complete', 'complete-protected'].includes(uploadProgress.phase) ? '✓' : uploadProgress.phase === 'failed' ? '!' : ''}</span>
           <div className="notebook-document-progress-copy">
-            <strong>{uploadProgress.phase === 'uploading' ? '正在上传资料'
-              : uploadProgress.phase === 'parsing' ? '解析文件中'
-                : uploadProgress.phase === 'generating' ? '正在生成学习笔记'
-                  : uploadProgress.phase === 'refreshing' ? '正在载入笔记正文'
-                    : uploadProgress.phase === 'complete' ? '学习笔记已更新'
-                      : uploadProgress.phase === 'complete-protected' ? '学习笔记已生成，已保留本地修改'
-                      : uploadProgress.errorKind === 'parse' ? '资料解析未完成'
-                        : uploadProgress.errorKind === 'generation' ? '学习笔记生成失败'
-                          : uploadProgress.errorKind === 'refresh' ? '正文载入失败' : '资料上传失败'}</strong>
+            <div className="notebook-document-progress-headline">
+              <strong>{uploadProgress.phase === 'uploading' ? '正在上传资料'
+                : uploadProgress.phase === 'parsing' ? '正在解析资料'
+                  : uploadProgress.phase === 'generating' ? '正在生成学习笔记'
+                    : uploadProgress.phase === 'refreshing' ? '正在载入笔记正文'
+                      : uploadProgress.phase === 'complete'
+                        ? (uploadProgress.summary?.autoGenerate === false ? '资料已就绪' : '学习笔记已更新')
+                        : uploadProgress.phase === 'complete-protected' ? '学习笔记已生成，已保留你的本地修改'
+                        : uploadProgress.errorKind === 'parse' ? '资料解析未完成'
+                          : uploadProgress.errorKind === 'generation' ? '学习笔记生成失败'
+                            : uploadProgress.errorKind === 'refresh' ? '正文载入失败' : '资料上传失败'}</strong>
+              {!['complete', 'complete-protected'].includes(uploadProgress.phase) && <ol className="notebook-document-progress-steps" aria-label="处理步骤">
+                <li className={uploadProgress.phase === 'uploading' ? 'is-current' : 'is-complete'}>上传</li>
+                <li className={uploadProgress.phase === 'parsing' || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'parse') ? 'is-current' : ['generating', 'refreshing', 'complete'].includes(uploadProgress.phase) || (uploadProgress.phase === 'failed' && uploadProgress.errorKind !== 'parse' && uploadProgress.errorKind !== 'upload') ? 'is-complete' : ''}>解析</li>
+                {uploadProgress.autoGenerate !== false && (
+                  <li className={uploadProgress.phase === 'generating' || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'generation') ? 'is-current' : ['refreshing', 'complete'].includes(uploadProgress.phase) || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'refresh') ? 'is-complete' : ''}>生成笔记</li>
+                )}
+              </ol>}
+            </div>
             <span>{uploadProgress.message ?? (uploadProgress.phase === 'uploading'
               ? `${uploadProgress.fileNames.length} 份资料正在上传。`
               : uploadProgress.phase === 'parsing'
-                ? uploadProgress.fileNames.length === 1 ? `${uploadProgress.fileNames[0]} · 解析完成后自动继续。` : '等待资料解析完成，随后自动生成笔记。'
-                : uploadProgress.phase === 'generating' ? '解析已完成，正在整理内容并写入 Notebook。'
-                  : uploadProgress.phase === 'refreshing' ? '生成已完成，正在读取最新正文。'
-                    : uploadProgress.phase === 'complete' ? '正文已载入，提示即将关闭。' : '请重试失败项。')}</span>
+                ? uploadProgress.fileNames.length === 1
+                  ? `${uploadProgress.fileNames[0]} · ${uploadProgress.autoGenerate === false ? '解析完成后将保存在本篇资料。' : '解析完成后自动生成学习笔记。'}`
+                  : uploadProgress.autoGenerate === false ? '等待资料解析完成。' : '等待资料解析完成，随后自动生成笔记。'
+                : uploadProgress.phase === 'generating' ? '解析已完成，正在按学习结构整理并审读内容。'
+                  : uploadProgress.phase === 'refreshing' ? '生成已完成，正在同步最新正文。'
+                    : uploadProgress.phase === 'complete' ? '最新学习内容已写入正文。' : '请重试失败项。')}</span>
+            {uploadProgress.summary && uploadProgress.phase === 'complete' && uploadProgress.summary.autoGenerate && (
+              (uploadProgress.summary.newCount || uploadProgress.summary.extendCount || uploadProgress.summary.skipCount) ? (
+                <div className="notebook-document-progress-summary">
+                  {Boolean(uploadProgress.summary.newCount) && <span>新增 {uploadProgress.summary.newCount} 节</span>}
+                  {Boolean(uploadProgress.summary.extendCount) && <span>补充 {uploadProgress.summary.extendCount} 节</span>}
+                  {Boolean(uploadProgress.summary.skipCount) && <span>跳过已覆盖 {uploadProgress.summary.skipCount} 节</span>}
+                </div>
+              ) : null
+            )}
             {uploadProgress.phase !== 'complete' && uploadProgress.phase !== 'complete-protected' && uploadProgress.phase !== 'failed'
               && <NotebookProcessingProgress phase={uploadProgress.phase}
                 batch={uploadBatch?.id === uploadProgress.batchId ? uploadBatch : undefined} generationJob={generationJob} />}
-            {!['complete', 'complete-protected'].includes(uploadProgress.phase) && <ol className="notebook-document-progress-steps" aria-label="处理步骤">
-              <li className={uploadProgress.phase === 'uploading' ? 'is-current' : 'is-complete'}>上传</li>
-              <li className={uploadProgress.phase === 'parsing' || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'parse') ? 'is-current' : ['generating', 'refreshing', 'complete'].includes(uploadProgress.phase) || (uploadProgress.phase === 'failed' && uploadProgress.errorKind !== 'parse' && uploadProgress.errorKind !== 'upload') ? 'is-complete' : ''}>解析</li>
-              <li className={uploadProgress.phase === 'generating' || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'generation') ? 'is-current' : ['refreshing', 'complete'].includes(uploadProgress.phase) || (uploadProgress.phase === 'failed' && uploadProgress.errorKind === 'refresh') ? 'is-complete' : ''}>生成笔记</li>
-            </ol>}
           </div>
-          {uploadProgress.phase === 'failed' && <button className="notebook-document-progress-retry" type="button" disabled={generationBusy} onClick={() => void retryUploadProgress()}>
-            {generationBusy ? '重试中…' : uploadProgress.errorKind === 'upload' ? '重新选择文件' : uploadProgress.errorKind === 'refresh' ? '重试载入' : '重试失败项'}
-          </button>}
+          <div className="notebook-document-progress-actions">
+            {uploadProgress.phase === 'generating' && generationJob && ['pending', 'processing'].includes(generationJob.status) && (
+              <button className="notebook-document-progress-secondary" type="button" disabled={generationBusy} onClick={() => void cancelGenerationJob()}>
+                取消生成
+              </button>
+            )}
+            {uploadProgress.phase === 'complete' && uploadProgress.summary?.firstNewBlockId && (
+              <button
+                className="notebook-document-progress-retry"
+                type="button"
+                onClick={() => {
+                  const targetBlock = uploadProgress.summary?.firstNewBlockId
+                  if (targetBlock) {
+                    editorRef.current?.focusBlock(targetBlock, 'top', true)
+                    setActiveBlockId(targetBlock)
+                  }
+                }}
+              >
+                定位到新增内容
+              </button>
+            )}
+            {uploadProgress.phase === 'complete-protected' && (
+              <button
+                className="notebook-document-progress-retry"
+                type="button"
+                disabled={syncingProtected}
+                onClick={() => void saveAndLoadGeneratedContent()}
+              >
+                {syncingProtected ? '同步中…' : '保存并载入新笔记'}
+              </button>
+            )}
+            {uploadProgress.phase === 'failed' && uploadProgress.needsSettings && openSettings && (
+              <button className="notebook-document-progress-secondary" type="button" onClick={openSettings}>
+                设置 AI
+              </button>
+            )}
+            {uploadProgress.phase === 'failed' && <button className="notebook-document-progress-retry" type="button" disabled={generationBusy} onClick={() => void retryUploadProgress()}>
+              {generationBusy ? '重试中…' : uploadProgress.errorKind === 'upload' ? '重新选择文件' : uploadProgress.errorKind === 'refresh' ? '重试载入' : '重试失败项'}
+            </button>}
+          </div>
           <button className="notebook-document-progress-close" type="button" aria-label="关闭处理提示；任务会继续" title="关闭提示，任务会继续" onClick={() => setUploadProgress(null)}>×</button>
         </aside>}
+
         {!loaded ? <div className="notebook-document-loading" role="status">正在读取笔记正文…</div> : <article className="notebook-document-paper">
           <input className="notebook-document-title" value={title} onChange={(event) => { setTitle(event.target.value); setTitleError(undefined) }} onBlur={() => void renameTitle()} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} aria-label="笔记名称" maxLength={200} />
           <div className="notebook-document-meta">
-            <span>{isUnbound ? '未分类' : course?.name ?? '课程'} · {bookMaterials.length || assetResources.length} 份资料 · 约 {wordCount.toLocaleString('zh-CN')} 字</span>
+            <span>{isUnbound ? '未分类' : course?.name ?? '课程'} · {sourceMaterialCount} 份资料 · 约 {wordCount.toLocaleString('zh-CN')} 字</span>
             {lastEditedAt && <span title={serverDate(lastEditedAt).toLocaleString('zh-CN')}>最后编辑 {clock(lastEditedAt)}</span>}
           </div>
           {titleError && <p className="notebook-document-error" role="alert">{titleError}</p>}
+          {showEmptyLaunchpad && (
+            <NotebookEmptyState
+              hasExistingSources={hasReadySources}
+              onOpenUploadModal={() => setGenerationModal({ mode: 'upload' })}
+              onOpenExistingGenerate={() => setGenerationModal({ mode: 'existing' })}
+              onDropFiles={(files) => setGenerationModal({ mode: 'upload', files })}
+              onStartWriting={() => {
+                setEmptyDismissed(true)
+                editorRef.current?.focus()
+              }}
+            />
+          )}
           <Suspense fallback={<div className="notebook-document-loading" role="status">正在打开编辑器…</div>}>
           <NotebookEditor
             ref={editorRef}
             initialContent={content}
             editable={!revisionTarget}
-            onChange={handleChange}
+            onChange={(nextDoc) => {
+              if (!emptyDismissed) setEmptyDismissed(true)
+              handleChange(nextDoc)
+            }}
             onSelectionChange={setSelection}
             onRequestAI={(action) => openAssistant(action)}
             onRequestRevision={openSelectionRevision}
+            onViewBlockSources={(blockId) => setSourceBlockId(blockId)}
             onUploadImage={uploadImage}
             onSaveShortcut={() => void save.saveNow()}
             onReady={(editor) => {
@@ -529,6 +854,39 @@ function NotebookPageBody() {
           </Suspense>
         </article>}
       </main>
+
+      {showSplitSourcePreview && activeLinkedAsset && (
+        <DocumentSourcePreview
+          key={`${activeLinkedAsset.id}:${linkedRunId ?? ''}:${linkedAssetPage}`}
+          assetId={activeLinkedAsset.id}
+          notebookId={notebookId}
+          materialId={bookMaterials.find((item) => item.asset_id === activeLinkedAsset.id)?.id}
+          initialRunId={linkedRunId}
+          initialPage={Number.isInteger(linkedAssetPage) && linkedAssetPage > 0 ? linkedAssetPage : 1}
+          fileName={activeLinkedAsset.original_name}
+          mimeType={activeLinkedAsset.mime_type}
+          originalUrl={activeLinkedAsset.content_url}
+          mode="split"
+          onToggleMode={() => setSourcePreviewMode('modal')}
+          onClose={closeAssetPreview}
+        />
+      )}
+
+      {generationModal && (
+        <NotebookGenerationModal
+          initialMode={generationModal.mode}
+          initialFiles={generationModal.files}
+          materials={bookMaterials}
+          assetResources={assetResources}
+          busy={busy || generationBusy}
+          allowDuplicateDefault={allowDuplicateUploads}
+          onOpenSettings={openSettings ?? undefined}
+          onSubmitUpload={handleModalSubmitUpload}
+          onSubmitExisting={handleModalSubmitExisting}
+          onClose={() => setGenerationModal(null)}
+        />
+      )}
+
       {revisionTarget && <NotebookRevisionDialog notebookId={notebookId}
         target={revisionTarget === 'pending' ? undefined : revisionTarget.selection}
         revision={save.revision} isDirty={() => Boolean(draftFound) || save.isDirty()}
@@ -546,24 +904,27 @@ function NotebookPageBody() {
             ? '修订已应用。可在「历史版本」恢复到修改前。'
             : '修订已保存。当前页面版本有变化，请重新打开笔记核对。')
           if (adopted) void doc.reloadOutline().catch(() => undefined)
+          void refreshPendingRevisions()
         }}
-        onClose={() => setRevisionTarget(undefined)} />}
+        onClose={() => { setRevisionTarget(undefined); void refreshPendingRevisions() }} />}
       {sourceBlockId && <NotebookBlockSources key={sourceBlockId} notebookId={notebookId} blockId={sourceBlockId}
         onClose={() => setSourceBlockId(undefined)} onOpenPage={(assetId, runId, pageNumber) => {
           setSourceBlockId(undefined)
+          setSourcePreviewMode('split')
           const next = new URLSearchParams(searchParams)
           next.set('asset', assetId)
           next.set('run', runId)
           next.set('page', String(pageNumber))
           setSearchParams(next, { replace: true, state: navigationState })
         }} />}
-      {linkedAssetId && assetResourcesLoaded && notebookId && (() => {
-        const asset = assetResources.find((item) => item.id === linkedAssetId && item.role === 'source_material')
+      {showModalSourcePreview && (() => {
+        const asset = activeLinkedAsset
         const materialId = bookMaterials.find((item) => item.asset_id === asset?.id)?.id
         return asset ? <DocumentSourcePreview key={`${asset.id}:${linkedRunId ?? ''}:${linkedAssetPage}`}
           assetId={asset.id} notebookId={notebookId} materialId={materialId} initialRunId={linkedRunId}
           initialPage={Number.isInteger(linkedAssetPage) && linkedAssetPage > 0 ? linkedAssetPage : 1}
-          fileName={asset.original_name} mimeType={asset.mime_type} originalUrl={asset.content_url} onClose={closeAssetPreview} />
+          fileName={asset.original_name} mimeType={asset.mime_type} originalUrl={asset.content_url}
+          mode="modal" onToggleMode={() => setSourcePreviewMode('split')} onClose={closeAssetPreview} />
           : <div className="document-source-backdrop" role="presentation"><section className="document-source-dialog" role="alertdialog" aria-modal="true" aria-label="资料不可用">
             <p>这份资料不属于当前 Notebook 或已不可用。</p><button type="button" onClick={closeAssetPreview}>关闭</button>
           </section></div>

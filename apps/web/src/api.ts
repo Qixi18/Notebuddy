@@ -10,7 +10,7 @@ import { forestApi } from './api/forest'
 import { quizApi } from './api/quiz'
 
 export { ApiError } from './api/http'
-export type { Capabilities, ConnectivityTestPayload, OCRStatus, ProviderStatus } from './api/config'
+export type { Capabilities, ConnectivityTestPayload, OCRStatus, ProviderStatus, UserAiSettingsResponse } from './api/config'
 
 export const api = {
   ...forestApi,

@@ -32,6 +32,9 @@ from app.services.conversations import (
     search_course_messages,
 )
 from app.services.conversations import (
+    auto_name_conversation as auto_name_conversation_use_case,
+)
+from app.services.conversations import (
     create_course_conversation as create_course_conversation_use_case,
 )
 from app.services.conversations import (
@@ -166,6 +169,15 @@ def rename_conversation(
     """重命名会话：仅改标题。手动改名后，首条问题的自动命名不会再覆盖它。"""
     _guard_conversation(db, conversation_id)
     return rename_conversation_use_case(db, conversation_id, payload.title.strip())
+
+
+@router.post("/conversations/{conversation_id}/auto-title", response_model=ConversationRead)
+def auto_name_conversation(
+    conversation_id: str, db: Session = Depends(get_db),
+) -> Conversation:
+    """使用 AI 根据会话内容自动提炼并更新会话主题。"""
+    _guard_conversation(db, conversation_id)
+    return auto_name_conversation_use_case(db, conversation_id)
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)

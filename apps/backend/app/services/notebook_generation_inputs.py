@@ -22,12 +22,57 @@ from app.db.models import (
     NotebookUploadBatch,
     ProcessingJob,
 )
+from app.document_processing.checkpoints import get_step, put_step
 from app.document_processing.config import SOURCE_ROUTE
 from app.services.errors import ApplicationError
-from app.services.job_progress import asset_job_progress, generation_job_progress
+from app.services.job_progress import asset_job_progress, generation_job_progress_detail
 from app.services.resource_scopes import require_notebook
 
 BATCH_IDLE_CLOSE = timedelta(minutes=2)
+_BATCH_OPTIONS_STAGE = "upload_batch_options"
+_BATCH_OPTIONS_KEY = "options"
+_BATCH_OPTIONS_FP = "v1"
+
+
+def _batch_options(db: Session, batch_id: str) -> dict:
+    stored = get_step(db, batch_id, _BATCH_OPTIONS_STAGE, _BATCH_OPTIONS_KEY, _BATCH_OPTIONS_FP)
+    if isinstance(stored, dict):
+        return {
+            "auto_generate": stored.get("auto_generate", True) is not False,
+            "style": stored.get("style"),
+            "custom_instruction": stored.get("custom_instruction"),
+        }
+    return {"auto_generate": True, "style": None, "custom_instruction": None}
+
+
+def _save_batch_options(
+    db: Session,
+    batch_id: str,
+    *,
+    auto_generate: bool = True,
+    style: str | None = None,
+    custom_instruction: str | None = None,
+) -> None:
+    cleaned_instruction = (
+        " ".join(custom_instruction.split())[:500]
+        if isinstance(custom_instruction, str) and custom_instruction.strip()
+        else None
+    )
+    cleaned_style = style if style in {"detailed", "concise", "exam"} else None
+    if auto_generate and cleaned_style is None and cleaned_instruction is None:
+        return
+    put_step(
+        db,
+        batch_id,
+        _BATCH_OPTIONS_STAGE,
+        _BATCH_OPTIONS_KEY,
+        _BATCH_OPTIONS_FP,
+        {
+            "auto_generate": bool(auto_generate),
+            "style": cleaned_style,
+            "custom_instruction": cleaned_instruction,
+        },
+    )
 
 
 def cancel_generation_inputs(db: Session, job_id: str) -> None:
@@ -133,14 +178,18 @@ def _batch_parse_progress(db: Session, row: NotebookGenerationInput) -> dict:
 
 
 def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
+    options = _batch_options(db, batch.id)
+    auto_generate = options["auto_generate"]
     rows = db.scalars(select(NotebookGenerationInput).where(
         NotebookGenerationInput.batch_id == batch.id,
     ).order_by(NotebookGenerationInput.created_at, NotebookGenerationInput.asset_id)).all()
     if any(row.status in {"waiting_parse", "parsing"} for row in rows):
         status = "parsing"
-    elif any(row.status in {"ready", "generating"} for row in rows):
+    elif (auto_generate and any(row.status in {"ready", "generating"} for row in rows)) or (
+        not auto_generate and any(row.status == "generating" for row in rows)
+    ):
         status = "generating"
-    elif rows and all(row.status == "completed" for row in rows):
+    elif rows and all(row.status == "completed" or (not auto_generate and row.status == "ready") for row in rows):
         status = "completed"
     elif any(row.status in {"parse_failed", "generation_failed"} for row in rows):
         status = "partial_failure"
@@ -153,9 +202,22 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
     relation_jobs = [db.get(ForestJob, job.relation_job_id) for job in jobs if job.relation_job_id]
     generation_jobs = []
     for job in jobs:
-        label, percent = generation_job_progress(job.status)
+        label, percent = generation_job_progress_detail(db, job)
+        plan = None
+        if job.knowledge_plan_json:
+            try:
+                raw_plan = json.loads(job.knowledge_plan_json)
+                plan = {
+                    "new_count": raw_plan.get("new_count"),
+                    "extend_count": raw_plan.get("extend_count"),
+                    "skip_count": raw_plan.get("skip_count"),
+                    "batches": len(raw_plan.get("batches") or []),
+                }
+            except (TypeError, ValueError):
+                plan = None
         generation_jobs.append({
-            "id": job.id, "status": job.status, "stage_label": label, "progress_percent": percent,
+            "id": job.id, "status": job.status, "stage_label": label,
+            "progress_percent": percent, "plan": plan,
         })
 
     return {
@@ -163,6 +225,7 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
         "created_at": batch.created_at, "updated_at": batch.updated_at,
         "closed_at": batch.closed_at,
         "processing_route": batch.processing_route,
+        "auto_generate": auto_generate,
         "inputs": [{
             "asset_id": row.asset_id, "parse_job_id": row.parse_job_id,
             "parse_result_fingerprint": row.parse_result_fingerprint,
@@ -178,8 +241,23 @@ def batch_status(db: Session, batch: NotebookUploadBatch) -> dict:
     }
 
 
-def complete_upload_batch(db: Session, notebook_id: str, batch_id: str) -> dict:
+def complete_upload_batch(
+    db: Session,
+    notebook_id: str,
+    batch_id: str,
+    *,
+    auto_generate: bool = True,
+    style: str | None = None,
+    custom_instruction: str | None = None,
+) -> dict:
     batch = close_upload_batch(db, notebook_id, batch_id)
+    _save_batch_options(
+        db,
+        batch.id,
+        auto_generate=auto_generate,
+        style=style,
+        custom_instruction=custom_instruction,
+    )
     return batch_status(db, batch)
 
 
@@ -334,6 +412,9 @@ def coordinate_generation_inputs(db: Session) -> int:
     ).order_by(NotebookUploadBatch.created_at)).all()
     enqueued = 0
     for batch in batches:
+        options = _batch_options(db, batch.id)
+        if not options["auto_generate"]:
+            continue
         pending_parse = db.scalar(select(NotebookGenerationInput.id).where(
             NotebookGenerationInput.batch_id == batch.id,
             NotebookGenerationInput.status.in_(("waiting_parse", "parsing")),
@@ -351,13 +432,14 @@ def coordinate_generation_inputs(db: Session) -> int:
             asset = db.get(Asset, row.asset_id)
             groups.setdefault(asset.processing_route, []).append(row)
         for group in groups.values():
-            enqueued += _enqueue_ready_group(db, batch, group, now)
+            enqueued += _enqueue_ready_group(db, batch, group, now, options=options)
     db.commit()
     return enqueued
 
 
-def _enqueue_ready_group(db, batch, ready, now) -> int:
+def _enqueue_ready_group(db, batch, ready, now, *, options: dict | None = None) -> int:
     """A switched input keeps its upload history but gets a route-homogeneous job."""
+    options = options or {}
     asset_ids = [row.asset_id for row in ready]
     fingerprint = hashlib.sha256('|'.join(
         f'{row.asset_id}:{row.parse_result_fingerprint}' for row in ready
@@ -382,8 +464,12 @@ def _enqueue_ready_group(db, batch, ready, now) -> int:
             snapshots.add((parse_job.owner_id, parse_job.principal_version))
         if len(snapshots) != 1:
             raise ApplicationError(409, "解析任务的账户版本不一致，无法启动生成")
-        response = create_generation_job(db, batch.notebook_id, asset_ids, key,
-                                         execution_principal=snapshots.pop())
+        response = create_generation_job(
+            db, batch.notebook_id, asset_ids, key,
+            execution_principal=snapshots.pop(),
+            style=options.get("style"),
+            custom_instruction=options.get("custom_instruction"),
+        )
         task_id = response['id']
         task = db.get(NotebookGenerationJob, task_id, populate_existing=True, with_for_update=True)
         claimed_inputs = db.scalars(select(NotebookGenerationInput).where(

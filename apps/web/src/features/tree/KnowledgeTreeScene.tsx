@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { forestLayout, signature, TREE_SPACING, type SavedSlot, type TreePosition } from './layout'
 import { arrangeForestGroves, forestTreeFrame, FOREST_SPACING, FOREST_CAPTION_BOTTOM, FOREST_LAYOUT_VERSION } from './forestGroveLayout'
 import { useForestCamera } from './useForestCamera'
@@ -140,7 +140,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
       root.classList.remove('kt-growth-managed')
     }
   }, [growth, camera.sceneRef])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!host.current) return
     const measure = () => {
       const rect = host.current?.getBoundingClientRect()

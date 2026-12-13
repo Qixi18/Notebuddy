@@ -12,6 +12,7 @@ import { KnowledgeTreeScene, type KnowledgeTreeView } from '../features/tree/Kno
 import { NotebookRootMenu } from '../features/notebook/NotebookRootMenu'
 import { useNotebookRelations } from '../features/forest/useNotebookRelations'
 import { useTreeDirectories } from '../features/forest/useTreeDirectories'
+import { readCachedForestCourses, writeCachedForestCourses } from '../features/forest/forestCache'
 import { readSceneSnapshot, saveSceneSnapshot } from '../features/tree/snapshot'
 import { growthLedger } from '../features/tree/growth/ledger'
 import { notebookPath } from '../features/notebook/navigation'
@@ -26,7 +27,8 @@ export function ForestPage() {
   const [query, setQuery] = useSearchParams()
   const { refreshCourses } = useWorkspace()
   const restored = useRef(readSceneSnapshot('forest')).current
-  const [courses, setCourses] = useState<ForestCourse[]>([])
+  const cachedCourses = readCachedForestCourses()
+  const [courses, setCourses] = useState<ForestCourse[]>(() => cachedCourses ?? [])
   const [focusId, setFocusId] = useState(query.get('course') ?? restored?.view?.focusedCourseId)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [expanded, setExpanded] = useState(new Set<string>())
@@ -35,7 +37,7 @@ export function ForestPage() {
   const [homeOpen, setHomeOpen] = useState(query.get('home') === 'manage')
   const [homeBusy, setHomeBusy] = useState<string>()
   const [homeError, setHomeError] = useState<string>()
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => cachedCourses === undefined)
   const [error, setError] = useState<string>()
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<ForestSearchResult[]>([])
@@ -59,7 +61,11 @@ export function ForestPage() {
     void directories.refresh()
     const [forest] = await Promise.allSettled([api.getForest(), vines.refresh()])
     if (!mounted.current || read !== forestRead.current) return
-    if (forest.status === 'fulfilled') { growthLedger.observeCourses(forest.value.courses.map(course => course.course_id)); setCourses(forest.value.courses) }
+    if (forest.status === 'fulfilled') {
+      growthLedger.observeCourses(forest.value.courses.map(course => course.course_id))
+      writeCachedForestCourses(forest.value.courses)
+      setCourses(forest.value.courses)
+    }
     else setError(forest.reason instanceof Error ? forest.reason.message : '森林读取失败')
     setLoading(false)
   }, [directories.refresh, vines.refresh])
@@ -112,7 +118,11 @@ export function ForestPage() {
     try {
       const next = await api.updateForestCourse(course.course_id, { expected_revision: course.revision, learning_state: active ? 'planned' : 'learning' })
       ++forestRead.current
-      setCourses(current => current.map(row => row.course_id === next.course_id ? next : row))
+      setCourses(current => {
+        const updated = current.map(row => row.course_id === next.course_id ? next : row)
+        writeCachedForestCourses(updated)
+        return updated
+      })
       void refreshCourses()
     } catch (cause) {
       setHomeError(cause instanceof Error ? cause.message : '首页课程保存失败')
@@ -149,7 +159,7 @@ export function ForestPage() {
       {!loading && !courses.length && !error && <div className="forest-scene-empty"><h2>你的森林，从一门课程开始</h2><button className="forest-action" onClick={() => setDialog('import')}>导入培养方案</button><button onClick={() => navigate('/', { state: { openCreateCourse: true } })}>手动创建课程</button></div>}
       {settingsOpen && focusCourse && <div className="forest-settings-wrap"><label>设置课程<select value={focusId} onChange={event => focus(event.target.value)}>{courses.map(course => <option key={course.course_id} value={course.course_id}>{course.name}</option>)}</select></label>
         {courseTree && <label>笔记本<select value={panelBook?.id ?? ''} onChange={event => setPanelBookId(event.target.value)}>{courseTree.notebooks.map(book => <option key={book.id} value={book.id}>{book.title}</option>)}</select></label>}
-        <ForestCoursePanel key={`${focusId}:${focusCourse.revision}`} course={focusCourse} book={panelBook} expanded={expanded} onExpand={id => setExpanded(current => current.has(id) ? new Set() : new Set([id]))} onClose={() => setSettingsOpen(false)} onUpdated={next => { ++forestRead.current; setCourses(current => current.map(course => course.course_id === next.course_id ? next : course)); void refreshCourses() }} onOpen={section => panelBook && openNote(focusCourse.course_id, panelBook.id, section)} onFit={() => { setSettingsOpen(false); setFocusId(undefined); setTimeout(() => setFocusId(focusCourse.course_id), 0) }} onJob={next => vines.track(focusCourse.course_id, next)} />
+        <ForestCoursePanel key={`${focusId}:${focusCourse.revision}`} course={focusCourse} book={panelBook} expanded={expanded} onExpand={id => setExpanded(current => current.has(id) ? new Set() : new Set([id]))} onClose={() => setSettingsOpen(false)} onUpdated={next => { ++forestRead.current; setCourses(current => { const updated = current.map(course => course.course_id === next.course_id ? next : course); writeCachedForestCourses(updated); return updated }); void refreshCourses() }} onOpen={section => panelBook && openNote(focusCourse.course_id, panelBook.id, section)} onFit={() => { setSettingsOpen(false); setFocusId(undefined); setTimeout(() => setFocusId(focusCourse.course_id), 0) }} onJob={next => vines.track(focusCourse.course_id, next)} />
       </div>}
     </div>
     {root && <NotebookRootMenu courseId={root} courseName={courses.find(course => course.course_id === root)?.name ?? '课程'} onClose={() => setRoot(undefined)} returnState={returnState} />}

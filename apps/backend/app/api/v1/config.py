@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.identity import current_principal
+from app.core.ownership import current_owner_id
 from app.core.service_checks import check_provider, provider_status, test_connectivity
 from app.core.settings_store import (
     SettingsVerifyError,
@@ -85,8 +86,18 @@ def get_config_status() -> dict:
 
 
 @router.get("/config/capabilities")
-def get_capabilities() -> dict:
+def get_capabilities(db: Session = Depends(get_db)) -> dict:
     from app.document_processing.config import route_limits, source_upload_limit
+    from app.services.user_ai_settings import effective_deepseek_settings
+
+    effective = effective_deepseek_settings(settings, db=db)
+    deepseek_configured = bool((effective.deepseek_api_key or "").strip())
+    base_url = (effective.deepseek_base_url or "").rstrip("/")
+    direct_file_ready = (
+        deepseek_configured
+        and effective.deepseek_model == "deepseek-flash"
+        and base_url in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+    )
     return {
         "allowed_extensions": list(settings.allowed_extensions),
         "max_upload_bytes": settings.max_upload_bytes,
@@ -95,11 +106,50 @@ def get_capabilities() -> dict:
         "default_processing_route": settings.document_processing_route,
         "direct_file_reading": True,
         "direct_file_max_upload_bytes": source_upload_limit(),
+        "deepseek_configured": deepseek_configured,
+        "direct_file_ready": direct_file_ready,
         "processing_routes": {
             route: {"max_upload_bytes": route_limits(route)[0], "max_pages": route_limits(route)[1]}
             for route in ("standard", "llm")
         },
     }
+
+
+@router.get("/user/ai-settings")
+def get_user_ai_settings_route(db: Session = Depends(get_db)) -> dict:
+    from app.services.user_ai_settings import get_user_ai_settings_status
+
+    return get_user_ai_settings_status(db, current_owner_id())
+
+
+@router.patch("/user/ai-settings")
+def update_user_ai_settings_route(
+    payload: SettingsUpdate,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.user_ai_settings import update_user_ai_settings
+
+    return update_user_ai_settings(
+        db,
+        current_owner_id(),
+        payload.model_dump(exclude_none=True),
+    )
+
+
+@router.post("/user/ai-settings/test-connectivity")
+def test_user_ai_connectivity_route(
+    payload: ProviderConnectivityTestRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.user_ai_settings import test_user_deepseek_connectivity
+
+    return test_user_deepseek_connectivity(
+        db,
+        current_owner_id(),
+        api_key=payload.api_key,
+        base_url=payload.base_url,
+        model=payload.model,
+    )
 
 
 @router.get("/ocr/status")
