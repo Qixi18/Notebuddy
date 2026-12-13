@@ -147,9 +147,5 @@ def test_upload_batch_auto_generate_false_skips_auto_enqueue_and_marks_batch_com
 
 
 def test_personal_ai_settings_are_disabled(db):
-    from app.core.config import settings
     from app.main import app
-    from app.services.user_ai_settings import effective_deepseek_settings
-
-    assert effective_deepseek_settings(settings, owner_id="user-alpha", db=db) is settings
     assert not any(getattr(route, "path", "").startswith("/api/v1/user/ai-settings") for route in app.routes)

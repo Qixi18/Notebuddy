@@ -69,11 +69,8 @@ class VisionResult:
 
 
 def _settings(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
-    from app.services.user_ai_settings import effective_deepseek_settings
-
-    resolved = effective_deepseek_settings(app_settings)
     values = overrides or {}
-    raw_base_url = str(values.get("base_url", resolved.deepseek_base_url) or "").strip()
+    raw_base_url = str(values.get("base_url", app_settings.deepseek_base_url) or "").strip()
     try:
         parsed_url = urlsplit(raw_base_url)
     except ValueError:
@@ -85,10 +82,10 @@ def _settings(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     )
     # Never reflect or persist URL userinfo/query/fragment from legacy .env values.
     base_url = raw_base_url.rstrip("/") if valid_base_url else ""
-    api_key = str(values.get("api_key", resolved.deepseek_api_key) or "").strip()
-    model = str(values.get("model", resolved.deepseek_model) or "").strip()
+    api_key = str(values.get("api_key", app_settings.deepseek_api_key) or "").strip()
+    model = str(values.get("model", app_settings.deepseek_model) or "").strip()
     try:
-        timeout = max(5.0, float(values.get("timeout_seconds", resolved.deepseek_timeout_seconds)))
+        timeout = max(5.0, float(values.get("timeout_seconds", app_settings.deepseek_timeout_seconds)))
     except ValueError:
         timeout = 60.0
     return {"base_url": base_url, "api_key": api_key, "model": model, "timeout": timeout}

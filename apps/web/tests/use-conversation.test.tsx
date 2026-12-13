@@ -29,6 +29,8 @@ vi.mock('../src/api', () => ({
       id: 'conv-notebook', course_id: null, notebook_id: notebookId, title: '新对话', default_scope: 'notebook', scope: 'notebook', created_at: '2026-01-02T00:00:00Z', updated_at: '2026-01-02T00:00:00Z',
     })),
     listConversationMessages: vi.fn(async () => []),
+    renameConversation: vi.fn(async (_id: string, title: string) => ({ title })),
+    autoTitleConversation: vi.fn(async () => ({ title: 'AI 标题' })),
   },
 }))
 
@@ -72,6 +74,17 @@ async function renderReady() {
   /* 断言一律走 getConv()：state.conv 每次 re-render 都会被 Harness 刷新 */
   return () => state.conv!
 }
+
+test('较晚返回的 AI 命名不会覆盖已完成的手动重命名', async () => {
+  let finishAuto!: (value: { title: string }) => void
+  vi.mocked(api.autoTitleConversation).mockImplementationOnce(() => new Promise(resolve => { finishAuto = resolve }))
+  const getConv = await renderReady()
+  let pending!: Promise<boolean>
+  await act(async () => { pending = getConv().autoTitleConversation!('conv-a') })
+  await act(async () => { await getConv().renameConversation('conv-a', '手动标题') })
+  await act(async () => { finishAuto({ title: '旧 AI 标题' }); await pending })
+  expect(getConv().conversations.find(item => item.id === 'conv-a')?.title).toBe('手动标题')
+})
 
 test('无历史会话时不建空会话、不进历史，等首条消息再建', async () => {
   vi.mocked(api.listConversations).mockResolvedValueOnce([])

@@ -168,6 +168,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
   const historyRequestRef = useRef(0)
   /** 当前 agent 请求的中断器：用户点「停止」时 abort 掉它 */
   const abortRef = useRef<AbortController | null>(null)
+  const titleRequestRef = useRef(new Map<string, number>())
 
   /** fetch 被 abort 时抛的是 AbortError（DOMException）；部分实现把它包在 cause 里 */
   function isAbortError(cause: unknown): boolean {
@@ -285,9 +286,11 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
   const renameConversation = useCallback(async (id: string, title: string): Promise<boolean> => {
     const trimmed = title.trim()
     if (!trimmed) return false
+    const request = (titleRequestRef.current.get(id) ?? 0) + 1
+    titleRequestRef.current.set(id, request)
     try {
       const updated = await api.renameConversation(id, trimmed)
-      if (courseRef.current === courseId) {
+      if (courseRef.current === courseId && titleRequestRef.current.get(id) === request) {
         setConversations((current) => current.map((item) => (item.id === id ? { ...item, title: updated.title } : item)))
       }
       return true
@@ -298,9 +301,11 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
   }, [courseId])
 
   const autoTitleConversation = useCallback(async (id: string): Promise<boolean> => {
+    const request = (titleRequestRef.current.get(id) ?? 0) + 1
+    titleRequestRef.current.set(id, request)
     try {
       const updated = await api.autoTitleConversation(id)
-      if (courseRef.current === courseId) {
+      if (courseRef.current === courseId && titleRequestRef.current.get(id) === request) {
         setConversations((current) => current.map((item) => (item.id === id ? { ...item, title: updated.title } : item)))
       }
       return true

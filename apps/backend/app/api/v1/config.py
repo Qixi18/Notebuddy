@@ -87,14 +87,11 @@ def get_config_status() -> dict:
 @router.get("/config/capabilities")
 def get_capabilities(db: Session = Depends(get_db)) -> dict:
     from app.document_processing.config import route_limits, source_upload_limit
-    from app.services.user_ai_settings import effective_deepseek_settings
-
-    effective = effective_deepseek_settings(settings, db=db)
-    deepseek_configured = bool((effective.deepseek_api_key or "").strip())
-    base_url = (effective.deepseek_base_url or "").rstrip("/")
+    deepseek_configured = bool((settings.deepseek_api_key or "").strip())
+    base_url = (settings.deepseek_base_url or "").rstrip("/")
     direct_file_ready = (
         deepseek_configured
-        and effective.deepseek_model == "deepseek-flash"
+        and settings.deepseek_model == "deepseek-flash"
         and base_url in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
     )
     return {
