@@ -61,7 +61,7 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
   const label = scopeKind === 'global'
     ? '全局可查'
     : scopeKind === 'notebook'
-      ? `Notebook《${selectedNotebook?.title ?? '未选择'}》`
+      ? `笔记 · ${selectedNotebook?.title ?? '未选择'}`
       : '整门课程'
 
   function pick(kind: 'global' | 'course' | 'notebook') {
@@ -115,29 +115,41 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             <button
               type="button"
               role="menuitemradio"
-              aria-checked={scopeKind === 'global'}
-              className={`workspace-scope-option${scopeKind === 'global' ? ' is-active' : ''}`}
-              onClick={() => pick('global')}
-            >全局可查</button>
-            <button
-              type="button"
-              role="menuitemradio"
+              aria-label="整门课程"
               aria-checked={scopeKind === 'course'}
               className={`workspace-scope-option${scopeKind === 'course' ? ' is-active' : ''}`}
               onClick={() => pick('course')}
-            >整门课程</button>
+            >
+              <span>整门课程</span>
+              <small aria-hidden="true">检索当前课程资料</small>
+            </button>
             {notebooks && onSelectNotebook ? (
               <button
                 type="button"
                 role="menuitemradio"
+                aria-label="指定笔记本"
                 aria-checked={scopeKind === 'notebook'}
                 className={`workspace-scope-option${scopeKind === 'notebook' ? ' is-active' : ''}`}
                 onClick={() => pick('notebook')}
-              >一本 Notebook（核验链）</button>
+              >
+                <span>指定笔记本</span>
+                <small aria-hidden="true">仅基于单本笔记核验</small>
+              </button>
             ) : null}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-label="全局可查"
+              aria-checked={scopeKind === 'global'}
+              className={`workspace-scope-option${scopeKind === 'global' ? ' is-active' : ''}`}
+              onClick={() => pick('global')}
+            >
+              <span>全局可查</span>
+              <small aria-hidden="true">跨所有课程检索</small>
+            </button>
             {submenu === 'course' && (
               <div className="workspace-scope-picker" role="menu">
-                <span className="workspace-scope-picker-title">锁定哪一门课程</span>
+                <span className="workspace-scope-picker-title">选择课程</span>
                 <div className="workspace-scope-picker-list">
                   {courses.map((course) => (
                     <button
@@ -152,7 +164,7 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             )}
             {submenu === 'notebook' && notebooks?.length ? (
               <div className="workspace-scope-picker" role="menu">
-                <span className="workspace-scope-picker-title">锁定哪一本 Notebook</span>
+                <span className="workspace-scope-picker-title">选择笔记本</span>
                 <div className="workspace-scope-picker-list">
                   {notebooks.map((item) => (
                     <button
@@ -167,7 +179,7 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             ) : null}
             {submenu === 'notebook' && !notebooks?.length ? (
               <div className="workspace-scope-picker" role="menu">
-                <span className="workspace-scope-picker-title">这门课还没有 Notebook</span>
+                <span className="workspace-scope-picker-title">这门课还没有笔记本</span>
               </div>
             ) : null}
           </div>

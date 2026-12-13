@@ -1878,6 +1878,153 @@
 .dismissed-list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 8px; border-radius: 6px; background: var(--ws-tint-2, #f6f8f1); }
 .dismissed-title { color: var(--ws-faint, #8a9a86); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ===== 扁平时间分组会话列表 ===== */
+.assistant-page .workspace-conv {
+  gap: 12px;
+}
+
+.assistant-page .workspace-conv-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assistant-page .workspace-conv-group-label {
+  margin: 0;
+  padding: 2px 6px 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--nb-muted);
+}
+
+.assistant-page .workspace-conv-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.assistant-page .workspace-conv-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.assistant-page .workspace-conv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 10.5px;
+  color: var(--nb-muted);
+  line-height: 1.25;
+}
+
+.assistant-page .workspace-conv-badge svg {
+  flex: none;
+  color: var(--nb-sage);
+}
+
+.assistant-page .workspace-conv-badge > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ===== 精简统一的范围条（去重、一目了然） ===== */
+.assistant-page .workspace-scope-menu {
+  min-width: 232px;
+  padding: 6px;
+}
+
+.assistant-page .workspace-scope-option {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+}
+
+.assistant-page .workspace-scope-option small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--nb-muted);
+}
+
+.assistant-page .workspace-context-notebook {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.assistant-page .workspace-scope-rev {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--ws-tint-2);
+  border: 1px solid var(--ws-line-soft);
+  color: var(--nb-muted-strong);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.assistant-page .workspace-context-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-shell-garden .assistant-page .workspace-notebook-switch,
+.assistant-page .workspace-notebook-switch {
+  height: 28px;
+  min-height: 28px;
+  max-width: 190px;
+  padding: 0 24px 0 9px;
+  border: 1px solid var(--ws-line-strong);
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 26px;
+  color: var(--nb-forest-deep);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--nb-white);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 16 16' fill='none' stroke='%23546b57' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  background-size: 11px 11px;
+}
+
+.assistant-page .workspace-scope-exit {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ws-line-strong);
+  border-radius: 7px;
+  background: var(--nb-white);
+  color: var(--nb-forest);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+
+.assistant-page .workspace-scope-exit:hover {
+  border-color: var(--nb-sage);
+  background: var(--ws-tint-2);
+  color: var(--nb-forest-deep);
+}
+
+
 /* ── 无会话欢迎主界面（参考图风格：居中大卡片 + 分类卡）────────────── */
 .assistant-welcome { display: flex; flex-direction: column; gap: 30px; width: min(100%, 860px); margin: 0 auto; padding: 76px 8px 40px; }
 .assistant-welcome-hero { text-align: center; }

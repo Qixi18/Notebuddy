@@ -16,12 +16,14 @@ export function AppSidebar({
   collapsed,
   onCollapsedChange,
   onNavigate,
+  onPrefetch,
   onCreateCourse,
   onCreateNote,
 }: {
   collapsed: boolean
   onCollapsedChange: (collapsed: boolean) => void
   onNavigate: (id: SidebarNavId) => void
+  onPrefetch?: (id: SidebarNavId) => void
   onCreateCourse: () => void
   onCreateNote: () => void
 }) {
@@ -66,7 +68,7 @@ export function AppSidebar({
   return (
     <aside className="app-sidebar">
       <div className="sidebar-header">
-        <button className="brand-lockup" onClick={() => onNavigate('home')} aria-label="返回首页" title={collapsed ? '返回首页' : undefined}>
+        <button className="brand-lockup" onClick={() => onNavigate('home')} onPointerEnter={() => onPrefetch?.('home')} onFocus={() => onPrefetch?.('home')} aria-label="返回首页" title={collapsed ? '返回首页' : undefined}>
           <span className="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.7 3.8c-7 .3-12.4 2.4-14.6 6.8-1.5 3 .1 6.1 3.2 6.4 4.9.5 9.1-4.7 11.4-13.2Z"/><path d="M4.6 21c1.9-5.4 5.3-8.9 10.4-11.8"/></svg></span>
           <span><strong>NoteBuddy</strong><small>课程学习空间</small></span>
         </button>
@@ -88,7 +90,10 @@ export function AppSidebar({
         {primaryNavItems.map((item) => (
           <button className={`sidebar-link ${activeNav === item.id ? 'sidebar-link-active' : ''}`} key={item.id}
             type="button" aria-current={activeNav === item.id ? 'page' : undefined}
-            title={collapsed ? item.label : undefined} onClick={() => onNavigate(item.id)}>
+            title={collapsed ? item.label : undefined}
+            onPointerEnter={() => onPrefetch?.(item.id)}
+            onFocus={() => onPrefetch?.(item.id)}
+            onClick={() => onNavigate(item.id)}>
             <span className="sidebar-link-icon" aria-hidden="true"><SidebarIcon id={item.id} fallback={item.icon} /></span>
             <span>{item.label}</span>
           </button>

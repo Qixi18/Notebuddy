@@ -85,7 +85,7 @@ function HomeCourseCard({ course, directory, selected, onSelect, growth, onRoot,
     <header className="home-course-card-header">
       <h2 id={`home-course-${course.course_id}`} aria-label={course.name}>
         <button type="button" className={`home-course-stone-button${Array.from(course.name).length > 10 ? ' is-long-name' : ''}`} aria-label={`课程菜单：${course.name}`} title={`${course.name} · 管理课程、资料与笔记本`} onClick={() => onRoot(course.course_id)}>
-          <img className="home-course-stone-art" src={`/assets/forest/course-garden-stone-${stoneVariant ? 'b' : 'a'}.png`} alt="" aria-hidden="true" width="2172" height="724" />
+          <img className="home-course-stone-art" src={`/assets/forest/course-garden-stone-${stoneVariant ? 'b' : 'a'}.png`} alt="" aria-hidden="true" width="2172" height="724" decoding="async" />
           <StoneCourseTitle name={course.name} />
         </button>
       </h2>

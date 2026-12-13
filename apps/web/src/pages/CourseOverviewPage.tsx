@@ -7,9 +7,17 @@ import { CourseKnowledgeStructure } from './CourseKnowledgeStructure'
 import { api } from '../api'
 import type { CourseOverview } from '../types'
 import { NotebookRootMenu } from '../features/notebook/NotebookRootMenu'
+import { IconPlus, IconUpload } from '../features/notebook-workspace/NotebookIcons'
 import './CourseOverviewPage.css'
 
 type CourseTab = 'overview' | 'structure'
+
+function formatUpdatedAt(value?: string): string {
+  if (!value) return ''
+  const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : `${value}Z`)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
 
 export function CourseOverviewPage() {
   const { courseId = '' } = useParams()
@@ -21,10 +29,19 @@ export function CourseOverviewPage() {
   const [bookError, setBookError] = useState<string>()
   const [overviewLoading, setOverviewLoading] = useState(true)
   const [overviewReload, setOverviewReload] = useState(0)
+
   useEffect(() => {
     let active = true
-    setOverview(undefined); setBookError(undefined); setOverviewLoading(true); setRootOpen(false)
-    void api.getCourseOverview(courseId).then(value => { if (active) setOverview(value) }).catch((cause: unknown) => { if (active) setBookError(cause instanceof Error ? cause.message : '课程概览读取失败') }).finally(() => { if (active) setOverviewLoading(false) })
+    setOverview(undefined)
+    setBookError(undefined)
+    setOverviewLoading(true)
+    setRootOpen(false)
+    void api.getCourseOverview(courseId)
+      .then((value) => { if (active) setOverview(value) })
+      .catch((cause: unknown) => {
+        if (active) setBookError(cause instanceof Error ? cause.message : '课程概览读取失败')
+      })
+      .finally(() => { if (active) setOverviewLoading(false) })
     return () => { active = false }
   }, [courseId, overviewReload])
 
@@ -35,7 +52,7 @@ export function CourseOverviewPage() {
         <span className="route-state-symbol">?</span>
         <h1>找不到这门课程</h1>
         <p>课程可能已被移除，或链接中的课程编号无效。</p>
-        <Link className="primary-button link-button" to="/">返回首页选择课程</Link>
+        <Link className="primary-button link-button" to="/courses">返回全部课程</Link>
         <button className="text-button" onClick={() => void refreshCourses()}>重新读取课程</button>
       </section>
     )
@@ -53,73 +70,145 @@ export function CourseOverviewPage() {
     document.getElementById(`course-tab-${tab}`)?.focus()
   }
 
+  function handlePrimaryUpload() {
+    if (notebooks.length === 1) {
+      navigate(`/courses/${courseId}/notebooks/${notebooks[0].id}?upload=1`)
+    } else {
+      setRootOpen(true)
+    }
+  }
+
   return (
     <div className="course-overview course-workspace page-enter">
+      <nav className="course-breadcrumb" aria-label="课程导航">
+        <Link className="course-back-link" to="/courses">← 返回全部课程</Link>
+        <span aria-hidden="true">/</span>
+        <span>{course.name}</span>
+      </nav>
+
       <header className="course-workspace-heading">
         {rootOpen && <NotebookRootMenu courseId={courseId} courseName={course.name} onClose={() => setRootOpen(false)} />}
         <div>
           <h1>{course.name}</h1>
-          <p>{course.description || '把课程资料、学习笔记和知识结构整理在一起。'}</p>
+          <p>{course.description || '按章节或专题管理这门课程的笔记本、原始课件与知识结构。'}</p>
         </div>
         <div className="course-workspace-actions">
           <Link className="secondary-button link-button" to={`/forest?course=${courseId}`}>在知识森林中查看</Link>
-          <button className="secondary-button" type="button" onClick={() => navigate('/', { state: { openCreateCourse: true } })}>＋ 新建课程</button>
-          <button className="primary-button" type="button" disabled={overviewLoading} onClick={() => notebooks[0]
-            ? navigate(`/courses/${courseId}/notebooks/${notebooks[0].id}?upload=1`)
-            : setRootOpen(true)}>上传课程资料</button>
+          <button className="secondary-button" type="button" disabled={overviewLoading} onClick={() => setRootOpen(true)}>
+            <IconPlus /> 新建笔记本
+          </button>
+          <button className="primary-button" type="button" disabled={overviewLoading} onClick={handlePrimaryUpload}>
+            <IconUpload /> 上传课程资料
+          </button>
         </div>
       </header>
+
+      <div className="course-stats-bar" aria-label="课程统计">
+        <span><strong>{notebooks.length}</strong> 本笔记本</span>
+        <span><strong>{materialCount}</strong> 份资料{readyCount > 0 ? `（${readyCount} 份已整理）` : ''}</span>
+        <span><strong>{sectionCount}</strong> 个知识点小节</span>
+        {needsAttention > 0 && <span className="is-warn">{needsAttention} 份资料解析需检查</span>}
+      </div>
 
       <div className="course-tabs" role="tablist" aria-label="课程内容" onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
         focusTab(event.key === 'Home' ? 'overview' : event.key === 'End' ? 'structure' : activeTab === 'overview' ? 'structure' : 'overview')
       }}>
-        <button id="course-tab-overview" type="button" role="tab" tabIndex={activeTab === 'overview' ? 0 : -1} aria-selected={activeTab === 'overview'} aria-controls="course-panel-overview" className={activeTab === 'overview' ? 'course-tab-active' : ''} onClick={() => setActiveTab('overview')}>课程概览</button>
+        <button id="course-tab-overview" type="button" role="tab" tabIndex={activeTab === 'overview' ? 0 : -1} aria-selected={activeTab === 'overview'} aria-controls="course-panel-overview" className={activeTab === 'overview' ? 'course-tab-active' : ''} onClick={() => setActiveTab('overview')}>笔记本与资料</button>
         <button id="course-tab-structure" type="button" role="tab" tabIndex={activeTab === 'structure' ? 0 : -1} aria-selected={activeTab === 'structure'} aria-controls="course-panel-structure" className={activeTab === 'structure' ? 'course-tab-active' : ''} onClick={() => setActiveTab('structure')}>知识结构</button>
       </div>
 
       {activeTab === 'overview' ? (
         <section id="course-panel-overview" className="course-overview-panel" role="tabpanel" aria-labelledby="course-tab-overview">
-          <div className="course-overview-intro">
-            <div className="course-overview-mark" aria-hidden="true">⌂</div>
-            <div><h2>继续这门课程</h2><p>{materialCount ? `${readyCount} 份资料已完成整理${needsAttention ? `，${needsAttention} 份解析需检查` : ''}。` : '上传课件后，NoteBuddy 会将来源、知识结构和学习笔记归入当前课程。'}</p></div>
-          </div>
+          <section className="course-notebook-panel" aria-label="本课程笔记本">
+            <header>
+              <div>
+                <h2>课程笔记本</h2>
+                <small>点击任意笔记本继续阅读，或直接向对应笔记本追加课件</small>
+              </div>
+              <button className="secondary-button" type="button" disabled={overviewLoading} onClick={() => setRootOpen(true)}>
+                新建或扩充笔记本
+              </button>
+            </header>
 
-          <div className="course-entry-list">
-            <section className="course-notebook-panel" aria-label="本课程笔记本">
-              <header><h2>笔记本</h2><button className="secondary-button" type="button" disabled={overviewLoading} onClick={() => setRootOpen(true)}>新建或扩充笔记本</button></header>
-              {overviewLoading && <p role="status">正在读取笔记本…</p>}
-              {notebooks.map(book => <Link className="course-entry-row" key={book.id} to={`/courses/${courseId}/notebooks/${book.id}`}>{book.title} · 继续阅读</Link>)}
-              {bookError && <div className="course-overview-error"><p role="alert">{bookError}</p><button className="secondary-button" type="button" onClick={() => setOverviewReload(value => value + 1)}>重新读取课程概览</button></div>}
-            </section>
-            <Link className="course-entry-row" to={notebooks[0] ? `/courses/${courseId}/notebooks/${notebooks[0].id}` : '#'} onClick={(event) => {
-              if (!notebooks[0]) { event.preventDefault(); setRootOpen(true) }
-            }}>
-              <span className="course-entry-icon" aria-hidden="true">▱</span>
-              <span className="course-entry-copy"><strong>课程资料</strong><small>{materialCount ? `${materialCount} 份资料 · 查看解析状态与页码来源` : '上传课件并查看解析状态与页码来源'}</small></span>
-              <span className="course-entry-arrow" aria-hidden="true">→</span>
-            </Link>
-            <Link className="course-entry-row" to={notebooks[0] ? `/courses/${courseId}/notebooks/${notebooks[0].id}` : '#'} onClick={(event) => {
-              if (!notebooks[0]) { event.preventDefault(); setRootOpen(true) }
-            }}>
-              <span className="course-entry-icon course-entry-icon-notes" aria-hidden="true">▤</span>
-              <span className="course-entry-copy"><strong>课程笔记</strong><small>{sectionCount ? `${sectionCount} 个小节 · 阅读、编辑并核对来源` : '阅读整理内容，或从已解析的资料开始生成'}</small></span>
-              <span className="course-entry-arrow" aria-hidden="true">→</span>
-            </Link>
-            <button className="course-entry-row" type="button" onClick={() => focusTab('structure')}>
-              <span className="course-entry-icon course-entry-icon-structure" aria-hidden="true">⌘</span>
-              <span className="course-entry-copy"><strong>知识结构</strong><small>{sectionCount ? `${sectionCount} 个小节 · 查看课程脉络与关联` : '从课程资料整理知识点和概念关联'}</small></span>
-              <span className="course-entry-arrow" aria-hidden="true">→</span>
-            </button>
-          </div>
+            {overviewLoading && <p className="course-loading-inline" role="status">正在读取笔记本…</p>}
+            {bookError && (
+              <div className="course-overview-error">
+                <p role="alert">{bookError}</p>
+                <button className="secondary-button" type="button" onClick={() => setOverviewReload((value) => value + 1)}>
+                  重新读取课程概览
+                </button>
+              </div>
+            )}
 
-          {courseContentLoading ? <p className="course-loading-inline" role="status">正在读取课程内容…</p> : latestMaterial ? (
-            <section className="course-latest-material" aria-label="最近课程资料">
-              <div><span>最近课程资料</span><strong>{latestMaterial.lecture_title}</strong><small>{latestMaterial.original_filename}</small></div>
-              <ProcessingStatus job={job?.material_id === latestMaterial.id ? job : undefined} material={latestMaterial} />
+            {!overviewLoading && !bookError && notebooks.length === 0 && (
+              <div className="course-empty-books">
+                <p>这门课程还没有笔记本。先建一本笔记本并上传第一份 PDF / PPTX / DOCX 课件开始学习。</p>
+                <button className="primary-button" type="button" onClick={() => setRootOpen(true)}>
+                  <IconPlus /> 新建第一本笔记本
+                </button>
+              </div>
+            )}
+
+            {notebooks.length > 0 && (
+              <div className="course-notebook-grid">
+                {notebooks.map((book) => (
+                  <article className="course-notebook-card" key={book.id}>
+                    <Link
+                      className="course-notebook-card-main"
+                      to={`/courses/${courseId}/notebooks/${book.id}`}
+                      aria-label={`${book.title} · 继续阅读`}
+                    >
+                      <strong>{book.title}</strong>
+                      <small>
+                        {typeof book.sections === 'number' ? `${book.sections} 个小节` : '学习笔记'}
+                        {book.updated_at ? ` · 更新于 ${formatUpdatedAt(book.updated_at)}` : ''}
+                      </small>
+                    </Link>
+                    <button
+                      type="button"
+                      className="course-notebook-card-upload"
+                      onClick={() => navigate(`/courses/${courseId}/notebooks/${book.id}?upload=1`)}
+                      title={`向「${book.title}」上传课件并生成笔记`}
+                    >
+                      <IconUpload width={13} height={13} /> 追加资料
+                    </button>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {courseContentLoading ? (
+            <p className="course-loading-inline" role="status">正在读取课程资料…</p>
+          ) : materials.length > 0 ? (
+            <section className="course-materials-panel" aria-label="本课程资料列表">
+              <header>
+                <h2>已上传资料</h2>
+                <small>{materials.length} 份原始资料</small>
+              </header>
+              <ul className="course-materials-list">
+                {materials.map((material) => {
+                  const targetBookId = material.notebook_id || notebooks[0]?.id
+                  const href = targetBookId
+                    ? `/courses/${courseId}/notebooks/${targetBookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`
+                    : '#'
+                  return (
+                    <li key={material.id} className="course-material-item">
+                      <Link className="course-material-link" to={href}>
+                        <strong>{material.original_filename}</strong>
+                        <small>{material.lecture_title}</small>
+                      </Link>
+                      <ProcessingStatus job={job?.material_id === material.id ? job : undefined} material={material} />
+                    </li>
+                  )
+                })}
+              </ul>
             </section>
-          ) : <p className="course-first-upload-hint">先从一份 PPTX、PDF 或 DOCX 课件开始。</p>}
+          ) : latestMaterial ? null : (
+            <p className="course-first-upload-hint">提示：上传一份 PDF、PPTX、DOCX 或图片课件后，NoteBuddy 会自动整理成可溯源的学习笔记。</p>
+          )}
         </section>
       ) : (
         <section id="course-panel-structure" className="course-structure-panel" role="tabpanel" aria-labelledby="course-tab-structure">

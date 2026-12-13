@@ -63,8 +63,13 @@ class DeepSeekError(RuntimeError):
 
 
 class DeepSeekClient:
-    def __init__(self, provider_settings: Settings = settings) -> None:
-        self.settings = provider_settings
+    def __init__(self, provider_settings: Settings | None = None) -> None:
+        if provider_settings is None:
+            from app.services.user_ai_settings import effective_deepseek_settings
+
+            self.settings = effective_deepseek_settings(settings)
+        else:
+            self.settings = provider_settings
         self.last_usage: dict[str, int] | None = None
         self.last_finish_reason: str | None = None
 

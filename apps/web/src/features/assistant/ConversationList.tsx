@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { api } from '../../api'
 import type { ConversationMessageHit } from '../../api/conversations'
 import type { Conversation, Course } from '../../types'
-import { buildHistory, conversationTime, conversationTimeLabel } from '../conversation/conversationGroups'
+import { conversationTime, conversationTimeLabel, groupConversations } from '../conversation/conversationGroups'
 import {
   ConversationContextMenu,
   RenameConversationDialog,
@@ -12,29 +12,28 @@ import {
 
 function GlobeIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-      <circle cx="12" cy="12" r="8" />
-      <path d="M4 12h16M12 4c2.5 2.6 2.5 13.4 0 16M12 4c-2.5 2.6-2.5 13.4 0 16" />
-    </svg>
-  )
-}
-
-function CourseIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
-      <rect x="4" y="4" width="7" height="7" rx="1.6" />
-      <rect x="13" y="4" width="7" height="7" rx="1.6" />
-      <rect x="4" y="13" width="7" height="7" rx="1.6" />
-      <rect x="13" y="13" width="7" height="7" rx="1.6" />
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.6 2.7 2.6 14.3 0 17M12 3.5c-2.6 2.7-2.6 14.3 0 17" />
     </svg>
   )
 }
 
 function NoteIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M7 4h7l4 4v12H7z" />
-      <path d="M14 4v4h4" />
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7 3.5h7l4.5 4.5v12.5H7z" />
+      <path d="M14 3.5V8h4.5M10 12h5M10 15.5h5" />
+    </svg>
+  )
+}
+
+function MoreDotsIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="3.5" cy="8" r="1.25" />
+      <circle cx="8" cy="8" r="1.25" />
+      <circle cx="12.5" cy="8" r="1.25" />
     </svg>
   )
 }
@@ -82,38 +81,32 @@ function ConversationTitle({ text }: { text: string }) {
 }
 
 /**
- * 左栏历史：课程 → 整门课程 / 各篇笔记两级。
- * 时间只作为行尾信息，不参与分组；折叠状态记在组件内。
+ * 左栏历史：扁平时间分组（今天 / 昨天 / 更早），消除多层课程/笔记树嵌套。
+ * 仅对跨课程（全局）或旧版锁定笔记会话附一个轻量角标，普通课程对话保持单行清爽展示。
  */
-export function ConversationList({ conversations, courses, conversationId, busy, error, onSelect, onRename, onDelete }: {
+export function ConversationList({ conversations, conversationId, busy, error, onSelect, onAutoTitle, onRename, onDelete }: {
   conversations: Conversation[]
-  courses: Course[]
+  courses?: Course[]
   conversationId?: string
   busy: boolean
   /** 最近一次操作（重命名/删除）的失败原因，用于在对话框内显示 */
   error?: string
   onSelect: (id: string) => void
+  onAutoTitle?: (id: string) => Promise<boolean>
   onRename: (id: string, title: string) => Promise<boolean>
   onDelete: (id: string) => Promise<boolean>
 }) {
-  const sections = useMemo(() => buildHistory(conversations, courses), [conversations, courses])
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const groups = useMemo(() => {
+    const visible = conversations.filter((item) => item.scope !== 'notebook' && Boolean(item.course_id))
+    return groupConversations(visible)
+  }, [conversations])
   const [menu, setMenu] = useState<ConversationMenuState>(null)
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [actionError, setActionError] = useState<string>()
 
-  if (conversations.length === 0) {
+  if (groups.length === 0) {
     return <p className="workspace-conv-empty">还没有历史会话，提问后会自动保存。</p>
-  }
-
-  function toggle(id: string) {
-    setCollapsed((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
   }
 
   function requestRename(id: string, title: string) {
@@ -138,6 +131,16 @@ export function ConversationList({ conversations, courses, conversationId, busy,
     else setActionError(error || '重命名失败，请检查后端服务后重试。')
   }
 
+  async function confirmAutoTitle(id: string) {
+    if (!onAutoTitle || saving) return
+    setSaving(true)
+    setActionError(undefined)
+    const ok = await onAutoTitle(id)
+    setSaving(false)
+    if (ok) setMenu(null)
+    else setActionError(error || 'AI 自动命名失败，请稍后重试。')
+  }
+
   async function confirmDelete() {
     if (menu?.mode !== 'delete' || saving) return
     setSaving(true)
@@ -151,6 +154,8 @@ export function ConversationList({ conversations, courses, conversationId, busy,
   function renderItem(item: Conversation) {
     const active = item.id === conversationId
     const actionOpen = menu?.id === item.id
+    const isGlobal = item.scope === 'global' || (!item.scope && item.default_scope === 'global')
+    const isLegacyNote = item.scope === 'note' && Boolean(item.note_id)
     function openMenu(anchor: HTMLButtonElement) {
       if (busy || saving) return
       setActionError(undefined)
@@ -166,7 +171,14 @@ export function ConversationList({ conversations, courses, conversationId, busy,
           onClick={() => { setMenu(null); onSelect(item.id) }}
           onContextMenu={(event) => { event.preventDefault(); openMenu(event.currentTarget) }}
         >
-          <ConversationTitle text={item.title || '未命名会话'} />
+          <span className="workspace-conv-main">
+            <ConversationTitle text={item.title || '未命名会话'} />
+            {(isGlobal || isLegacyNote) && (
+              <span className="workspace-conv-badge">
+                {isGlobal ? <><GlobeIcon /><span>全局</span></> : <><NoteIcon /><span>{item.note_title || '锁定笔记'}</span></>}
+              </span>
+            )}
+          </span>
           <span className="workspace-conv-time">{conversationTimeLabel(item)}</span>
         </button>
         <button
@@ -177,7 +189,7 @@ export function ConversationList({ conversations, courses, conversationId, busy,
           aria-expanded={actionOpen}
           disabled={busy || saving}
           onClick={(event) => { if (actionOpen) setMenu(null); else openMenu(event.currentTarget) }}
-        >⋯</button>
+        ><MoreDotsIcon /></button>
       </div>
     )
   }
@@ -185,69 +197,14 @@ export function ConversationList({ conversations, courses, conversationId, busy,
   return (
     <>
       <nav className="workspace-conv" aria-label="会话历史">
-      {sections.map((section) => {
-        const sectionCollapsed = collapsed.has(section.id)
-        /* 「整门课程」这一组单独折叠：用 id + 后缀做 key，不会和课程头 / 笔记组冲突 */
-        const courseGroupKey = `${section.id}:course`
-        const courseGroupCollapsed = collapsed.has(courseGroupKey)
-        return (
-          <section className="workspace-history-group" key={section.id}>
-            <button
-              type="button"
-              className="workspace-history-head"
-              aria-expanded={!sectionCollapsed}
-              onClick={() => toggle(section.id)}
-            >
-              <span className="workspace-history-icon" aria-hidden="true">
-                {section.kind === 'global' ? <GlobeIcon /> : <CourseIcon />}
-              </span>
-              <span className="workspace-history-name">
-                <b>{section.title}</b>
-                <small>{section.meta}</small>
-              </span>
-              <span className="workspace-history-chevron" aria-hidden="true">▾</span>
-            </button>
-
-            {!sectionCollapsed && (
-              <div className="workspace-history-body">
-                {section.items.length > 0 && section.kind === 'course' && (
-                  <button
-                    type="button"
-                    className="workspace-history-sub"
-                    aria-expanded={!courseGroupCollapsed}
-                    onClick={() => toggle(courseGroupKey)}
-                  >
-                    <span className="workspace-history-subtitle">整门课程</span>
-                    <span className="workspace-history-count">{section.items.length}</span>
-                    <span className="workspace-history-chevron is-small" aria-hidden="true">▾</span>
-                  </button>
-                )}
-                {!courseGroupCollapsed && section.items.map(renderItem)}
-
-                {section.notes.map((note) => {
-                  const noteCollapsed = collapsed.has(note.id)
-                  return (
-                    <div className="workspace-history-note" key={note.id}>
-                      <button
-                        type="button"
-                        className="workspace-history-sub workspace-history-sub-note"
-                        aria-expanded={!noteCollapsed}
-                        onClick={() => toggle(note.id)}
-                      >
-                        <span className="workspace-history-note-icon" aria-hidden="true"><NoteIcon /></span>
-                        <span className="workspace-history-subtitle">{note.title}</span>
-                        <span className="workspace-history-count">{note.items.length}</span>
-                        <span className="workspace-history-chevron is-small" aria-hidden="true">▾</span>
-                      </button>
-                      {!noteCollapsed && note.items.map(renderItem)}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </section>
-        )
-      })}
+      {groups.map((group) => (
+        <section className="workspace-conv-section" key={group.key}>
+          <h3 className="workspace-conv-group-label">{group.label}</h3>
+          <div className="workspace-conv-group-list">
+            {group.items.map(renderItem)}
+          </div>
+        </section>
+      ))}
       </nav>
 
       <ConversationContextMenu
@@ -255,6 +212,7 @@ export function ConversationList({ conversations, courses, conversationId, busy,
         saving={saving}
         error={actionError}
         onClose={() => setMenu(null)}
+        onAutoTitle={onAutoTitle ? (id) => void confirmAutoTitle(id) : undefined}
         onRename={requestRename}
         onDelete={requestDelete}
         onConfirm={() => void confirmDelete()}

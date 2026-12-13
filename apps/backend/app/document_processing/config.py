@@ -31,9 +31,12 @@ def resolve_route(value: str | None) -> str:
 
 
 def direct_file_available(config: dict) -> bool:
+    from app.services.user_ai_settings import effective_deepseek_settings
+
+    effective = effective_deepseek_settings(settings)
     return (uses_official_flash(config) and uses_official_flash({
-        'base_url': settings.deepseek_base_url, 'model': settings.deepseek_model,
-    }) and bool((settings.deepseek_api_key or '').strip()))
+        'base_url': effective.deepseek_base_url, 'model': effective.deepseek_model,
+    }) and bool((effective.deepseek_api_key or '').strip()))
 
 
 def source_upload_limit() -> int:
@@ -63,10 +66,13 @@ def asset_config(asset) -> dict:
 
 def provider_client(config: dict):
     from app.ai.deepseek import DeepSeekClient
-    return DeepSeekClient(replace(settings,
-        deepseek_model=config.get("model") or settings.deepseek_model,
-        deepseek_base_url=config.get("base_url") or settings.deepseek_base_url,
-        deepseek_timeout_seconds=config.get("timeout_seconds") or settings.deepseek_timeout_seconds))
+    from app.services.user_ai_settings import effective_deepseek_settings
+
+    effective = effective_deepseek_settings(settings)
+    return DeepSeekClient(replace(effective,
+        deepseek_model=config.get("model") or effective.deepseek_model,
+        deepseek_base_url=config.get("base_url") or effective.deepseek_base_url,
+        deepseek_timeout_seconds=config.get("timeout_seconds") or effective.deepseek_timeout_seconds))
 
 
 def vision_client(config: dict, effective_vision: dict | None = None):

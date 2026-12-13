@@ -35,7 +35,14 @@ def create_generation_job(
     owned_notebook(db, notebook_id, current_owner_id())
     # 请求体里的 asset_ids 由客户端提供，必须逐个校验归属。
     require_visible_assets(db, list(payload.asset_ids), current_owner_id())
-    return _create_generation_job(db, notebook_id, payload.asset_ids, idempotency_key)
+    return _create_generation_job(
+        db,
+        notebook_id,
+        payload.asset_ids,
+        idempotency_key,
+        style=payload.style,
+        custom_instruction=payload.custom_instruction,
+    )
 
 
 @router.get("/notebooks/{notebook_id}/generation-jobs", response_model=list[NotebookGenerationJobRead])

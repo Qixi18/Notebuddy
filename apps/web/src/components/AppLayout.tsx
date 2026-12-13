@@ -18,6 +18,7 @@ import { readStorage } from '../utils/safeStorage'
 import type { SidebarNavId } from '../features/navigation/sidebarNav'
 import { AppSidebar } from './AppSidebar'
 import { AccountPage } from '../features/auth/AuthPages'
+import { preloadForSidebarNav } from '../features/navigation/routePreload'
 
 const AssistantDock = lazy(() => import('../features/assistant/AssistantDock').then((module) => ({ default: module.AssistantDock })))
 
@@ -170,6 +171,7 @@ export function AppLayout() {
     >
       <AppSidebar collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed}
         onNavigate={handleNav}
+        onPrefetch={preloadForSidebarNav}
         onCreateCourse={() => navigate('/courses', { state: { openCreateCourse: true } })}
         onCreateNote={() => navigate('/courses', { state: { openCreateNote: true } })} />
 

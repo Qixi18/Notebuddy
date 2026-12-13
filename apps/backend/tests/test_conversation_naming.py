@@ -17,7 +17,11 @@ from app.db.identity_models import UserPrincipal
 from app.db.models import Conversation, Course
 from app.main import app
 from app.services import agent_execution, assistant_execution
-from app.services.conversations import DEFAULT_CONVERSATION_TITLE, derive_conversation_title
+from app.services.conversations import (
+    DEFAULT_CONVERSATION_TITLE,
+    _clean_ai_title,
+    derive_conversation_title,
+)
 
 
 def _setup(title: str = DEFAULT_CONVERSATION_TITLE):
@@ -120,5 +124,123 @@ def test_agent_transport_renames_too(monkeypatch) -> None:
         item = next(row for row in client.get(f"/api/v1/courses/{course_id}/conversations").json()
                     if row["id"] == conversation_id)
         assert item["title"] == "从桌宠问的一个问题"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_clean_ai_title_normalizes_quotes_prefixes_and_punctuation() -> None:
+    assert _clean_ai_title("主题：「随机梯度下降与动量法」。") == "随机梯度下降与动量法"
+    assert _clean_ai_title("Title: Adam 自适应学习率！") == "Adam 自适应学习率"
+    assert _clean_ai_title("新对话") is None
+    assert _clean_ai_title("   ") is None
+
+
+def test_agent_first_turn_uses_ai_generated_topic_title(monkeypatch) -> None:
+    client, _factory, (course_id, conversation_id) = _setup()
+    try:
+        from dataclasses import replace
+
+        from app.ai import deepseek as deepseek_mod
+
+        class FakeDeepSeekClient:
+            def __init__(self, provider_settings=None) -> None:
+                from app.core.config import settings
+
+                self.settings = provider_settings or replace(settings, deepseek_api_key="sk-test")
+
+            @property
+            def configured(self) -> bool:
+                return True
+
+            def complete(self, *_a, **_k) -> str:
+                return "「动量法与 SGD 收敛对比」"
+
+        def run_agent(*_a, **_k) -> Iterator[dict]:
+            yield {
+                "type": "final",
+                "answer": "动量法通过引入历史梯度指数平均加速收敛。",
+                "chunks": [],
+                "web_results": [],
+                "claims": [{"claim_key": "answer", "chunk_indexes": [], "web_indexes": []}],
+                "model_version": "test-model",
+                "mode": "agent",
+                "suggestions": [],
+            }
+
+        monkeypatch.setattr(deepseek_mod, "DeepSeekClient", FakeDeepSeekClient)
+        monkeypatch.setattr(agent_execution, "run_agent", run_agent)
+
+        streamed = client.post(
+            f"/api/v1/conversations/{conversation_id}/agent-messages",
+            json={"question": "请帮我详细解释一下随机梯度下降和动量法的收敛速度有什么区别？"},
+        )
+        assert streamed.status_code == 200, streamed.text
+        assert '"conversation_title": "动量法与 SGD 收敛对比"' in streamed.text
+        item = next(row for row in client.get(f"/api/v1/courses/{course_id}/conversations").json()
+                    if row["id"] == conversation_id)
+        assert item["title"] == "动量法与 SGD 收敛对比"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_manual_auto_title_endpoint_summarizes_existing_conversation(monkeypatch) -> None:
+    client, _factory, (_course_id, conversation_id) = _setup()
+    try:
+        from app.ai import deepseek as deepseek_mod
+
+        empty_res = client.post(f"/api/v1/conversations/{conversation_id}/auto-title")
+        assert empty_res.status_code == 400
+
+        monkeypatch.setattr(assistant_execution, "run_answer", lambda *_a, **_k: _fake_answer())
+        first = client.post(f"/api/v1/conversations/{conversation_id}/messages", json={"question": "hi"})
+        assert first.status_code == 201
+        second = client.post(
+            f"/api/v1/conversations/{conversation_id}/messages",
+            json={"question": "帮我梳理高斯牛顿法与非线性最小二乘的推导步骤"},
+        )
+        assert second.status_code == 201
+
+        class FakeDeepSeekClient:
+            def __init__(self, provider_settings=None) -> None:
+                from dataclasses import replace
+
+                from app.core.config import settings
+
+                self.settings = provider_settings or replace(settings, deepseek_api_key="sk-test")
+
+            @property
+            def configured(self) -> bool:
+                return True
+
+            def complete(self, *_a, **_k) -> str:
+                return "高斯牛顿法与非线性最小二乘。"
+
+        monkeypatch.setattr(deepseek_mod, "DeepSeekClient", FakeDeepSeekClient)
+        renamed = client.post(f"/api/v1/conversations/{conversation_id}/auto-title")
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["title"] == "高斯牛顿法与非线性最小二乘"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_auto_title_does_not_overwrite_a_concurrent_manual_rename(monkeypatch) -> None:
+    from app.services import conversations
+
+    client, factory, (_course_id, conversation_id) = _setup()
+    try:
+        monkeypatch.setattr(assistant_execution, "run_answer", lambda *_a, **_k: _fake_answer())
+        assert client.post(f"/api/v1/conversations/{conversation_id}/messages", json={"question": "问题"}).status_code == 201
+
+        def generate(*_args, **_kwargs):
+            with factory() as other:
+                conversation = other.get(Conversation, conversation_id)
+                conversation.title = "用户手动标题"
+                other.commit()
+            return "AI 标题"
+
+        monkeypatch.setattr(conversations, "generate_ai_conversation_title", generate)
+        response = client.post(f"/api/v1/conversations/{conversation_id}/auto-title")
+        assert response.status_code == 200
+        assert response.json()["title"] == "用户手动标题"
     finally:
         app.dependency_overrides.clear()

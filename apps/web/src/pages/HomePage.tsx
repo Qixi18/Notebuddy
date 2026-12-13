@@ -9,6 +9,7 @@ import { NotebookRootMenu } from '../features/notebook/NotebookRootMenu'
 import { ForestRelationsPanel } from '../features/forest/ForestRelationsPanel'
 import { useTreeDirectories } from '../features/forest/useTreeDirectories'
 import { useNotebookRelations } from '../features/forest/useNotebookRelations'
+import { readCachedForestCourses, writeCachedForestCourses } from '../features/forest/forestCache'
 import type { ForestCourse, ForestSearchResult } from '../features/forest/types'
 import { notebookPath } from '../features/notebook/navigation'
 import { selectHomeCourses } from '../features/workspace/homeCourses'
@@ -28,8 +29,9 @@ function HomeScene() {
   const location = useLocation()
   const state = location.state as { restoreSceneEntry?: string; openCreateCourse?: boolean; pendingFeature?: Feature } | null
   const entry = state?.restoreSceneEntry ?? location.key
-  const [forestCourses, setForestCourses] = useState<ForestCourse[]>([])
-  const [forestLoading, setForestLoading] = useState(true)
+  const cachedCourses = readCachedForestCourses()
+  const [forestCourses, setForestCourses] = useState<ForestCourse[]>(() => cachedCourses ?? [])
+  const [forestLoading, setForestLoading] = useState(() => cachedCourses === undefined)
   const [forestError, setForestError] = useState<string>()
   const [forestReload, setForestReload] = useState(0)
   const [root, setRoot] = useState<string>()
@@ -46,8 +48,15 @@ function HomeScene() {
 
   useEffect(() => {
     let active = true
-    setForestLoading(true); setForestError(undefined)
-    void api.getForest().then(result => { if (active) { growthLedger.observeCourses(result.courses.map(course => course.course_id)); setForestCourses(result.courses) } }).catch((cause: unknown) => { if (active) setForestError(cause instanceof Error ? cause.message : '课程树读取失败') }).finally(() => { if (active) setForestLoading(false) })
+    if (readCachedForestCourses() === undefined) setForestLoading(true)
+    setForestError(undefined)
+    void api.getForest().then(result => {
+      if (active) {
+        growthLedger.observeCourses(result.courses.map(course => course.course_id))
+        writeCachedForestCourses(result.courses)
+        setForestCourses(result.courses)
+      }
+    }).catch((cause: unknown) => { if (active) setForestError(cause instanceof Error ? cause.message : '课程树读取失败') }).finally(() => { if (active) setForestLoading(false) })
     return () => { active = false }
   }, [courses, forestReload])
 

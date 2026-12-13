@@ -123,10 +123,62 @@ def safe_markdown_nodes(text: str) -> list[dict[str, Any]]:
         return validate_document({'type': 'doc', 'content': nodes})['content']
 
 
-def _markdown_nodes(text: str) -> list[dict[str, Any]]:
+_LEARNING_CALLOUT_LABELS: dict[str, tuple[str, str]] = {
+    '重点': ('tip', '重点提示'),
+    '核心重点': ('tip', '核心重点'),
+    '难点': ('warning', '难点解析'),
+    '易错点': ('warning', '易错警示'),
+    '疑点': ('note', '疑点辨析'),
+}
+
+
+def _strip_leading_separator(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not content:
+        return []
+    first = content[0]
+    if first.get('type') != 'text':
+        return content
+    cleaned = re.sub(r'^[\s：:·\-—]+', '', first.get('text') or '')
+    if not cleaned:
+        return content[1:]
+    return [{**first, 'text': cleaned}, *content[1:]]
+
+
+def enhance_learning_blocks(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Promote standalone **重点** / **难点** / **疑点** paragraphs into native callout cards."""
+    enhanced: list[dict[str, Any]] = []
+    for node in nodes:
+        if node.get('type') == 'paragraph':
+            inline = node.get('content') or []
+            if inline and inline[0].get('type') == 'text':
+                marks = inline[0].get('marks') or []
+                has_bold = any(mark.get('type') == 'bold' for mark in marks)
+                raw_label = re.sub(r'[\s：:]+$', '', (inline[0].get('text') or '').strip())
+                spec = _LEARNING_CALLOUT_LABELS.get(raw_label) if has_bold else None
+                if spec is not None:
+                    remainder = _strip_leading_separator(inline[1:])
+                    if remainder:
+                        tone, title = spec
+                        block_id = (node.get('attrs') or {}).get('blockId')
+                        attrs = {'tone': tone, 'title': title}
+                        if isinstance(block_id, str) and block_id:
+                            attrs['blockId'] = block_id
+                        enhanced.append({
+                            'type': 'callout',
+                            'attrs': attrs,
+                            'content': [{'type': 'paragraph', 'content': remainder}],
+                        })
+                        continue
+        enhanced.append(node)
+    return enhanced
+
+
+def _markdown_nodes(text: str, *, promote_learning_blocks: bool = False) -> list[dict[str, Any]]:
     if _has_indented_code(text):
         raise DocumentValidationError('编辑器无法转换缩进代码块，请改用代码围栏')
     nodes = [node for node in markdown_to_nodes(text) if node['type'] != 'horizontalRule']
+    if promote_learning_blocks:
+        nodes = enhance_learning_blocks(nodes)
     document = validate_document(normalize_document({'type': 'doc', 'content': nodes}))
     if not document['content'] or any(
         not (node.get('attrs') or {}).get('blockId') for node in document['content']
@@ -193,7 +245,7 @@ def _reviewed_nodes(client, payload: dict, draft: str) -> list[dict[str, Any]]:
     blocker = None
     for attempt in range(2):
         try:
-            nodes = _markdown_nodes(draft)
+            nodes = _markdown_nodes(draft, promote_learning_blocks=True)
         except DocumentValidationError:
             stage = '正文结构复检未通过'
             feedback = ['正文无法转换为编辑器支持的区块。请检查围栏、段落和公式格式。']

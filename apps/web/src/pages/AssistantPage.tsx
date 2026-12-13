@@ -89,6 +89,7 @@ export function AssistantPage() {
   const visiblePetMode = petWide ? petMode : 'rail'
 
   const scope: AskScope = useMemo(() => ({ kind: scopeKind }), [scopeKind])
+  const scopeLabel = scopeKind === 'global' ? '全局可查' : '整门课程'
 
   /* 本课程的 Notebook 列表：Notebook 范围必须先让用户看到真实目标，而不是猜。 */
   useEffect(() => {
@@ -358,8 +359,6 @@ export function AssistantPage() {
       '我该怎么开始整理第一份课件？',
     ]
 
-  const scopeLabel = scopeKind === 'global' ? '全局可查' : '整门课程'
-
   function switchCourse(id: string) {
     if (!id || id === courseId) return
     setRailDrawerOpen(false)
@@ -412,19 +411,26 @@ export function AssistantPage() {
                 <TeacherCharacter status={teacherStatus} compact />
               </span>
               <div className="workspace-pet-identity-text">
-                <h2>{persona.name}</h2>
+                <div className="workspace-pet-identity-head">
+                  <h2>{persona.name}</h2>
+                  <button
+                    type="button"
+                    className="workspace-pet-floatout"
+                    onClick={() => changePetMode('float')}
+                    title="让桌宠浮到页面上，可任意拖动"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9.5 2.5h4v4M13.5 2.5L8 8M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
+                    </svg>
+                    <span>浮出</span>
+                  </button>
+                </div>
                 <p>{persona.title} · 教学助手</p>
               </div>
               <div className="workspace-pet-identity-foot">
                 <span className={`workspace-pet-status${busy ? ' is-busy' : ''}`} role="status" aria-live="polite">
-                  <i aria-hidden="true" />{statusCopy}
+                  <i aria-hidden="true" /><span>{statusCopy}</span>
                 </span>
-                <button
-                  type="button"
-                  className="workspace-pet-floatout"
-                  onClick={() => changePetMode('float')}
-                  title="让桌宠浮到页面上，可任意拖动"
-                >浮出 ⤢</button>
               </div>
             </div>
           )}
@@ -477,6 +483,7 @@ export function AssistantPage() {
             busy={busy}
             error={conversation.error}
             onSelect={(id) => { setRailDrawerOpen(false); void conversation.selectConversation(id) }}
+            onAutoTitle={conversation.autoTitleConversation ? (id) => conversation.autoTitleConversation!(id) : undefined}
             onRename={(id, title) => conversation.renameConversation(id, title)}
             onDelete={(id) => conversation.deleteConversation(id)}
           />
@@ -522,6 +529,8 @@ export function AssistantPage() {
           <NotebookScopePanel
             courseId={courseId}
             notebook={notebookTarget}
+            notebooks={notebooks}
+            onSelectNotebook={changeNotebook}
             onExit={() => { setNotebookTarget(undefined); setScopeKind('course'); notebookScopeActiveRef.current = false }}
           />
         ) : isWelcome ? (
@@ -646,8 +655,6 @@ export function AssistantPage() {
             onStop={() => stopAgent()}
             placeholder={`问${persona.name}任何关于「${course?.name ?? '当前课程'}」的问题……`}
             hint={`Enter 发送 · Shift+Enter 换行 · ${webStatus.configured ? '网络补充单独标注' : '只检索当前课程'}`}
-            scopeLabel={scopeLabel}
-            onScopeClick={() => setScopeMenuOpen((open) => !open)}
             onTermClick={() => setTermOpen(true)}
             onComposerFocus={() => petRef.current?.yieldFromRect(composerAreaRef.current?.getBoundingClientRect() ?? null)}
             textareaRef={composerRef}

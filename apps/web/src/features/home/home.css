@@ -8,7 +8,7 @@
 }
 .app-shell-home .app-main-home { display: block; padding: 0; min-height: 100dvh; background: var(--garden-paper); }
 .home-garden-page { height: 100dvh; min-height: 720px; color: var(--garden-green); background: var(--garden-paper); }
-.home-garden-page .home-canvas { --home-canvas-inset: 48px; container: home-garden / inline-size; flex: 1; min-height: 0; padding: 0 var(--home-canvas-inset); background-color: transparent; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.04' filter='url(%23p)'/%3E%3C/svg%3E"); }
+.home-garden-page .home-canvas { --home-canvas-inset: 48px; container: home-garden / inline-size; flex: 1; min-height: 0; padding: 0 var(--home-canvas-inset); background-color: transparent; background-image: none; contain: layout style; }
 .home-garden-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 48px 0 33px; }
 .home-garden-eyebrow { display: block; margin-bottom: 12px; color: #727c5b; font-size: 11px; letter-spacing: 3px; }
 .home-garden-page .home-garden-header h1 { margin: 0; color: #284b39; font: 500 clamp(30px, 2.6vw, 40px)/1.35 var(--nb-serif); letter-spacing: 2px; }

@@ -17,9 +17,9 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
   onStop?: () => void
   placeholder: string
   hint: string
-  scopeLabel: string
-  onScopeClick: () => void
-  onTermClick: () => void
+  scopeLabel?: string
+  onScopeClick?: () => void
+  onTermClick?: () => void
   onComposerFocus: () => void
   textareaRef?: RefObject<HTMLTextAreaElement | null>
   /** 当前课程可选课件；不传（非 course 档 / 无课件）就不显示收窄控件 */
@@ -77,12 +77,14 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
 
   const pickedMaterial = materials?.find((item) => item.id === materialId)
   const showMaterialPicker = Boolean(materials?.length && onMaterialChange)
+  const hasQuickActions = Boolean(onLearningModeChange || showMaterialPicker || onTermClick)
 
   return (
     <form
       className={`workspace-composer${compact ? ' is-compact' : ''}${dense ? ' is-dense' : ''}`}
       onSubmit={handleSubmit}
     >
+      {hasQuickActions && (
       <div className="workspace-quick-actions">
           {onLearningModeChange && (
             <button
@@ -133,8 +135,11 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
               )}
             </div>
           )}
-          <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
+          {onTermClick && (
+            <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
+          )}
       </div>
+      )}
       <textarea
         ref={textareaRef}
         value={draft}
@@ -146,7 +151,7 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
         aria-label="课程问题"
       />
       <div className="workspace-composer-foot">
-        {!compact && (
+        {!compact && scopeLabel && onScopeClick && (
           <button type="button" className="workspace-composer-tool" onClick={onScopeClick} title="修改提问范围">
             {scopeLabel}
           </button>

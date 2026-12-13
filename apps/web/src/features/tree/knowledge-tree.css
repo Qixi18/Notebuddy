@@ -1,5 +1,5 @@
-.knowledge-tree-scene { position: relative; isolation: isolate; width: 100%; height: 100%; min-height: 440px; overflow: hidden; color: #284b39; background-color: #f7f5ea; background-image: radial-gradient(ellipse at 24% 94%, #b7be7724, transparent 36%), radial-gradient(ellipse at 83% 89%, #6f865016, transparent 33%), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.075' filter='url(%23p)'/%3E%3C/svg%3E"); }
-.kt-canvas { display: block; touch-action: none; user-select: none; cursor: grab; }
+.knowledge-tree-scene { position: relative; isolation: isolate; contain: layout paint; width: 100%; height: 100%; min-height: 440px; overflow: hidden; color: #284b39; background-color: #f7f5ea; background-image: radial-gradient(ellipse at 24% 94%, #b7be7724, transparent 36%), radial-gradient(ellipse at 83% 89%, #6f865016, transparent 33%), radial-gradient(ellipse at 50% 12%, #ffffff66, transparent 58%); }
+.kt-canvas { display: block; touch-action: none; user-select: none; cursor: grab; will-change: transform; }
 .kt-canvas:active { cursor: grabbing; }
 .kt-canvas:focus-visible { outline: 2px solid #6f8650; outline-offset: -3px; }
 .kt-camera-controls { position: absolute; z-index: 2; top: 16px; right: 18px; display: flex; gap: 5px; align-items: center; padding: 5px; background: #fbfaf2eb; border: 1px solid #b9b59855; border-radius: 11px; }
