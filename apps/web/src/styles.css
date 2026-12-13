@@ -906,9 +906,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:f
 }
 
 /* ---------- 设置面板 ---------- */
-.settings-backdrop { position: fixed; inset: 0; z-index: 120; display: flex; justify-content: flex-end; background: rgba(40, 39, 57, .28); backdrop-filter: blur(2px); }
-.settings-panel { display: flex; width: 460px; max-width: 92vw; height: 100%; flex-direction: column; background: #fbfbfe; border-left: 1px solid var(--line); box-shadow: -18px 0 48px rgba(60, 52, 120, .16); animation: settings-in .22s ease; }
-@keyframes settings-in { from { transform: translateX(24px); opacity: .4; } to { transform: translateX(0); opacity: 1; } }
+.settings-panel { display: flex; flex-direction: column; background: #fbfbfe; }
 .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 24px 24px 18px; border-bottom: 1px solid var(--line); }
 .settings-header h3 { font-size: 21px; letter-spacing: -.02em; }
 .settings-close { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 11px; color: #837f95; background: white; font-size: 21px; line-height: 1; }

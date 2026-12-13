@@ -5,7 +5,6 @@ import { SIDEBAR_QUOTE_MAX_LENGTH } from '../features/navigation/sidebarQuote'
 
 type SettingsPanelProps = {
   onClose: () => void
-  embedded?: boolean
   onDraftStateChange?: (dirty: boolean, saving: boolean) => void
   onCloseAccount?: () => void
   backLabel?: string
@@ -32,7 +31,7 @@ function isFailure(status: string | undefined): boolean {
 }
 
 /** 设置面板：展示脱敏状态 + 写入白名单内的安全配置项。 */
-export function SettingsPanel({ onClose, embedded = false, onDraftStateChange, onCloseAccount, backLabel = '返回上一页', accountError, accountNotice }: SettingsPanelProps) {
+export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, backLabel = '返回上一页', accountError, accountNotice }: SettingsPanelProps) {
   const {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
     error, setError, notice, forbidden, changeCount, secretTouched,
@@ -42,34 +41,17 @@ export function SettingsPanel({ onClose, embedded = false, onDraftStateChange, o
 
   useEffect(() => { onDraftStateChange?.(changeCount > 0, saving) }, [changeCount, saving, onDraftStateChange])
 
-  function requestClose() {
-    if (saving) return
-    if (changeCount > 0 && !window.confirm('设置尚未保存，确定放弃修改吗？')) return
-    onClose()
-  }
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') requestClose()
-    }
-    if (embedded) return
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, embedded, changeCount, saving])
-
   return (
-    <div className={embedded ? "settings-embedded" : "settings-backdrop"} onClick={embedded ? undefined : requestClose} role="presentation">
+    <div className="settings-embedded" role="presentation">
       <aside
-        className={embedded ? "settings-panel settings-panel-embedded" : "settings-panel"}
+        className="settings-panel settings-panel-embedded"
         onClick={(event) => event.stopPropagation()}
-        role={embedded ? undefined : "dialog"}
-        aria-modal={embedded ? undefined : "true"}
         aria-label="设置"
       >
         <header className="settings-header">
-          {embedded && <button className="account-detail-back" type="button" onClick={onClose} aria-label={backLabel}>‹</button>}
-          <h3 tabIndex={embedded ? -1 : undefined}>应用设置</h3>
-          <button className="settings-close" onClick={embedded ? onCloseAccount : requestClose} aria-label={embedded ? '关闭账户设置' : '关闭设置'}>×</button>
+          <button className="account-detail-back" type="button" onClick={onClose} aria-label={backLabel}>‹</button>
+          <h3 tabIndex={-1}>应用设置</h3>
+          <button className="settings-close" onClick={onCloseAccount} aria-label="关闭账户设置">×</button>
         </header>
 
         <div className="settings-body">

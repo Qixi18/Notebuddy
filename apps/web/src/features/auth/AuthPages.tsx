@@ -708,11 +708,11 @@ function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'st
   return <svg className="account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
 
-export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChange }: { onClose?: () => void; initialSection?: 'menu' | 'profile' | 'security'; onDraftStateChange?: (dirty: boolean, saving: boolean) => void } = {}) {
+export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChange }: { onClose?: () => void; initialSection?: 'menu' | 'profile' | 'security' | 'settings'; onDraftStateChange?: (dirty: boolean, saving: boolean) => void } = {}) {
   const [section, setSection] = useState<'menu' | 'profile' | 'security' | 'settings'>(initialSection)
   const [settingsReturnSection, setSettingsReturnSection] = useState<'menu' | 'profile' | 'security'>('menu')
   const [securityPane, setSecurityPane] = useState<'overview' | 'password' | 'sessions' | 'claim' | 'delete'>('overview')
-  const [settingsMounted, setSettingsMounted] = useState(false)
+  const [settingsMounted, setSettingsMounted] = useState(initialSection === 'settings')
   const draftState = useRef({ dirty: false, saving: false })
   const updateDraftState = useCallback((dirty: boolean, saving: boolean) => { draftState.current = { dirty, saving }; onDraftStateChange?.(dirty, saving) }, [onDraftStateChange])
   function leaveSettings() {
@@ -1020,7 +1020,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
         <h2 tabIndex={-1}>{section === 'profile' ? '个人资料' : securityPane === 'overview' ? '账户安全' : securityPane === 'password' ? '修改密码' : securityPane === 'sessions' ? '登录会话' : securityPane === 'delete' ? '注销账户' : '访客账户迁移'}</h2>
         <button className="account-close" type="button" aria-label="关闭账户设置" onClick={onClose ?? (() => navigate('/'))}>×</button>
       </header>}
-      {settingsMounted && <div className="account-settings-host" hidden={section !== 'settings'}><SettingsPanel embedded accountError={error} accountNotice={notice} backLabel={settingsReturnSection === 'menu' ? '返回账户菜单' : '返回上一页'} onClose={leaveSettings} onCloseAccount={onClose ?? (() => navigate('/'))} onDraftStateChange={updateDraftState} /></div>}
+      {settingsMounted && <div className="account-settings-host" hidden={section !== 'settings'}><SettingsPanel accountError={error} accountNotice={notice} backLabel={settingsReturnSection === 'menu' ? '返回账户菜单' : '返回上一页'} onClose={leaveSettings} onCloseAccount={onClose ?? (() => navigate('/'))} onDraftStateChange={updateDraftState} /></div>}
       <div className="account-popup-body" hidden={section === 'settings'}>
       {section !== 'menu' && error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
       {section !== 'menu' && notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}

@@ -37,7 +37,7 @@ test('主导航按约定顺序渲染，设置不在主导航内', () => {
   expect(within(nav).queryByRole('button', { name: '新建' })).toBeNull()
   expect(screen.getByRole('button', { name: '新建' })).toBeTruthy()
   expect(within(nav).queryByRole('button', { name: '打开设置' })).toBeNull()
-  expect(screen.getByRole('button', { name: '打开设置' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '打开设置' })).toBeNull()
 })
 
 test('激活态跟随路由，未命中的项不带 aria-current', () => {
@@ -98,12 +98,8 @@ test('答疑桌宠进入当前课程的答疑页', () => {
   expect(router.state.location.pathname).toBe('/courses/c1/assistant')
 })
 
-test('新建与设置是命令：设置打开面板但不改变路由，新建跳课程页且不占用激活态', () => {
+test('新建命令跳课程页且不占用激活态', () => {
   const router = renderSidebar('/')
-  fireEvent.click(screen.getByRole('button', { name: '打开设置' }))
-  expect(screen.getByTestId('settings-panel')).toBeTruthy()
-  expect(router.state.location.pathname).toBe('/')
-
   fireEvent.click(screen.getByRole('button', { name: '新建' }))
   expect(screen.getByRole('button', { name: '新建课程' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '新建笔记' })).toBeTruthy()
@@ -120,14 +116,14 @@ test('新建笔记快捷入口传递正确操作', () => {
   expect(router.state.location.state).toEqual({ openCreateNote: true })
 })
 
-test('侧边栏页脚显示账户和设置，本地状态说明已移除', () => {
+test('侧边栏页脚仅显示账户，本地状态说明已移除', () => {
   renderSidebar('/')
   const footer = document.querySelector('.sidebar-footer')
   expect(footer).toBeTruthy()
   expect(footer?.querySelector('.local-status-dot')).toBeNull()
-  expect(footer?.querySelectorAll('button').length).toBe(2)
+  expect(footer?.querySelectorAll('button').length).toBe(1)
   expect(footer?.textContent).toContain('账户')
-  expect(footer?.textContent).toContain('⚙设置')
+  expect(footer?.textContent).not.toContain('⚙设置')
   expect(document.body.textContent).not.toContain('本地学习空间')
 })
 

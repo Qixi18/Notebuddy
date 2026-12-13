@@ -35,7 +35,8 @@ function renderHome() {
 }
 
 async function openQuoteEditor() {
-  fireEvent.click(screen.getByRole('button', { name: '打开设置' }))
+  if (!screen.queryByRole('dialog', { name: '账户设置' })) fireEvent.click(screen.getByRole('button', { name: '打开账户' }))
+  fireEvent.click(screen.getByRole('button', { name: '应用设置' }))
   return await screen.findByRole('textbox', { name: '侧边栏寄语' })
 }
 
@@ -64,6 +65,7 @@ test('cancel discards quote edits and an empty saved quote restores the default'
   let field = await openQuoteEditor()
   const initial = (field as HTMLTextAreaElement).value
   fireEvent.change(field, { target: { value: '未保存的修改' } })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   field = await openQuoteEditor()
   expect((field as HTMLTextAreaElement).value).toBe(initial)
@@ -79,7 +81,7 @@ test('the quote remains editable when server settings are unavailable', async ()
   vi.mocked(api.getSettings).mockRejectedValue(new Error('设置服务暂不可用'))
   renderHome()
   const field = await openQuoteEditor()
-  await screen.findByRole('alert')
+  await screen.findByText('设置服务暂不可用')
   fireEvent.change(field, { target: { value: '按自己的节奏学习。' } })
   fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
   await waitFor(() => expect(visibleQuote()).toBe('按自己的节奏学习。'))

@@ -97,8 +97,8 @@ export function AppSidebar({
       {!collapsed && <p className="home-sidebar-quote">{quote}</p>}
       <div className="sidebar-footer">
         {footerNavItems.map((item) => (
-          <button className={`sidebar-settings-button${item.id === 'account' ? ' sidebar-account-button' : ''}`} key={item.id} type="button" onClick={() => onNavigate(item.id)} aria-label={`打开${item.label}`}>
-            {item.id === 'account' ? <><span className="sidebar-account-avatar" aria-hidden="true">{(session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()}</span><span className="sidebar-settings-label sidebar-account-label"><strong>{session?.user.name || '账户'}</strong><small>{session?.user.isAnonymous ? '访客账户' : '个人账户'}</small></span></> : <><span className="sidebar-settings-icon" aria-hidden="true">{item.icon}</span><span className="sidebar-settings-label">{item.label}</span></>}
+          <button className="sidebar-settings-button sidebar-account-button" key={item.id} type="button" onClick={() => onNavigate(item.id)} aria-label={`打开${item.label}`}>
+            <span className="sidebar-account-avatar" aria-hidden="true">{(session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()}</span><span className="sidebar-settings-label sidebar-account-label"><strong>{session?.user.name || '账户'}</strong><small>{session?.user.isAnonymous ? '访客账户' : '个人账户'}</small></span>
           </button>
         ))}
       </div>
