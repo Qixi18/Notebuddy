@@ -722,6 +722,16 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     setSettingsMounted(false)
     setSection(settingsReturnSection)
   }
+  function selectSection(next: 'profile' | 'security') {
+    if (section === 'settings') {
+      if (draftState.current.saving) return
+      if (draftState.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？')) return
+      updateDraftState(false, false)
+      setSettingsMounted(false)
+    }
+    setSection(next)
+    if (next === 'security') setSecurityPane('overview')
+  }
   const popupRef = useRef<HTMLElement>(null)
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -990,8 +1000,8 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     <section ref={popupRef} tabIndex={-1} className={`account-workspace${section === 'menu' ? ' account-workspace-menu' : ''}`} role="dialog" aria-label="账户设置" aria-modal="true" onClick={(event) => event.stopPropagation()}>
       <nav className="account-menu" aria-label="账户菜单">
         <div className="account-menu-identity"><span className="account-avatar">{displayInitial}</span><span><strong>{session?.user.name || (accountLoading ? '正在读取账户…' : '账户信息不可用')}</strong><small>{session?.user.isAnonymous ? '访客账户' : session?.user.email || '邮箱暂不可用'}</small></span><small className={session?.user.emailVerified ? 'account-verified' : 'account-unverified'}>{accountLoading ? '读取中' : !session ? '状态未知' : session.user.emailVerified ? '● 已验证' : session.user.isAnonymous ? '访客' : '未验证'}</small></div>
-        <button className={section === 'profile' ? 'account-menu-active' : ''} type="button" aria-current={section === 'profile' ? 'page' : undefined} onClick={() => setSection('profile')}><AccountIcon name="profile" />个人资料 <b aria-hidden="true">›</b></button>
-        <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => { setSection('security'); setSecurityPane('overview') }}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
+        <button className={section === 'profile' ? 'account-menu-active' : ''} type="button" aria-current={section === 'profile' ? 'page' : undefined} onClick={() => selectSection('profile')}><AccountIcon name="profile" />个人资料 <b aria-hidden="true">›</b></button>
+        <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => selectSection('security')}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
         <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />应用设置 <b aria-hidden="true">›</b></button>
         <section className="account-menu-storage" aria-label="存储空间">
           <div><strong><AccountIcon name="storage" />存储空间</strong><span>{identity ? `${formatStorage(identity.storage_bytes_used)} / ${formatStorage(identity.storage_bytes_limit)}` : accountLoading ? '读取中…' : '暂不可用'}</span></div>
@@ -1024,7 +1034,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
             </p>
             {session?.user.email && !session.user.isAnonymous && (
               <p className="account-email-line">
-                {session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}
+                {session.user.emailVerified ? '已验证' : '未验证'}
               </p>
             )}
           </div>
@@ -1047,6 +1057,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
             {verificationBusy ? '正在发送…' : '重新发送验证验证码'}
           </button>
         )}
+
 
       </section>
 

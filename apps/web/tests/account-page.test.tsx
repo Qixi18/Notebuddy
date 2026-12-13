@@ -54,6 +54,22 @@ function renderAccountPage() {
   return render(<RouterProvider router={router} />)
 }
 
+test('switching away from unsaved settings asks before discarding the draft', async () => {
+  prepareRegisteredAccount()
+  renderAccountPage()
+  await screen.findByRole('button', { name: '应用设置' })
+  fireEvent.click(screen.getByRole('button', { name: '应用设置' }))
+  fireEvent.change(screen.getByLabelText('侧边栏寄语'), { target: { value: '尚未保存的寄语' } })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  fireEvent.click(screen.getByRole('button', { name: '个人资料' }))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(screen.getByRole('heading', { name: '应用设置' })).toBeTruthy()
+  expect((screen.getByLabelText('侧边栏寄语') as HTMLTextAreaElement).value).toBe('尚未保存的寄语')
+  confirm.mockReturnValue(true)
+  fireEvent.click(screen.getByRole('button', { name: '个人资料' }))
+  expect(screen.getByRole('heading', { name: '个人资料' })).toBeTruthy()
+})
+
 test('a registered user can change and immediately see their display name', async () => {
   authMocks.session.mockResolvedValue({
     user: { id: 'user-1', name: 'Old Name', email: 'learner@example.test', emailVerified: true },
