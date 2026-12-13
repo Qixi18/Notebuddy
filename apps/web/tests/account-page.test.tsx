@@ -48,7 +48,7 @@ function prepareRegisteredAccount(userId = 'user-1') {
 }
 
 function renderAccountPage() {
-  const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
+  const router = createMemoryRouter([{ path: '/account', element: <AccountPage initialSection="security" /> }], {
     initialEntries: ['/account'],
   })
   return render(<RouterProvider router={router} />)
@@ -65,17 +65,19 @@ test('a registered user can change and immediately see their display name', asyn
     user: { id: 'user-1', name: 'New Name', email: 'learner@example.test', emailVerified: true },
   })
   authMocks.accountClaimAvailability.mockResolvedValue({ available: false })
-  const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
+  const router = createMemoryRouter([{ path: '/account', element: <AccountPage initialSection="security" /> }], {
     initialEntries: ['/account'],
   })
   render(<RouterProvider router={router} />)
 
-  const nameInput = await screen.findByRole('textbox', { name: '昵称' })
+  fireEvent.click(await screen.findByRole('button', { name: /个人资料/ }))
+  fireEvent.click(screen.getByRole('button', { name: '编辑昵称' }))
+  const nameInput = await screen.findByRole('textbox', { name: '新昵称' })
   fireEvent.change(nameInput, { target: { value: 'New Name' } })
   fireEvent.click(screen.getByRole('button', { name: '保存昵称' }))
 
   await waitFor(() => expect(authMocks.updateName).toHaveBeenCalledWith('New Name'))
-  expect(await screen.findByText('New Name')).toBeTruthy()
+  expect((await screen.findAllByText('New Name')).length).toBeGreaterThan(0)
   expect(screen.getByRole('status').textContent).toContain('资料已更新')
 })
 
@@ -89,15 +91,19 @@ test('an anonymous account does not present its placeholder address as a real em
   })
   authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
-  const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
+  const router = createMemoryRouter([{ path: '/account', element: <AccountPage initialSection="security" /> }], {
     initialEntries: ['/account'],
   })
   render(<RouterProvider router={router} />)
 
-  expect(await screen.findByText('访客 · 访客账户')).toBeTruthy()
+  expect(await screen.findByText('访客账户尚未绑定邮箱')).toBeTruthy()
   expect(screen.queryByText(/anonymous\.placeholder\.invalid/)).toBeNull()
   expect(screen.queryByRole('button', { name: '重新发送验证邮件' })).toBeNull()
-  expect(screen.getByText('完成账户认领后可绑定邮箱。')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '账户安全' }))
+  expect(screen.getAllByText(/访客账户/).length).toBeGreaterThan(0)
+  expect(screen.getByRole('button', { name: '访客账户迁移　›' })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: '访客账户迁移　›' }))
+  expect(screen.getByRole('button', { name: '升级并保留学习数据' })).toBeTruthy()
   expect(authMocks.accountClaimAvailability).not.toHaveBeenCalled()
 })
 
@@ -110,12 +116,12 @@ test('account claim authorization is not read from localStorage', async () => {
   authMocks.sessions.mockResolvedValue([])
   authMocks.accountClaimAvailability.mockResolvedValue({ available: false })
   const getItem = vi.spyOn(Storage.prototype, 'getItem')
-  const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
+  const router = createMemoryRouter([{ path: '/account', element: <AccountPage initialSection="security" /> }], {
     initialEntries: ['/account'],
   })
   render(<RouterProvider router={router} />)
 
-  expect(await screen.findByText('Learner')).toBeTruthy()
+  expect((await screen.findAllByText('Learner')).length).toBeGreaterThan(0)
   expect(getItem).not.toHaveBeenCalledWith('notebuddy.account-claim-authorization')
 })
 
@@ -123,7 +129,7 @@ test('a verified account skips claim preview when there is no available authoriz
   prepareRegisteredAccount()
   renderAccountPage()
 
-  expect(await screen.findByText('Learner')).toBeTruthy()
+  expect((await screen.findAllByText('Learner')).length).toBeGreaterThan(0)
   expect(authMocks.accountClaimAvailability).toHaveBeenCalledOnce()
   expect(authMocks.previewAccountClaim).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: '确认迁移资源' })).toBeNull()
@@ -142,11 +148,13 @@ test('a verified account can preview and confirm a cookie-backed claim', async (
   })
   authMocks.confirmAccountClaim.mockResolvedValue({ eventId: 'event-1', status: 'delivered' })
   authMocks.claimEventStatus.mockResolvedValue({ eventId: 'event-1', outboxStatus: 'delivered', claim: null })
-  const router = createMemoryRouter([{ path: '/account', element: <AccountPage /> }], {
+  const router = createMemoryRouter([{ path: '/account', element: <AccountPage initialSection="security" /> }], {
     initialEntries: ['/account'],
   })
   render(<RouterProvider router={router} />)
 
+  fireEvent.click(screen.getByRole('button', { name: '账户安全' }))
+  fireEvent.click(await screen.findByRole('button', { name: '访客账户迁移　›' }))
   const confirm = await screen.findByRole('button', { name: '确认迁移资源' })
   expect(authMocks.previewAccountClaim).toHaveBeenCalledWith()
   fireEvent.click(confirm)
@@ -156,7 +164,7 @@ test('a verified account can preview and confirm a cookie-backed claim', async (
   })
   // The page now shows both the notice and the claim progress, so assert the
   // claim-specific status instead of any role=status element.
-  expect(await screen.findByText(/账户迁移状态：/)).toBeTruthy()
+  expect((await screen.findAllByText(/账户迁移状态：/)).length).toBeGreaterThan(0)
 })
 
 test('claim confirmation passes displayed manifest_hash to bind confirmation to the reviewed preview', async () => {
@@ -170,6 +178,8 @@ test('claim confirmation passes displayed manifest_hash to bind confirmation to 
   authMocks.claimEventStatus.mockResolvedValue({ eventId: 'event-hash-1', outboxStatus: 'pending', claim: null })
 
   renderAccountPage()
+  fireEvent.click(screen.getByRole('button', { name: '账户安全' }))
+  fireEvent.click(await screen.findByRole('button', { name: '访客账户迁移　›' }))
   fireEvent.click(await screen.findByRole('button', { name: '确认迁移资源' }))
   await waitFor(() => expect(authMocks.confirmAccountClaim).toHaveBeenCalledWith('c'.repeat(64)))
 })
@@ -185,7 +195,7 @@ test('a saved event resumes status lookup after the account page is reopened', a
   })
 
   renderAccountPage()
-  expect(await screen.findByText('Learner')).toBeTruthy()
+  expect((await screen.findAllByText('Learner')).length).toBeGreaterThan(0)
   await waitFor(() => expect(authMocks.claimEventStatus).toHaveBeenCalledWith('saved-event'), { timeout: 5000 })
 })
 
@@ -199,6 +209,8 @@ test('timeout preserves eventId and manual lookup displays completed status', as
   })
 
   renderAccountPage()
+  fireEvent.click(await screen.findByRole('button', { name: '账户安全' }))
+  fireEvent.click(await screen.findByRole('button', { name: '访客账户迁移　›' }))
   fireEvent.click(await screen.findByRole('button', { name: '重新查询迁移状态' }))
   expect(await screen.findByText(/迁移完成/)).toBeTruthy()
   expect(authMocks.claimEventStatus).toHaveBeenCalledWith(pending.eventId)
@@ -215,6 +227,8 @@ test('manual lookup displays a terminal blocked state', async () => {
   })
 
   renderAccountPage()
+  fireEvent.click(await screen.findByRole('button', { name: '账户安全' }))
+  fireEvent.click(await screen.findByRole('button', { name: '访客账户迁移　›' }))
   fireEvent.click(await screen.findByRole('button', { name: '重新查询迁移状态' }))
   expect(await screen.findByText(/迁移失败，账户已冻结/)).toBeTruthy()
   expect(screen.getByText(/ownership_conflict/)).toBeTruthy()
@@ -228,7 +242,7 @@ test('one account cannot query another account eventId', async () => {
   }))
 
   renderAccountPage()
-  expect(await screen.findByText('Learner')).toBeTruthy()
+  expect((await screen.findAllByText('Learner')).length).toBeGreaterThan(0)
   expect(authMocks.claimEventStatus).not.toHaveBeenCalled()
   expect(window.sessionStorage.getItem(CLAIM_PENDING_KEY)).not.toBeNull()
 })
@@ -259,4 +273,36 @@ test('terminal claim polling stops and overlapping interval requests are prevent
   })
   await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
   expect(authMocks.claimEventStatus).toHaveBeenCalledTimes(1)
+})
+
+
+test('account menu opens real storage data and returns to menu', async () => {
+  prepareRegisteredAccount()
+  const router = createMemoryRouter([{ path: '/', element: <AccountPage /> }])
+  render(<RouterProvider router={router} />)
+  expect((await screen.findAllByText('learner@example.test')).length).toBeGreaterThan(0)
+  expect(screen.getAllByText('0 MB / 1 MB').length).toBeGreaterThan(0)
+  expect(screen.getByRole('progressbar', { name: '存储空间使用比例' })).toBeTruthy()
+})
+
+
+test('application settings opens inside the account dialog and returns to its menu', async () => {
+  prepareRegisteredAccount()
+  const router = createMemoryRouter([{ path: '/', element: <AccountPage /> }])
+  render(<RouterProvider router={router} />)
+  await screen.findAllByText('learner@example.test')
+  fireEvent.click(screen.getByRole('button', { name: '应用设置' }))
+  expect(screen.getByRole('heading', { name: '应用设置' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '返回账户菜单' }))
+  expect(screen.getByRole('button', { name: '个人资料' })).toBeTruthy()
+})
+
+test('identity and profile remain available when session list fails', async () => {
+  prepareRegisteredAccount()
+  authMocks.sessions.mockRejectedValue(new Error('会话读取失败'))
+  const router = createMemoryRouter([{ path: '/', element: <AccountPage /> }])
+  render(<RouterProvider router={router} />)
+  expect((await screen.findByRole('alert')).textContent).toContain('会话读取失败')
+  expect(screen.getAllByText('learner@example.test').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('0 MB / 1 MB').length).toBeGreaterThan(0)
 })

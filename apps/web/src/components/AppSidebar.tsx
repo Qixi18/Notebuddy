@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
+import { authApi, type AuthSession } from '../features/auth/authApi'
 
 import { readSidebarQuote } from '../features/navigation/sidebarQuote'
 import { footerNavItems, primaryNavItems, resolveActiveNav, type SidebarNavId } from '../features/navigation/sidebarNav'
@@ -26,6 +27,14 @@ export function AppSidebar({
 }) {
   const location = useLocation()
   const activeNav = resolveActiveNav(location.pathname)
+  const [session, setSession] = useState<AuthSession | null>(null)
+  useEffect(() => {
+    let active = true
+    const refresh = () => { void authApi.session().then(value => { if (active) setSession(value) }).catch(() => {}) }
+    refresh()
+    window.addEventListener('notebuddy:profile-changed', refresh)
+    return () => { active = false; window.removeEventListener('notebuddy:profile-changed', refresh) }
+  }, [])
   const [quote, setQuote] = useState(readSidebarQuote)
   const [createOpen, setCreateOpen] = useState(false)
   const createAreaRef = useRef<HTMLDivElement>(null)
@@ -88,9 +97,8 @@ export function AppSidebar({
       {!collapsed && <p className="home-sidebar-quote">{quote}</p>}
       <div className="sidebar-footer">
         {footerNavItems.map((item) => (
-          <button className="sidebar-settings-button" key={item.id} type="button" onClick={() => onNavigate(item.id)} aria-label={`打开${item.label}`}>
-            <span className="sidebar-settings-icon" aria-hidden="true">{item.icon}</span>
-            <span className="sidebar-settings-label">{item.label}</span>
+          <button className={`sidebar-settings-button${item.id === 'account' ? ' sidebar-account-button' : ''}`} key={item.id} type="button" onClick={() => onNavigate(item.id)} aria-label={`打开${item.label}`}>
+            {item.id === 'account' ? <><span className="sidebar-account-avatar" aria-hidden="true">{(session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()}</span><span className="sidebar-settings-label sidebar-account-label"><strong>{session?.user.name || '账户'}</strong><small>{session?.user.isAnonymous ? '访客账户' : '个人账户'}</small></span></> : <><span className="sidebar-settings-icon" aria-hidden="true">{item.icon}</span><span className="sidebar-settings-label">{item.label}</span></>}
           </button>
         ))}
       </div>

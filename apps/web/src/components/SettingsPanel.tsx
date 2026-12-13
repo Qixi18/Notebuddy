@@ -5,6 +5,7 @@ import { SIDEBAR_QUOTE_MAX_LENGTH } from '../features/navigation/sidebarQuote'
 
 type SettingsPanelProps = {
   onClose: () => void
+  embedded?: boolean
 }
 
 function connectionLabel(status: string | undefined): string {
@@ -26,7 +27,7 @@ function isFailure(status: string | undefined): boolean {
 }
 
 /** 设置面板：展示脱敏状态 + 写入白名单内的安全配置项。 */
-export function SettingsPanel({ onClose }: SettingsPanelProps) {
+export function SettingsPanel({ onClose, embedded = false }: SettingsPanelProps) {
   const {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
     error, setError, notice, changeCount, secretTouched,
@@ -38,22 +39,23 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose()
     }
+    if (embedded) return
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  }, [onClose, embedded])
 
   return (
-    <div className="settings-backdrop" onClick={onClose} role="presentation">
+    <div className={embedded ? "settings-embedded" : "settings-backdrop"} onClick={embedded ? undefined : onClose} role="presentation">
       <aside
-        className="settings-panel"
+        className={embedded ? "settings-panel settings-panel-embedded" : "settings-panel"}
         onClick={(event) => event.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
+        role={embedded ? undefined : "dialog"}
+        aria-modal={embedded ? undefined : "true"}
         aria-label="设置"
       >
         <header className="settings-header">
-          <h3>设置</h3>
-          <button className="settings-close" onClick={onClose} aria-label="关闭设置">×</button>
+          <h3>应用设置</h3>
+          <button className="settings-close" onClick={onClose} aria-label={embedded ? '返回账户菜单' : '关闭设置'}>{embedded ? '‹' : '×'}</button>
         </header>
 
         <div className="settings-body">
@@ -61,7 +63,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 
           {error && (
             <div className="alert settings-alert" role="alert">
-              <span>{error}</span>
+              <span>{error.includes('operator access required') ? '此设置仅对管理员开放。普通账户仍可使用下方的个性化选项。' : error}</span>
               <button onClick={() => setError(undefined)}>关闭</button>
             </div>
           )}

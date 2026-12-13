@@ -18,6 +18,7 @@ import { useAssistantDockController } from '../features/assistant/useAssistantDo
 import { readStorage } from '../utils/safeStorage'
 import type { SidebarNavId } from '../features/navigation/sidebarNav'
 import { AppSidebar } from './AppSidebar'
+import { AccountPage } from '../features/auth/AuthPages'
 
 const AssistantDock = lazy(() => import('../features/assistant/AssistantDock').then((module) => ({ default: module.AssistantDock })))
 
@@ -99,12 +100,22 @@ export function AppLayout() {
   const { courseId, courses, conversationCourseId, error, setError, documentDirty, setDocumentDirty } = useWorkspace()
   const navigate = useNavigate()
   const location = useLocation()
-  const isHome = location.pathname === '/'
+  const isHome = location.pathname === '/' || location.pathname === '/account'
   const isForest = location.pathname === '/forest'
   const isAssistantPage = location.pathname.endsWith('/assistant')
   const isRecyclePage = location.pathname === '/recycle'
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readStorage('notebuddy.sidebar-collapsed') === 'true')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const accountRoute = location.pathname === '/account'
+  const accountVisible = accountOpen || accountRoute
+  useEffect(() => {
+    if (!accountVisible) return
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setAccountOpen(false); if (accountRoute) navigate('/', { replace: true }) } }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [accountVisible, accountRoute, navigate])
+  function closeAccount() { setAccountOpen(false); if (accountRoute) navigate('/', { replace: true }) }
   const [assistantNoCourseConfirm, setAssistantNoCourseConfirm] = useState(false)
   const dock = useAssistantDockController()
   const wakeButton = useRef<HTMLButtonElement>(null)
@@ -140,7 +151,7 @@ export function AppLayout() {
         return
       }
       case 'settings': setSettingsOpen(true); return
-      case 'account': navigateToPage('/account'); return
+      case 'account': setAccountOpen(true); return
     }
   }
 
@@ -184,6 +195,7 @@ export function AppLayout() {
         <img className="assistant-fab-icon" src="/assets/pet/wake-portrait.png" alt="" width="54" height="54" draggable={false} />
         <span className="assistant-fab-label" aria-hidden="true">唤醒桌宠</span>
       </button>}
+      {accountVisible && <div className="account-popup-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : 'menu'} onClose={closeAccount} /></div>}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
       {assistantNoCourseConfirm && <ConfirmDialog
         eyebrow="AI 答疑"

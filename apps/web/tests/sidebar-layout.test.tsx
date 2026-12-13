@@ -149,3 +149,23 @@ test('收起侧边栏按钮在侧边栏顶部一行的右端，是方形纯图�
   fireEvent.click(expand)
   expect(screen.getByRole('button', { name: '收起侧边栏' })).toBeTruthy()
 })
+
+
+test('账户入口打开弹窗而保留当前页面，Escape 后恢复焦点', () => {
+  const router = renderSidebar('/forest')
+  const trigger = screen.getByRole('button', { name: '打开账户' })
+  trigger.focus()
+  fireEvent.click(trigger)
+  expect(screen.getByRole('dialog', { name: '账户设置' })).toBeTruthy()
+  expect(router.state.location.pathname).toBe('/forest')
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: '账户设置' })).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+})
+
+test('旧账户迁移链接打开安全区域', () => {
+  renderSidebar('/account?section=security')
+  expect(screen.getByRole('dialog', { name: '账户设置' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '账户安全' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /登录会话/ })).toBeTruthy()
+})
