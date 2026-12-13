@@ -6,6 +6,11 @@ import { SIDEBAR_QUOTE_MAX_LENGTH } from '../features/navigation/sidebarQuote'
 type SettingsPanelProps = {
   onClose: () => void
   embedded?: boolean
+  onDraftStateChange?: (dirty: boolean, saving: boolean) => void
+  onCloseAccount?: () => void
+  backLabel?: string
+  accountError?: string
+  accountNotice?: string
 }
 
 function connectionLabel(status: string | undefined): string {
@@ -27,25 +32,33 @@ function isFailure(status: string | undefined): boolean {
 }
 
 /** 设置面板：展示脱敏状态 + 写入白名单内的安全配置项。 */
-export function SettingsPanel({ onClose, embedded = false }: SettingsPanelProps) {
+export function SettingsPanel({ onClose, embedded = false, onDraftStateChange, onCloseAccount, backLabel = '返回上一页', accountError, accountNotice }: SettingsPanelProps) {
   const {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
-    error, setError, notice, changeCount, secretTouched,
+    error, setError, notice, forbidden, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
     sidebarQuote, setSidebarQuote,
   } = useSettingsDraft()
 
+  useEffect(() => { onDraftStateChange?.(changeCount > 0, saving) }, [changeCount, saving, onDraftStateChange])
+
+  function requestClose() {
+    if (saving) return
+    if (changeCount > 0 && !window.confirm('设置尚未保存，确定放弃修改吗？')) return
+    onClose()
+  }
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') requestClose()
     }
     if (embedded) return
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, embedded])
+  }, [onClose, embedded, changeCount, saving])
 
   return (
-    <div className={embedded ? "settings-embedded" : "settings-backdrop"} onClick={embedded ? undefined : onClose} role="presentation">
+    <div className={embedded ? "settings-embedded" : "settings-backdrop"} onClick={embedded ? undefined : requestClose} role="presentation">
       <aside
         className={embedded ? "settings-panel settings-panel-embedded" : "settings-panel"}
         onClick={(event) => event.stopPropagation()}
@@ -54,16 +67,20 @@ export function SettingsPanel({ onClose, embedded = false }: SettingsPanelProps)
         aria-label="设置"
       >
         <header className="settings-header">
-          <h3>应用设置</h3>
-          <button className="settings-close" onClick={onClose} aria-label={embedded ? '返回账户菜单' : '关闭设置'}>{embedded ? '‹' : '×'}</button>
+          {embedded && <button className="account-detail-back" type="button" onClick={onClose} aria-label={backLabel}>‹</button>}
+          <h3 tabIndex={embedded ? -1 : undefined}>应用设置</h3>
+          <button className="settings-close" onClick={embedded ? onCloseAccount : requestClose} aria-label={embedded ? '关闭账户设置' : '关闭设置'}>×</button>
         </header>
 
         <div className="settings-body">
+          {accountError && <p className="auth-error account-popup-message" role="alert">{accountError}</p>}
+          {accountNotice && <p className="auth-notice account-popup-message" role="status">{accountNotice}</p>}
           {loading && <div className="muted-block">正在读取配置…</div>}
 
+          {forbidden && <p className="settings-permission-note">当前账户可使用下方的个性化设置。</p>}
           {error && (
             <div className="alert settings-alert" role="alert">
-              <span>{error.includes('operator access required') ? '此设置仅对管理员开放。普通账户仍可使用下方的个性化选项。' : error}</span>
+              <span>{error}</span>
               <button onClick={() => setError(undefined)}>关闭</button>
             </div>
           )}
@@ -308,7 +325,7 @@ export function SettingsPanel({ onClose, embedded = false }: SettingsPanelProps)
               : '暂无改动'}
           </span>
           <div>
-            <button className="ghost-button" onClick={onClose}>取消</button>
+            <button className="ghost-button" onClick={onClose} disabled={saving}>取消</button>
             <button
               className="primary-button"
               onClick={() => void handleSave()}

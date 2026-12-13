@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import type {
@@ -107,15 +107,23 @@ export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readStorage('notebuddy.sidebar-collapsed') === 'true')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
+  const accountDraft = useRef({ dirty: false, saving: false })
+  const updateAccountDraft = useCallback((dirty: boolean, saving: boolean) => { accountDraft.current = { dirty, saving } }, [])
   const accountRoute = location.pathname === '/account'
   const accountVisible = accountOpen || accountRoute
   useEffect(() => {
     if (!accountVisible) return
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setAccountOpen(false); if (accountRoute) navigate('/', { replace: true }) } }
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') closeAccount() }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [accountVisible, accountRoute, navigate])
-  function closeAccount() { setAccountOpen(false); if (accountRoute) navigate('/', { replace: true }) }
+  function closeAccount() {
+    if (accountDraft.current.saving) return
+    if (accountDraft.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？')) return
+    accountDraft.current = { dirty: false, saving: false }
+    setAccountOpen(false)
+    if (accountRoute) navigate('/', { replace: true })
+  }
   const [assistantNoCourseConfirm, setAssistantNoCourseConfirm] = useState(false)
   const dock = useAssistantDockController()
   const wakeButton = useRef<HTMLButtonElement>(null)
@@ -195,7 +203,7 @@ export function AppLayout() {
         <img className="assistant-fab-icon" src="/assets/pet/wake-portrait.png" alt="" width="54" height="54" draggable={false} />
         <span className="assistant-fab-label" aria-hidden="true">唤醒桌宠</span>
       </button>}
-      {accountVisible && <div className="account-popup-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : 'menu'} onClose={closeAccount} /></div>}
+      {accountVisible && <div className="account-popup-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : 'menu'} onClose={closeAccount} onDraftStateChange={updateAccountDraft} /></div>}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
       {assistantNoCourseConfirm && <ConfirmDialog
         eyebrow="AI 答疑"
