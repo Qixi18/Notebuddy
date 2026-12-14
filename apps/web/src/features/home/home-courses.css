@@ -21,7 +21,8 @@
 .home-course-grid-triangle .home-course-card:nth-child(3) { grid-column: 3; --home-tree-x: -6px; --home-tree-y: calc(var(--home-triangle-depth) - 20px); }
 .home-course-grove { position: relative; isolation: isolate; }
 .home-course-grove .home-course-grid { position: relative; z-index: 2; pointer-events: none; }
-.home-course-grove .home-course-card :is(.kt-action, button, select, label, .home-course-card-header) { pointer-events: auto; }
+.home-course-grove .home-course-card :is(.kt-action, .home-trunk-shield, button, select, label, .home-course-card-header) { pointer-events: auto; }
+.home-trunk-shield.is-clickable { cursor: pointer; }
 .home-vine-layer { position: absolute; inset: 0; z-index: 1; overflow: visible; pointer-events: none; }
 .home-vine-layer [data-forest-interactive] { pointer-events: auto; }
 .home-course-card { position: relative; display: grid; grid-template-rows: subgrid; grid-row: span 4; gap: 0; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; }
@@ -41,8 +42,6 @@
 .home-course-state-planned i { background: #9aa893; }
 .home-course-state-completed i { background: #305c3f; }
 .home-course-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 10px; min-height: 44px; margin-top: 0; }
-.home-book-picker { display: block; min-width: 0; max-width: 60%; }
-.app-shell-garden .home-book-picker select { width: 100%; min-width: 0; min-height: 38px; padding: 5px 24px 5px 4px; border: 0; border-bottom: 1px solid #cbd2bb; border-radius: 0; font-size: 12px; text-overflow: ellipsis; background-color: transparent; }
 .home-directory-more { min-height: 40px; flex: none; padding: 7px 0; border: 0; color: #355b3b; background: transparent; font-size: 11px; }
 .home-directory-more:hover { text-decoration: underline; text-underline-offset: 4px; }
 .home-course-empty { color: #6b785e; font-size: 11px; text-align: center; line-height: 1.9; }

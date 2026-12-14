@@ -3,20 +3,26 @@ import { forestLayout, signature } from '../src/features/tree/layout'
 import { arrangeForestGroves, forestTreeFrame } from '../src/features/tree/forestGroveLayout'
 import type { ForestCourse } from '../src/features/forest/types'
 
-const courses = Array.from({ length: 6 }, (_, index) => ({ course_id: `course-${index}`, name: `课程${index}`, position: index, semester: 1, level: 'foundation', learning_state: 'learning' })) as ForestCourse[]
+const courses = Array.from({ length: 60 }, (_, index) => ({ course_id: `course-${index}`, name: `课程${index}`, position: index, semester: 1, level: 'foundation', learning_state: 'learning' })) as ForestCourse[]
 
-test('same-level courses share a shallow ground plane and keep each stone beside its own roots', () => {
-  const arranged = arrangeForestGroves(forestLayout(courses))
-  expect(arrangeForestGroves(forestLayout(courses))).toEqual(arranged)
-  for (let start = 0; start < arranged.length; start += 3) {
-    const grove = arranged.slice(start, start + 3)
-    expect(grove[1].y).toBeLessThan(Math.min(grove[0].y, grove[2].y))
-    expect(Math.max(...grove.map(tree => tree.y)) - Math.min(...grove.map(tree => tree.y))).toBeLessThanOrEqual(120)
-    for (const tree of grove) {
-      expect(tree.captionY - tree.y).toBeGreaterThan(0)
-      expect(tree.captionY - tree.y).toBeLessThanOrEqual(50)
+test.each([1, 2, 3, 4, 5, 6, 7, 8, 12, 60])('staggered rows keep %i trees and their stones apart', count => {
+  const input = forestLayout(courses.slice(0, count))
+  const arranged = arrangeForestGroves(input)
+  expect(arrangeForestGroves(input)).toEqual(arranged)
+  const rear = arranged.filter(tree => tree.y < 500)
+  expect(rear).toHaveLength(count < 3 ? 0 : Math.floor(count / 2))
+  for (const tree of arranged) {
+    expect(tree.captionY - tree.y).toBeCloseTo(40)
+    for (const other of arranged) {
+      if (tree === other) continue
+      const depth = Math.abs(tree.y - other.y)
+      expect(Math.abs(tree.x - other.x)).toBeGreaterThan(depth < 320 ? 1200 : 600)
+      if (depth >= 320) expect(depth).toBeGreaterThan(500)
     }
-    expect(grove.map(tree => tree.x)).toEqual(grove.map(tree => tree.x).sort((a, b) => a - b))
+  }
+  if (count >= 3) {
+    expect(arranged[2].x).toBeGreaterThan(arranged[0].x)
+    expect(arranged[2].x).toBeLessThan(arranged[1].x)
   }
 })
 

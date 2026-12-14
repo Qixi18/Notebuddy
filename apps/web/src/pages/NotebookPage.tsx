@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
-import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { api } from '../api'
+import { NotebookPicker } from '../features/notebook/NotebookPicker'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useWorkspace } from '../components/AppLayout'
 import type { NotebookGenerationOptions } from '../types'
@@ -74,6 +75,7 @@ export function NotebookPage() {
  */
 function NotebookPageBody() {
   const { isUnbound, courseId, notebookId, api: notebookApi } = useNotebookIdentity()
+  const navigate = useNavigate()
   const { pathname, state: navigationState } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const sceneReturn = navigationState?.sceneReturn
@@ -485,8 +487,10 @@ function NotebookPageBody() {
       <Link className="notebook-document-back" to={back.path} aria-label={`返回${back.title}`}>← <span>{back.title}</span></Link>
       <span className="notebook-document-top-separator" aria-hidden="true" />
       {courseId ? (
-        <Link className="notebook-document-top-course" to={`/courses/${encodeURIComponent(courseId)}`}
-          title={course ? `返回「${course.name}」的笔记目录` : '返回本课程的笔记目录'}>{course?.name ?? '课程'}</Link>
+        <NotebookPicker courseName={course?.name ?? '课程'} courseId={courseId} currentId={notebookId}
+          onSelect={id => navigate(`/courses/${encodeURIComponent(courseId)}/notebooks/${encodeURIComponent(id)}`, {
+            state: navigationState,
+          })} />
       ) : <span className="notebook-document-top-course">未分类</span>}
       <span className="notebook-document-top-chevron" aria-hidden="true">›</span>
       <strong className="notebook-document-top-title" title={outline?.title}>{outline?.title ?? '正在读取笔记…'}</strong>

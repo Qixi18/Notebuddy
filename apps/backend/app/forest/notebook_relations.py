@@ -32,6 +32,7 @@ from app.forest.relation_candidates import (
     candidate_snapshots,
     snapshot_fingerprint,
 )
+from app.forest.relation_evidence import EVIDENCE_RULES, is_superficial_relation
 from app.forest.relation_importance import (
     IMPORTANCE_RUBRIC,
     Importance,
@@ -137,10 +138,8 @@ def _bounded_proposals(client, snapshot: dict) -> list[RelationProposal]:
             '{"relations":[{"source_key":"s0","target_key":"t0",'
             '"relation_type":"related|prerequisite|application","reason":"两端正文支持的具体中文依据","importance":4}]}。'
             f"{IMPORTANCE_RUBRIC}"
-            f"只使用给定的端点 key，最多 {_RELATION_LIMIT} 条。优先考虑不同笔记本中最有力的联系，再补充其他联系。"
-            "只连两端正文支持的具体知识点，标题相似或证据不足时不要连接。"
+            f"只使用给定的端点 key，最多 {_RELATION_LIMIT} 条。{EVIDENCE_RULES}"
             "prerequisite 表示源小节是目标小节的先修基础，application 表示源小节使用了目标小节的方法或概念。"
-            "方向不符时，只在正文支持对应关系的前提下选择 related 或 application。"
             "依据用一句简明中文说明具体概念和联系，120 字以内，使用知识点名称，不带端点编号或其他内部标记。"
             "没有充分证据时返回空 relations。"
         )},
@@ -300,7 +299,7 @@ def process_notebook_relation_job(job_id: str) -> None:
                 target = targets.get(proposal.target_key)
                 if source is None or target is None or not proposal.reason.strip():
                     raise ValueError("模型引用了输入之外的小节或没有提供依据")
-                if is_suppressed(db, source, target, proposal.relation_type):
+                if is_superficial_relation(proposal.reason) or is_suppressed(db, source, target, proposal.relation_type):
                     continue
                 for endpoint in (source, target):
                     book = db.get(Notebook, endpoint["notebook_id"], populate_existing=True)

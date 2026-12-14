@@ -7,6 +7,7 @@ import type { VineExclusionZone } from '../tree/vineGeometry'
 
 type Layout = { key: string; width: number; height: number; scale: number; courses: Map<string, VineCourseGeometry>; leafExclusions: VineExclusionZone[] }
 const HOME_STEM_HIT_RANGE: [number, number] = [.32, .68]
+const HOME_STEM_HIT_WIDTH = 14
 
 /** Map independent xMidYMax tree SVGs into one non-zooming connection layer. */
 export function HomeCourseVines({ host, courses, trees, selectedBooks, relations, selectedRelationId, onRelation }: {
@@ -69,6 +70,6 @@ export function HomeCourseVines({ host, courses, trees, selectedBooks, relations
   const visible = new Set(courses.map(course => course.course_id))
   return <svg className="home-vine-layer" width="100%" height="100%" viewBox={`0 0 ${layout.width} ${layout.height}`} aria-label="课程之间的知识藤蔓">
     <g transform={`scale(${layout.scale})`}><TreeVines relations={relations.filter(relation => visible.has(relation.source_course_id) && visible.has(relation.target_course_id))}
-      courseGeometry={layout.courses} zoom={layout.scale} viewKey={layout.key} selectedId={selectedRelationId} onRelation={onRelation} stemHitRange={HOME_STEM_HIT_RANGE} leafExclusions={layout.leafExclusions} layout={courses.length === 3 ? 'triangle' : 'row'} /></g>
+      courseGeometry={layout.courses} zoom={layout.scale} viewKey={layout.key} selectedId={selectedRelationId} onRelation={onRelation} stemHitRange={HOME_STEM_HIT_RANGE} stemHitWidth={HOME_STEM_HIT_WIDTH} leafExclusions={layout.leafExclusions} layout={courses.length === 3 ? 'triangle' : 'row'} /></g>
   </svg>
 }

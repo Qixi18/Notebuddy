@@ -19,10 +19,11 @@ const tree = { course_id: 'c0', notebooks: [0, 1, 2, 3].map(index => ({
 test('the selected notebook survives returning to the home scene', () => {
   const props = { courses: courses.slice(0, 1), trees: [tree], onRoot: vi.fn(), onNotebook: vi.fn(), onNote: vi.fn() }
   const first = render(<HomeCourseGarden {...props} />)
-  fireEvent.change(screen.getByRole('combobox', { name: '课程0的笔记本目录' }), { target: { value: 'b2' } })
+  fireEvent.click(screen.getByRole('button', { name: '课程0的笔记本目录' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '笔记本2' }))
   first.unmount()
   render(<HomeCourseGarden {...props} />)
-  expect((screen.getByRole('combobox', { name: '课程0的笔记本目录' }) as HTMLSelectElement).value).toBe('b2')
+  expect(screen.getByRole('button', { name: '课程0的笔记本目录' }).textContent).toContain('笔记本2')
 })
 
 test.each([1, 2, 3])('home shows all %i learning courses together without paging or camera controls', count => {
@@ -61,7 +62,8 @@ test('bare leaves show their own note preview on focus and retain exact navigati
   fireEvent.mouseLeave(leaf)
   fireEvent.mouseEnter(leaf)
   expect(await screen.findByRole('tooltip')).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('课程0的笔记本目录'), { target: { value: 'b3' } })
+  fireEvent.click(screen.getByLabelText('课程0的笔记本目录'))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '笔记本3' }))
   fireEvent.click(screen.getByRole('button', { name: '打开知识点：知识点3-0' }))
   expect(note).toHaveBeenLastCalledWith('c0', 'b3', expect.objectContaining({ id: 'note3-0' }))
   fireEvent.click(screen.getByRole('button', { name: '打开笔记本3的全部8个知识点' }))
@@ -100,4 +102,24 @@ test('the stone course title is the single accessible course-menu entry and keep
   expect(screen.getAllByRole('button', { name: `课程菜单：${name}` })).toHaveLength(1)
   fireEvent.click(entry)
   expect(onRoot).toHaveBeenCalledExactlyOnceWith('c0')
+})
+
+test('clicking the home tree trunk opens the selected notebook and shields pointer fallthrough to vines', () => {
+  const onNotebook = vi.fn()
+  const onOuterClick = vi.fn()
+  const { container } = render(
+    <div onClick={onOuterClick}>
+      <HomeCourseGarden courses={courses.slice(0, 1)} trees={[tree]} onRoot={vi.fn()} onNotebook={onNotebook} onNote={vi.fn()} />
+    </div>,
+  )
+  const shield = container.querySelector('.home-trunk-shield')!
+  expect(shield).toBeTruthy()
+  expect(shield.getAttribute('pointer-events')).toBe('auto')
+  fireEvent.click(shield)
+  expect(onNotebook).toHaveBeenLastCalledWith('c0', 'b0')
+  expect(onOuterClick).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '课程0的笔记本目录' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '笔记本2' }))
+  fireEvent.click(container.querySelector('.home-trunk-shield')!)
+  expect(onNotebook).toHaveBeenLastCalledWith('c0', 'b2')
 })

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { FocusEvent, PointerEvent, KeyboardEvent } from 'react';
-import { buildVine, resolveVineLod, stableHash, vinePoint } from './vineGeometry';
+import { buildVines, resolveVineLod, stableHash, vinePoint } from './vineGeometry';
 import type { VineInput, RelationLeaf, VineGeometry, Point, VineExclusionZone } from './vineGeometry';
 import { growthLedger, treeGrowthEnabled } from './growth/ledger';
 import { useGrowthBlocked } from './growth/useGrowthPlayback';
@@ -28,6 +28,7 @@ export type VineLayerProps = {
   previewItemId?: string;
   onLocatedRoute?: (relationId: string, points: Point[]) => void;
   leafExclusions?: VineExclusionZone[];
+  stemHitWidth?: number;
   onPreview?: (item: { kind: 'relation' | 'group'; id: string; target: SVGGraphicsElement; pointer?: Point } | null) => void;
 };
 
@@ -53,7 +54,7 @@ function VineLeafPaint({ leaf, groupId }: { leaf: RelationLeaf; groupId: string 
   const { x, y, width, height, root, rotation, scale } = LEAF_CROPS[leaf.variant];
   return <g transform={leaf.transform} pointerEvents="none" aria-hidden="true">
     <g data-growth-relation-leaf={leaf.relationId} data-growth-vine-group={groupId} data-growth-vine-t={leaf.t} data-growth-origin="0px 0px">
-      <g className="vine-leaf-breeze">
+      <g className="vine-leaf-breeze" style={{ animationDelay: `${leaf.t * 2.8 - 4 - stableHash(groupId) % 5}s` }}>
         <g className="vine-leaf-art" transform={`rotate(${rotation}) scale(${scale}) translate(${-root[0]},${-root[1]})`}>
           <svg x={x} y={y} width={width} height={height} viewBox={`${x} ${y} ${width} ${height}`} overflow="hidden">
             <image href={VINE_ART} width="2172" height="724" />
@@ -77,7 +78,7 @@ function VineStemPaint({ vine, textureId, details }: { vine: VineGeometry; textu
 
 export const VineLayer = memo(function VineLayer({
   groups, flowByRelation, leafIdByRecord, screenScale, selectedRelationId, selectedGroupId, locatedRelationId,
-  onRelation, onGroup, onPreview, relationLabel, groupLabel, groupMembers, previewId, previewItemId, onLocatedRoute, leafExclusions
+  onRelation, onGroup, onPreview, relationLabel, groupLabel, groupMembers, previewId, previewItemId, onLocatedRoute, leafExclusions, stemHitWidth = 44
 }: VineLayerProps) {
   const root = useRef<SVGGElement>(null);
   const activePlayback = useRef<(() => void) | null>(null);
@@ -91,8 +92,8 @@ export const VineLayer = memo(function VineLayer({
     const populated=groups.filter(g=>g.relationIds.length>0);
     const ids=populated.flatMap(g=>g.relationIds);
     if(new Set(ids).size!==ids.length) throw new Error('A relationship must belong to exactly one vine.');
-    return populated.map(buildVine);
-  }, [groups]);
+    return buildVines(populated, leafExclusions);
+  }, [groups, leafExclusions]);
   const lod = useMemo(() => resolveVineLod(vines, screenScale, leafExclusions), [vines,screenScale,leafExclusions]);
   useEffect(() => {
     if (root.current) return attachVinePointerBreeze(root.current);
@@ -217,13 +218,15 @@ export const VineLayer = memo(function VineLayer({
       onFocus={preview('group',v.id)} onPointerEnter={preview('group',v.id)}
       onBlur={() => onPreview?.(null)} onPointerLeave={() => onPreview?.(null)}>
       <title>{groupLabel?.(v.id)}</title>
-      <VineStemPaint vine={v} textureId={textureId} details={lod.decorations} />
+      <g opacity={v.secondary ? .8 : 1}>
+        <VineStemPaint vine={v} textureId={textureId} details={lod.decorations} />
+      </g>
       {locatedVine?.id === v.id && <path className="vine-located-route" d={v.centerline} aria-hidden="true" />}
       <path className="vine-focus" d={v.centerline} />
-      <path d={v.hit.centerline} fill="none" stroke="transparent" strokeWidth={44/screenScale} strokeLinecap="round" />
+      <path d={v.hit.centerline} fill="none" stroke="transparent" strokeWidth={stemHitWidth/screenScale} strokeLinecap="round" />
     </g>)}</g>
     <g data-layer="relations">{vines.flatMap(v => v.leaves.map(l => ({ l, groupId: v.id }))).map(({ l, groupId }) => {
-      const hitRadius = lod.visible.includes(l.relationId) ? lod.hitRadius : l.hit.radius;
+      const hitRadius = lod.radii.get(l.relationId) ?? l.hit.radius;
       return <g key={l.relationId} className={`vine-leaf${selectedRelationId===l.relationId?' is-selected':''}`}
         role="button" tabIndex={0} aria-label={relationLabel?.(l.relationId) || `查看关联 ${l.relationId}`}
         aria-pressed={selectedRelationId===l.relationId} data-relation-id={l.relationId}

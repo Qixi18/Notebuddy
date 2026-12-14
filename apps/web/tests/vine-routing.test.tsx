@@ -99,3 +99,20 @@ it('grafts section and whole-notebook relations to both fixed owning branches', 
   expect(view.container.querySelector('.vine-located-route')?.getAttribute('d')).toBe(permanentPath)
   expect(route).toHaveBeenCalledWith(relation.id, expect.arrayContaining(expected))
 })
+
+it.each([true, false])('routes a diagonal through the gap without a sky arch, upper tree on left = %s', upperLeft => {
+  const upper = { x: 0, y: -340 }, lower = { x: 2040, y: 320 }
+  const panels = [0, 1360].map(x => ({ rect: { x: x - 350, y: -85, width: 700, height: 295 } }))
+  const vine = buildVine({
+    id: 'long-diagonal', order: 0, staggered: true, start: upperLeft ? upper : lower, end: upperLeft ? lower : upper,
+    crossing: { x: 1955, y: 0 }, routeExclusions: panels,
+    relationIds: Array.from({ length: 8 }, (_, i) => 'pair-' + i),
+  })
+  expect(vine.leaves).toHaveLength(8)
+  for (let step = 0; step <= 200; step++) {
+    const point = vinePoint(vine.curves, step / 200)
+    expect(point.y).toBeGreaterThan(upper.y - 100)
+    expect(point.y).toBeLessThan(lower.y + 100)
+    expect(panels.some(panel => overlaps(point, panel.rect, 30))).toBe(false)
+  }
+})

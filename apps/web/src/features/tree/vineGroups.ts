@@ -31,8 +31,8 @@ export function groupForestVines(relations: TreeRelation[]): VineGroup[] {
 export type VineLink = { branchId: string; records: TreeRelation[] }
 type VineRoute = { id: string; group: VineGroup; order: number; links: VineLink[]; allLinks: VineLink[] }
 
-const LEAVES_PER_VINE = 4
-const VINES_PER_PAIR = 2
+const SINGLE_STEM_LIMIT = 6
+const VISIBLE_LINK_LIMIT = 8
 
 const compareLinks = (a: VineLink, b: VineLink) => compareRelationImportance(a.records[0], b.records[0])
 
@@ -50,7 +50,10 @@ function branchLinks(group: VineGroup): VineLink[] {
 }
 
 /** Allocate one leaf per pair of knowledge points and up to two physical routes per course pair. */
-export function selectVineGroups(groups: VineGroup[], availableAnchors: ReadonlySet<string>, locatedRelationId?: string): VineRoute[] {
+export function selectVineGroups(
+  groups: VineGroup[], availableAnchors: ReadonlySet<string>, locatedRelationId?: string,
+  canSplit: (first: VineGroup, second: VineGroup) => boolean = () => true,
+): VineRoute[] {
   const pairs = new Map<string, VineGroup[]>()
   for (const group of groups) {
     const key = JSON.stringify(group.courses)
@@ -63,24 +66,27 @@ export function selectVineGroups(groups: VineGroup[], availableAnchors: Readonly
       .sort((a, b) => b.links.length - a.links.length || a.group.id.localeCompare(b.group.id))
     const allLinks = ranked.flatMap(item => item.links).sort(compareLinks)
     const anchors = ranked.filter(item => availableAnchors.has(item.group.id)).map(item => item.group)
-    const [primary, secondary = primary] = anchors
+    const [primary] = anchors
     if (!primary) return []
     const located = locatedRelationId ? allLinks.find(link => link.records.some(row => row.id === locatedRelationId)) : undefined
     const locatedAnchor = anchors.find(group => group.id === located?.branchId)
     const ordered = locatedAnchor && located ? [located, ...allLinks.filter(link => link !== located)] : allLinks
-    const links = ordered.slice(0, LEAVES_PER_VINE * VINES_PER_PAIR)
-    if (links.length <= LEAVES_PER_VINE) {
+    const links = ordered.slice(0, VISIBLE_LINK_LIMIT)
+    const candidates = locatedAnchor && locatedAnchor !== primary ? [locatedAnchor] : anchors.slice(1)
+    const secondAnchor = links.length > SINGLE_STEM_LIMIT
+      ? candidates.find(candidate => canSplit(primary, candidate))
+      : undefined
+    if (!secondAnchor) {
       const group = locatedAnchor ?? primary
       return [{ id: group.id, group, order: 0, links: links.sort(compareLinks), allLinks }]
     }
-    const secondAnchor = locatedAnchor && locatedAnchor !== primary ? locatedAnchor : secondary
     const first: VineRoute = { id: primary.id, group: primary, order: 0, links: [], allLinks }
-    const second: VineRoute = { id: secondAnchor === primary ? `${primary.id}:2` : secondAnchor.id, group: secondAnchor, order: 1, links: [], allLinks }
+    const second: VineRoute = { id: secondAnchor.id, group: secondAnchor, order: 1, links: [], allLinks }
     const firstCapacity = Math.ceil(links.length / 2)
     const secondCapacity = links.length - firstCapacity
     // Reserve the exact branch for explicit location even if its normal leaf is on the other route.
     for (const link of links) {
-      const belongsToSecond = secondAnchor !== primary && link.branchId === secondAnchor.id
+      const belongsToSecond = link.branchId === secondAnchor.id
       const useSecond = first.links.length === firstCapacity || (belongsToSecond && second.links.length < secondCapacity)
       ;(useSecond ? second : first).links.push(link)
     }

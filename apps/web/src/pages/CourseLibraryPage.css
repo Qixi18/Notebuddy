@@ -167,6 +167,7 @@
 
 .course-notes-groups { display: flex; flex-direction: column; gap: 70px; }
 .course-notes-group { min-width: 0; }
+.course-notes-group-heading h2 { scroll-margin-top: 24px; }
 
 .course-notes-group-heading {
   display: flex;
@@ -266,6 +267,7 @@
 }
 
 .course-note-cover {
+  background: #eef3eb;
   position: relative;
   display: block;
   width: 100%;
@@ -278,13 +280,6 @@
 
 .course-note-card:active .course-note-cover { transform: translateY(-1px); }
 .course-note-card:focus-visible { outline: 2px solid var(--nb-forest); outline-offset: 4px; border-radius: var(--nb-radius-control); }
-.course-note-cover-0 { background: #f1f5ee; }
-.course-note-cover-1 { background: #f6f1e9; }
-.course-note-cover-2 { background: #eef3f3; }
-.course-note-cover-3 { background: #eaf0ed; }
-.course-note-cover-4 { background: #f0eee8; }
-
-.course-note-cover svg { position: absolute; inset: 20px 0 0; width: 100%; height: calc(100% - 20px); }
 .course-note-cover-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 .course-note-card strong {
@@ -318,7 +313,6 @@
 .course-note-create-card:focus-visible { outline: 2px solid var(--nb-focus); outline-offset: 3px; }
 .course-note-create-card span { font-size: 42px; font-weight: 300; line-height: 1; }
 .course-note-create-card strong { font-size: 14px; font-weight: 600; }
-.course-note-cover-input { display: none; }
 .course-note-delete-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .course-note-delete-actions button { min-height: 42px; border: 1px solid #dce4da; border-radius: 9px; padding: 0 16px; color: #405348; background: #fff; font: inherit; cursor: pointer; }
 .course-note-delete-actions .course-note-delete-confirm { border-color: #a3483d; color: #fff; background: #a3483d; }

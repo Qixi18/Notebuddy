@@ -14,6 +14,7 @@ export function CalloutView({ node, updateAttributes }: NodeViewProps) {
     className={isExample ? 'nb-example-block' : `nb-callout-block nb-callout-${tone}`}
     data-type={node.type.name}
     data-tone={isExample ? undefined : tone}
+    data-review={!isExample && tone === 'warning' && title.trim() === '本段待核对' ? 'pending' : undefined}
   >
     <div className="nb-callout-head" contentEditable={false}>
       <span className="nb-callout-icon" aria-hidden="true">{isExample ? '✎' : tone === 'warning' ? '!' : '✦'}</span>
