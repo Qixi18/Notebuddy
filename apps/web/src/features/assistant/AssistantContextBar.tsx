@@ -192,10 +192,6 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
         <span className="workspace-scope-lock-tip">首条消息后范围将锁定</span>
       ) : null}
 
-      {scopeKind === 'notebook' ? (
-        <span className="workspace-context-summary">Notebook 范围：答案先读正文，再用原始资料核验</span>
-      ) : null}
-
       {summary && (
         <span className="workspace-context-summary">
           本轮检索 {summary.materials} 份资料 · {summary.items} 段原文

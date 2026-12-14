@@ -2093,10 +2093,12 @@
 .assistant-welcome-composer { position: relative; z-index: 1; margin-top: -14px; }
 .assistant-welcome-composer .workspace-composer.is-compact {
   /* 去掉页面级 margin，让输入框与范围条等宽 */
+  box-sizing: border-box;
+  width: 100%;
   margin: 0;
-  padding: 8px 16px 12px;
+  padding: 8px 12px 10px;
   border: 1px solid var(--nb-line, #ddd8c8);
-  border-radius: 16px;
+  border-radius: 10px;
 }
 /* 无 scopeBar（兜底）时不需上盖 */
 .assistant-welcome-composer:first-child { margin-top: 0; }
@@ -2286,3 +2288,85 @@
   font-weight: 600;
   letter-spacing: 0;
 }
+
+/* 对话态输入区：与欢迎页同款，固定在消息区下方（消息区 flex:1，输入区 flex:none） */
+.assistant-dock-compose { display: flex; flex: none; flex-direction: column; padding-top: 10px; border-top: 1px solid var(--nb-line, #ddd8c8); }
+.assistant-dock-compose .workspace-context.is-scope-bar { padding: 0; }
+.assistant-dock-compose .workspace-context.is-scope-bar .workspace-chip.workspace-scope { padding: 9px 12px; border-radius: 10px; border-color: var(--nb-line, #ddd8c8); }
+.assistant-welcome.is-dock .workspace-context.is-scope-bar .workspace-chip.workspace-scope { border-color: var(--nb-line, #ddd8c8); }
+/* 坞内范围条与输入框严格同宽：外层去 padding，chip 用 border-box 占满，去除答疑页的堆叠下留白 */
+.assistant-dock .workspace-context.is-scope-bar { display: block; padding: 0; margin: 0; border: 0; }
+.assistant-dock .workspace-context.is-scope-bar .workspace-chip.workspace-scope { box-sizing: border-box; width: 100%; padding: 9px 12px; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 10px; }
+
+/* 坞贴屏幕底部：范围菜单向上展开并限高，避免课程/笔记列表溢出视口 */
+.assistant-dock .workspace-context.is-scope-bar .workspace-scope-menu { top: auto; bottom: calc(100% + 6px); left: 0; right: 0; min-width: 0; max-height: min(52vh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+.assistant-dock .workspace-scope-picker-list { max-height: min(30vh, 220px); }
+.assistant-dock-composer .workspace-composer.is-compact { box-sizing: border-box; width: 100%; margin: 0; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 10px; background: var(--nb-white, #fdfbf3); padding: 8px 12px 6px; }
+.assistant-dock-composer .workspace-composer.is-compact textarea { min-height: 38px; font-size: 13px; }
+.assistant-dock-compose-links { display: flex; justify-content: flex-end; gap: 12px; margin-top: 7px; }
+.assistant-dock-compose-links a { color: var(--nb-muted-strong, #52634d); font-size: 11px; }
+
+/* 答疑页顶栏的纯切课下拉：只借 ScopePicker 视觉，宽度按内容收缩而非撑满 */
+.course-switch { flex: 0 1 auto; }
+.workspace-topbar-actions .course-switch .scope-picker-trigger { width: auto; min-width: 116px; border: 1px solid var(--nb-line, #ddd8c8); background: var(--nb-white, #fdfbf3); color: var(--nb-forest-deep, #284b39); }
+.workspace-topbar-actions .course-switch .scope-picker-trigger:hover { background: var(--blue-pale, #f7f8f3); }
+.course-switch .scope-picker-menu { width: auto; min-width: 100%; }
+
+/* 顶栏总范围选择器：一级全局/课程，二级该课程笔记 */
+.scope-picker { position: relative; flex: 1; min-width: 0; }
+.scope-picker-trigger { display: flex; width: 100%; min-width: 0; min-height: 34px; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 8px; padding: 4px 10px; color: var(--nb-forest-deep, #284b39); background: var(--nb-white, #fdfbf3); font-size: 13px; cursor: pointer; }
+.scope-picker-trigger span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope-picker-caret { flex: none; color: var(--nb-muted, #7c8a78); }
+.scope-picker-menu { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; width: 100%; max-height: min(70vh, 560px); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 10px; background: var(--nb-white, #fdfbf3); box-shadow: var(--nb-shadow-float); padding: 6px; }
+.scope-picker-option { display: flex; width: 100%; align-items: center; gap: 6px; border: 0; border-radius: 7px; padding: 8px 10px; color: var(--nb-ink, #3d4c3e); background: transparent; font-size: 13px; text-align: left; cursor: pointer; }
+.scope-picker-option:hover { background: var(--blue-pale, #f7f8f3); }
+.scope-picker-option.is-active { color: var(--nb-forest-deep, #284b39); font-weight: 600; background: var(--blue-light, #ecefdf); }
+.scope-picker-option small { margin-left: auto; color: var(--nb-muted, #7c8a78); font-size: 11px; }
+.scope-picker-arrow { margin-left: auto; color: var(--nb-muted, #7c8a78); font-size: 16px; }
+.scope-picker-group-label { padding: 6px 10px 2px; color: var(--nb-muted, #7c8a78); font-size: 11px; font-weight: 600; }
+.scope-picker-course { position: relative; }
+/* 二级笔记内嵌在课程项下方，跟随文档流——避免被主菜单 overflow 裁剪导致看不全 */
+.scope-picker-submenu { margin: 2px 0 6px 14px; padding: 2px 0 2px 10px; border-left: 2px solid var(--nb-line, #ddd8c8); }
+.scope-picker-tip { padding: 8px 10px; color: var(--nb-muted, #7c8a78); font-size: 12px; }
+
+/* 悬浮坞顶栏：历史 / 课程 / 复习 / 收起 四个同款工具按钮 */
+.assistant-dock-topbar { display: flex; flex: none; align-items: center; gap: 6px; padding: 0 0 12px; }
+.assistant-dock-tool { display: inline-flex; min-width: 0; min-height: 34px; align-items: center; justify-content: center; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 8px; padding: 4px 10px; color: var(--nb-forest-deep, #284b39); background: var(--nb-white, #fdfbf3); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.assistant-dock-tool:hover { background: var(--blue-pale, #f7f8f3); }
+.assistant-dock-tool.is-active { border-color: var(--nb-sage, #7b916b); background: var(--blue-light, #ecefdf); }
+.assistant-dock-tool-new { border-color: var(--nb-sage, #7b916b); background: var(--nb-forest, #284b39); color: var(--nb-white, #fdfbf3); font-weight: 500; }
+.assistant-dock-tool-new:hover { background: var(--nb-forest-deep, #1f3e2e); }
+.assistant-dock-tool-course { flex: 1; padding: 0; }
+.assistant-dock-tool-course select { width: 100%; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer; }
+.assistant-dock-tool-close { margin-left: auto; padding: 4px 11px; font-size: 18px; line-height: 1; }
+
+/* 历史折叠面板：顶栏「历史」点击后展开，复用答疑页 ConversationList */
+.assistant-dock-history-panel { flex: none; max-height: 34vh; overflow-y: auto; margin: 0 -16px 10px; padding: 12px 16px; border-bottom: 1px solid var(--nb-line, #ddd8c8); }
+.assistant-dock-history-panel .workspace-conv-section + .workspace-conv-section { margin-top: 8px; }
+.assistant-dock-history-panel .workspace-conv-group-label { margin: 0 0 4px; font-size: 11px; }
+.assistant-dock-history-panel .workspace-conv-item { font-size: 12px; padding: 6px 8px; }
+.assistant-dock-history-panel .workspace-conv-empty { font-size: 12px; padding: 8px; }
+.assistant-dock-history-panel .assistant-dock-ghost { margin-top: 8px; }
+
+/* 悬浮坞窄栏欢迎页：桌宠 + 圆角引导卡 + 绿色范围条 + 输入框沉底 */
+.assistant-welcome.is-dock { width: 100%; gap: 0; margin: 0; padding: 0 0 12px; flex: 1; min-height: 0; }
+.assistant-welcome.is-dock .assistant-welcome-hero { order: 1; margin-top: auto; }
+.assistant-welcome.is-dock .assistant-welcome-mascot { display: grid; place-items: center; margin-bottom: 12px; }
+.assistant-welcome.is-dock .assistant-welcome-mascot .teacher-character { width: 108px; height: 124px; margin: 0; }
+.assistant-welcome.is-dock .assistant-welcome-mascot .teacher-character-image { object-position: center top; }
+.assistant-welcome.is-dock .assistant-welcome-eyebrow { display: none; }
+.assistant-welcome.is-dock .assistant-welcome-title { font-size: 17px; line-height: 1.4; }
+.assistant-welcome.is-dock .assistant-welcome-prompts { order: 2; margin-top: 22px; }
+.assistant-welcome.is-dock .assistant-welcome-prompts-title { font-size: 13px; margin-bottom: 10px; }
+.assistant-welcome.is-dock .assistant-welcome-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.assistant-welcome.is-dock .assistant-welcome-card { flex-direction: row; align-items: center; gap: 8px; padding: 10px; border-radius: 14px; }
+.assistant-welcome.is-dock .assistant-welcome-card-mark { width: 26px; height: 26px; border-radius: 9px; font-size: 12px; }
+.assistant-welcome.is-dock .assistant-welcome-card-title { font-size: 12px; }
+.assistant-welcome.is-dock .assistant-welcome-card-desc { display: none; }
+.assistant-welcome.is-dock .assistant-welcome-compose-group { order: 3; margin-top: auto; padding-top: 22px; }
+.assistant-welcome.is-dock .assistant-welcome-composer { margin-top: 0; }
+.assistant-welcome.is-dock .assistant-welcome-composer .workspace-composer { padding: 10px 12px 8px; border-radius: 10px; }
+.assistant-welcome.is-dock .assistant-welcome-composer .workspace-composer textarea { min-height: 40px; font-size: 13px; }
+/* 绿色范围条：用答疑页 scope-bar 组件，窄栏下去掉堆叠、贴紧输入框上方 */
+.assistant-welcome.is-dock .workspace-context.is-scope-bar { padding: 0; }
+.assistant-welcome.is-dock .workspace-context.is-scope-bar .workspace-chip.workspace-scope { padding: 9px 12px; border-radius: 10px; }

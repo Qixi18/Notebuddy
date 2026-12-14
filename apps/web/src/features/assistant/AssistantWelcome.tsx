@@ -2,6 +2,9 @@ import type { ReactNode, RefObject } from 'react'
 
 import { AssistantComposer } from './AssistantComposer'
 
+/** 欢迎页容器形态：page = 答疑页宽屏（默认）；dock = 悬浮坞窄栏 */
+export type WelcomeVariant = 'page' | 'dock'
+
 /**
  * 答疑页「还没有点开任何会话」时的欢迎主界面。
  * 复用 AssistantComposer 的全部能力（学习模式/课件收窄/术语/范围），
@@ -37,6 +40,10 @@ export function AssistantWelcome({
   learningMode,
   onLearningModeChange,
   scopeBar,
+  mascot,
+  history,
+  quickActionsAfter,
+  variant = 'page',
   children,
 }: {
   courseName: string
@@ -50,7 +57,7 @@ export function AssistantWelcome({
   hint: string
   scopeLabel: string
   onScopeClick: () => void
-  onTermClick: () => void
+  onTermClick?: () => void
   onComposerFocus: () => void
   textareaRef?: RefObject<HTMLTextAreaElement | null>
   materials?: Array<{ id: string; lecture_title: string }>
@@ -60,6 +67,14 @@ export function AssistantWelcome({
   onLearningModeChange?: (mode: 'direct' | 'guided') => void
   /** 范围选择条，与输入框同属一个容器、紧贴其上方 */
   scopeBar?: ReactNode
+  /** 吉祥物插槽，渲染在 hero 标题上方；答疑页不传，悬浮坞传入项目桌宠 */
+  mascot?: ReactNode
+  /** 历史会话插槽，位于欢迎页最顶部；悬浮坞传入答疑页同款会话列表 */
+  history?: ReactNode
+  /** 工具条尾部插槽，传给 AssistantComposer；悬浮坞放「复习」入口 */
+  quickActionsAfter?: ReactNode
+  /** 容器形态，默认 page；dock 下用窄栏布局 */
+  variant?: WelcomeVariant
   children?: ReactNode
 }) {
   function usePrompt(prompt: string) {
@@ -68,8 +83,11 @@ export function AssistantWelcome({
   }
 
   return (
-    <div className="assistant-welcome">
+    <div className={`assistant-welcome${variant === 'dock' ? ' is-dock' : ''}`}>
+      {history && <div className="assistant-welcome-history">{history}</div>}
+
       <div className="assistant-welcome-hero">
+        {mascot && <div className="assistant-welcome-mascot">{mascot}</div>}
         <p className="assistant-welcome-eyebrow">欢迎来到你的学习答疑</p>
         <h2 className="assistant-welcome-title">问我任何关于「{courseName}」的问题</h2>
       </div>
@@ -99,6 +117,7 @@ export function AssistantWelcome({
           onLearningModeChange={onLearningModeChange}
           compact
           countLabel={`${draft.length} / 10,000`}
+          quickActionsAfter={quickActionsAfter}
         />
       </div>
       </div>

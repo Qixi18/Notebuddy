@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 
 /**
  * 输入区（WorkBuddy 式能力行，v6 用户反馈）：
@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
  * - 课件收窄（P3）仅「整门课程」档由页面传入 materials 时显示——消息级参数，
  *   收窄不写会话 scope、不触发锁定，切档/切会话由页面负责复位。
  */
-export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange, compact = false, dense = false, countLabel }: {
+export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange, compact = false, dense = false, countLabel, quickActionsAfter }: {
   draft: string
   onDraftChange: (draft: string) => void
   /** 返回 false 表示未发出（ busy / 空文本），调用方不清空草稿 */
@@ -36,6 +36,8 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
   countLabel?: string
   /** dense = 对话底栏：在 compact 基础上进一步压缩上下高度 */
   dense?: boolean
+  /** 工具条尾部插槽，位于术语按钮之后；坞里放「复习」入口 */
+  quickActionsAfter?: ReactNode
 }) {
   const [materialMenuOpen, setMaterialMenuOpen] = useState(false)
   const materialRef = useRef<HTMLDivElement>(null)
@@ -77,7 +79,7 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
 
   const pickedMaterial = materials?.find((item) => item.id === materialId)
   const showMaterialPicker = Boolean(materials?.length && onMaterialChange)
-  const hasQuickActions = Boolean(onLearningModeChange || showMaterialPicker || onTermClick)
+  const hasQuickActions = Boolean(onLearningModeChange || showMaterialPicker || onTermClick || quickActionsAfter)
 
   return (
     <form
@@ -138,6 +140,7 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
           {onTermClick && (
             <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
           )}
+          {quickActionsAfter}
       </div>
       )}
       <textarea

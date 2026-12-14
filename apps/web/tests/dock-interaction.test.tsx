@@ -17,11 +17,16 @@ vi.mock('../src/api', () => ({
   },
 }))
 
+import { api } from '../src/api'
 import { AppLayout, WorkspaceProvider } from '../src/components/AppLayout'
 import { DOCK_STORAGE, DOCK_WIDTH_DEFAULT } from '../src/features/assistant/dockLayout'
 
 afterEach(cleanup)
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  /* 恢复 api mock 的默认实现，避免某用例的 mockImplementation 泄漏到后续用例 */
+  vi.mocked(api.listNotebooks).mockImplementation(async () => [] as never)
+})
 
 const course = { id: 'c1', name: '软件工程', created_at: '2026-01-01T00:00:00Z' }
 const note = {
@@ -31,12 +36,13 @@ const note = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 }
 const idleConversation = {
-  messages: [], busy: false, ready: true, error: undefined, agentRun: null,
+  messages: [], busy: false, ready: true, hasMessages: false, error: undefined, agentRun: null,
   ask: async () => true, askAgent: async () => true, startNewConversation: async () => {},
 }
 /** 一轮已完成的问答：一条提问 + 一条带来源的回答，用于验证来源清单与回写 */
 const answeredConversation = {
   ...idleConversation,
+  hasMessages: true,
   messages: [
     { id: 'u1', conversation_id: 'v1', role: 'user', content: '什么是依赖注入？', evidence: [], status: 'completed', created_at: '' },
     {
@@ -163,45 +169,49 @@ test('答疑页整页不提供悬浮球与抽屉（那一页本身就是完整�
   expect(document.querySelector('.assistant-dock')).toBeNull()
 })
 
-test.each(['/', '/forest'])('打开悬浮坞后可就地切课，历史入口只列出所选课程 (%s)', async (path) => {
+test.each(['/', '/forest'])('打开悬浮坞后总范围选择器可切课，历史入口只列出所选课程 (%s)', async (path) => {
   const otherCourse = { ...course, id: 'c2', name: '高等数学' }
   const past = { id: 'v1', course_id: 'c1', title: '设计模式对话' }
   const older = { id: 'v0', course_id: 'c1', title: '较早对话' }
   const otherPast = { id: 'v2', course_id: 'c2', title: '数学对话' }
-  const selectAssistantCourse = vi.fn()
   const selectConversation = vi.fn()
+  const selectAssistantCourse = vi.fn()
+  const startNewConversation = vi.fn(async () => {})
   const router = await renderShell(path, {
     courseId: undefined, course: undefined, courses: [course, otherCourse], selectAssistantCourse,
-    conversation: { ...idleConversation, conversations: [past, older, otherPast], conversationId: past.id, selectConversation },
+    conversation: { ...idleConversation, hasMessages: true, conversations: [past, older, otherPast], conversationId: past.id, selectConversation, startNewConversation },
   })
   fireEvent.click(screen.getByRole('button', { name: '打开课程学习助手' }))
 
-  expect(await screen.findByRole('textbox', { name: '快速提问' })).toBeTruthy()
-  const courses = screen.getByRole('combobox', { name: '切换答疑课程' })
-  expect(courses).toHaveProperty('value', 'c1')
-  expect(screen.getByRole('option', { name: '设计模式对话' })).toBeTruthy()
-  expect(screen.queryByRole('option', { name: '数学对话' })).toBeNull()
-  fireEvent.change(screen.getByRole('combobox', { name: '选择历史对话' }), { target: { value: 'v0' } })
+  expect(await screen.findByRole('textbox', { name: '课程问题' })).toBeTruthy()
+  const scopeTrigger = screen.getByRole('button', { name: '选择范围' })
+  expect(scopeTrigger.textContent).toContain('软件工程')
+  /* 历史默认折叠，点顶栏「历史」才展开；面板只列所选课程的会话 */
+  expect(screen.queryByRole('button', { name: /^设计模式对话/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '历史对话' }))
+  expect(screen.getByRole('button', { name: /^设计模式对话/ })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^数学对话/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^较早对话/ }))
   expect(selectConversation).toHaveBeenCalledWith('v0')
-  fireEvent.change(courses, { target: { value: 'c2' } })
-  expect(selectAssistantCourse).toHaveBeenCalledWith('c2')
+  /* 总范围选择器选另一门课 → 一律进入新对话 */
+  fireEvent.click(scopeTrigger)
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /高等数学/ }))
+  expect(startNewConversation).toHaveBeenCalled()
   expect(router.state.location.pathname).toBe(path)
 })
 
-test('输入区无快捷提示或占位文案，关闭重开悬浮框后保留未发送内容', async () => {
+test('关闭重开悬浮框后保留未发送草稿，输入区与欢迎页同款', async () => {
   localStorage.setItem(DOCK_STORAGE.open, 'true')
-  await renderShell('/courses/c1/notebook')
-  const input = screen.getByRole('textbox', { name: '快速提问' }) as HTMLTextAreaElement
+  await renderShell('/courses/c1/notebook', { conversation: { ...idleConversation, hasMessages: true } })
+  const input = screen.getByRole('textbox', { name: '课程问题' }) as HTMLTextAreaElement
   expect(input.value).toBe('')
+  expect(document.querySelector('.assistant-dock-compose .workspace-composer.is-compact')).toBeTruthy()
+  expect(screen.getByRole('button', { name: '选择范围' })).toBeTruthy()
 
-  expect(screen.queryByRole('button', { name: '解释概念' })).toBeNull()
-  expect(input.hasAttribute('placeholder')).toBe(false)
-  expect(input.form?.contains(screen.getByRole('combobox', { name: '切换答疑课程' }))).toBe(true)
-  expect(input.form?.contains(screen.getByRole('combobox', { name: '本次提问的作用范围' }))).toBe(true)
   fireEvent.change(input, { target: { value: '这是一段未发送的草稿' } })
   fireEvent.click(screen.getByRole('button', { name: '收起答疑坞' }))
   fireEvent.click(screen.getByRole('button', { name: '打开课程学习助手' }))
-  expect(await screen.findByRole('textbox', { name: '快速提问' })).toHaveProperty('value', '这是一段未发送的草稿')
+  expect(await screen.findByRole('textbox', { name: '课程问题' })).toHaveProperty('value', '这是一段未发送的草稿')
 })
 
 test('回答后展示来源清单与回答模式，检索结果显性化', async () => {
@@ -220,14 +230,14 @@ test('作用范围可收窄到某份课件，并随提问一起带给后端', as
   localStorage.setItem(DOCK_STORAGE.open, 'true')
   const askAgent = vi.fn(async () => true)
   await renderShell('/courses/c1', {
-    conversation: { ...idleConversation, askAgent },
+    conversation: { ...idleConversation, hasMessages: true, askAgent },
     materials: [{ id: 'm1', course_id: 'c1', lecture_title: '第 3 讲 · 设计模式' }],
   })
 
-  fireEvent.change(screen.getByRole('combobox', { name: '本次提问的作用范围' }), { target: { value: 'm1' } })
-  expect(screen.getByRole('combobox', { name: '本次提问的作用范围' })).toHaveProperty('value', 'm1')
+  fireEvent.click(screen.getByRole('button', { name: /课件/ }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '第 3 讲 · 设计模式' }))
 
-  fireEvent.change(screen.getByRole('textbox', { name: '快速提问' }), { target: { value: '这个概念怎么理解' } })
+  fireEvent.change(screen.getByRole('textbox', { name: '课程问题' }), { target: { value: '这个概念怎么理解' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(askAgent).toHaveBeenCalledWith('这个概念怎么理解', {
     scope: 'course', materialId: 'm1', notebookContext: undefined,
@@ -323,36 +333,143 @@ test('回答进行中：坞里的发送键变「停止」，点它就中断', as
 
 /* ---- P5b 悬浮坞锁定对齐 ---- */
 
-test('课程会话已提问后仍可在整门课和课件间切换，跨课程范围从新对话设置', async () => {
+test('对话中选范围但该范围无会话：进入新对话并把范围设为所选', async () => {
   localStorage.setItem(DOCK_STORAGE.open, 'true')
+  const startNewConversation = vi.fn(async () => {})
   await renderShell('/courses/c1', {
-    conversation: { ...idleConversation, hasMessages: true,
-      conversationId: 'v1', conversations: [{ id: 'v1', course_id: 'c1', scope: 'course' }], messages: [
+    conversation: { ...idleConversation, hasMessages: true, startNewConversation,
+      conversationId: 'v1', conversations: [
+        { id: 'v1', course_id: 'c1', scope: 'course', updated_at: '2026-12-14T09:00:00Z' },
+      ], messages: [
+      { id: 'u1', conversation_id: 'v1', role: 'user', content: '什么是依赖注入？', evidence: [], status: 'completed', created_at: '' },
+    ] },
+  })
+
+  fireEvent.click(screen.getByRole('button', { name: '选择范围' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /全局可查/ }))
+  /* 无匹配会话时走「新建对话」而非跳转（新建后范围由 fresh key 设为全局） */
+  expect(startNewConversation).toHaveBeenCalled()
+})
+
+test('对话中选范围：即使该范围已有会话也进入新对话，不跳转', async () => {
+  localStorage.setItem(DOCK_STORAGE.open, 'true')
+  const selectConversation = vi.fn()
+  const startNewConversation = vi.fn(async () => {})
+  await renderShell('/courses/c1', {
+    conversation: { ...idleConversation, hasMessages: true, selectConversation, startNewConversation,
+      conversationId: 'v1', conversations: [
+        { id: 'v1', course_id: 'c1', scope: 'course', updated_at: '2026-12-14T09:00:00Z' },
+        { id: 'g2', course_id: 'c1', scope: 'global', updated_at: '2026-12-14T10:00:00Z' },
+      ], messages: [
       { id: 'u1', conversation_id: 'v1', role: 'user', content: '什么是依赖注入？', evidence: [], status: 'completed', created_at: '' },
     ] },
     materials: [{ id: 'm1', course_id: 'c1', lecture_title: '第 3 讲 · 设计模式' }],
   })
 
-  const select = screen.getByRole('combobox', { name: '本次提问的作用范围' }) as HTMLSelectElement
-  const options = Array.from(select.options)
-  expect(options.find((option) => option.value === '')?.disabled).toBe(false)
-  expect(options.find((option) => option.value === '__global__')).toBeUndefined()
-  expect(options.find((option) => option.value === 'm1')?.disabled).toBe(false)
-  fireEvent.change(select, { target: { value: 'm1' } })
-  fireEvent.change(select, { target: { value: '' } })
-  expect(select.value).toBe('')
+  fireEvent.click(screen.getByRole('button', { name: '选择范围' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /全局可查/ }))
+  /* 一律新建，不跳到已有的 g2 */
+  expect(startNewConversation).toHaveBeenCalled()
+  expect(selectConversation).not.toHaveBeenCalled()
+  /* 课件收窄仍在本轮可用 */
+  expect(screen.getByRole('button', { name: /课件/ })).toBeTruthy()
 })
 
-test('还没提问时：范围三档都能选', async () => {
+test('总范围选择器：一级全局+课程，悬浮课程展开该课程笔记二级', async () => {
   localStorage.setItem(DOCK_STORAGE.open, 'true')
+  vi.mocked(api.listNotebooks).mockImplementation(async (courseId: string) => courseId === 'c2' ? [
+    { id: 'nb1', course_id: 'c2', title: '组合数学笔记', tree_slot: 0, display_order: 0, order_revision: 0,
+      is_default: false, created_at: '', updated_at: '' },
+  ] as never : [] as never)
   await renderShell('/courses/c1', {
-    conversation: { ...idleConversation, hasMessages: false },
+    conversation: { ...idleConversation, hasMessages: true },
+    courses: [course, { ...course, id: 'c2', name: '高等数学' }],
     materials: [{ id: 'm1', course_id: 'c1', lecture_title: '第 3 讲 · 设计模式' }],
   })
 
-  const select = screen.getByRole('combobox', { name: '本次提问的作用范围' }) as HTMLSelectElement
-  const options = Array.from(select.options)
-  expect(options.find((option) => option.value === '')?.disabled).toBe(false)
-  expect(options.find((option) => option.value === '__global__')?.disabled).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '选择范围' }))
+  expect(screen.getByRole('menuitemradio', { name: /全局可查/ })).toBeTruthy()
+  expect(screen.getByRole('menuitemradio', { name: /高等数学/ })).toBeTruthy()
   expect(screen.queryByText(/范围已锁定/)).toBeNull()
+  /* 悬浮课程 → 200ms 后加载笔记，点笔记进入 notebook 范围 */
+  const courseItem = screen.getByRole('menuitemradio', { name: /高等数学/ })
+  fireEvent.mouseEnter(courseItem.parentElement!)
+  expect(await screen.findByRole('menuitemradio', { name: '组合数学笔记' }, { timeout: 2000 })).toBeTruthy()
+})
+
+test('复习入口在输入框工具条（非顶栏），点击打开错题本', async () => {
+  localStorage.setItem(DOCK_STORAGE.open, 'true')
+  await renderShell('/courses/c1', {
+    conversation: { ...idleConversation, hasMessages: true },
+    courses: [course, { ...course, id: 'c2', name: '高等数学' }],
+  })
+
+  const review = screen.getByRole('button', { name: '打开错题本' })
+  expect(review.closest('.workspace-quick-actions')).toBeTruthy()
+  expect(document.querySelector('.assistant-dock-topbar')?.textContent).not.toContain('复习')
+})
+
+/* ---- 空会话欢迎页（复用答疑页欢迎骨架） ---- */
+
+test('空会话在悬浮坞显示欢迎页：桌宠、引导卡与历史会话', async () => {
+  localStorage.setItem(DOCK_STORAGE.open, 'true')
+  const past = { id: 'v1', course_id: 'c1', title: '设计模式对话', updated_at: '2026-12-14T10:00:00Z' }
+  await renderShell('/courses/c1', {
+    conversation: { ...idleConversation, conversations: [past], conversationId: undefined },
+    materials: [{ id: 'm1', course_id: 'c1', lecture_title: '第 3 讲 · 设计模式' }],
+  })
+
+  expect(screen.getByText('问我任何关于「软件工程」的问题')).toBeTruthy()
+  expect(document.querySelector('.assistant-welcome.is-dock')).toBeTruthy()
+  expect(document.querySelector('.assistant-welcome-mascot .teacher-character')).toBeTruthy()
+  expect(screen.getByRole('button', { name: /这门课最重要的三个概念/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '历史对话' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '选择范围' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '打开错题本' })).toBeTruthy()
+  /* 历史默认折叠：未点「历史」时会话项不可见 */
+  expect(screen.queryByRole('button', { name: /^设计模式对话/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '历史对话' }))
+  expect(screen.getByRole('button', { name: /^设计模式对话/ })).toBeTruthy()
+  expect(screen.queryByText('最近对话')).toBeNull()
+  expect(screen.queryByText('暂无消息')).toBeNull()
+})
+
+test('欢迎页点引导卡：把示例问题填进输入框，不自动发送', async () => {
+  localStorage.setItem(DOCK_STORAGE.open, 'true')
+  const askAgent = vi.fn(async () => true)
+  await renderShell('/courses/c1', {
+    conversation: { ...idleConversation, askAgent },
+    materials: [{ id: 'm1', course_id: 'c1', lecture_title: '第 3 讲 · 设计模式' }],
+  })
+
+  fireEvent.click(screen.getByRole('button', { name: /这门课最重要的三个概念/ }))
+  const input = screen.getByRole('textbox', { name: '课程问题' }) as HTMLTextAreaElement
+  expect(input.value).toBe('这门课最重要的三个概念是什么？')
+  expect(askAgent).not.toHaveBeenCalled()
+})
+
+test('欢迎页点历史会话：切到该会话并离开欢迎页', async () => {
+  localStorage.setItem(DOCK_STORAGE.open, 'true')
+  const past = { id: 'v1', course_id: 'c1', title: '设计模式对话', updated_at: '2026-12-14T10:00:00Z' }
+  const selectConversation = vi.fn()
+  await renderShell('/courses/c1', {
+    conversation: { ...idleConversation, conversations: [past], selectConversation },
+  })
+
+  fireEvent.click(screen.getByRole('button', { name: '历史对话' }))
+  fireEvent.click(screen.getByRole('button', { name: /^设计模式对话/ }))
+  expect(selectConversation).toHaveBeenCalledWith('v1')
+})
+
+test('欢迎页发问后交给坞内提交逻辑，带课程范围', async () => {
+  localStorage.setItem(DOCK_STORAGE.open, 'true')
+  const askAgent = vi.fn(async () => true)
+  await renderShell('/courses/c1', { conversation: { ...idleConversation, askAgent } })
+
+  const input = screen.getByRole('textbox', { name: '课程问题' })
+  fireEvent.change(input, { target: { value: '这个概念怎么理解' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(askAgent).toHaveBeenCalledWith('这个概念怎么理解', {
+    scope: 'course', materialId: undefined, notebookContext: undefined,
+  }))
 })

@@ -6,6 +6,7 @@ import { TeacherCharacter, type TeacherStatus } from '../components/TeacherChara
 import { api } from '../api'
 import { AssistantComposer } from '../features/assistant/AssistantComposer'
 import { AssistantWelcome, defaultWelcomeCards } from '../features/assistant/AssistantWelcome'
+import { CourseSwitch } from '../features/assistant/CourseSwitch'
 import { AssistantContextBar, type ScopeNext, type ScopeNotebook } from '../features/assistant/AssistantContextBar'
 import { NotebookScopePanel, type NotebookScopeTarget } from '../features/assistant/NotebookScopePanel'
 import { NotebookEditSuggestionCards } from '../features/assistant/AgentCards'
@@ -501,13 +502,6 @@ export function AssistantPage() {
             canEdit={Boolean(currentConversation)}
             onRename={(title) => currentConversation ? renameConversation(currentConversation.id, title) : false}
           />
-          <label className="workspace-course-switch">
-            <span>切换课程</span>
-            <select value={courseId ?? ''} onChange={(event) => switchCourse(event.target.value)} disabled={!courses.length}>
-              {!courseId && <option value="" disabled>选择课程</option>}
-              {courses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
           <div className="workspace-topbar-actions">
             <button
               type="button"
@@ -515,6 +509,7 @@ export function AssistantPage() {
               onClick={() => setRailDrawerOpen(true)}
               aria-label="打开会话列表"
             >会话</button>
+            <CourseSwitch courses={courses} currentId={courseId} onSelect={switchCourse} disabled={!courses.length} />
             <button
               type="button"
               className="workspace-topbar-mistakes"

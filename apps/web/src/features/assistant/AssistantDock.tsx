@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Link, matchPath, useLocation, useNavigate } from 'react-router-dom'
 
 import { featurePath, useWorkspace } from '../../components/AppLayout'
@@ -8,13 +8,17 @@ import type { AgentScope } from '../../api/agent'
 import { useNotebookBridge } from '../notebook-editor/NotebookBridge'
 import type { AIAction } from '../notebook-editor/NotebookEditor'
 import type { Material, NotebookSummary } from '../../types'
-import { conversationTimeLabel, groupConversations } from '../conversation/conversationGroups'
 import { teacherPersonaMeta } from '../persona/personas'
 import { modeLabelsShort } from './answerMeta'
 import { AgentSteps } from './AgentSteps'
 import { AssistantMessageMarkdown, AssistantMessageSource } from './AssistantMessageContent'
 import { KnowledgeProposalCards, NotebookEditSuggestionCards } from './AgentCards'
 import { useNotebookEditSuggestions } from './useNotebookEditSuggestions'
+import { AssistantWelcome, defaultWelcomeCards } from './AssistantWelcome'
+import { AssistantComposer } from './AssistantComposer'
+import { ConversationList } from './ConversationList'
+import { MistakeBook } from './MistakeBook'
+import { ScopePicker, type ScopePick } from './ScopePicker'
 
 import {
   clampDockWidth,
@@ -64,6 +68,8 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
   const navigate = useNavigate()
   const location = useLocation()
   const [scopeSelection, setScopeSelection] = useState<{ key: string; value: string }>()
+  const [mistakesOpen, setMistakesOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [ownMaterials, setOwnMaterials] = useState<{ courseId: string; items: Material[] }>()
   const [notebookList, setNotebookList] = useState<{ courseId: string; items: NotebookSummary[] | null }>()
   const [notebookDocument, setNotebookDocument] = useState<{
@@ -89,7 +95,6 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
     && notebookDocument.notebookId === assistantNotebookId ? notebookDocument : undefined
   const remoteRevision = remoteDocument?.revision
   const notebookTitle = notebook?.title ?? selectedAssistantNotebook?.title
-  const canSwitchCourse = !(routeNotebookId && !courseId)
   const hasContext = Boolean(assistantNotebookId || conversationCourse)
   const ownedConversations = (conversation.conversations ?? []).filter((item) => assistantNotebookId
     ? item.notebook_id === assistantNotebookId
@@ -287,12 +292,10 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
     event.preventDefault()
   }
 
-  async function submitQuestion(event?: FormEvent) {
-    event?.preventDefault()
-    const text = draft.trim()
-    if (!canCompose || !text || conversation.busy) return
+  /** 真正发起提问：欢迎页与对话态共用，保证 Notebook 上下文、范围与草稿恢复一致。 */
+  async function askQuestion(text: string) {
+    if (!canCompose || !text || conversation.busy) return false
     followsLatest.current = true
-    setDraft('')
     const notebookContext = notebook ? {
       course_id: notebook.courseId,
       notebook_id: notebook.notebookId,
@@ -306,32 +309,68 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
       revision: remoteRevision,
       title: notebookTitle?.slice(0, 200),
     } : undefined
-    if (!await conversation.askAgent(text, {
+    const ok = await conversation.askAgent(text, {
       /* 范围档位与笔记上下文是两件事：范围表达「去哪找」，笔记上下文表达「改哪篇」。
          Notebook 页面固定使用 Notebook 范围，不回退到最近课程。 */
       scope,
       materialId: agentMaterialId,
       notebookContext,
-    }) && !drafts.has(draftKey)) setDraft(text)
+    })
+    if (!ok && !drafts.has(draftKey)) setDraft(text)
+    return ok
+  }
+
+  /* AssistantComposer 要求 onSubmit 同步返回是否受理（true 时它自己清空草稿）。
+     这里先交给 askQuestion 处理草稿恢复，返回 true 让组件清空，避免两处清草稿打架。 */
+  function submitFromWelcome(text: string): boolean {
+    if (!canCompose || !text.trim() || conversation.busy) return false
+    setDraft('')
+    void askQuestion(text.trim())
+    return true
   }
 
   /* 来源卡片只在「抽屉挂靠的课程 == 当前浏览的课程」时可点：
      否则跳过去会带着另一门课的页码，把用户引到错的地方 */
   const sourcesOpenable = !assistantNotebookId && Boolean(courseId) && conversationCourseId === courseId
 
-  const selectedScope = assistantNotebookId ? `notebook:${assistantNotebookId}`
-    : scope === 'global' ? '__global__' : scope === 'note' ? '__note__' : agentMaterialId ?? ''
-  const scopeOptionsDisabled = !hasContext || conversation.busy
-  const isAnswering = conversation.busy && Boolean(agentRun && !agentRun.final && !agentRun.aborted)
+  /* 空会话（初次进入或点「新建对话」后）显示欢迎页；有真实消息或正在流式回答时留在对话态。
+     注意用 hasMessages 而非 messages 长度：messages 恒含 local-greeting，不能代表真实问答。 */
+  const showWelcome = hasContext && transcriptReady && !conversation.hasMessages && !agentRun
+  const welcomeCourseName = conversationCourse?.name ?? notebookTitle ?? '当前课程'
+  const reviewQuickAction = (
+    <button type="button" className="workspace-quick-chip is-mode" onClick={() => setMistakesOpen(true)}
+      title="错题本 · 本课程答错的题" aria-label="打开错题本">复习</button>
+  )
+  /* 顶栏总范围选择器：显示当前范围（全局 / 课程 / 笔记），选中后进入对应范围。 */
+  const currentScope: ScopePick = assistantNotebookId && conversationCourseId
+    ? { kind: 'notebook', courseId: conversationCourseId, notebookId: assistantNotebookId }
+    : scope === 'global' ? { kind: 'global' }
+    : conversationCourseId ? { kind: 'course', courseId: conversationCourseId }
+    : { kind: 'global' }
+  /* 选范围一律进入新对话（欢迎页）并把范围设为所选；后端首轮锁 scope，换范围就是换会话。
+     已在欢迎页时无需重复新建，只设范围。 */
+  function freshKeyForCourse(courseId: string | undefined) { return `course:${courseId ?? ''}:` }
+  function handleScopePick(pick: ScopePick) {
+    /* 对话态先开新对话回到欢迎页；新建后 activeConversation 清空，draftKey 用无会话 key */
+    if (!showWelcome) void conversation.startNewConversation()
+    const scopeKey = showWelcome ? draftKey : freshKeyForCourse(pick.kind === 'course' ? pick.courseId : conversationCourseId)
 
-  function changeScope(value: string) {
-    if (value.startsWith('notebook:')) {
-      const target = courseNotebooks?.find((item) => `notebook:${item.id}` === value)
-      if (target) selectAssistantNotebook({ id: target.id, title: target.title })
-    } else if (assistantNotebookId) {
-      selectAssistantNotebook(undefined)
-    } else {
-      setScopeSelection({ key: draftKey, value })
+    if (pick.kind === 'global') {
+      if (assistantNotebookId) selectAssistantNotebook(undefined)
+      setScopeSelection({ key: scopeKey, value: '__global__' })
+      return
+    }
+    if (pick.kind === 'course') {
+      if (assistantNotebookId) selectAssistantNotebook(undefined)
+      if (pick.courseId !== conversationCourseId) selectAssistantCourse(pick.courseId)
+      else setScopeSelection({ key: scopeKey, value: '' })
+      return
+    }
+    /* notebook */
+    const course = courses.find((item) => item.id === pick.courseId)
+    if (course) {
+      if (pick.courseId !== conversationCourseId) selectAssistantCourse(pick.courseId)
+      selectAssistantNotebook({ id: pick.notebookId, title: courseNotebooks?.find((n) => n.id === pick.notebookId)?.title ?? '当前笔记' })
     }
   }
 
@@ -354,37 +393,63 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
         onKeyDown={nudgeWidth}
       ><i /><i /><i /></div>
 
-      <header className="assistant-dock-heading">
+      <div className="assistant-dock-topbar">
+        <button type="button" className="assistant-dock-tool assistant-dock-tool-new" disabled={conversation.busy}
+          onClick={() => { setHistoryOpen(false); void conversation.startNewConversation() }}
+          title="新建对话" aria-label="新建对话">＋ 新建</button>
+        <button type="button" className={`assistant-dock-tool${historyOpen ? ' is-active' : ''}`}
+          onClick={() => setHistoryOpen((open) => !open)} aria-expanded={historyOpen}
+          title="历史对话" aria-label="历史对话">历史</button>
+        <ScopePicker courses={courses} current={currentScope} notebookTitle={notebookTitle ?? undefined} onPick={handleScopePick} disabled={conversation.busy} />
+        <button ref={closeRef} className="assistant-dock-tool assistant-dock-tool-close" type="button" onClick={onClose} aria-label="收起答疑坞" title="收起答疑坞">×</button>
+      </div>
+
+      {historyOpen && <div className="assistant-dock-history-panel">
+        <ConversationList
+          conversations={ownedConversations}
+          conversationId={conversation.conversationId}
+          busy={conversation.busy}
+          onSelect={(id) => { setHistoryOpen(false); void conversation.selectConversation(id) }}
+          onAutoTitle={conversation.autoTitleConversation ? (id) => conversation.autoTitleConversation!(id) : undefined}
+          onRename={(id, title) => conversation.renameConversation(id, title)}
+          onDelete={(id) => conversation.deleteConversation(id)}
+        />
+      </div>}
+
+      {!showWelcome && <header className="assistant-dock-heading">
         <span className="assistant-dock-avatar" aria-hidden="true">
           <TeacherCharacter compact status={conversation.busy ? 'thinking' : 'idle'} />
         </span>
         <div><strong>{persona.name} · 伴读桌宠</strong></div>
-        <button ref={closeRef} className="assistant-dock-close" type="button" onClick={onClose} aria-label="收起答疑坞" title="收起答疑坞">×</button>
-      </header>
+      </header>}
 
-      {hasContext ? (
+      {hasContext ? showWelcome ? (
+        <AssistantWelcome
+          variant="dock"
+          courseName={welcomeCourseName}
+          cards={defaultWelcomeCards(scopeMaterials.length > 0)}
+          draft={draft}
+          onDraftChange={setDraft}
+          onSubmit={submitFromWelcome}
+          busy={conversation.busy}
+          onStop={() => conversation.stopAgent?.()}
+          placeholder={`问${persona.name}任何关于「${welcomeCourseName}」的问题……`}
+          hint="Enter 发送 · Shift+Enter 换行"
+          scopeLabel=""
+          onScopeClick={() => {}}
+          onComposerFocus={() => {}}
+          textareaRef={inputRef}
+          materials={scope === 'course' && scopeMaterials.length > 0 ? scopeMaterials.map((m) => ({ id: m.id, lecture_title: m.lecture_title })) : undefined}
+          materialId={agentMaterialId}
+          onMaterialChange={(id) => setScopeSelection({ key: draftKey, value: id ?? '' })}
+          quickActionsAfter={reviewQuickAction}
+          mascot={<TeacherCharacter status={conversation.busy ? 'thinking' : 'idle'} />}
+        >
+          {conversation.error && <p className="assistant-dock-status assistant-dock-status-error" role="status">{conversation.error}</p>}
+          {isRemoteNotebook && remoteRevision === null && <p className="assistant-dock-status assistant-dock-status-error" role="status">读取笔记失败，请重新选择笔记。</p>}
+        </AssistantWelcome>
+      ) : (
         <>
-          <div className="assistant-dock-history">
-            <label className="assistant-dock-control">
-              <span>历史对话</span>
-              <select aria-label="选择历史对话" value={activeConversation?.id ?? ''}
-                disabled={!transcriptReady || conversation.busy || ownedConversations.length === 0}
-                onChange={(event) => { void conversation.selectConversation(event.target.value) }}>
-                {!activeConversation && <option value="" disabled>{transcriptReady ? '暂无历史对话' : '加载中…'}</option>}
-                {groupConversations(ownedConversations).map((group) => (
-                  <optgroup key={group.key} label={group.label}>
-                    {group.items.map((item) => {
-                      const time = conversationTimeLabel(item)
-                      return <option key={item.id} value={item.id}>{item.title || '未命名对话'}{time ? ` · ${time}` : ''}</option>
-                    })}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
-            <button type="button" className="assistant-dock-ghost" disabled={!canCompose || conversation.busy}
-              onClick={() => { void conversation.startNewConversation() }}>新建对话</button>
-          </div>
-
           <div className="assistant-dock-messages" role="log" aria-label="答疑消息" ref={messagesRef}
             onScroll={({ currentTarget }) => {
               followsLatest.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
@@ -451,62 +516,41 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
               />
             ) : null}
           </div>
-          <form className="assistant-dock-form" onSubmit={submitQuestion}>
-            <div className="assistant-dock-composer-controls">
-              <label className="assistant-dock-control">
-                <span>课程</span>
-                <select aria-label="切换答疑课程" value={conversationCourse?.id ?? ''} disabled={!canSwitchCourse || conversation.busy}
-                  title={conversationCourse?.name}
-                  onChange={(event) => selectAssistantCourse(event.target.value)}>
-                  {!conversationCourse && <option value="" disabled>{canSwitchCourse ? '选择课程' : '未分类'}</option>}
-                  {canSwitchCourse && courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}
-                </select>
-              </label>
-              <label className="assistant-dock-control">
-                <span>作用范围</span>
-                <select aria-label="本次提问的作用范围" value={selectedScope}
-                  title={notebookTitle}
-                  onChange={(event) => changeScope(event.target.value)}
-                  disabled={scopeOptionsDisabled || !canSwitchCourse}>
-                  {conversationCourse && <option value="" disabled={persistedScope === 'global' || persistedScope === 'note'}>整门课程</option>}
-                  {conversationCourse && <optgroup label="具体笔记">
-                    {courseNotebooks?.map((item) => <option key={item.id} value={`notebook:${item.id}`}>{item.title}</option>)}
-                    {!courseNotebooks?.length && <option disabled>{courseNotebooks === null ? '笔记列表加载失败'
-                      : courseNotebooks ? '该课程暂无笔记' : '正在加载笔记…'}</option>}
-                  </optgroup>}
-                  {assistantNotebookId && !courseNotebooks?.some((item) => item.id === assistantNotebookId) && (
-                    <option value={selectedScope}>{notebookTitle ?? '当前笔记'}</option>
-                  )}
-                  {!assistantNotebookId && scope === 'course' && scopeMaterials.length > 0 && (
-                    <optgroup label="课件">{scopeMaterials.map((material) => <option key={material.id} value={material.id}>{material.lecture_title}</option>)}</optgroup>
-                  )}
-                  {!assistantNotebookId && (!scopeLocked || persistedScope === 'global') && <option value="__global__">全局可查（跨课程）</option>}
-                  {!assistantNotebookId && persistedScope === 'note' && <option value="__note__" disabled>原笔记</option>}
-                </select>
-              </label>
+          <div className="assistant-dock-compose">
+            <div className="assistant-dock-composer">
+              <AssistantComposer
+                draft={draft}
+                onDraftChange={setDraft}
+                onSubmit={submitFromWelcome}
+                busy={conversation.busy}
+                onStop={() => conversation.stopAgent?.()}
+                placeholder={`问${persona.name}任何关于「${welcomeCourseName}」的问题……`}
+                hint="Enter 发送 · Shift+Enter 换行"
+                scopeLabel=""
+                onScopeClick={() => {}}
+                onComposerFocus={() => {}}
+                textareaRef={inputRef}
+                materials={scope === 'course' && scopeMaterials.length > 0 ? scopeMaterials.map((m) => ({ id: m.id, lecture_title: m.lecture_title })) : undefined}
+                materialId={agentMaterialId}
+                onMaterialChange={(id) => setScopeSelection({ key: draftKey, value: id ?? '' })}
+                quickActionsAfter={reviewQuickAction}
+                compact
+                dense
+                countLabel={`${draft.length} / 10,000`}
+              />
             </div>
             {isRemoteNotebook && remoteRevision === null && <p className="assistant-dock-status assistant-dock-status-error" role="status">读取笔记失败，请重新选择笔记。</p>}
-            <textarea ref={inputRef} aria-label="快速提问" value={draft} disabled={!canCompose}
-              onChange={(event) => setDraft(event.target.value)} rows={2}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
-                event.preventDefault()
-                void submitQuestion()
-              }} />
-            <div className="assistant-dock-actions">
-              {conversationCourseId && !assistantNotebookId && (
-                <Link to={featurePath(conversationCourseId, 'assistant')}>打开完整答疑</Link>
-              )}
-              {notebookJump && (
-                <Link to={notebookJump.path} state={notebookJump.state}>在完整答疑页打开</Link>
-              )}
-              {isAnswering ? (
-                <button type="button" className="assistant-dock-stop" onClick={() => conversation.stopAgent?.()}>停止</button>
-              ) : (
-                <button type="submit" className="assistant-dock-send" disabled={!canCompose || conversation.busy || !draft.trim()}>发送</button>
-              )}
-            </div>
-          </form>
+            {(conversationCourseId && !assistantNotebookId) || notebookJump ? (
+              <div className="assistant-dock-compose-links">
+                {conversationCourseId && !assistantNotebookId && (
+                  <Link to={featurePath(conversationCourseId, 'assistant')}>打开完整答疑</Link>
+                )}
+                {notebookJump && (
+                  <Link to={notebookJump.path} state={notebookJump.state}>在完整答疑页打开</Link>
+                )}
+              </div>
+            ) : null}
+          </div>
 
           {conversation.error && <p className="assistant-dock-status assistant-dock-status-error" role="status">{conversation.error}</p>}
         </>
@@ -516,6 +560,14 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
           {!coursesLoading && <Link className="text-button" to="/courses">前往课程</Link>}
         </div>
       )}
+      <MistakeBook
+        open={mistakesOpen}
+        courseId={conversationCourseId ?? courseId ?? undefined}
+        courseName={conversationCourse?.name}
+        onClose={() => setMistakesOpen(false)}
+        onExplain={(prompt) => { setMistakesOpen(false); setDraft(prompt); inputRef.current?.focus() }}
+        onRetry={(prompt) => { setMistakesOpen(false); setDraft(prompt); inputRef.current?.focus() }}
+      />
     </aside>
   )
 }
