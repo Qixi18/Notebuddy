@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
 from app.core.ownership import (
     current_owner_id,
     owned_conversation,
@@ -172,6 +173,7 @@ def rename_conversation(
 
 
 @router.post("/conversations/{conversation_id}/auto-title", response_model=ConversationRead)
+@ai_endpoint
 def auto_name_conversation(
     conversation_id: str, db: Session = Depends(get_db),
 ) -> Conversation:
@@ -211,6 +213,7 @@ def list_messages(conversation_id: str, db: Session = Depends(get_db)) -> list[C
 
 
 @router.post("/conversations/{conversation_id}/messages", response_model=ConversationMessageRead, status_code=201)
+@ai_endpoint
 def send_message(
     conversation_id: str,
     payload: ConversationMessageCreate,

@@ -66,8 +66,12 @@ _CURRENT_PRINCIPAL: ContextVar[Principal | None] = ContextVar(
     "notebuddy_current_principal", default=None
 )
 _AI_REQUEST_ALLOWED: ContextVar[bool] = ContextVar("notebuddy_ai_request_allowed", default=False)
+_USER_PROVIDER_ALLOWED: ContextVar[bool] = ContextVar("notebuddy_user_provider_allowed", default=False)
 _BACKGROUND_AI_CHECK: ContextVar[Callable[[], None] | None] = ContextVar(
     "notebuddy_background_ai_check", default=None,
+)
+_BACKGROUND_PROVIDER_OWNER_ID: ContextVar[str | None] = ContextVar(
+    "notebuddy_background_provider_owner_id", default=None,
 )
 _AI_ENDPOINT_MARKER: Final = "notebuddy_ai_endpoint"
 
@@ -80,9 +84,11 @@ def ai_endpoint(function):
         if response is not None:
             return response
         token = _AI_REQUEST_ALLOWED.set(True)
+        provider_token = _USER_PROVIDER_ALLOWED.set(True)
         try:
             return function(*args, **kwargs)
         finally:
+            _USER_PROVIDER_ALLOWED.reset(provider_token)
             _AI_REQUEST_ALLOWED.reset(token)
 
     if iscoroutinefunction(function):
@@ -92,9 +98,11 @@ def ai_endpoint(function):
             if response is not None:
                 return response
             token = _AI_REQUEST_ALLOWED.set(True)
+            provider_token = _USER_PROVIDER_ALLOWED.set(True)
             try:
                 return await function(*args, **kwargs)
             finally:
+                _USER_PROVIDER_ALLOWED.reset(provider_token)
                 _AI_REQUEST_ALLOWED.reset(token)
 
         setattr(async_checked, _AI_ENDPOINT_MARKER, True)
@@ -159,13 +167,31 @@ def ai_request_is_admitted() -> bool:
 
 
 @contextmanager
-def background_ai_access(check: Callable[[], None]) -> Iterator[None]:
-    """Bind provider calls to the authorization check for the executing task."""
+def background_ai_access(
+    check: Callable[[], None], *, principal_id: str | None = None,
+) -> Iterator[None]:
+    """Bind background provider calls to the task owner, never to task payload keys."""
+    check()
     token = _BACKGROUND_AI_CHECK.set(check)
+    owner_token = _BACKGROUND_PROVIDER_OWNER_ID.set(principal_id)
+    provider_token = _USER_PROVIDER_ALLOWED.set(principal_id is not None)
     try:
         yield
     finally:
+        _USER_PROVIDER_ALLOWED.reset(provider_token)
+        _BACKGROUND_PROVIDER_OWNER_ID.reset(owner_token)
         _BACKGROUND_AI_CHECK.reset(token)
+
+
+def user_provider_owner_id() -> str | None:
+    """Return the trusted owner only inside an admitted user AI request or task."""
+    if not _USER_PROVIDER_ALLOWED.get():
+        return None
+    background_owner = _BACKGROUND_PROVIDER_OWNER_ID.get()
+    if background_owner:
+        return background_owner
+    principal = _CURRENT_PRINCIPAL.get()
+    return principal.id if principal is not None and principal.kind == "user" else None
 
 
 def internal_secret() -> str:

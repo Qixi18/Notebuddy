@@ -11,13 +11,11 @@ from app.ai.discipline import infer_context
 from app.ai.evidence import claim_payload, extract_claims
 from app.ai.personas import DEFAULT_PERSONA_ID, resolve_persona
 from app.ai.prompts import build_answer_messages, build_general_messages, render_history
-from app.core.config import settings
 from app.db.models import Material
 from app.retrieval.rerank import rerank
 from app.retrieval.service import build_context, retrieve
 from app.services.provider_audit import (
     begin_call,
-    estimate_token_cost,
     finish_call,
     provider_status_from_error,
 )
@@ -82,10 +80,10 @@ def run_answer(
         if client.configured:
             audit, started = begin_call(
                 db,
-                provider="deepseek",
+                provider=client.provider_type,
                 operation="chat_completion",
                 course_id=course_id,
-                model=settings.deepseek_model,
+                model=client.model,
             )
             try:
                 response = client.complete_json(
@@ -107,11 +105,7 @@ def run_answer(
                     status="success",
                     request_units=usage.get("prompt_tokens"),
                     response_units=usage.get("completion_tokens"),
-                    estimated_cost_usd=estimate_token_cost(
-                        usage,
-                        input_rate_per_million=settings.deepseek_input_cost_per_million,
-                        output_rate_per_million=settings.deepseek_output_cost_per_million,
-                    ),
+                    estimated_cost_usd=client.estimated_platform_cost(usage),
                 )
                 if answer:
                     return {
@@ -120,7 +114,7 @@ def run_answer(
                         "learning_goal": teaching_context.learning_goal,
                         "discipline": teaching_context.discipline,
                         "teacher_persona": persona.id,
-                        "model_version": settings.deepseek_model,
+                        "model_version": client.model,
                     }
             except DeepSeekError as exc:
                 finish_call(
@@ -153,10 +147,10 @@ def run_answer(
     if client.configured:
         audit, started = begin_call(
             db,
-            provider="deepseek",
+            provider=client.provider_type,
             operation="chat_completion",
             course_id=course_id,
-            model=settings.deepseek_model,
+            model=client.model,
         )
         try:
             response = client.complete_json(
@@ -178,11 +172,7 @@ def run_answer(
                 status="success",
                 request_units=usage.get("prompt_tokens"),
                 response_units=usage.get("completion_tokens"),
-                estimated_cost_usd=estimate_token_cost(
-                    usage,
-                    input_rate_per_million=settings.deepseek_input_cost_per_million,
-                    output_rate_per_million=settings.deepseek_output_cost_per_million,
-                ),
+                estimated_cost_usd=client.estimated_platform_cost(usage),
             )
             if answer:
                 claims = extract_claims(answer, chunks, web_results)
@@ -192,7 +182,7 @@ def run_answer(
                         "learning_goal": teaching_context.learning_goal,
                         "discipline": teaching_context.discipline,
                         "teacher_persona": persona.id,
-                        "model_version": settings.deepseek_model}
+                        "model_version": client.model}
         except DeepSeekError as exc:
             finish_call(
                 db,

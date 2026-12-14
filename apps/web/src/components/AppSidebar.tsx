@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { authApi, type AuthSession } from '../features/auth/authApi'
+import { useAccountAvatar } from '../features/auth/avatarStore'
 
 import { readSidebarQuote } from '../features/navigation/sidebarQuote'
 import { footerNavItems, primaryNavItems, resolveActiveNav, type SidebarNavId } from '../features/navigation/sidebarNav'
@@ -30,6 +31,7 @@ export function AppSidebar({
   const location = useLocation()
   const activeNav = resolveActiveNav(location.pathname)
   const [session, setSession] = useState<AuthSession | null>(null)
+  const accountAvatar = useAccountAvatar(session?.user.isAnonymous ? null : session?.user.id)
   useEffect(() => {
     let active = true
     const refresh = () => { void authApi.session().then(value => { if (active) setSession(value) }).catch(() => {}) }
@@ -103,7 +105,7 @@ export function AppSidebar({
       <div className="sidebar-footer">
         {footerNavItems.map((item) => (
           <button className="sidebar-settings-button sidebar-account-button" key={item.id} type="button" onClick={() => onNavigate(item.id)} aria-label={`打开${item.label}`}>
-            <span className="sidebar-account-avatar" aria-hidden="true">{(session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()}</span><span className="sidebar-settings-label sidebar-account-label"><strong>{session?.user.name || '账户'}</strong><small>{session?.user.isAnonymous ? '访客账户' : '个人账户'}</small></span>
+            <span className="sidebar-account-avatar" aria-hidden="true">{accountAvatar && <img src={accountAvatar} alt="" />}{!accountAvatar && (session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()}</span><span className="sidebar-settings-label sidebar-account-label"><strong>{session?.user.name || '账户'}</strong><small>{session?.user.isAnonymous ? '访客账户' : '个人账户'}</small></span>
           </button>
         ))}
       </div>

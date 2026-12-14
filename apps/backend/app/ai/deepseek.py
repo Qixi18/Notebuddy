@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -12,10 +13,12 @@ from app.core.config import Settings, settings
 _provider_logger = logging.getLogger("notebuddy.providers")
 
 
-def log_deepseek_provider_failure(operation: str, reason: str, status: int | None = None) -> None:
+def log_deepseek_provider_failure(
+    operation: str, reason: str, status: int | None = None, *, provider: str = "deepseek",
+) -> None:
     _provider_logger.warning(
-        "provider_call_failed provider=deepseek operation=%s reason=%s status=%s",
-        operation, reason, status if status is not None else "-",
+        "provider_call_failed provider=%s operation=%s reason=%s status=%s",
+        provider, operation, reason, status if status is not None else "-",
     )
 
 
@@ -65,11 +68,68 @@ class DeepSeekError(RuntimeError):
 class DeepSeekClient:
     def __init__(self, provider_settings: Settings | None = None) -> None:
         self.settings = settings if provider_settings is None else provider_settings
+        self.provider_type = "deepseek"
+        self.billing_source = "system"
+        self._explicit_settings = provider_settings is not None
+        self._provider_resolved = False
         self.last_usage: dict[str, int] | None = None
         self.last_finish_reason: str | None = None
 
+    def _resolve_user_provider(self) -> None:
+        if self._explicit_settings or self._provider_resolved:
+            return
+        from app.core.identity import user_provider_owner_id
+
+        owner_id = user_provider_owner_id()
+        if not owner_id:
+            self._provider_resolved = True
+            return
+        from app.db.database import SessionLocal
+        from app.services.user_account_settings import (
+            PROVIDER_BASE_URLS,
+            UserAccountSettingsError,
+            resolve_user_provider,
+        )
+
+        try:
+            with SessionLocal() as db:
+                provider = resolve_user_provider(db, owner_id)
+        except UserAccountSettingsError as exc:
+            raise DeepSeekError(
+                "已选择的模型服务凭据暂不可用，请检查账户设置",
+                code="provider_credential_unavailable",
+            ) from exc
+        self._provider_resolved = True
+        if provider is None:
+            return
+        self.provider_type = provider.provider_type
+        self.billing_source = "byok"
+        self.settings = replace(
+            settings,
+            deepseek_api_key=provider.api_key,
+            deepseek_base_url=PROVIDER_BASE_URLS[provider.provider_type],
+            deepseek_model=provider.model,
+        )
+
+    @property
+    def model(self) -> str:
+        self._resolve_user_provider()
+        return self.settings.deepseek_model
+
+    def estimated_platform_cost(self, usage: dict[str, int] | None) -> float | None:
+        if self.billing_source == "byok" or not usage:
+            return None
+        from app.services.provider_audit import estimate_token_cost
+
+        return estimate_token_cost(
+            usage,
+            input_rate_per_million=self.settings.deepseek_input_cost_per_million,
+            output_rate_per_million=self.settings.deepseek_output_cost_per_million,
+        )
+
     @property
     def configured(self) -> bool:
+        self._resolve_user_provider()
         return bool(self.settings.deepseek_api_key)
 
     def complete(
@@ -86,16 +146,17 @@ class DeepSeekClient:
         check_request_allowed()
         from app.core.identity import ensure_ai_provider_access
         ensure_ai_provider_access()
+        self._resolve_user_provider()
         if not self.configured:
             raise DeepSeekError("DEEPSEEK_API_KEY 未配置")
         from app.services.processing_budget import ProcessingBudgetError, active_budget_guard
 
-        guard = active_budget_guard()
+        guard = None if self.billing_source == "byok" else active_budget_guard()
         reservation = None
         if guard is not None:
             try:
                 reservation = guard.before_request(
-                    provider="deepseek", model=self.settings.deepseek_model,
+                    provider=self.provider_type, model=self.settings.deepseek_model,
                     messages=messages, max_tokens=max_tokens,
                 )
             except ProcessingBudgetError as exc:
@@ -111,20 +172,21 @@ class DeepSeekClient:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
-        if thinking is not None:
+        if thinking is not None and self.provider_type == "deepseek":
             payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
 
         try:
             for attempt in range(2):
                 try:
                     response = httpx.post(
-                        f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions",
+                        self._chat_completions_url(),
                         headers={
                             "Authorization": f"Bearer {self.settings.deepseek_api_key}",
                             "Content-Type": "application/json",
                         },
                         json=payload,
                         timeout=self.settings.deepseek_timeout_seconds,
+                        trust_env=False,
                     )
                     break
                 except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
@@ -168,7 +230,7 @@ class DeepSeekClient:
                 raise DeepSeekError("DeepSeek 返回了空内容", code='provider_empty')
             return content if preserve_whitespace else content.strip()
         except httpx.HTTPStatusError as exc:
-            log_deepseek_provider_failure("chat", "http_status", exc.response.status_code)
+            log_deepseek_provider_failure("chat", "http_status", exc.response.status_code, provider=self.provider_type)
             if guard is not None and reservation is not None:
                 guard.request_failed(reservation, exc)
             self.last_usage = None
@@ -182,7 +244,7 @@ class DeepSeekClient:
             raise
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             reason = "provider_transport" if isinstance(exc, httpx.HTTPError) else "provider_response_invalid"
-            log_deepseek_provider_failure("chat", reason)
+            log_deepseek_provider_failure("chat", reason, provider=self.provider_type)
             if guard is not None and reservation is not None:
                 guard.request_failed(reservation, exc)
             self.last_usage = None
@@ -231,6 +293,10 @@ class DeepSeekClient:
 
         生成器是惰性的：调用方必须完整迭代才会触发请求并遇到异常。
         """
+        from app.core.identity import ensure_ai_provider_access
+
+        ensure_ai_provider_access()
+        self._resolve_user_provider()
         if not self.configured:
             raise DeepSeekError("DEEPSEEK_API_KEY 未配置")
 
@@ -253,13 +319,14 @@ class DeepSeekClient:
         try:
             with httpx.stream(
                 "POST",
-                f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions",
+                self._chat_completions_url(),
                 headers={
                     "Authorization": f"Bearer {self.settings.deepseek_api_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,
                 timeout=self.settings.deepseek_timeout_seconds,
+                trust_env=False,
             ) as response:
                 response.raise_for_status()
                 for line in response.iter_lines():
@@ -301,7 +368,7 @@ class DeepSeekClient:
                         if isinstance(arguments, str):
                             slot["arguments"] += arguments
         except httpx.HTTPStatusError as exc:
-            log_deepseek_provider_failure("chat_stream", "http_status", exc.response.status_code)
+            log_deepseek_provider_failure("chat_stream", "http_status", exc.response.status_code, provider=self.provider_type)
             self.last_usage = None
             raise DeepSeekError(
                 f"DeepSeek 调用失败：HTTP {exc.response.status_code}",
@@ -309,7 +376,7 @@ class DeepSeekClient:
             ) from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             reason = "provider_transport" if isinstance(exc, httpx.HTTPError) else "provider_response_invalid"
-            log_deepseek_provider_failure("chat_stream", reason)
+            log_deepseek_provider_failure("chat_stream", reason, provider=self.provider_type)
             self.last_usage = None
             raise DeepSeekError(f"DeepSeek 调用失败：{type(exc).__name__}") from exc
 
@@ -327,3 +394,6 @@ class DeepSeekClient:
                     for index, slot in sorted(pending.items())
                 ],
             }
+
+    def _chat_completions_url(self) -> str:
+        return f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions"

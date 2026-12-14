@@ -30,11 +30,9 @@ from app.ai.qa_evidence import (
     index_by_id,
     select_valid_ids,
 )
-from app.core.config import settings
 from app.retrieval.service import RetrievedChunk
 from app.services.provider_audit import (
     begin_call,
-    estimate_token_cost,
     finish_call,
     provider_status_from_error,
 )
@@ -88,8 +86,8 @@ def _web_evidence(web_results: list[dict]) -> list[dict[str, Any]]:
 def _call_verify(db: Session, client: DeepSeekClient, *, course_id: str | None, scope: str,
                  messages: list[dict[str, str]], max_tokens: int) -> dict[str, Any]:
     audit, started = begin_call(
-        db, provider="deepseek", operation="answer_claim_verification",
-        course_id=course_id, model=settings.deepseek_model,
+        db, provider=client.provider_type, operation="answer_claim_verification",
+        course_id=course_id, model=client.model,
         metadata={"scope": scope},
     )
     try:
@@ -100,10 +98,8 @@ def _call_verify(db: Session, client: DeepSeekClient, *, course_id: str | None, 
         raise
     usage = client.last_usage or {}
     finish_call(db, audit, started, status="success", request_units=usage.get("prompt_tokens"),
-                response_units=usage.get("completion_tokens"), estimated_cost_usd=estimate_token_cost(
-                    usage, input_rate_per_million=settings.deepseek_input_cost_per_million,
-                    output_rate_per_million=settings.deepseek_output_cost_per_million,
-                ))
+                response_units=usage.get("completion_tokens"),
+                estimated_cost_usd=client.estimated_platform_cost(usage))
     return result
 
 

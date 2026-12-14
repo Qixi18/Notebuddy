@@ -17,6 +17,7 @@ dependencies = [
     "pymupdf>=1.26,<2",
     "fonttools>=4,<5",
     "pillow>=11",
+    "cryptography>=50,<51",
     "python-docx>=1.2.0",
     "psycopg[binary]>=3.2,<4",
 ]

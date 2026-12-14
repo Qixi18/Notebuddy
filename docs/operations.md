@@ -26,6 +26,8 @@ Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口（`npm --pr
 
 当前运行路径不读取或导入历史 SQLite 文件；是否存在待迁移的外部旧数据需按实际环境单独核实。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
 
+个人 AI Provider 凭据只有在 Backend 与 Worker 同时注入独立的 `NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1` 后才启用。值须为 Base64 编码的随机 32 字节密钥；`NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION` 默认 `v1`。生产使用平台 Secret/密钥管理器注入，不写入仓库或镜像。轮换时先部署新版本密钥并将其设为活动版本，同时保留所有记录仍引用的旧版本密钥；完成数据库备份后，在 Backend 环境运行 `python -m app.services.rotate_user_credentials`，确认输出后再移除未引用的旧密钥。若任一旧凭据无法解密，事务整体回滚。数据库备份只有密文，不能替代密钥的受控灾备。普通完整备份会把头像私有文件与数据库一并打包；按课程导出的数据不含账户资料和头像。多实例 Backend/Worker 共享同一 `NOTEBOOK_DATA_DIR` 挂载。
+
 本地数据库、原文件、派生目录及浏览器视图状态的归属见 [后端调用与业务数据存储契约](backend-data-contract.md)。
 
 ## 启动

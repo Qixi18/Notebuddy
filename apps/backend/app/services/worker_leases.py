@@ -155,7 +155,7 @@ def maintain_task_lease(model: Any) -> Callable[[F], F]:
                     or (claimed_token is not None and task.lease_token != claimed_token)
                 ):
                     return None
-                attempt, token = task.attempt_count, task.lease_token
+                attempt, token, owner_id = task.attempt_count, task.lease_token, task.owner_id
                 identity = _task_identity(task)
             def check_ai_access() -> None:
                 with session_factory() as db:
@@ -168,7 +168,7 @@ def maintain_task_lease(model: Any) -> Callable[[F], F]:
             context = _TASK.set(identity)
             heartbeat.start()
             try:
-                with background_ai_access(check_ai_access):
+                with background_ai_access(check_ai_access, principal_id=owner_id):
                     return process(task_id, *args, **kwargs)
             finally:
                 heartbeat.stop()

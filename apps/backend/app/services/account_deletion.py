@@ -18,6 +18,7 @@ from app.db.database import Base, SessionLocal
 from app.db.identity_models import UserDailyUsage, UserPrincipal, UserSystemPolicy
 from app.db.model_utils import new_id, utc_now
 from app.db.models import Asset, CurriculumImport, Material, NotebookAttachment
+from app.db.user_account_models import UserProfileAvatar
 from app.notes.assets import AssetUnavailable, storage_path
 from app.notes.attachments import AttachmentRejected, attachment_path
 from app.services.account_claim_manifest import build_account_claim_manifest
@@ -321,6 +322,18 @@ def _run_deletion(deletion_id: str, lease_token: str, lease_lost: Event) -> None
 
 def _referenced_files(db: Session, resource_ids: dict[str, tuple[str, ...]]) -> list[str]:
     files: set[str] = set()
+    for avatar_id in resource_ids.get("user_profile_avatars", ()):
+        avatar = db.get(UserProfileAvatar, avatar_id)
+        if avatar is None:
+            continue
+        try:
+            from app.services.user_account_settings import avatar_file_for_deletion
+
+            path = avatar_file_for_deletion(avatar.storage_key)
+        except ValueError:
+            continue
+        if path.is_file():
+            files.add(_relative_path(path))
     for asset_id in resource_ids.get("assets", ()):
         asset = db.get(Asset, asset_id)
         if asset is None:
