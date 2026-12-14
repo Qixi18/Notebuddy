@@ -5,6 +5,7 @@ export type AuthUser = {
   name: string
   email: string
   emailVerified: boolean
+  createdAt?: string
   isAnonymous?: boolean
 }
 
@@ -71,7 +72,7 @@ export const authApi = {
   }),
   revokeOtherSessions: () => request<{ status: boolean }>('/api/auth/revoke-other-sessions', { method: 'POST' }),
   revokeSessions: () => request<{ status: boolean }>('/api/auth/revoke-sessions', { method: 'POST' }),
-  sessions: () => request<Array<{ id: string; createdAt: string; expiresAt: string }>>('/api/auth/list-sessions'),
+  sessions: () => request<Array<{ id: string; createdAt: string; expiresAt: string; userAgent?: string | null }>>('/api/auth/list-sessions'),
   revokeSession: (sessionId: string) => request<{ status: boolean }>('/api/auth/revoke-session', {
     method: 'POST', body: JSON.stringify({ sessionId }), headers: { 'Content-Type': 'application/json' },
   }),

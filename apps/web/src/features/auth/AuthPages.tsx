@@ -697,6 +697,20 @@ export function ResetPasswordPage() {
   )
 }
 
+function sessionDeviceLabel(userAgent: string | null | undefined): string {
+  if (!userAgent) return '设备信息不可用'
+  const browser = /Edg\//.test(userAgent) ? 'Edge'
+    : /Firefox\//.test(userAgent) ? 'Firefox'
+      : /Chrome\//.test(userAgent) ? 'Chrome'
+        : /Safari\//.test(userAgent) && !/Chrome\//.test(userAgent) ? 'Safari' : '浏览器未知'
+  const platform = /Windows NT/.test(userAgent) ? 'Windows'
+    : /Android/.test(userAgent) ? 'Android'
+      : /iPhone|iPad|iPod/.test(userAgent) ? 'iOS'
+        : /Mac OS X/.test(userAgent) ? 'macOS'
+          : /Linux/.test(userAgent) ? 'Linux' : '系统未知'
+  return `${platform} · ${browser}`
+}
+
 function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'storage' | 'logout' }) {
   const paths = {
     profile: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20v-1a7 7 0 0 1 14 0v1z" /></>,
@@ -896,14 +910,19 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     }
   }
   async function revoke(sessionId: string) {
+    const isCurrent = sessionId === session?.session.id
+    const prompt = isCurrent
+      ? '退出当前登录后需要重新登录。确定继续吗？'
+      : '退出此登录后，该会话需要重新验证。确定继续吗？'
+    if (!window.confirm(prompt)) return
     try {
       setError(''); await authApi.revokeSession(sessionId)
-      if (sessionId === session?.session.id) { clearPendingClaim(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload(); return }
+      if (isCurrent) { clearPendingClaim(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload(); return }
       const remaining = await authApi.sessions(); setSessions(remaining)
     } catch (reason) { setError(messageOf(reason)) }
   }
-  async function revokeOtherSessions() { try { await authApi.revokeOtherSessions(); setSessions(await authApi.sessions()); setNotice('其他设备的会话已退出。') } catch (reason) { setError(messageOf(reason)) } }
-  async function revokeAllSessions() { try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
+  async function revokeOtherSessions() { if (!window.confirm('将退出当前账户在其他浏览器或设备上的所有登录，当前登录会保留。确定继续吗？')) return; try { await authApi.revokeOtherSessions(); setSessions(await authApi.sessions()); setNotice('其他设备的会话已退出。') } catch (reason) { setError(messageOf(reason)) } }
+  async function revokeAllSessions() { if (!window.confirm('将退出当前登录及其他所有登录，你需要重新登录。确定继续吗？')) return; try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
   async function changePassword(event: FormEvent) {
     event.preventDefault(); setError(''); setNotice('')
     try { await authApi.changePassword(currentPassword, newPassword); setCurrentPassword(''); setNewPassword(''); setSessions(await authApi.sessions()); setNotice('密码已更新，其他设备已退出。') }
@@ -1017,7 +1036,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
       {section !== 'settings' && <header className="account-detail-header">
         <button className="account-menu-back" type="button" aria-label="返回账户菜单" onClick={() => setSection('menu')}>‹</button>
         {section === 'security' && securityPane !== 'overview' && <button className="account-detail-back" type="button" aria-label="返回安全选项" onClick={() => { setDeletionConfirmed(false); setSecurityPane('overview') }}>‹</button>}
-        <h2 tabIndex={-1}>{section === 'profile' ? '个人资料' : securityPane === 'overview' ? '账户安全' : securityPane === 'password' ? '修改密码' : securityPane === 'sessions' ? '登录会话' : securityPane === 'delete' ? '注销账户' : '访客账户迁移'}</h2>
+        <h2 tabIndex={-1}>{section === 'profile' ? '个人资料' : securityPane === 'overview' ? '账户安全' : securityPane === 'password' ? '修改密码' : securityPane === 'sessions' ? '设备与会话' : securityPane === 'delete' ? '注销账户' : '访客账户迁移'}</h2>
         <button className="account-close" type="button" aria-label="关闭账户设置" onClick={onClose ?? (() => navigate('/'))}>×</button>
       </header>}
       {settingsMounted && <div className="account-settings-host" hidden={section !== 'settings'}><SettingsPanel accountError={error} accountNotice={notice} backLabel={settingsReturnSection === 'menu' ? '返回账户菜单' : '返回上一页'} onClose={leaveSettings} onCloseAccount={onClose ?? (() => navigate('/'))} onDraftStateChange={updateDraftState} /></div>}
@@ -1029,24 +1048,19 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
         <div className="account-profile-hero">
           <div className="account-avatar" aria-hidden="true">{displayInitial}</div>
           <div className="account-profile-meta">
-            <p className="account-display-name">
-              {session?.user.name || (accountLoading ? '正在读取账户…' : '账户信息不可用')}{session?.user.isAnonymous ? ' · 访客账户' : ''}
-            </p>
-            {session?.user.email && !session.user.isAnonymous && (
-              <p className="account-email-line">
-                {session.user.emailVerified ? '已验证' : '未验证'}
-              </p>
-            )}
+            <p className="account-profile-kicker">账户资料</p>
+            <p className="account-profile-caption">管理昵称、邮箱与账户身份</p>
           </div>
         </div>
 
         <div className="account-profile-row"><div><strong>昵称</strong><span>{session?.user.name || (accountLoading ? '正在读取…' : '不可用')}</span></div><button disabled={!session} className="account-inline-action" type="button" onClick={() => setEditingName(value => !value)}>{editingName ? '收起' : '编辑昵称'}</button></div>
+        {session?.user.createdAt && <div className="account-profile-row"><div><strong>注册时间</strong><span>{Number.isNaN(Date.parse(session.user.createdAt)) ? '—' : new Date(session.user.createdAt).toLocaleDateString()}</span></div></div>}
         {editingName && <form className="auth-form account-compact-form" onSubmit={(event) => void updateName(event)}>
           <label>新昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
           <button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button>
         </form>}
 
-        <div className="account-profile-row"><div><strong>电子邮箱</strong><span>{session?.user.isAnonymous ? '访客账户尚未绑定邮箱' : session?.user.email || '—'}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" onClick={() => setEditingEmail(value => !value)}>{editingEmail ? '收起' : '更换邮箱'}</button>}</div>
+        <div className="account-profile-row"><div><strong>电子邮箱</strong><span>{session?.user.isAnonymous ? '访客账户尚未绑定邮箱' : session?.user.email || '—'}{session && !session.user.isAnonymous && <small className={session.user.emailVerified ? 'account-email-verified' : 'account-email-unverified'}>{session.user.emailVerified ? '已验证' : '尚未验证'}</small>}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" onClick={() => setEditingEmail(value => !value)}>{editingEmail ? '收起' : '更换邮箱'}</button>}</div>
         {session && !session.user.isAnonymous && editingEmail && <form className="auth-form account-compact-form" onSubmit={(event) => void changeEmail(event)}>
           <label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label>
           <button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button>
@@ -1061,19 +1075,20 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
 
       </section>
 
-      {section === 'security' && securityPane === 'overview' && <section className="account-security-overview"><button type="button" disabled={!session} onClick={() => setSecurityPane('password')}>修改密码 <span>›</span><small>更新登录密码以保护账户安全</small></button><button type="button" onClick={() => setSecurityPane('sessions')}>登录会话 <span>›</span><small>{sessionsState === 'loading' ? '正在读取会话…' : sessionsState === 'error' ? '会话读取失败' : `${sessions.length} 个有效会话`}</small></button>{(session?.user.isAnonymous || claimPreview || pendingClaim) && <button className="account-claim-entry" type="button" onClick={() => setSecurityPane('claim')}>访客账户迁移　›</button>}<button type="button" className="account-delete-entry" disabled={!session} onClick={() => { setDeletionConfirmed(false); setSecurityPane('delete') }}>注销账户 <span>›</span><small>了解风险并申请注销</small></button></section>}
-      {section === 'security' && securityPane === 'sessions' && <div className="account-two-col">
-        <section className="auth-card">
+      {section === 'security' && securityPane === 'overview' && <section className="account-security-overview"><button type="button" disabled={!session} onClick={() => setSecurityPane('password')}>修改密码 <span>›</span><small>更新登录密码以保护账户安全</small></button><button type="button" onClick={() => setSecurityPane('sessions')}>设备与会话 <span>›</span><small>{sessionsState === 'loading' ? '正在读取会话…' : sessionsState === 'error' ? '会话读取失败' : `${sessions.length} 个有效登录`}</small></button>{(session?.user.isAnonymous || claimPreview || pendingClaim) && <button className="account-claim-entry" type="button" onClick={() => setSecurityPane('claim')}>访客账户迁移　›</button>}<button type="button" className="account-delete-entry" disabled={!session} onClick={() => { setDeletionConfirmed(false); setSecurityPane('delete') }}>注销账户 <span>›</span><small>了解风险并申请注销</small></button></section>}
+      {section === 'security' && securityPane === 'sessions' && <div className="account-sessions-panel">
+        <p className="account-sessions-intro">查看当前账户的有效登录状态。撤销后，对应登录需要重新验证。</p>
+        <section aria-label="有效登录列表">
           <ul className="auth-session-list">
-            {sessions.map((item) => (
+            {[...sessions].sort((left, right) => Number(right.id === session?.session.id) - Number(left.id === session?.session.id)).map((item) => (
               <li key={item.id} className={item.id === session?.session.id ? 'auth-session-current' : undefined}>
-                <span>
-                  {item.id === session?.session.id ? '当前设备 · ' : ''}
-                  创建于 {new Date(item.createdAt).toLocaleString()}
-                  <br />
-                  到期于 {new Date(item.expiresAt).toLocaleString()}
+                <span className="account-session-info">
+                  <strong>{item.id === session?.session.id ? '当前登录' : '其他登录'}</strong>
+                  <small>{item.id === session?.session.id ? '此浏览器正在使用' : sessionDeviceLabel(item.userAgent)}</small>
+                  <small>登录时间　{new Date(item.createdAt).toLocaleString()}</small>
+                  <small>有效至　{new Date(item.expiresAt).toLocaleString()}</small>
                 </span>
-                <button type="button" onClick={() => void revoke(item.id)}>撤销</button>
+                <button type="button" aria-label="撤销此登录" onClick={() => void revoke(item.id)}>退出</button>
               </li>
             ))}
           </ul>

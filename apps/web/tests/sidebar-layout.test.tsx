@@ -163,5 +163,5 @@ test('旧账户迁移链接打开安全区域', () => {
   renderSidebar('/account?section=security')
   expect(screen.getByRole('dialog', { name: '账户设置' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: '账户安全' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: /登录会话/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /设备与会话/ })).toBeTruthy()
 })

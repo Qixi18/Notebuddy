@@ -1,6 +1,6 @@
 /* Account popover remains anchored to the sidebar account trigger. */
 .account-popup-backdrop { box-sizing:border-box; align-items:flex-end; justify-content:flex-start; padding:16px 20px 80px; background:transparent; backdrop-filter:none; }
-.account-workspace { box-sizing:border-box; grid-template-columns:210px minmax(0,1fr); grid-template-rows:minmax(0,1fr); width:min(600px,100%); height:min(380px,calc(100dvh - 96px)); max-height:calc(100dvh - 96px); min-width:0; min-height:0; border-radius:14px; box-shadow:0 12px 36px rgba(27,48,34,.18); }
+.account-workspace { box-sizing:border-box; grid-template-columns:200px minmax(0,1fr); grid-template-rows:minmax(0,1fr); width:min(620px,100%); height:min(390px,calc(100dvh - 96px)); max-height:calc(100dvh - 96px); min-width:0; min-height:0; border-radius:16px; box-shadow:0 14px 40px rgba(27,48,34,.2); }
 .account-workspace-menu { grid-template-columns:minmax(0,1fr); width:min(210px,100%); }
 .account-workspace:focus { outline:none; }
 .account-menu > button b { display:none; }
@@ -29,8 +29,14 @@
 .account-popup-body { min-width:0; min-height:0; flex:1 1 0; overflow:auto; padding:20px; overflow-wrap:anywhere; }
 .account-workspace .account-profile-card,.account-workspace .account-security-card,.account-workspace .account-two-col .auth-card { display:flex; flex-direction:column; justify-content:flex-start; margin:0; padding:0; border:0; border-radius:0; background:#fff; box-shadow:none; }
 .account-workspace .account-profile-hero { display:flex; gap:12px; align-items:center; margin-bottom:14px; }
-.account-profile-row > div { flex:1; grid-template-columns:70px minmax(0,1fr); align-items:center; gap:10px; }
+.account-profile-kicker { margin:0; color:#304b38; font-size:15px; font-weight:650; letter-spacing:.01em; }
+.account-profile-caption { margin:4px 0 0; color:#778279; font-size:11px; }
+.account-profile-row > div { flex:1; min-width:0; grid-template-columns:70px minmax(0,1fr); align-items:center; gap:10px; }
 .account-profile-row span { color:#344a3b; }
+.account-profile-row span small { display:inline-flex; margin-left:8px; padding:2px 6px; border-radius:5px; font-size:10px; vertical-align:1px; white-space:nowrap; }
+.account-profile-row .account-inline-action { flex:none; white-space:nowrap; }
+.account-email-verified { background:#edf4eb; color:#4b7353; }
+.account-email-unverified { background:#fbf1e5; color:#9a6a30; }
 .account-inline-action { border:0; background:transparent; color:#376b46; font-size:12px; }
 .account-inline-action:hover { background:#edf4eb; }
 .account-workspace .account-two-col { padding:0; }
@@ -42,6 +48,19 @@
 .account-delete-confirm p { margin:0; color:#6d766d; }
 .account-delete-confirm .auth-danger { width:100%; }
 .account-popup-message { margin:0 0 12px; overflow-wrap:anywhere; max-height:5em; overflow:auto; }
+.account-sessions-intro { margin:0 0 12px; color:#718076; font-size:12px; line-height:1.55; }
+.account-sessions-panel { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.account-sessions-panel > section { min-width:0; }
+.account-workspace .auth-session-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
+.account-workspace .auth-session-list li { display:flex; align-items:center; gap:12px; min-width:0; padding:11px 12px; border:1px solid #e6ebe4; border-radius:11px; background:#fbfcfa; }
+.account-workspace .auth-session-list li.auth-session-current { border-color:#cbdcc7; background:#f2f6ef; }
+.account-session-info { display:grid; flex:1; min-width:0; gap:3px; color:#506255; font-size:12px; font-variant-numeric:tabular-nums; }
+.account-session-info strong { color:#2f4937; font-size:13px; font-weight:650; }
+.account-session-info small { overflow-wrap:anywhere; font-size:11px; }
+.account-workspace .auth-session-list li button { flex:none; min-width:50px; min-height:34px; padding:0 10px; border:1px solid #ead8d2; border-radius:8px; background:#fffaf8; color:#9a4b3e; font-size:12px; }
+.account-workspace .account-session-actions { display:flex; gap:8px; margin-top:12px; }
+.account-workspace .account-session-actions button { flex:1; min-height:36px; border-radius:9px; font-size:12px; }
+.account-workspace .account-popup-body { scrollbar-gutter:stable; }
 .account-settings-host,.account-workspace .settings-embedded { display:flex; flex:1 1 0; min-height:0; min-width:0; }
 .account-workspace .settings-panel.settings-panel-embedded { display:flex; flex:1; min-height:0; width:100%; border:0; border-radius:0; background:#fff; }
 .app-shell-garden .account-workspace .settings-panel-embedded .settings-header,.app-shell-garden .account-workspace .settings-panel-embedded .settings-footer { background:#fff; }
@@ -62,4 +81,11 @@
   .account-workspace:not(.account-workspace-menu) .settings-header .account-detail-back { display:grid; }
   .account-workspace-menu .account-menu { display:flex; border:0; }
   .account-compact-form { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:420px) {
+  .account-profile-row:has(.account-email-verified),.account-profile-row:has(.account-email-unverified) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; padding:10px 0; }
+  .account-profile-row:has(.account-email-verified) > div,.account-profile-row:has(.account-email-unverified) > div { display:block; min-width:0; }
+  .account-profile-row:has(.account-email-verified) strong,.account-profile-row:has(.account-email-unverified) strong { display:block; margin-bottom:4px; }
+  .account-profile-row:has(.account-email-verified) span,.account-profile-row:has(.account-email-unverified) span { display:block; }
+  .account-profile-row:has(.account-email-verified) span small,.account-profile-row:has(.account-email-unverified) span small { margin:5px 0 0; }
 }

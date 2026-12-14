@@ -6,6 +6,9 @@ const authMocks = vi.hoisted(() => ({
   session: vi.fn(),
   identity: vi.fn(),
   sessions: vi.fn(),
+  revokeSession: vi.fn(),
+  revokeOtherSessions: vi.fn(),
+  revokeSessions: vi.fn(),
   updateName: vi.fn(),
   accountClaimAvailability: vi.fn(),
   previewAccountClaim: vi.fn(),
@@ -19,6 +22,9 @@ vi.mock('../src/features/auth/authApi', () => ({
     session: authMocks.session,
     identity: authMocks.identity,
     sessions: authMocks.sessions,
+    revokeSession: authMocks.revokeSession,
+    revokeOtherSessions: authMocks.revokeOtherSessions,
+    revokeSessions: authMocks.revokeSessions,
     updateName: authMocks.updateName,
     accountClaimAvailability: authMocks.accountClaimAvailability,
     previewAccountClaim: authMocks.previewAccountClaim,
@@ -72,7 +78,7 @@ test('switching away from unsaved settings asks before discarding the draft', as
 
 test('a registered user can change and immediately see their display name', async () => {
   authMocks.session.mockResolvedValue({
-    user: { id: 'user-1', name: 'Old Name', email: 'learner@example.test', emailVerified: true },
+    user: { id: 'user-1', name: 'Old Name', email: 'learner@example.test', emailVerified: true, createdAt: '2026-12-01T08:30:00.000Z' },
     session: { id: 'session-1', expiresAt: '2027-01-01T00:00:00.000Z' },
   })
   authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
@@ -87,6 +93,8 @@ test('a registered user can change and immediately see their display name', asyn
   render(<RouterProvider router={router} />)
 
   fireEvent.click(await screen.findByRole('button', { name: /个人资料/ }))
+  expect(screen.getByText('注册时间')).toBeTruthy()
+  expect(screen.getByText(new Date('2026-12-01T08:30:00.000Z').toLocaleDateString())).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '编辑昵称' }))
   const nameInput = await screen.findByRole('textbox', { name: '新昵称' })
   fireEvent.change(nameInput, { target: { value: 'New Name' } })
@@ -332,7 +340,7 @@ test('security sections show their own content and reset deletion confirmation',
   expect(screen.getByLabelText('当前密码')).toBeTruthy()
   expect(screen.queryByRole('button', { name: '退出其他设备' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '返回安全选项' }))
-  fireEvent.click(screen.getByRole('button', { name: /登录会话/ }))
+  fireEvent.click(screen.getByRole('button', { name: /设备与会话/ }))
   expect(screen.getByRole('button', { name: '退出其他设备' })).toBeTruthy()
   expect(screen.queryByLabelText('当前密码')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '返回安全选项' }))
@@ -342,4 +350,25 @@ test('security sections show their own content and reset deletion confirmation',
   fireEvent.click(screen.getByRole('button', { name: /注销账户/ }))
   expect((screen.getByRole('checkbox', { name: '我已了解注销风险' }) as HTMLInputElement).checked).toBe(false)
   expect((screen.getByRole('button', { name: '申请注销账户' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('cancelling session revocation leaves the current and other sessions active', async () => {
+  prepareRegisteredAccount()
+  authMocks.sessions.mockResolvedValue([
+    { id: 'session-1', createdAt: '2026-12-14T07:00:00.000Z', expiresAt: '2027-01-13T07:00:00.000Z' },
+    { id: 'session-2', createdAt: '2026-12-13T07:00:00.000Z', expiresAt: '2027-01-12T07:00:00.000Z', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0' },
+  ])
+  vi.spyOn(window, 'confirm').mockReturnValue(false)
+  renderAccountPage()
+  fireEvent.click(await screen.findByRole('button', { name: /设备与会话/ }))
+  const sessionLabels = screen.getAllByText(/^(当前登录|其他登录)$/)
+  expect(sessionLabels[0].textContent).toBe('当前登录')
+  expect(sessionLabels[1].textContent).toBe('其他登录')
+  expect(screen.getByText('Windows · Edge')).toBeTruthy()
+  fireEvent.click(screen.getAllByRole('button', { name: '撤销此登录' })[0])
+  fireEvent.click(screen.getByRole('button', { name: '退出其他设备' }))
+  fireEvent.click(screen.getByRole('button', { name: '退出所有设备' }))
+  expect(authMocks.revokeSession).not.toHaveBeenCalled()
+  expect(authMocks.revokeOtherSessions).not.toHaveBeenCalled()
+  expect(authMocks.revokeSessions).not.toHaveBeenCalled()
 })
