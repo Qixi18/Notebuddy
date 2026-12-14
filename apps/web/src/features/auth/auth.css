@@ -621,12 +621,6 @@
   box-shadow: var(--nb-shadow-soft, 0 6px 20px rgba(40, 75, 57, 0.05));
 }
 
-.account-profile-hero {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
 .account-avatar {
   display: grid;
   width: 54px;
@@ -638,28 +632,6 @@
   color: #edf2d8;
   font: 600 21px/1 Georgia, 'Times New Roman', serif;
   box-shadow: 0 8px 18px rgba(31, 60, 45, 0.18);
-}
-
-.account-profile-meta h2 {
-  margin: 0 0 2px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--nb-muted, #65745c);
-}
-
-.account-display-name {
-  margin: 0;
-  color: var(--nb-forest-deep, #1f3e2e);
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.account-email-line {
-  margin: 3px 0 0;
-  color: var(--nb-muted-strong, #52634d);
-  font-size: 13px;
 }
 
 .account-quota-strip {

@@ -34,9 +34,9 @@ function isFailure(status: string | undefined): boolean {
 export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, backLabel = '返回上一页', accountError, accountNotice }: SettingsPanelProps) {
   const {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
-    error, setError, notice, forbidden, changeCount, secretTouched,
+    error, setError, notice, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
-    sidebarQuote, setSidebarQuote,
+    sidebarQuote, setSidebarQuote, quoteChanged, saveQuote,
   } = useSettingsDraft()
 
   useEffect(() => { onDraftStateChange?.(changeCount > 0, saving) }, [changeCount, saving, onDraftStateChange])
@@ -59,7 +59,6 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
           {accountNotice && <p className="auth-notice account-popup-message" role="status">{accountNotice}</p>}
           {loading && <div className="muted-block">正在读取配置…</div>}
 
-          {forbidden && <p className="settings-permission-note">当前账户可使用下方的个性化设置。</p>}
           {error && (
             <div className="alert settings-alert" role="alert">
               <span>{error}</span>
@@ -152,7 +151,7 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
           )}
 
           <section className="settings-section">
-            <div className="settings-section-heading"><span>个性化</span><small>保存到当前浏览器</small></div>
+            <div className="settings-section-heading"><span>个性化</span><small>仅保存在当前浏览器</small></div>
             <label className="field">
               <span>侧边栏寄语</span>
               <textarea
@@ -164,7 +163,14 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
                 aria-describedby="sidebar-quote-hint"
               />
             </label>
-            <p className="field-hint" id="sidebar-quote-hint">最多 {SIDEBAR_QUOTE_MAX_LENGTH} 个字符。留空恢复默认寄语。</p>
+            <div className="settings-quote-actions">
+              <span className="settings-quote-count">{sidebarQuote.length} / {SIDEBAR_QUOTE_MAX_LENGTH} 字符</span>
+              <div>
+                <button className="ghost-button" type="button" disabled={saving || sidebarQuote === ''} onClick={() => setSidebarQuote('')}>恢复默认</button>
+                <button className="secondary-button" type="button" disabled={saving || !quoteChanged} onClick={() => void saveQuote()}>{saving ? '保存中…' : '保存'}</button>
+              </div>
+            </div>
+            <p className="field-hint" id="sidebar-quote-hint">留空恢复默认寄语。</p>
           </section>
 
           {status && draft && (
@@ -300,7 +306,7 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
           )}
         </div>
 
-        <footer className="settings-footer">
+        {status && draft && <footer className="settings-footer">
           <span className="settings-dirty">
             {changeCount > 0
               ? `${changeCount} 项待保存${secretTouched.length > 0 ? '（含密钥）' : ''}`
@@ -316,7 +322,7 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
               {saving ? '保存中…' : '保存配置'}
             </button>
           </div>
-        </footer>
+        </footer>}
       </aside>
     </div>
   )

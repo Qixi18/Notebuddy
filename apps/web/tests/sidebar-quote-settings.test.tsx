@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
-import { api } from '../src/api'
+import { api, ApiError } from '../src/api'
 import { AppLayout, WorkspaceProvider } from '../src/components/AppLayout'
 import type { SettingsStatus } from '../src/types'
 
@@ -83,7 +83,7 @@ test('the quote remains editable when server settings are unavailable', async ()
   const field = await openQuoteEditor()
   await screen.findByText('设置服务暂不可用')
   fireEvent.change(field, { target: { value: '按自己的节奏学习。' } })
-  fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
   await waitFor(() => expect(visibleQuote()).toBe('按自己的节奏学习。'))
 })
 
@@ -101,4 +101,25 @@ test('a failed combined save keeps the original quote until the settings save su
   fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
   await waitFor(() => expect(visibleQuote()).toBe('新的寄语'))
   expect(remoteSave).toHaveBeenLastCalledWith({ DEEPSEEK_MODEL: 'deepseek-flash' }, undefined)
+})
+
+test('a forbidden system-settings read leaves the lightweight personalization layout with live count and restore default', async () => {
+  vi.mocked(api.getSettings).mockRejectedValue(new ApiError('operator access required', 403))
+  renderHome()
+  let field = await openQuoteEditor()
+  await waitFor(() => expect(screen.queryByText('正在读取配置…')).toBeNull())
+  expect(screen.queryByText(/operator access required/)).toBeNull()
+  expect(screen.queryByText('当前账户可使用下方的个性化设置。')).toBeNull()
+  expect(screen.queryByRole('button', { name: '保存配置' })).toBeNull()
+  expect(screen.getByText('仅保存在当前浏览器')).toBeTruthy()
+  expect(screen.getByText(/\d+ \/ 80 字符/)).toBeTruthy()
+
+  fireEvent.change(field, { target: { value: '新的寄语' } })
+  expect(screen.getByText('4 / 80 字符')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
+  field = screen.getByLabelText('侧边栏寄语') as HTMLTextAreaElement
+  expect(field.value).toBe('')
+  expect(screen.getByText('0 / 80 字符')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(visibleQuote()).toBe('每一页积累，\n都在悄悄生长。'))
 })

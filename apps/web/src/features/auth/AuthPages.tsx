@@ -713,7 +713,7 @@ function sessionDeviceLabel(userAgent: string | null | undefined): string {
   return `${platform} · ${browser}`
 }
 
-function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'ai' | 'storage' | 'logout' }) {
+function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'ai' | 'storage' | 'logout' | 'password' | 'device' | 'claim' | 'delete' }) {
   const paths = {
     profile: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20v-1a7 7 0 0 1 14 0v1z" /></>,
     security: <><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z" /><path d="m9 12 2 2 4-4" /></>,
@@ -721,6 +721,10 @@ function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'ai
     ai: <><path d="m12 3 1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Z" /><path d="m19 14 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14ZM5 15l.7 1.8L7.5 17l-1.8.7L5 19.5l-.7-1.8L2.5 17l1.8-.2L5 15Z" /></>,
     storage: <><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" /></>,
     logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
+    password: <><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
+    device: <><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M8 21h8M12 17v4" /></>,
+    claim: <><path d="M12 3v12M8 7l4-4 4 4" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></>,
+    delete: <><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" /></>,
   }
   return <svg className="account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
@@ -755,7 +759,8 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     popupRef.current?.focus()
     function trapFocus(event: KeyboardEvent) {
       if (event.key !== 'Tab' || !popupRef.current) return
-      const controls = Array.from(popupRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled)')).filter(item => !item.closest('[hidden]') && !item.closest('details:not([open])') && item.getClientRects().length > 0)
+      const scope = popupRef.current.querySelector<HTMLElement>('[data-account-inner-dialog]') ?? popupRef.current
+      const controls = Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled)')).filter(item => !item.closest('[hidden]') && !item.closest('details:not([open])') && item.getClientRects().length > 0)
       if (!controls.length) return
       const first = controls[0], last = controls[controls.length - 1]
       if (!controls.includes(document.activeElement as HTMLElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
@@ -1054,19 +1059,23 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     <section ref={popupRef} tabIndex={-1} className={`account-workspace${section === 'menu' ? ' account-workspace-menu' : ''}`} role="dialog" aria-label="账户设置" aria-modal="true" onClick={(event) => event.stopPropagation()}>
       <nav className="account-menu" aria-label="账户菜单">
         <div className="account-menu-identity"><span className="account-avatar">{avatarUrl && <img src={avatarUrl} alt="" />}{!avatarUrl && displayInitial}</span><span><strong>{session?.user.name || (accountLoading ? '正在读取账户…' : '账户信息不可用')}</strong></span></div>
-        <button className={section === 'profile' ? 'account-menu-active' : ''} type="button" aria-current={section === 'profile' ? 'page' : undefined} onClick={() => selectSection('profile')}><AccountIcon name="profile" />个人资料 <b aria-hidden="true">›</b></button>
-        <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => selectSection('security')}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
-        <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />应用设置 <b aria-hidden="true">›</b></button>
-        <button className={section === 'ai' ? 'account-menu-active' : ''} type="button" disabled={!session || session.user.isAnonymous} aria-current={section === 'ai' ? 'page' : undefined} onClick={() => selectSection('ai')}><AccountIcon name="ai" />AI 模型服务 <b aria-hidden="true">›</b></button>
-        <section className="account-menu-storage" aria-label="存储空间">
-          <div><strong><AccountIcon name="storage" />存储空间</strong><span>{identity ? `${formatStorage(identity.storage_bytes_used)} / ${formatStorage(identity.storage_bytes_limit)}` : accountLoading ? '读取中…' : '暂不可用'}</span></div>
-          <div className="account-quota-bar" role="progressbar" aria-label="存储空间使用比例" aria-valuemin={0} aria-valuemax={100} aria-valuenow={identity ? storagePct : undefined}><span style={{ width: `${storagePct}%` }} /></div>
-          <small>{identity ? `已使用 ${storagePct}%` : '存储数据未能加载'}</small>
-        </section>
-        {identity?.role === 'admin' && identity.user_admin_enabled === true && <Link className="account-admin-entry" to="/admin/user-system" onClick={(event) => { if (draftState.current.saving || (draftState.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？'))) { event.preventDefault(); return } updateDraftState(false, false); onClose?.() }}>用户系统管理 ›</Link>}
-        {section === 'menu' && error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
-        {section === 'menu' && notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}
-        <button className="account-menu-signout" type="button" onClick={() => void signOut()}><AccountIcon name="logout" />退出登录</button>
+        <div className="account-menu-nav">
+          <button className={section === 'profile' ? 'account-menu-active' : ''} type="button" aria-current={section === 'profile' ? 'page' : undefined} onClick={() => selectSection('profile')}><AccountIcon name="profile" />个人资料 <b aria-hidden="true">›</b></button>
+          <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => selectSection('security')}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
+          <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />应用设置 <b aria-hidden="true">›</b></button>
+          <button className={section === 'ai' ? 'account-menu-active' : ''} type="button" disabled={!session || session.user.isAnonymous} aria-current={section === 'ai' ? 'page' : undefined} onClick={() => selectSection('ai')}><AccountIcon name="ai" />AI 模型服务 <b aria-hidden="true">›</b></button>
+          {identity?.role === 'admin' && identity.user_admin_enabled === true && <Link className="account-admin-entry" to="/admin/user-system" onClick={(event) => { if (draftState.current.saving || (draftState.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？'))) { event.preventDefault(); return } updateDraftState(false, false); onClose?.() }}>用户系统管理 ›</Link>}
+        </div>
+        <div className="account-menu-footer">
+          <section className="account-menu-storage" aria-label="存储空间">
+            <div><strong><AccountIcon name="storage" />存储空间</strong><span>{identity ? `${formatStorage(identity.storage_bytes_used)} / ${formatStorage(identity.storage_bytes_limit)}` : accountLoading ? '读取中…' : '暂不可用'}</span></div>
+            <div className="account-quota-bar" role="progressbar" aria-label="存储空间使用比例" aria-valuemin={0} aria-valuemax={100} aria-valuenow={identity ? storagePct : undefined}><span style={{ width: `${storagePct}%` }} /></div>
+            {!identity && !accountLoading && <small>存储数据未能加载</small>}
+          </section>
+          {section === 'menu' && error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
+          {section === 'menu' && notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}
+          <button className="account-menu-signout" type="button" onClick={() => void signOut()}><AccountIcon name="logout" />退出登录</button>
+        </div>
       </nav>
       <main className="account-detail">
       {section !== 'settings' && <header className="account-detail-header">
@@ -1095,7 +1104,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
         {session && !session.user.isAnonymous && editingEmail ? <form className="account-profile-row account-inline-edit" onSubmit={(event) => void changeEmail(event)}>
           <label htmlFor="account-edit-email">电子邮箱</label><input id="account-edit-email" aria-label="新邮箱" aria-describedby="account-email-edit-hint" type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
           <button className="account-inline-action" disabled={emailBusy}>{emailBusy ? '发送中…' : '继续'}</button><button className="account-inline-action" type="button" disabled={emailBusy} onClick={() => { setNewEmail(''); setEditingEmail(false) }}>取消</button>
-        </form> : <div className="account-profile-row"><div><strong>电子邮箱</strong><span>{session?.user.isAnonymous ? '访客账户尚未绑定邮箱' : session?.user.email || '—'}{session && !session.user.isAnonymous && <small className={session.user.emailVerified ? 'account-email-verified' : 'account-email-unverified'}>{session.user.emailVerified ? '已验证' : '尚未验证'}</small>}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" onClick={() => setEditingEmail(true)}>更换邮箱</button>}</div>}
+        </form> : <div className="account-profile-row"><div><strong>电子邮箱</strong><span className="account-email-value"><span className="account-email-address">{session?.user.isAnonymous ? '访客账户尚未绑定邮箱' : session?.user.email || '—'}</span>{session && !session.user.isAnonymous && <small className={session.user.emailVerified ? 'account-email-verified' : 'account-email-unverified'}>{session.user.emailVerified ? '已验证' : '尚未验证'}</small>}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" onClick={() => setEditingEmail(true)}>更换邮箱</button>}</div>}
         {editingEmail && <p className="account-inline-edit-hint" id="account-email-edit-hint">需先确认当前邮箱，再验证新邮箱；验证完成前原邮箱保持有效。</p>}
         {session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && (
           <button className="auth-secondary" type="button" disabled={verificationBusy} onClick={() => void resendVerification()}>
@@ -1108,7 +1117,34 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
 
       {section === 'ai' && <UserAIProvidersPanel />}
 
-      {section === 'security' && securityPane === 'overview' && <section className="account-security-overview"><button type="button" disabled={!session} onClick={() => setSecurityPane('password')}>修改密码 <span>›</span><small>更新登录密码以保护账户安全</small></button><button type="button" onClick={() => setSecurityPane('sessions')}>设备与会话 <span>›</span><small>{sessionsState === 'loading' ? '正在读取会话…' : sessionsState === 'error' ? '会话读取失败' : `${sessions.length} 个有效登录`}</small></button>{(session?.user.isAnonymous || claimPreview || pendingClaim) && <button className="account-claim-entry" type="button" onClick={() => setSecurityPane('claim')}>访客账户迁移　›</button>}<button type="button" className="account-delete-entry" disabled={!session} onClick={() => { setDeletionConfirmed(false); setSecurityPane('delete') }}>注销账户 <span>›</span><small>了解风险并申请注销</small></button></section>}
+      {section === 'security' && securityPane === 'overview' && <section className="account-security-overview" aria-label="账户安全">
+        <div className="account-security-group">
+          <h3>登录与安全</h3>
+          <button className="account-security-entry" type="button" disabled={!session} onClick={() => setSecurityPane('password')}>
+            <AccountIcon name="password" />
+            <span className="account-security-copy"><strong>修改密码</strong><small>更新登录密码以保护账户安全</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>
+          <button className="account-security-entry" type="button" onClick={() => setSecurityPane('sessions')}>
+            <AccountIcon name="device" />
+            <span className="account-security-copy"><strong>设备与会话</strong><small>{sessionsState === 'loading' ? '正在读取会话…' : sessionsState === 'error' ? '会话读取失败' : `${sessions.length} 个有效登录`}</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+        <div className="account-security-group">
+          <h3>账户管理</h3>
+          {(session?.user.isAnonymous || claimPreview || pendingClaim) && <button className="account-security-entry account-claim-entry" type="button" onClick={() => setSecurityPane('claim')}>
+            <AccountIcon name="claim" />
+            <span className="account-security-copy"><strong>访客账户迁移</strong><small>将访客账户的学习数据迁移到正式账户</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>}
+          <button className="account-security-entry account-delete-entry" type="button" disabled={!session} onClick={() => { setDeletionConfirmed(false); setSecurityPane('delete') }}>
+            <AccountIcon name="delete" />
+            <span className="account-security-copy"><strong>注销账户</strong><small>了解风险并申请注销</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </section>}
       {section === 'security' && securityPane === 'sessions' && <div className="account-sessions-panel">
         <p className="account-sessions-intro">查看当前账户的有效登录状态。撤销后，对应登录需要重新验证。</p>
         <section aria-label="有效登录列表">

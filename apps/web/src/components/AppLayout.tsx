@@ -113,7 +113,12 @@ export function AppLayout() {
   const accountVisible = accountOpen || accountRoute
   useEffect(() => {
     if (!accountVisible) return
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') closeAccount() }
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      // A nested account dialog (AI provider editor/chooser) owns Escape until it closes itself.
+      if (document.querySelector('[data-account-inner-dialog]')) return
+      closeAccount()
+    }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
   }, [accountVisible, accountRoute, navigate])

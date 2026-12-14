@@ -157,6 +157,25 @@ export function useSettingsDraft() {
     }
   }
 
+  /** 只保存侧边栏寄语：普通用户模式下没有系统配置可保存，仍复用同一本地存储与广播契约。 */
+  async function saveQuote() {
+    if (saving || !quoteChanged) return
+    try {
+      setSaving(true)
+      setError(undefined)
+      setNotice(undefined)
+      const savedQuote = saveSidebarQuote(sidebarQuote)
+      setSidebarQuote(savedQuote)
+      setOriginalSidebarQuote(savedQuote)
+      window.dispatchEvent(new Event('notebuddy-settings-changed'))
+      setNotice('寄语已保存。')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '寄语保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   function update(key: keyof Draft, value: string) {
     setDraft((current) => (current ? { ...current, [key]: value } : current))
   }
@@ -199,6 +218,6 @@ export function useSettingsDraft() {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
     error, setError, notice, forbidden, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
-    sidebarQuote, setSidebarQuote,
+    sidebarQuote, setSidebarQuote, quoteChanged, saveQuote,
   }
 }
