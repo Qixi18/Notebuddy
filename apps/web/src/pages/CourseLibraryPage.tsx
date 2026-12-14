@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api'
-import { withApiBase } from '../api/apiBase'
+import { NoteCover, NotebookCoverDialog } from '../features/notebook/NotebookCover'
 import type { UnboundNotebookSummary } from '../api/notebook'
 import { useWorkspace } from '../components/AppLayout'
 import { COURSE_NOTEBOOK_LIMIT } from '../features/notebook/capacity'
@@ -16,7 +16,7 @@ function positionActionMenu(trigger: HTMLButtonElement | null, menu: HTMLDivElem
   if (!trigger || !menu) return
   const anchor = trigger.getBoundingClientRect()
   const { width, height } = menu.getBoundingClientRect()
-  const viewportWidth = document.documentElement.clientWidth || window.innerWidth
+  const viewportWidth = document.body.clientWidth || document.documentElement.clientWidth || window.innerWidth
   const viewportHeight = document.documentElement.clientHeight || window.innerHeight
   const gap = 6
   const margin = 12
@@ -37,22 +37,6 @@ function noteUpdatedLabel(value: string): string {
   return serverDate(value).toLocaleString('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
   })
-}
-
-function NoteCover({ variant, coverUrl }: { variant: number; coverUrl?: string | null }) {
-  const kind = variant % 5
-  return (
-    <span className={`course-note-cover course-note-cover-${kind}`} aria-hidden="true">
-      {coverUrl && <img className="course-note-cover-image" src={coverUrl} alt="" />}
-      {!coverUrl && <svg viewBox="0 0 180 200" fill="none" focusable="false">
-        {kind === 0 && <><path d="M24 158h132M42 173V42" stroke="#a1b5a0" strokeWidth="1.5" /><path d="M25 151c26-5 30-79 59-84 29-5 30 69 69 64" stroke="#2f5d45" strokeWidth="3" strokeLinecap="round" /><text x="141" y="58" fill="#2f5d45" fontFamily="serif" fontSize="28">∫</text></>}
-        {kind === 1 && <><path d="M24 155h132" stroke="#c7bca9" strokeWidth="1.5" /><path d="M28 125c17 0 27-48 49-48 19 0 25 59 44 59 13 0 20-23 37-23" stroke="#b2684a" strokeWidth="3" strokeLinecap="round" /><circle cx="77" cy="77" r="4" fill="#b2684a" /><circle cx="121" cy="136" r="4" fill="#b2684a" /></>}
-        {kind === 2 && <><path d="M24 158h132M42 173V42" stroke="#a3bab5" strokeWidth="1.5" /><path d="M43 148c26 0 30-70 57-70s32-17 54-17" stroke="#3d7265" strokeWidth="3" strokeLinecap="round" /><path d="M100 72v77" stroke="#3d7265" strokeWidth="1.5" strokeDasharray="5 5" /></>}
-        {kind === 3 && <><path d="M24 119c27-31 53-31 80 0s53 31 80 0M24 132c27-31 53-31 80 0s53 31 80 0" stroke="#4a7b71" strokeWidth="2.5" /><text x="137" y="164" fill="#2f5d45" fontFamily="serif" fontSize="28">λ</text></>}
-        {kind === 4 && <><path d="M24 143h132" stroke="#b5ab97" strokeWidth="2" /><path d="M43 143c10-63 84-63 94 0" stroke="#9f7755" strokeWidth="3" /><circle cx="43" cy="143" r="5" fill="#9f7755" /><circle cx="137" cy="143" r="5" fill="#9f7755" /></>}
-      </svg>}
-    </span>
-  )
 }
 
 function NoteLink({ to, title, children, onClick }: { to: string; title: string; children: ReactNode; onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void }) {
@@ -103,10 +87,9 @@ export function CourseLibraryPage() {
   const [actionValue, setActionValue] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [actionError, setActionError] = useState<string>()
-  const coverInputRef = useRef<HTMLInputElement>(null)
+  const [coverNote, setCoverNote] = useState<LibraryNote>()
   const menuRef = useRef<HTMLDivElement>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
-  const coverNoteRef = useRef<NotebookSummary | undefined>(undefined)
   const createAreaRef = useRef<HTMLDivElement>(null)
   const courseTriggerRef = useRef<HTMLButtonElement>(null)
   const noteTriggerRef = useRef<HTMLButtonElement>(null)
@@ -174,6 +157,7 @@ export function CourseLibraryPage() {
 
   useEffect(() => {
     if (!activeMenu) return
+    const initialAnchor = menuTriggerRef.current?.getBoundingClientRect()
     function onPointerDown(event: PointerEvent) {
       const target = event.target as Node
       if (menuRef.current?.contains(target) || menuTriggerRef.current?.contains(target)) return
@@ -184,7 +168,10 @@ export function CourseLibraryPage() {
     }
     function closeMenu() { setActiveMenu(undefined) }
     function onScroll(event: Event) {
-      if (event.target !== menuRef.current) closeMenu()
+      if (event.target === menuRef.current) return
+      // A scroll that brought the trigger into view can finish dispatching after the click.
+      const anchor = menuTriggerRef.current?.getBoundingClientRect()
+      if (anchor?.top !== initialAnchor?.top || anchor?.left !== initialAnchor?.left) closeMenu()
     }
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -496,22 +483,26 @@ export function CourseLibraryPage() {
     if (notebookId) setSelectedNotebookIds(current => new Set(current).add(notebookId))
   }
 
-  async function handleCoverChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    const selectedNote = coverNoteRef.current
-    if (!file || !selectedNote) return
-    try {
-      await api.uploadNotebookCover(selectedNote.id, file)
-      setGroups((current) => current.map((group) => ({ ...group, notes: group.notes.map((note) => note.id === selectedNote.id ? { ...note, cover_url: withApiBase(`/api/v1/notebooks/${selectedNote.id}/cover?v=${Date.now()}`) } : note) })))
-    } catch (cause) { setLibraryError(cause instanceof Error ? cause.message : '封面上传失败') }
-    coverNoteRef.current = undefined
+  function openCoverDialog(note: LibraryNote) {
+    setActiveMenu(undefined)
+    menuTriggerRef.current?.focus()
+    setCoverNote(note)
   }
 
-  function chooseCover(note: NotebookSummary) {
-    coverNoteRef.current = note
-    if (coverInputRef.current) { coverInputRef.current.value = ''; coverInputRef.current.click() }
+  function saveCover(url: string | null) {
+    if (!coverNote) return
+    const update = <T extends UnboundNotebookSummary>(note: T) =>
+      note.id === coverNote.id ? { ...note, cover_url: url } : note
+    setGroups(current => current.map(group => ({ ...group, notes: group.notes.map(update) })))
+    setUnboundNotes(current => current.map(update))
+    setCoverNote(undefined)
   }
+
+  useEffect(() => {
+    if (!notesLoading && location.hash) {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [location.hash, notesLoading])
 
   return (
     <section className="course-notes-page page-enter" aria-label="按课程分组的笔记">
@@ -581,10 +572,10 @@ export function CourseLibraryPage() {
           {visibleUnboundNotes.length > 0 && <section className="course-notes-group" aria-labelledby="course-notes-unbound">
             <div className="course-notes-group-heading"><div className="course-notes-group-title"><h2 id="course-notes-unbound">未分类</h2><span>{visibleUnboundNotes.length} 篇笔记</span></div></div>
             <div className="course-notes-grid">
-              {visibleUnboundNotes.map((note, noteIndex) => <article className={`course-note-card-unbound course-note-card-menuable${activeMenu === note.id ? ' is-menu-open' : ''}${selectedNotebookIds.has(note.id) ? ' is-selected' : ''}`} key={note.id} onContextMenu={event => { event.preventDefault(); beginBulkSelection(note.id) }}>
+              {visibleUnboundNotes.map((note) => <article className={`course-note-card-unbound course-note-card-menuable${activeMenu === note.id ? ' is-menu-open' : ''}${selectedNotebookIds.has(note.id) ? ' is-selected' : ''}`} key={note.id} onContextMenu={event => { event.preventDefault(); beginBulkSelection(note.id) }}>
                 {selectionMode && <button type="button" role="checkbox" aria-checked={selectedNotebookIds.has(note.id)} aria-label={`选择笔记：${note.title}`} className="course-note-select" onClick={() => toggleNotebookSelection(note.id)}><span /></button>}
                 <NoteLink to={`/notebooks/unbound/${note.id}`} title={note.title} onClick={event => { if (selectionMode) { event.preventDefault(); toggleNotebookSelection(note.id) } }}>
-                  <NoteCover variant={noteIndex} coverUrl={note.cover_url} />
+                  <NoteCover note={note} />
                   <strong title={note.title}>{note.title}</strong>
                 </NoteLink>
                 <div className="course-note-card-footer">
@@ -594,12 +585,13 @@ export function CourseLibraryPage() {
                 {activeMenu === note.id && createPortal(<div id="course-note-menu" className="course-note-menu" role="menu" ref={menuRef}>
                   <button type="button" role="menuitem" onClick={() => { setActionNote({ ...note, course_id: null }); setActionKind('rename'); setActionValue(note.title); setActionError(undefined); setActiveMenu(undefined) }}>重命名</button>
                   <button type="button" role="menuitem" disabled={!courses.length} onClick={() => { setActionNote({ ...note, course_id: null }); setActionKind('move'); setActionValue(''); setActionError(undefined); setActiveMenu(undefined) }}>移入课程</button>
+                  <button type="button" role="menuitem" onClick={() => openCoverDialog({ ...note, course_id: null })}>设置封面</button>
                   <button type="button" role="menuitem" className="course-note-menu-danger" disabled={actionBusy || bulkBusy} onClick={() => void deleteCardNote({ ...note, course_id: null })}>{actionBusy ? '正在删除…' : '删除'}</button>
                 </div>, document.body)}
               </article>)}
             </div>
           </section>}
-          {visibleGroups.map(({ course, notes, error, notebookCount }, groupIndex) => (
+          {visibleGroups.map(({ course, notes, error, notebookCount }) => (
             <section className="course-notes-group" key={course.id} aria-labelledby={`course-notes-${course.id}`}>
               <div className="course-notes-group-heading">
                 <div className="course-notes-group-title"><h2 id={`course-notes-${course.id}`}>{course.name}</h2><span>{notebookCount} 篇笔记{notebookCount >= COURSE_NOTEBOOK_LIMIT && ' · 名额已满'}</span></div>
@@ -611,11 +603,11 @@ export function CourseLibraryPage() {
               </div>
               {error && <p className="course-notes-error" role="alert">{course.name}的笔记读取失败：{error}</p>}
               {!error && notes.length > 0 && <div className="course-notes-grid">
-              {notes.map((note, noteIndex) => (
+              {notes.map((note) => (
                   <article className={`course-note-card-unbound course-note-card-menuable${activeMenu === note.id ? ' is-menu-open' : ''}${selectedNotebookIds.has(note.id) ? ' is-selected' : ''}`} key={note.id} onContextMenu={event => { event.preventDefault(); beginBulkSelection(note.id) }}>
                     {selectionMode && <button type="button" role="checkbox" aria-checked={selectedNotebookIds.has(note.id)} aria-label={`选择笔记：${note.title}`} className="course-note-select" onClick={() => toggleNotebookSelection(note.id)}><span /></button>}
                     <NoteLink to={`/courses/${course.id}/notebooks/${note.id}`} title={note.title} onClick={event => { if (selectionMode) { event.preventDefault(); toggleNotebookSelection(note.id) } }}>
-                      <NoteCover variant={groupIndex * 3 + noteIndex} coverUrl={note.cover_url} />
+                      <NoteCover note={note} courseName={course.name} />
                       <strong title={note.title}>{note.title}</strong>
                     </NoteLink>
                     <div className="course-note-card-footer">
@@ -627,7 +619,7 @@ export function CourseLibraryPage() {
                     {activeMenu === note.id && createPortal(<div id="course-note-menu" className="course-note-menu" role="menu" ref={menuRef}>
                   <button type="button" role="menuitem" onClick={() => { setActionNote(note); setActionKind('rename'); setActionValue(note.title); setActionError(undefined); setActiveMenu(undefined) }}>重命名</button>
                       <button type="button" role="menuitem" onClick={() => { setActionNote(note); setActionKind('move'); setActionValue(''); setActionError(undefined); setActiveMenu(undefined) }}>移动到其他课程</button>
-                      <button type="button" role="menuitem" onClick={() => { chooseCover(note); setActiveMenu(undefined) }}>添加封面</button>
+                      <button type="button" role="menuitem" onClick={() => openCoverDialog(note)}>设置封面</button>
                   <button type="button" role="menuitem" className="course-note-menu-danger" disabled={actionBusy || bulkBusy} onClick={() => void deleteCardNote(note)}>{actionBusy ? '正在删除…' : '删除'}</button>
                     </div>, document.body)}
                   </article>
@@ -656,7 +648,9 @@ export function CourseLibraryPage() {
           </section>
         </div>
       )}
-      <input ref={coverInputRef} className="course-note-cover-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void handleCoverChange(event)} />
+      {coverNote && createPortal(<NotebookCoverDialog note={coverNote}
+        courseName={courses.find(course => course.id === coverNote.course_id)?.name}
+        onClose={() => setCoverNote(undefined)} onSave={saveCover} />, document.body)}
       {actionNote && actionKind && createPortal(
         <div className="course-notes-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !actionBusy) setActionNote(undefined) }}>
           <section className="course-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="course-note-action-title">

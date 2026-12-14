@@ -71,7 +71,7 @@ it('locates a hidden route at its real owning branches while retaining the prima
   expect(route).toHaveBeenCalledWith('r-6', expect.arrayContaining([{ x: 0, y: 1180 }, { x: 700, y: 1180 }]))
 })
 
-it('adds the second stem at five linked pairs even when the route crosses', () => {
+it('keeps one stem for crossing routes and locates the requested branch', () => {
   const crossing = new Map(['a', 'b'].map((id, side) => [id, {
     x: side * 700, y: 0, branches: new Map([
       [`book-${id}-0`, { x: 0, y: 0 }],
@@ -85,8 +85,11 @@ it('adds the second stem at five linked pairs even when the route crosses', () =
   const displayed = () => [...view.container.querySelectorAll('[data-vine-leaf-count]')].map(stem => stem.getAttribute('data-vine-leaf-count'))
   expect(displayed()).toEqual(['4'])
   view.rerender(<svg><TreeVines {...props} relations={[...four, relation(14)]} locatedRelationId="r-1" /></svg>)
-  expect(displayed()).toEqual(['3', '2'])
-  expect(view.container.querySelector('.kt-vine:nth-child(2) .vine-located-route')).toBeTruthy()
+  expect(displayed()).toEqual(['5'])
+  expect(view.container.querySelector('.vine-located-route')?.getAttribute('d')).toMatch(/^M0,-220 /)
+  const crowded = [...four, relation(14), relation(15), relation(21), relation(22)]
+  view.rerender(<svg><TreeVines {...props} relations={crowded} /></svg>)
+  expect(displayed()).toEqual(['8'])
 })
 
 it('opens the clicked relation without moving stems or changing the visible relation leaves', () => {

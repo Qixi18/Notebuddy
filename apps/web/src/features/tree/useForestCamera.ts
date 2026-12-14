@@ -3,17 +3,27 @@ import { select } from 'd3-selection'
 import { zoom, zoomIdentity, type ZoomBehavior } from 'd3-zoom'
 import type { Camera } from '../forest/types'
 
+function zoomTier(k: number): number {
+  if (k < 0.3) return 0
+  if (k < 0.5) return 1
+  return 2
+}
+
 export function useForestCamera(
   initial: Camera,
   width: number,
   height: number,
   viewportReady = true,
   allowInteractivePan = false,
+  onLiveZoom?: (k: number) => void,
 ) {
   const svgRef = useRef<SVGSVGElement>(null)
   const sceneRef = useRef<SVGGElement>(null)
   const behavior = useRef<ZoomBehavior<SVGSVGElement, unknown>>(undefined)
   const cameraRef = useRef(initial)
+  const committedRef = useRef(initial)
+  const liveZoomRef = useRef(onLiveZoom)
+  liveZoomRef.current = onLiveZoom
   const viewport = useRef(viewportReady ? { width, height } : undefined)
   const [camera, setCamera] = useState(initial)
   useEffect(() => {
@@ -28,6 +38,18 @@ export function useForestCamera(
     }
     if (viewportReady) viewport.current = { width, height }
     let frame = 0
+    let settleTimer = 0
+    const sceneHost = svgRef.current.closest('.knowledge-tree-scene')
+    const setInteracting = (active: boolean) => {
+      if (!sceneHost) return
+      if (active) sceneHost.setAttribute('data-interacting', 'true')
+      else sceneHost.removeAttribute('data-interacting')
+    }
+    const commit = (next: Camera) => {
+      committedRef.current = next
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => setCamera(next))
+    }
     const svg = select(svgRef.current)
     const controller = zoom<SVGSVGElement, unknown>()
       .extent([
@@ -42,16 +64,43 @@ export function useForestCamera(
           (!event.ctrlKey || event.type === 'wheel') &&
           !event.button,
       )
+      .on('start', (event: { sourceEvent?: Event }) => {
+        if (event.sourceEvent) {
+          window.clearTimeout(settleTimer)
+          setInteracting(true)
+        }
+      })
       .on('zoom', (event: { transform: Camera; sourceEvent?: Event }) => {
         const next = { x: event.transform.x, y: event.transform.y, k: event.transform.k }
         cameraRef.current = next
-        if (sceneRef.current)
-          select(sceneRef.current).attr(
-            'transform',
-            `translate(${next.x},${next.y}) scale(${next.k})`,
-          )
-        cancelAnimationFrame(frame)
-        frame = requestAnimationFrame(() => setCamera(next))
+        if (sceneRef.current) {
+          sceneRef.current.setAttribute('transform', `translate(${next.x},${next.y}) scale(${next.k})`)
+        }
+        liveZoomRef.current?.(next.k)
+        if (!event.sourceEvent) {
+          commit(next)
+          return
+        }
+        const committed = committedRef.current
+        const crossedTier = zoomTier(next.k) !== zoomTier(committed.k)
+        const pannedFar = Math.abs(next.x - committed.x) > Math.max(260, width * 0.45)
+        if (crossedTier || pannedFar) {
+          commit(next)
+        }
+        if (event.sourceEvent.type === 'wheel') {
+          window.clearTimeout(settleTimer)
+          settleTimer = window.setTimeout(() => {
+            setInteracting(false)
+            commit(cameraRef.current)
+          }, 120)
+        }
+      })
+      .on('end', (event: { sourceEvent?: Event }) => {
+        if (!event.sourceEvent) return
+        if (event.sourceEvent.type === 'wheel') return
+        window.clearTimeout(settleTimer)
+        setInteracting(false)
+        commit(cameraRef.current)
       })
     behavior.current = controller
     svg
@@ -63,6 +112,8 @@ export function useForestCamera(
     svg.on('dblclick.zoom', null)
     return () => {
       cancelAnimationFrame(frame)
+      window.clearTimeout(settleTimer)
+      setInteracting(false)
       svg.on('.zoom', null)
     }
   }, [width, height, viewportReady, allowInteractivePan])
@@ -74,6 +125,7 @@ export function useForestCamera(
       )
     else {
       cameraRef.current = next
+      committedRef.current = next
       setCamera(next)
     }
   }, [])

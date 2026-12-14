@@ -21,6 +21,19 @@ test('data-router route tree keeps primary and legacy URLs addressable', () => {
     .toBe('/courses/:courseId/notes/:noteId')
 })
 
+test('旧课程详情链接定位到课程库内对应分组', async () => {
+  const route = matchRoutes(appRoutes, '/courses/math')!.at(-1)!.route
+  const workspace = { course: { id: 'math' }, coursesLoading: false } as WorkspaceContextValue
+  const router = createMemoryRouter([
+    { path: route.path, element: <WorkspaceProvider value={workspace}>{route.element}</WorkspaceProvider> },
+    { path: '/courses', element: <p>课程库</p> },
+  ], { initialEntries: ['/courses/math'] })
+  render(<RouterProvider router={router} />)
+  await screen.findByText('课程库')
+  expect(router.state.location.hash).toBe('#course-notes-math')
+  expect(router.state.historyAction).toBe('REPLACE')
+})
+
 test('desktop auth deep links resume email verification, password reset and account pages only', () => {
   expect(desktopDeepLinkTarget('notebuddy://auth/auth/verify?token=verified')).toBe('/auth/verify?token=verified')
   expect(desktopDeepLinkTarget('notebuddy://auth/account/reset-password?token=reset')).toBe('/account/reset-password?token=reset')

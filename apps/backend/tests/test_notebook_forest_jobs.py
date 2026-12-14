@@ -85,6 +85,33 @@ def test_automatic_links_are_versioned_idempotent_and_notebook_scoped(session, e
     assert len(list(session.scalars(select(NotebookRelation)))) == 1
 
 
+@pytest.mark.parametrize("keep_real_link", [False, True])
+def test_automatic_links_skip_superficial_pairs_without_failing_the_batch(
+    session, engine, monkeypatch, keep_real_link,
+):
+    class MixedClient(Client):
+        def complete_json(self, messages, **kwargs):
+            assert '{"relations":[]}' in messages[0]["content"]
+            real = super().complete_json(messages, **kwargs)["relations"][0]
+            analogy = {
+                **real, "relation_type": "related", "importance": 5,
+                "reason": "有权码的权值求和式与最小二乘的平方和形式相似，但仅形式类比，无实质依赖。",
+            }
+            return {"relations": [analogy, real] if keep_real_link else [analogy]}
+
+    source, _ = _setup(session)
+    job = enqueue_notebook_relations(session, source.course_id)
+    session.commit()
+    _configure(monkeypatch, engine, MixedClient())
+    assert jobs.claim_next_forest_job() == job.id
+    jobs.process_forest_job(job.id)
+    session.expire_all()
+    assert session.get(ForestJob, job.id).status == "completed"
+    assert list(session.scalars(select(NotebookRelation.relation_type))) == (
+        ["application"] if keep_real_link else []
+    )
+
+
 @pytest.mark.parametrize("mode", ["missing_model", "invented_key", "body_changed", "invalid_importance"])
 def test_invalid_automatic_links_never_commit(session, engine, monkeypatch, mode):
     source, _target = _setup(session)

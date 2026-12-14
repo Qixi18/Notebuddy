@@ -19,8 +19,6 @@
     transform-origin: 0 0;
     animation: vine-leaf-breeze 9s ease-in-out infinite;
   }
-  .vine-leaf:nth-of-type(3n + 2) .vine-leaf-breeze { animation-delay: -2.2s; }
-  .vine-leaf:nth-of-type(3n + 3) .vine-leaf-breeze { animation-delay: -4.6s; }
   .vine-leaf:is(:hover, :focus-visible) .vine-leaf-breeze { animation-play-state: paused; }
 }
 

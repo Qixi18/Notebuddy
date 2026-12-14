@@ -41,9 +41,9 @@
 .kt-vine-group-list button > span { grid-column: 1 / -1; font-size: 12px; line-height: 1.85; color: #56664c; }
 .forest-dialog .kt-vine-group-list button:hover, .forest-dialog .kt-vine-group-list .kt-vine-list-selected { background: #edf1df; border-color: #8b9e73; }
 .forest-dialog .forest-relation-selected { border-color: #879b6e; background: #f5f7e9; box-shadow: inset 3px 0 #6d8555; }
-.kt-bottom-controls { position: absolute; left: 22px; right: 22px; bottom: 10px; z-index: 4; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-height: calc(100% - 20px); overflow: auto; overscroll-behavior: contain; pointer-events: none; }
+.kt-bottom-controls { position: absolute; left: 18px; right: 18px; bottom: 14px; z-index: 4; display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 14px; pointer-events: none; }
 .kt-bottom-controls > * { flex: none; }
-.kt-hint { margin: 0; padding: 7px 10px; font: 12px var(--nb-sans); color: #4b5e46; background: #f7f5eac9; border-radius: 5px; }
+.kt-hint { margin: 0; padding: 7px 12px; font: 12px var(--nb-sans); color: #5b6d56; background: rgba(255, 253, 246, 0.88); border: 1px solid #dfe3d2; border-radius: 999px; box-shadow: 0 4px 14px rgba(38, 60, 42, 0.06); }
 .kt-empty { position: absolute; inset: 42% 0 auto; text-align: center; font-family: var(--nb-sans); }
 .kt-contents { position: absolute; z-index: 3; top: 80px; right: 18px; bottom: 52px; width: min(360px, calc(100% - 36px)); display: flex; flex-direction: column; padding: 20px; box-sizing: border-box; background: #fcfbf3fa; border: 1px solid #b5b99c; box-shadow: 0 9px 32px #34452f1a; border-radius: 8px; }
 .kt-contents-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -71,6 +71,14 @@
   [data-tree-breeze] [data-canopy-breeze],
   [data-course-growing] [data-canopy-breeze],
   [data-canopy-growing] { animation-name: none; }
+}
+
+/* 拖拽与滚轮缩放期间暂停所有叶片微风动画并跳过 SVG 内部命中检测，保证 60fps 丝滑平移缩放 */
+.knowledge-tree-scene[data-interacting="true"] [data-canopy-breeze] {
+  animation-play-state: paused !important;
+}
+.knowledge-tree-scene[data-interacting="true"] .kt-canvas > g {
+  pointer-events: none;
 }
 
 @keyframes kt-canopy-breeze {

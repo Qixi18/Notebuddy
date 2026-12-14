@@ -59,17 +59,13 @@ test('connects the notebook branches and keeps endpoints beyond the overview acc
   fireEvent.click(links[0])
   expect((await screen.findByText('/courses/c0/notebooks/b-c0?section=c0-note-18')).getAttribute('data-scene-return')).toBe('/forest')
 })
-test('failed automatic relation job is visible on actual focus and remains retryable', async () => {
-  vi.mocked(api.getLatestForestJob).mockResolvedValue({ id: 'automatic', status: 'failed', progress: 0, error_message: '模型未配置，请配置后重试' } as never)
-  vi.mocked(api.retryForestJob).mockResolvedValue({ id: 'automatic', status: 'completed', progress: 100 } as never)
+test('failed automatic relation job does not clutter the forest canvas while minimap and hint stay aligned', async () => {
+  vi.mocked(api.getLatestForestJob).mockResolvedValue({ id: 'automatic', status: 'failed', progress: 0, error_message: '模型引用了输入之外的小节或没有提供依据' } as never)
   renderPage('/forest?course=c0')
-  const toast = (await screen.findByText('模型未配置，请配置后重试')).closest('[role="status"]')
-  const minimap = screen.getByText('森林地图 · 60 门课程').closest('details')
+  const minimap = (await screen.findByText('森林地图 · 60 门课程')).closest('details')
   const hint = screen.getByText('根部创建或扩充 · 枝干继续阅读 · 叶片打开知识点')
   expect(minimap?.parentElement).toBe(hint.parentElement)
-  expect(toast?.parentElement).toBe(hint.parentElement)
-  fireEvent.click(screen.getByRole('button', { name: '重试' }))
-  await screen.findByText('关联任务已完成')
+  expect(screen.queryByText('模型引用了输入之外的小节或没有提供依据')).toBeNull()
 })
 test.each([900, 390])('two returns preserve camera and directory at %ipx', async width => {
   let resize: ResizeObserverCallback

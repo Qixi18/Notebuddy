@@ -5,7 +5,6 @@ import { AppLayout, WorkspaceProvider } from './components/AppLayout'
 import { CourseRouteGuard } from './components/CourseGate'
 import { useWorkspaceState } from './features/workspace/useWorkspaceState'
 import { api } from './api'
-import { CourseOverviewPage } from './pages/CourseOverviewPage'
 import { CourseLibraryPage } from './pages/CourseLibraryPage'
 import { HomePage } from './pages/HomePage'
 import { RecycleBinPage } from './pages/RecycleBinPage'
@@ -21,6 +20,11 @@ const NotebookPage = lazy(() => loadNotebookPage().then((module) => ({ default: 
 
 function RouteSuspenseFallback({ label }: { label: string }) {
   return <div className="route-suspense-shell" role="status" aria-live="polite"><span>{label}</span></div>
+}
+
+function CourseLibraryRedirect() {
+  const { courseId } = useParams()
+  return <Navigate replace to={`/courses#course-notes-${courseId}`} />
 }
 
 export function LegacyMaterialsRedirect() {
@@ -105,7 +109,7 @@ export const appRoutes: RouteObject[] = [{
       { path: '/notebooks/unbound/:notebookId', element: <Suspense fallback={<RouteSuspenseFallback label="正在打开笔记本…" />}><NotebookPage /></Suspense>, errorElement: <RouteErrorPage /> },
       { path: '/recycle', element: <RecycleBinPage /> },
       { path: '/forest', element: <Suspense fallback={<RouteSuspenseFallback label="正在打开知识森林…" />}><ForestPage /></Suspense>, errorElement: <RouteErrorPage /> },
-      { path: '/courses/:courseId', element: <CourseRouteGuard><CourseOverviewPage /></CourseRouteGuard> },
+      { path: '/courses/:courseId', element: <CourseRouteGuard><CourseLibraryRedirect /></CourseRouteGuard> },
       { path: '/notes', element: <Navigate to="/courses" replace /> },
       { path: '/courses/:courseId/notebook', element: <CourseRouteGuard><LegacyNotebookRedirectV2 /></CourseRouteGuard> },
       { path: '/courses/:courseId/notebooks/:notebookId', element: <CourseRouteGuard><Suspense fallback={<RouteSuspenseFallback label="正在打开笔记本…" />}><NotebookPage /></Suspense></CourseRouteGuard>, errorElement: <RouteErrorPage /> },

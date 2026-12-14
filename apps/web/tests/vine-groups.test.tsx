@@ -25,7 +25,7 @@ it('shares a stem for opposite directions within the same two notebooks', () => 
   expect(groupForestVines([first, opposite])).toEqual([expect.objectContaining({ notebooks: ['a-book-0', 'b-book-0'], relations: [opposite, first] })])
 })
 
-it('counts opposite records as one leaf and grows a second stem with five pairs on the same branches', () => {
+it('counts opposite records as one leaf and shares a stem for five pairs on the same branches', () => {
   const branch = relations.filter(row => row.source_notebook_id === 'a-book-0')
   const original = branch[0]
   const opposite = { ...original, id: 'opposite', source_course_id: 'b', target_course_id: 'a',
@@ -36,8 +36,7 @@ it('counts opposite records as one leaf and grows a second stem with five pairs 
     return selectVineGroups(groups, new Set([groups[0].id]))
   }
   expect(routes(4).map(route => route.links.length)).toEqual([4])
-  expect(routes(5).map(route => route.links.length)).toEqual([3, 2])
-  expect(new Set(routes(5).map(route => route.id)).size).toBe(2)
+  expect(routes(5).map(route => route.links.length)).toEqual([5])
   expect(routes(5).flatMap(route => route.links).find(link => link.records.length === 2)?.records).toEqual([opposite, original])
 })
 
@@ -49,4 +48,33 @@ it('thins a home relationship leaf hidden by a real knowledge sprig without drop
   expect(lod.hidden).toContain(blocked.relationId)
   expect(vine.leaves.map(leaf => leaf.relationId)).toEqual(['r-0', 'r-1'])
   expect(resolveVineLod([vine], .8).visible).toContain(blocked.relationId)
+})
+
+it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 35])('keeps all %i pairs accessible with or without space for a second stem', count => {
+  const groups = groupForestVines(relations.slice(0, count))
+  const anchors = new Set(groups.map(group => group.id))
+  for (const canSplit of [true, false]) {
+    const routes = selectVineGroups(groups, anchors, undefined, () => canSplit)
+    expect(routes).toHaveLength(!count ? 0 : canSplit && count > 6 ? 2 : 1)
+    const shown = routes.flatMap(route => route.links.map(link => link.records[0].id))
+    expect(new Set(shown).size).toBe(Math.min(8, count))
+    expect(shown).toHaveLength(Math.min(8, count))
+    for (const route of routes) expect(route.allLinks).toHaveLength(count)
+    if (count > 8) {
+      const hidden = relations.slice(0, count).find(row => !shown.includes(row.id))!
+      const located = selectVineGroups(groups, anchors, hidden.id, () => canSplit)
+      const route = located.find(item => item.links.some(link => link.records.includes(hidden)))!
+      expect(route.group.notebooks).toEqual([hidden.source_notebook_id, hidden.target_notebook_id])
+    }
+  }
+})
+
+it('shares space between adjacent leaf targets when a dense forest is zoomed out', () => {
+  const vine = buildVine({ id: 'neighbours', order: 0, start: { x: 0, y: 0 }, end: { x: 520, y: 0 }, relationIds: ['a', 'b'] })
+  vine.leaves[0].center = { x: 0, y: 0 }
+  vine.leaves[1].center = { x: 60, y: 0 }
+  const lod = resolveVineLod([vine], .3)
+  expect(lod.radii.get('a')).toBe(30)
+  expect(lod.radii.get('b')).toBe(30)
+  expect(lod.covered).toEqual([])
 })
