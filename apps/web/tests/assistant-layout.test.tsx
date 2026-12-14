@@ -164,9 +164,10 @@ function renderPage(overrides: {
 
 test('会话范围锁定后仍能从顶栏切换课程', () => {
   renderPage({ courses: [course, { ...course, id: 'c2', name: '最优化理论' }], hasMessages: true })
-  const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: '切换课程' })
-  expect(picker.value).toBe('c1')
-  fireEvent.change(picker, { target: { value: 'c2' } })
+  const picker = screen.getByRole('button', { name: '切换课程' })
+  expect(picker.textContent).toContain('数据结构与算法')
+  fireEvent.click(picker)
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /最优化理论/ }))
   expect(screen.getByTestId('assistant-path').textContent).toBe('/courses/c2/assistant')
 })
 
@@ -237,7 +238,7 @@ test('助手页面渲染主对话区且隐藏旧的建议改动栏', () => {
   expect(screen.queryByLabelText('待确认改动')).toBeNull()
   /* 上下文条：可见的「上下文」二字已去掉，靠 aria-label 定位 */
   expect(screen.getByLabelText('提问上下文')).toBeTruthy()
-  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '切换课程' }).selectedOptions[0].text).toBe('数据结构与算法')
+  expect(screen.getByRole('button', { name: '切换课程' }).textContent).toContain('数据结构与算法')
   expect(screen.getAllByText('整门课程').length).toBeGreaterThan(0)
   /* 新会话未输入时显示欢迎主界面 */
   expect(screen.getByText('按提示开始')).toBeTruthy()
