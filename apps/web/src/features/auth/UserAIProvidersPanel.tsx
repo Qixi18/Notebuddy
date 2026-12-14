@@ -26,7 +26,9 @@ function testStatus(status: string): string {
   return '暂时无法连接，请检查供应商状态后重试'
 }
 
-export function UserAIProvidersPanel() {
+export function UserAIProvidersPanel({ onDraftStateChange }: {
+  onDraftStateChange?: (dirty: boolean, saving: boolean) => void
+} = {}) {
   const [providers, setProviders] = useState<UserAIProvider[]>([])
   const [storageAvailable, setStorageAvailable] = useState<boolean | null>(null)
   const [loadState, setLoadState] = useState<ProviderLoadState>('loading')
@@ -41,16 +43,33 @@ export function UserAIProvidersPanel() {
   const [notice, setNotice] = useState('')
   const triggerRef = useRef<HTMLElement | null>(null)
   const addButtonRef = useRef<HTMLButtonElement>(null)
+  const personalHeadingRef = useRef<HTMLHeadingElement>(null)
   const editorRef = useRef<HTMLFormElement>(null)
   const chooserRef = useRef<HTMLDivElement>(null)
+  const reloadingRef = useRef(false)
 
   const providerMap = useMemo(() => new Map(providers.map((item) => [item.provider_type, item])), [providers])
   const availableProviders = supportedProviders.filter((providerType) => !providerMap.has(providerType))
-  const canAddProvider = loadState === 'ready' && storageAvailable === true && !busy && availableProviders.length > 0
-  const credentialUnavailable = loadState === 'ready' && storageAvailable === false
+  const configurationReady = loadState === 'ready'
+  const operationAvailable = configurationReady && !busy
+  const storageReady = storageAvailable === true
+  const canAddProvider = operationAvailable && storageReady && availableProviders.length > 0
+  const canEditProvider = operationAvailable && storageReady
+  const canTestProvider = operationAvailable && storageReady
+  const canManageProvider = operationAvailable
+  const credentialUnavailable = configurationReady && storageAvailable === false
   const dialogOpen = Boolean(editing || choosing)
+  const editorDirty = Boolean(editing) && (model !== initialModel || apiKey.trim().length > 0)
+
+  useEffect(() => {
+    onDraftStateChange?.(editorDirty, busy)
+  }, [editorDirty, busy, onDraftStateChange])
+
+  useEffect(() => () => { onDraftStateChange?.(false, false) }, [onDraftStateChange])
 
   async function reload() {
+    if (reloadingRef.current) return
+    reloadingRef.current = true
     setLoadState('loading')
     setLoadError('')
     try {
@@ -63,6 +82,8 @@ export function UserAIProvidersPanel() {
       // Keep the last successful list and never report a missing encryption key on a read failure.
       setLoadError(errorText(reason))
       setLoadState('error')
+    } finally {
+      reloadingRef.current = false
     }
   }
 
@@ -71,16 +92,21 @@ export function UserAIProvidersPanel() {
   function restoreFocus() {
     requestAnimationFrame(() => {
       const trigger = triggerRef.current
-      if (trigger && trigger.isConnected && !('disabled' in trigger && (trigger as HTMLButtonElement).disabled)) {
+      if (trigger && trigger.isConnected && !trigger.matches(':disabled')) {
         trigger.focus()
         return
       }
       const fallback = addButtonRef.current
-      if (fallback && !fallback.disabled) fallback.focus()
+      if (fallback && !fallback.disabled) {
+        fallback.focus()
+        return
+      }
+      personalHeadingRef.current?.focus()
     })
   }
 
   function openEditor(providerType: ProviderType, trigger?: HTMLElement | null) {
+    if (!operationAvailable || !storageReady) return
     if (trigger) triggerRef.current = trigger
     const existing = providerMap.get(providerType)
     const nextModel = existing?.model ?? suggestedModels[providerType]
@@ -166,7 +192,7 @@ export function UserAIProvidersPanel() {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editing || busy) return
+    if (!editing || !operationAvailable || !storageReady) return
     const providerType = editing
     const current = providerMap.get(providerType)
     if (!current?.key_configured && !apiKey.trim()) {
@@ -191,7 +217,7 @@ export function UserAIProvidersPanel() {
   }
 
   async function makeDefault(providerType: ProviderType | null) {
-    if (busy) return
+    if (!configurationReady || busy) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -207,7 +233,7 @@ export function UserAIProvidersPanel() {
   }
 
   async function test(providerType: ProviderType) {
-    if (busy) return
+    if (!configurationReady || busy || !storageReady) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -223,6 +249,7 @@ export function UserAIProvidersPanel() {
   }
 
   async function remove(providerType: ProviderType) {
+    if (!configurationReady || busy) return
     if (!window.confirm(`删除 ${providerNames[providerType]} 配置？之后的新请求会使用 Notebuddy 默认服务。`)) return
     setBusy(true)
     setError('')
@@ -251,25 +278,29 @@ export function UserAIProvidersPanel() {
           {loadState === 'ready'
             ? (!providers.some((item) => item.is_default)
               ? <span className="account-ai-default">当前默认</span>
-              : <button className="account-inline-action" type="button" disabled={busy} onClick={() => void makeDefault(null)}>切换为默认服务</button>)
+              : <button className="account-inline-action" type="button" disabled={!operationAvailable} onClick={() => void makeDefault(null)}>切换为默认服务</button>)
             : <span className="account-ai-state">{loadState === 'loading' ? '正在读取默认服务…' : '默认服务状态未知'}</span>}
         </article>
       </section>
 
       <section className="account-ai-personal" aria-labelledby="account-ai-personal-title">
         <header className="account-ai-section-header">
-          <h3 id="account-ai-personal-title">个人模型服务</h3>
+          <h3 id="account-ai-personal-title" ref={personalHeadingRef} tabIndex={-1}>个人模型服务</h3>
           <button ref={addButtonRef} className="account-ai-add" type="button" disabled={!canAddProvider} onClick={(event) => beginAdd(event.currentTarget)}>添加服务商</button>
         </header>
 
         {credentialUnavailable && <p className="account-ai-warning" role="status">服务端尚未配置独立的凭据加密密钥，个人 API Key 暂不能保存。现有账户设置不受影响。</p>}
 
         {loadState === 'loading' && providers.length === 0 && <p className="account-ai-state">正在读取服务配置…</p>}
+        {loadState === 'loading' && providers.length > 0 && <p className="account-ai-state">正在重新读取服务配置…</p>}
         {loadState === 'error' && (
           <div className="account-ai-load-error" role="alert">
             <span>服务配置读取失败：{loadError}</span>
             <button type="button" onClick={() => void reload()}>重试</button>
           </div>
+        )}
+        {loadState === 'error' && providers.length > 0 && (
+          <p className="account-ai-warning" role="status">当前显示的是上次成功读取的配置，可能已过期；修改、测试和删除操作已暂停，请先重新加载。</p>
         )}
 
         {providers.length > 0 && (
@@ -283,14 +314,14 @@ export function UserAIProvidersPanel() {
                   {provider.last_tested_at && <small>最近测试：{new Date(provider.last_tested_at).toLocaleString()}</small>}
                 </div>
                 {provider.is_default ? <span className="account-ai-default">当前默认</span> : (
-                  <button className="account-inline-action" type="button" disabled={busy} onClick={() => void makeDefault(provider.provider_type)}>设为默认</button>
+                  <button className="account-inline-action" type="button" disabled={!operationAvailable} onClick={() => void makeDefault(provider.provider_type)}>设为默认</button>
                 )}
                 <details className="account-ai-actions">
                   <summary aria-label={`${providerNames[provider.provider_type]} 操作`}>•••</summary>
                   <div>
-                    <button type="button" disabled={busy} onClick={(event) => openEditor(provider.provider_type, event.currentTarget.closest('details')?.querySelector<HTMLElement>('summary'))}>编辑配置</button>
-                    <button type="button" disabled={busy} onClick={() => void test(provider.provider_type)}>测试连接</button>
-                    <button type="button" disabled={busy} onClick={() => void remove(provider.provider_type)}>删除服务</button>
+                    <button type="button" disabled={!canEditProvider} onClick={(event) => openEditor(provider.provider_type, event.currentTarget.closest('details')?.querySelector<HTMLElement>('summary'))}>编辑配置</button>
+                    <button type="button" disabled={!canTestProvider} onClick={() => void test(provider.provider_type)}>测试连接</button>
+                    <button type="button" disabled={!canManageProvider} onClick={() => void remove(provider.provider_type)}>删除服务</button>
                   </div>
                 </details>
               </article>

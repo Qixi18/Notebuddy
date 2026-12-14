@@ -14,6 +14,7 @@ const authMocks = vi.hoisted(() => ({
   previewAccountClaim: vi.fn(),
   confirmAccountClaim: vi.fn(),
   claimEventStatus: vi.fn(),
+  aiProviders: vi.fn(),
 }))
 const CLAIM_PENDING_KEY = 'notebuddy:claim-pending'
 
@@ -30,6 +31,7 @@ vi.mock('../src/features/auth/authApi', () => ({
     previewAccountClaim: authMocks.previewAccountClaim,
     confirmAccountClaim: authMocks.confirmAccountClaim,
     claimEventStatus: authMocks.claimEventStatus,
+    aiProviders: authMocks.aiProviders,
   },
 }))
 
@@ -50,6 +52,7 @@ function prepareRegisteredAccount(userId = 'user-1') {
   })
   authMocks.identity.mockResolvedValue({ daily_ai_calls_used: 0, daily_ai_calls_limit: 10, storage_bytes_used: 0, storage_bytes_limit: 1048576 })
   authMocks.sessions.mockResolvedValue([])
+  authMocks.aiProviders.mockResolvedValue({ credential_storage_available: true, providers: [] })
   authMocks.accountClaimAvailability.mockResolvedValue({ available: false })
 }
 
@@ -123,6 +126,7 @@ test('an anonymous account does not present its placeholder address as a real em
   expect(await screen.findByText('访客账户尚未绑定邮箱')).toBeTruthy()
   expect(screen.queryByText(/anonymous\.placeholder\.invalid/)).toBeNull()
   expect(screen.queryByRole('button', { name: '重新发送验证邮件' })).toBeNull()
+  expect((screen.getByRole('button', { name: /AI 模型服务/ }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '账户安全' }))
   expect(screen.getAllByText(/访客账户/).length).toBeGreaterThan(0)
   expect(screen.getByRole('button', { name: /访客账户迁移/ })).toBeTruthy()
@@ -371,4 +375,56 @@ test('cancelling session revocation leaves the current and other sessions active
   expect(authMocks.revokeSession).not.toHaveBeenCalled()
   expect(authMocks.revokeOtherSessions).not.toHaveBeenCalled()
   expect(authMocks.revokeSessions).not.toHaveBeenCalled()
+})
+
+test('switching away from an unsaved profile edit asks before discarding the edit', async () => {
+  prepareRegisteredAccount()
+  renderAccountPage()
+  fireEvent.click(await screen.findByRole('button', { name: /个人资料/ }))
+  fireEvent.click(screen.getByRole('button', { name: '编辑昵称' }))
+  fireEvent.change(screen.getByRole('textbox', { name: '新昵称' }), { target: { value: '待保存昵称' } })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+
+  fireEvent.click(screen.getByRole('button', { name: /账户安全/ }))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect((screen.getByRole('textbox', { name: '新昵称' }) as HTMLInputElement).value).toBe('待保存昵称')
+
+  confirm.mockReturnValue(true)
+  fireEvent.click(screen.getByRole('button', { name: /账户安全/ }))
+  expect(screen.getByRole('heading', { name: '账户安全' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /个人资料/ }))
+  expect(screen.queryByRole('textbox', { name: '新昵称' })).toBeNull()
+})
+
+test('switching away from an unsaved provider editor asks before discarding it', async () => {
+  prepareRegisteredAccount()
+  renderAccountPage()
+  fireEvent.click(await screen.findByRole('button', { name: /AI 模型服务/ }))
+  await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')
+  fireEvent.click(await screen.findByRole('button', { name: '添加服务商' }))
+  const chooser = await screen.findByRole('dialog', { name: '添加服务商' })
+  fireEvent.click(chooser.querySelectorAll('.account-ai-chooser-options button')[1] as HTMLButtonElement)
+  fireEvent.change(await screen.findByLabelText('模型名称'), { target: { value: 'deepseek-reasoner' } })
+
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  fireEvent.click(screen.getByRole('button', { name: /个人资料/ }))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(screen.getByRole('dialog', { name: '添加服务商' })).toBeTruthy()
+
+  confirm.mockReturnValue(true)
+  fireEvent.click(screen.getByRole('button', { name: /个人资料/ }))
+  expect(screen.getByRole('heading', { name: '个人资料' })).toBeTruthy()
+})
+
+test('the administration entry is shown only for an enabled administrator', async () => {
+  prepareRegisteredAccount()
+  authMocks.identity.mockResolvedValue({
+    daily_ai_calls_used: 0, daily_ai_calls_limit: 10,
+    storage_bytes_used: 0, storage_bytes_limit: 1048576,
+    role: 'admin', user_admin_enabled: true,
+  })
+  renderAccountPage()
+
+  const entry = await screen.findByRole('link', { name: /用户系统管理/ })
+  expect(entry.getAttribute('href')).toBe('/admin/user-system')
 })

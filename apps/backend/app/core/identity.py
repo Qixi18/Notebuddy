@@ -169,9 +169,11 @@ def ai_request_is_admitted() -> bool:
 @contextmanager
 def background_ai_access(
     check: Callable[[], None], *, principal_id: str | None = None,
+    check_on_enter: bool = True,
 ) -> Iterator[None]:
     """Bind background provider calls to the task owner, never to task payload keys."""
-    check()
+    if check_on_enter:
+        check()
     token = _BACKGROUND_AI_CHECK.set(check)
     owner_token = _BACKGROUND_PROVIDER_OWNER_ID.set(principal_id)
     provider_token = _USER_PROVIDER_ALLOWED.set(principal_id is not None)

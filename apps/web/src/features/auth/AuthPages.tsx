@@ -713,6 +713,9 @@ function sessionDeviceLabel(userAgent: string | null | undefined): string {
   return `${platform} · ${browser}`
 }
 
+type AccountDraftState = { dirty: boolean; saving: boolean }
+type AccountDraftSource = 'profile' | 'security' | 'settings' | 'ai'
+
 function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'ai' | 'storage' | 'logout' | 'password' | 'device' | 'claim' | 'delete' }) {
   const paths = {
     profile: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20v-1a7 7 0 0 1 14 0v1z" /></>,
@@ -734,22 +737,72 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
   const [settingsReturnSection, setSettingsReturnSection] = useState<'menu' | 'profile' | 'security' | 'ai'>('menu')
   const [securityPane, setSecurityPane] = useState<'overview' | 'password' | 'sessions' | 'claim' | 'delete'>('overview')
   const [settingsMounted, setSettingsMounted] = useState(initialSection === 'settings')
-  const draftState = useRef({ dirty: false, saving: false })
-  const updateDraftState = useCallback((dirty: boolean, saving: boolean) => { draftState.current = { dirty, saving }; onDraftStateChange?.(dirty, saving) }, [onDraftStateChange])
+  const [passwordBusy, setPasswordBusy] = useState(false)
+  const draftStates = useRef<Partial<Record<AccountDraftSource, AccountDraftState>>>({})
+  const summarizeDraft = useCallback((states: Partial<Record<AccountDraftSource, AccountDraftState>>) => ({
+    dirty: Object.values(states).some((item) => item?.dirty),
+    saving: Object.values(states).some((item) => item?.saving),
+  }), [])
+  const updateDraftSource = useCallback((source: AccountDraftSource, dirty: boolean, saving: boolean) => {
+    draftStates.current[source] = { dirty, saving }
+    const summary = summarizeDraft(draftStates.current)
+    onDraftStateChange?.(summary.dirty, summary.saving)
+  }, [onDraftStateChange, summarizeDraft])
+  const handleSettingsDraft = useCallback((dirty: boolean, saving: boolean) => updateDraftSource('settings', dirty, saving), [updateDraftSource])
+  const handleAiDraft = useCallback((dirty: boolean, saving: boolean) => updateDraftSource('ai', dirty, saving), [updateDraftSource])
+  function confirmDiscard(message: string): boolean {
+    const summary = summarizeDraft(draftStates.current)
+    if (summary.saving) return false
+    if (summary.dirty && !window.confirm(message)) return false
+    return true
+  }
+  function clearDraftRegistry() {
+    draftStates.current = {}
+    onDraftStateChange?.(false, false)
+  }
+  function discardProfileDraft() {
+    setEditingName(false)
+    setEditingEmail(false)
+    setNewEmail('')
+    setDisplayName(session?.user.name ?? '')
+    setAvatarFile(null)
+    setAvatarPreview(null)
+  }
+  function discardSecurityDraft() {
+    setCurrentPassword('')
+    setNewPassword('')
+    setDeletionConfirmed(false)
+  }
+  function leaveSecurityPane() {
+    const summary = summarizeDraft(draftStates.current)
+    if (summary.saving) return
+    if (securityPane === 'password' && draftStates.current.security?.dirty && !window.confirm('密码修改尚未保存，确定放弃修改吗？')) return
+    if (securityPane === 'password') discardSecurityDraft()
+    setDeletionConfirmed(false)
+    setSecurityPane('overview')
+  }
   function leaveSettings() {
-    if (draftState.current.saving) return
-    if (draftState.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？')) return
-    updateDraftState(false, false)
+    if (!confirmDiscard('设置尚未保存，确定放弃修改吗？')) return
+    updateDraftSource('settings', false, false)
     setSettingsMounted(false)
     setSection(settingsReturnSection)
   }
   function selectSection(next: 'profile' | 'security' | 'ai') {
+    if (section === next) {
+      if (next === 'security' && securityPane !== 'overview') leaveSecurityPane()
+      return
+    }
+    const message = section === 'profile' ? '个人资料修改尚未保存，确定放弃修改吗？'
+      : section === 'security' ? '账户安全信息尚未保存，确定放弃修改吗？'
+        : section === 'ai' ? '模型服务配置尚未保存，确定放弃修改吗？'
+          : '设置尚未保存，确定放弃修改吗？'
+    if (!confirmDiscard(message)) return
     if (section === 'settings') {
-      if (draftState.current.saving) return
-      if (draftState.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？')) return
-      updateDraftState(false, false)
+      updateDraftSource('settings', false, false)
       setSettingsMounted(false)
     }
+    if (section === 'profile') discardProfileDraft()
+    if (section === 'security') discardSecurityDraft()
     setSection(next)
     if (next === 'security') setSecurityPane('overview')
   }
@@ -760,7 +813,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     function trapFocus(event: KeyboardEvent) {
       if (event.key !== 'Tab' || !popupRef.current) return
       const scope = popupRef.current.querySelector<HTMLElement>('[data-account-inner-dialog]') ?? popupRef.current
-      const controls = Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled)')).filter(item => !item.closest('[hidden]') && !item.closest('details:not([open])') && item.getClientRects().length > 0)
+      const controls = Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled), summary')).filter(item => !item.closest('[hidden]') && (item.tagName === 'SUMMARY' || !item.closest('details:not([open])')) && item.getClientRects().length > 0)
       if (!controls.length) return
       const first = controls[0], last = controls[controls.length - 1]
       if (!controls.includes(document.activeElement as HTMLElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
@@ -800,6 +853,15 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
   const [claimRejected, setClaimRejected] = useState(false)
   const claimStatusRequestInFlight = useRef(false)
   const [deletionConfirmed, setDeletionConfirmed] = useState(false)
+  const profileDirty = Boolean(avatarFile)
+    || (editingName && displayName.trim() !== (session?.user.name ?? ''))
+    || (editingEmail && newEmail.trim() !== '')
+  const profileSaving = nameBusy || emailBusy || avatarBusy
+  const securityDirty = section === 'security' && securityPane === 'password' && Boolean(currentPassword || newPassword)
+  const securitySaving = passwordBusy || claimBusy
+  useEffect(() => { updateDraftSource('profile', profileDirty, profileSaving) }, [profileDirty, profileSaving, updateDraftSource])
+  useEffect(() => { updateDraftSource('security', securityDirty, securitySaving) }, [securityDirty, securitySaving, updateDraftSource])
+  useEffect(() => () => { onDraftStateChange?.(false, false) }, [onDraftStateChange])
   const navigate = useNavigate()
   useEffect(() => {
     let active = true
@@ -936,9 +998,10 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
   async function revokeOtherSessions() { if (!window.confirm('将退出当前账户在其他浏览器或设备上的所有登录，当前登录会保留。确定继续吗？')) return; try { await authApi.revokeOtherSessions(); setSessions(await authApi.sessions()); setNotice('其他设备的会话已退出。') } catch (reason) { setError(messageOf(reason)) } }
   async function revokeAllSessions() { if (!window.confirm('将退出当前登录及其他所有登录，你需要重新登录。确定继续吗？')) return; try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
   async function changePassword(event: FormEvent) {
-    event.preventDefault(); setError(''); setNotice('')
+    event.preventDefault(); if (passwordBusy) return; setError(''); setNotice(''); setPasswordBusy(true)
     try { await authApi.changePassword(currentPassword, newPassword); setCurrentPassword(''); setNewPassword(''); setSessions(await authApi.sessions()); setNotice('密码已更新，其他设备已退出。') }
     catch (reason) { setError(messageOf(reason)) }
+    finally { setPasswordBusy(false) }
   }
   async function changeEmail(event: FormEvent) {
     event.preventDefault(); setError(''); setNotice(''); setEmailBusy(true)
@@ -998,7 +1061,11 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     } catch (reason) { setError(messageOf(reason)) }
     finally { setVerificationBusy(false) }
   }
-  async function signOut() { if (draftState.current.saving || (draftState.current.dirty && !window.confirm('设置尚未保存，确定放弃修改并退出登录吗？'))) return; try { setError(''); await authApi.signOut(); clearPendingClaim(); await authApi.clearDesktopSession(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
+  async function signOut() {
+    const summary = summarizeDraft(draftStates.current)
+    if (summary.saving || (summary.dirty && !window.confirm('设置尚未保存，确定放弃修改并退出登录吗？'))) return
+    try { setError(''); await authApi.signOut(); clearPendingClaim(); await authApi.clearDesktopSession(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) }
+  }
   async function beginClaim() {
     setError(''); setNotice(''); setClaimBusy(true); setClaimWaitExpired(false); setClaimRejected(false)
     try {
@@ -1064,7 +1131,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
           <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => selectSection('security')}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
           <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />应用设置 <b aria-hidden="true">›</b></button>
           <button className={section === 'ai' ? 'account-menu-active' : ''} type="button" disabled={!session || session.user.isAnonymous} aria-current={section === 'ai' ? 'page' : undefined} onClick={() => selectSection('ai')}><AccountIcon name="ai" />AI 模型服务 <b aria-hidden="true">›</b></button>
-          {identity?.role === 'admin' && identity.user_admin_enabled === true && <Link className="account-admin-entry" to="/admin/user-system" onClick={(event) => { if (draftState.current.saving || (draftState.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？'))) { event.preventDefault(); return } updateDraftState(false, false); onClose?.() }}>用户系统管理 ›</Link>}
+          {identity?.role === 'admin' && identity.user_admin_enabled === true && <Link className="account-admin-entry" to="/admin/user-system" onClick={(event) => { const summary = summarizeDraft(draftStates.current); if (summary.saving || (summary.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？'))) { event.preventDefault(); return } clearDraftRegistry(); onClose?.() }}>用户系统管理 ›</Link>}
         </div>
         <div className="account-menu-footer">
           <section className="account-menu-storage" aria-label="存储空间">
@@ -1080,11 +1147,11 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
       <main className="account-detail">
       {section !== 'settings' && <header className="account-detail-header">
         <button className="account-menu-back" type="button" aria-label="返回账户菜单" onClick={() => setSection('menu')}>‹</button>
-        {section === 'security' && securityPane !== 'overview' && <button className="account-detail-back" type="button" aria-label="返回安全选项" onClick={() => { setDeletionConfirmed(false); setSecurityPane('overview') }}>‹</button>}
+        {section === 'security' && securityPane !== 'overview' && <button className="account-detail-back" type="button" aria-label="返回安全选项" onClick={leaveSecurityPane}>‹</button>}
         <h2 tabIndex={-1}>{section === 'profile' ? '个人资料' : section === 'ai' ? 'AI 模型服务' : securityPane === 'overview' ? '账户安全' : securityPane === 'password' ? '修改密码' : securityPane === 'sessions' ? '设备与会话' : securityPane === 'delete' ? '注销账户' : '访客账户迁移'}</h2>
         <button className="account-close" type="button" aria-label="关闭账户设置" onClick={onClose ?? (() => navigate('/'))}>×</button>
       </header>}
-      {settingsMounted && <div className="account-settings-host" hidden={section !== 'settings'}><SettingsPanel accountError={error} accountNotice={notice} backLabel={settingsReturnSection === 'menu' ? '返回账户菜单' : '返回上一页'} onClose={leaveSettings} onCloseAccount={onClose ?? (() => navigate('/'))} onDraftStateChange={updateDraftState} /></div>}
+      {settingsMounted && <div className="account-settings-host" hidden={section !== 'settings'}><SettingsPanel accountError={error} accountNotice={notice} backLabel={settingsReturnSection === 'menu' ? '返回账户菜单' : '返回上一页'} onClose={leaveSettings} onCloseAccount={onClose ?? (() => navigate('/'))} onDraftStateChange={handleSettingsDraft} /></div>}
       <div className="account-popup-body" hidden={section === 'settings'}>
       {section !== 'menu' && error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
       {section !== 'menu' && notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}
@@ -1115,7 +1182,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
 
       </section>
 
-      {section === 'ai' && <UserAIProvidersPanel />}
+      {section === 'ai' && <UserAIProvidersPanel onDraftStateChange={handleAiDraft} />}
 
       {section === 'security' && securityPane === 'overview' && <section className="account-security-overview" aria-label="账户安全">
         <div className="account-security-group">
@@ -1182,7 +1249,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
                 新密码
                 <input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
               </label>
-              <button className="auth-primary">更新密码并退出其他设备</button>
+              <button className="auth-primary" disabled={passwordBusy}>{passwordBusy ? '正在更新…' : '更新密码并退出其他设备'}</button>
             </form>
         )}
       </section>}

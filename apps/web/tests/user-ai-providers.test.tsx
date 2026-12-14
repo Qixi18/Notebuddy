@@ -161,3 +161,44 @@ test('an editor cannot be closed by button or Escape while saving', async () => 
   })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
+
+test('a failed refresh keeps the last successful providers as stale read-only data', async () => {
+  authMocks.aiProviders
+    .mockResolvedValueOnce({ credential_storage_available: true, providers: [savedProvider('openai')] })
+    .mockRejectedValueOnce(new Error('配置刷新失败'))
+  authMocks.testAIProvider.mockResolvedValue({ ok: true, status: 'connected' })
+  render(<UserAIProvidersPanel />)
+
+  await screen.findByText('OpenAI')
+  fireEvent.click(screen.getByLabelText('OpenAI 操作'))
+  fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+
+  expect(await screen.findByText(/服务配置读取失败：配置刷新失败/)).toBeTruthy()
+  expect(screen.getByText(/当前显示的是上次成功读取的配置，可能已过期/)).toBeTruthy()
+  expect(screen.getByText('OpenAI')).toBeTruthy()
+  expect((screen.getByRole('button', { name: '添加服务商' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '设为默认' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '编辑配置' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '测试连接' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '删除服务' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('closing an editor whose add trigger is now disabled moves focus to the personal section heading', async () => {
+  authMocks.aiProviders
+    .mockResolvedValueOnce({ credential_storage_available: true, providers: [savedProvider('openai')] })
+    .mockResolvedValueOnce({
+      credential_storage_available: true,
+      providers: [savedProvider('openai'), savedProvider('deepseek')],
+    })
+  authMocks.saveAIProvider.mockResolvedValue({})
+  render(<UserAIProvidersPanel />)
+
+  await screen.findByText('OpenAI')
+  fireEvent.click(screen.getByRole('button', { name: '添加服务商' }))
+  fireEvent.change(await screen.findByLabelText('API Key'), { target: { value: 'synthetic-secret-value' } })
+  fireEvent.click(screen.getByRole('button', { name: '加密保存' }))
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect((screen.getByRole('button', { name: '添加服务商' }) as HTMLButtonElement).disabled).toBe(true)
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('个人模型服务'))
+})

@@ -156,6 +156,7 @@ def maintain_task_lease(model: Any) -> Callable[[F], F]:
                 ):
                     return None
                 attempt, token, owner_id = task.attempt_count, task.lease_token, task.owner_id
+                status = task.status
                 identity = _task_identity(task)
             def check_ai_access() -> None:
                 with session_factory() as db:
@@ -168,7 +169,13 @@ def maintain_task_lease(model: Any) -> Callable[[F], F]:
             context = _TASK.set(identity)
             heartbeat.start()
             try:
-                with background_ai_access(check_ai_access, principal_id=owner_id):
+                # A cancel_requested attempt is entering only to acknowledge the
+                # cancellation. Its provider calls must still fail the strict
+                # processing-only gate, but the entry itself has no AI work.
+                with background_ai_access(
+                    check_ai_access, principal_id=owner_id,
+                    check_on_enter=status == "processing",
+                ):
                     return process(task_id, *args, **kwargs)
             finally:
                 heartbeat.stop()

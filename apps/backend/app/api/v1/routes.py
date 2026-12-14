@@ -19,8 +19,8 @@ from app.api.v1 import (
     notebook,
     quiz,
     terms,
-    user_admin,
     user_account,
+    user_admin,
 )
 
 router = APIRouter()

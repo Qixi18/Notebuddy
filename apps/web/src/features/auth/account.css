@@ -72,13 +72,13 @@
 .account-popup-message { margin:0 0 10px; overflow-wrap:anywhere; max-height:5em; overflow:auto; }
 
 /* Profile. */
-.account-workspace .account-profile-card,.account-workspace .account-security-card,.account-workspace .account-two-col .auth-card { display:flex; flex-direction:column; justify-content:flex-start; margin:0; padding:0; border:0; border-radius:0; background:#fff; box-shadow:none; }
+.account-workspace .account-profile-card,.account-workspace .account-security-card { display:flex; flex-direction:column; justify-content:flex-start; margin:0; padding:0; border:0; border-radius:0; background:#fff; box-shadow:none; }
 .account-avatar img,.sidebar-account-avatar img { display:block; width:100%; height:100%; object-fit:cover; border-radius:inherit; }
 .account-profile-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:52px; border-top:1px solid #edf0ec; }
 .account-profile-row > div { flex:1; min-width:0; display:grid; grid-template-columns:70px minmax(0,1fr); align-items:center; gap:10px; }
 .account-profile-row strong { font-size:12px; font-weight:500; color:#64756a; }
 .account-profile-row > div > span:not(.account-avatar) { font-size:13px; color:#294536; }
-.account-profile-avatar { width:42px!important; height:42px!important; overflow:hidden; border-radius:11px!important; }
+.account-profile-avatar { width:42px; height:42px; overflow:hidden; border-radius:11px; }
 .account-avatar-row { min-height:64px; border-top:0; }
 .account-avatar-editor { display:block; }
 .account-avatar-input { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; clip-path:inset(50%); }
@@ -114,7 +114,6 @@
 .account-delete-confirm { display:grid; gap:14px; font-size:13px; line-height:1.6; }
 .account-delete-confirm p { margin:0; color:#6d766d; }
 .account-delete-confirm .auth-danger { width:100%; }
-.account-workspace .account-two-col { padding:0; }
 
 /* Sessions. */
 .account-sessions-intro { margin:0 0 12px; color:#718076; font-size:12px; line-height:1.55; }
@@ -204,7 +203,6 @@
   .account-workspace:not(.account-workspace-menu) .account-menu-back,
   .account-workspace:not(.account-workspace-menu) .settings-header .account-detail-back { display:grid; }
   .account-workspace-menu .account-menu { display:flex; border-right:0; }
-  .account-compact-form { grid-template-columns:minmax(0,1fr); }
 }
 @media (max-width:420px) {
   .account-inline-edit { grid-template-columns:58px minmax(0,1fr) auto auto; gap:4px; }

@@ -34,6 +34,11 @@ def test_notebook_answer_buffers_draft_and_uses_saved_revision(session, monkeypa
 
     class FakeClient:
         configured = True
+        provider_type = "deepseek"
+        model = "deepseek-test"
+
+        def estimated_platform_cost(self, usage):
+            return None
 
         def __init__(self):
             self.calls = 0
@@ -109,6 +114,11 @@ def test_failed_web_verification_is_disclosed_in_final_answer(session, monkeypat
     class FakeClient:
         configured = True
         last_usage = None
+        provider_type = "deepseek"
+        model = "deepseek-test"
+
+        def estimated_platform_cost(self, usage):
+            return None
 
         def __init__(self):
             self.calls = 0
@@ -148,6 +158,11 @@ def test_web_evidence_is_reviewed_and_only_real_source_ids_are_kept(session, mon
     class FakeClient:
         configured = True
         last_usage = None
+        provider_type = "deepseek"
+        model = "deepseek-test"
+
+        def estimated_platform_cost(self, usage):
+            return None
 
         def __init__(self):
             self.calls = 0
@@ -194,6 +209,11 @@ def test_invalid_claim_review_fails_closed_without_final_answer(session, monkeyp
     class FakeClient:
         configured = True
         last_usage = None
+        provider_type = "deepseek"
+        model = "deepseek-test"
+
+        def estimated_platform_cost(self, usage):
+            return None
 
         def __init__(self):
             self.calls = 0
@@ -221,6 +241,11 @@ def test_final_answer_with_unreviewed_claim_is_not_published(session, monkeypatc
     class FakeClient:
         configured = True
         last_usage = None
+        provider_type = "deepseek"
+        model = "deepseek-test"
+
+        def estimated_platform_cost(self, usage):
+            return None
 
         def __init__(self):
             self.calls = 0
