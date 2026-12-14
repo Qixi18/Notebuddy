@@ -93,8 +93,8 @@ test('a registered user can change and immediately see their display name', asyn
   render(<RouterProvider router={router} />)
 
   fireEvent.click(await screen.findByRole('button', { name: /个人资料/ }))
-  expect(screen.getByText('注册时间')).toBeTruthy()
-  expect(screen.getByText(new Date('2026-12-01T08:30:00.000Z').toLocaleDateString())).toBeTruthy()
+  expect(screen.queryByText('注册时间')).toBeNull()
+  expect(screen.queryByText(new Date('2026-12-01T08:30:00.000Z').toLocaleDateString())).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '编辑昵称' }))
   const nameInput = await screen.findByRole('textbox', { name: '新昵称' })
   fireEvent.change(nameInput, { target: { value: 'New Name' } })

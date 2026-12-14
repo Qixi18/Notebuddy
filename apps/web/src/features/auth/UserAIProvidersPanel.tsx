@@ -143,6 +143,8 @@ export function UserAIProvidersPanel() {
         <label className="account-ai-add-control"><span>添加</span><select aria-label="选择要添加的模型服务商" value={providerChoice} disabled={!storageAvailable || loading || busy} onChange={(event) => setProviderChoice(event.target.value as UserAIProvider['provider_type'])}><option value="openai" disabled={providerMap.has('openai')}>OpenAI{providerMap.has('openai') ? '（已添加）' : ''}</option><option value="deepseek" disabled={providerMap.has('deepseek')}>DeepSeek{providerMap.has('deepseek') ? '（已添加）' : ''}</option></select><button className="account-ai-add" type="button" disabled={!storageAvailable || loading || busy || providerMap.has(providerChoice)} onClick={() => openEditor(providerChoice)}>添加服务商</button></label>
       </div>
 
+      {!storageAvailable && !loading && <p className="account-ai-warning" role="status">服务端尚未配置独立的凭据加密密钥，个人 API Key 暂不能保存。现有账户设置不受影响。</p>}
+
       <article className="account-ai-card account-ai-managed">
         <span className="account-ai-mark" aria-hidden="true">N</span>
         <div className="account-ai-card-copy">
@@ -180,7 +182,6 @@ export function UserAIProvidersPanel() {
         </div>
       )}
 
-      {!storageAvailable && !loading && <p className="account-ai-warning" role="status">服务端尚未配置独立的凭据加密密钥，个人 API Key 暂不能保存。现有账户设置不受影响。</p>}
       <p className="account-ai-footnote">个人服务当前用于文本对话、Notebook 答疑和智能助手。资料直读、Embedding 与联网搜索按各自服务配置运行。选择个人服务后，连接失败不会改用系统密钥；供应商侧费用由你承担。</p>
       {error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
       {notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}

@@ -1053,7 +1053,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
   return (
     <section ref={popupRef} tabIndex={-1} className={`account-workspace${section === 'menu' ? ' account-workspace-menu' : ''}`} role="dialog" aria-label="账户设置" aria-modal="true" onClick={(event) => event.stopPropagation()}>
       <nav className="account-menu" aria-label="账户菜单">
-        <div className="account-menu-identity"><span className="account-avatar">{avatarUrl && <img src={avatarUrl} alt="" />}{!avatarUrl && displayInitial}</span><span><strong>{session?.user.name || (accountLoading ? '正在读取账户…' : '账户信息不可用')}</strong><small>{session?.user.isAnonymous ? '访客账户' : session?.user.email || '邮箱暂不可用'}</small></span><small className={session?.user.emailVerified ? 'account-verified' : 'account-unverified'}>{accountLoading ? '读取中' : !session ? '状态未知' : session.user.emailVerified ? '● 已验证' : session.user.isAnonymous ? '访客' : '未验证'}</small></div>
+        <div className="account-menu-identity"><span className="account-avatar">{avatarUrl && <img src={avatarUrl} alt="" />}{!avatarUrl && displayInitial}</span><span><strong>{session?.user.name || (accountLoading ? '正在读取账户…' : '账户信息不可用')}</strong></span></div>
         <button className={section === 'profile' ? 'account-menu-active' : ''} type="button" aria-current={section === 'profile' ? 'page' : undefined} onClick={() => selectSection('profile')}><AccountIcon name="profile" />个人资料 <b aria-hidden="true">›</b></button>
         <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => selectSection('security')}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
         <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />应用设置 <b aria-hidden="true">›</b></button>
@@ -1081,33 +1081,22 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
       {section !== 'menu' && notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}
 
       <section className="auth-card account-profile-card" hidden={section !== 'profile'}>
-        <div className="account-profile-hero">
-          <div className="account-avatar account-profile-avatar" aria-hidden="true">{(avatarPreview || avatarUrl) ? <img src={avatarPreview || avatarUrl || undefined} alt="" /> : displayInitial}</div>
-          <div className="account-profile-meta">
-            <p className="account-profile-kicker">账户资料</p>
-            <p className="account-profile-caption">管理昵称、邮箱与账户身份</p>
-          </div>
-        </div>
-
+        <div className="account-profile-row account-avatar-row"><div><strong>头像</strong><span className="account-avatar account-profile-avatar" aria-hidden="true">{(avatarPreview || avatarUrl) ? <img src={avatarPreview || avatarUrl || undefined} alt="" /> : displayInitial}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" disabled={avatarBusy} onClick={() => avatarInputRef.current?.click()}>修改头像</button>}</div>
         {!session?.user.isAnonymous && <section className="account-avatar-editor" aria-label="头像设置">
-          <div><strong>个人头像</strong><small>JPG、PNG 或 WebP，最大 2 MiB；图片会在服务端裁剪并移除元数据。</small></div>
           <input ref={avatarInputRef} className="account-avatar-input" type="file" accept="image/jpeg,image/png,image/webp" aria-label="选择头像图片" onChange={(event) => { const file = event.currentTarget.files?.[0] ?? null; if (file && file.size > 2 * 1024 * 1024) { setError('头像文件不能超过 2 MiB。'); event.currentTarget.value = ''; return } setError(''); setAvatarFile(file); setAvatarPreview(file ? URL.createObjectURL(file) : null) }} />
-          <div className="account-avatar-actions"><button className="auth-secondary" type="button" disabled={avatarBusy} onClick={() => avatarInputRef.current?.click()}>选择图片</button>{avatarFile && <><button className="auth-primary" type="button" disabled={avatarBusy} onClick={() => void saveAvatar()}>{avatarBusy ? '正在保存…' : '保存头像'}</button><button className="account-inline-action" type="button" disabled={avatarBusy} onClick={() => { setAvatarFile(null); setAvatarPreview(null) }}>取消</button></>}<button className="account-inline-action" type="button" disabled={avatarBusy || !avatarUrl} onClick={() => void removeAvatar()}>恢复默认</button></div>
+          {(avatarFile || avatarUrl) && <div className="account-avatar-actions">{avatarFile && <><button className="auth-primary" type="button" disabled={avatarBusy} onClick={() => void saveAvatar()}>{avatarBusy ? '正在保存…' : '保存头像'}</button><button className="account-inline-action" type="button" disabled={avatarBusy} onClick={() => { setAvatarFile(null); setAvatarPreview(null) }}>取消</button></>}{avatarUrl && <button className="account-inline-action" type="button" disabled={avatarBusy} onClick={() => void removeAvatar()}>恢复默认</button>}</div>}
         </section>}
 
-        <div className="account-profile-row"><div><strong>昵称</strong><span>{session?.user.name || (accountLoading ? '正在读取…' : '不可用')}</span></div><button disabled={!session} className="account-inline-action" type="button" onClick={() => setEditingName(value => !value)}>{editingName ? '收起' : '编辑昵称'}</button></div>
-        {session?.user.createdAt && <div className="account-profile-row"><div><strong>注册时间</strong><span>{Number.isNaN(Date.parse(session.user.createdAt)) ? '—' : new Date(session.user.createdAt).toLocaleDateString()}</span></div></div>}
-        {editingName && <form className="auth-form account-compact-form" onSubmit={(event) => void updateName(event)}>
-          <label>新昵称<input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-          <button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button>
-        </form>}
+        {editingName ? <form className="account-profile-row account-inline-edit" onSubmit={(event) => void updateName(event)}>
+          <label htmlFor="account-edit-name">昵称</label><input id="account-edit-name" aria-label="新昵称" autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          <button className="account-inline-action" aria-label="保存昵称" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '保存中…' : '保存'}</button><button className="account-inline-action" type="button" disabled={nameBusy} onClick={() => { setDisplayName(session?.user.name ?? ''); setEditingName(false) }}>取消</button>
+        </form> : <div className="account-profile-row"><div><strong>昵称</strong><span>{session?.user.name || (accountLoading ? '正在读取…' : '不可用')}</span></div><button disabled={!session} className="account-inline-action" type="button" onClick={() => setEditingName(true)}>编辑昵称</button></div>}
 
-        <div className="account-profile-row"><div><strong>电子邮箱</strong><span>{session?.user.isAnonymous ? '访客账户尚未绑定邮箱' : session?.user.email || '—'}{session && !session.user.isAnonymous && <small className={session.user.emailVerified ? 'account-email-verified' : 'account-email-unverified'}>{session.user.emailVerified ? '已验证' : '尚未验证'}</small>}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" onClick={() => setEditingEmail(value => !value)}>{editingEmail ? '收起' : '更换邮箱'}</button>}</div>
-        {session && !session.user.isAnonymous && editingEmail && <form className="auth-form account-compact-form" onSubmit={(event) => void changeEmail(event)}>
-          <label>新邮箱<input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} /></label>
-          <button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button>
-          <p className="auth-subtitle">确认当前邮箱后，再验证新邮箱；验证完成前原邮箱保持有效。</p>
-        </form>}
+        {session && !session.user.isAnonymous && editingEmail ? <form className="account-profile-row account-inline-edit" onSubmit={(event) => void changeEmail(event)}>
+          <label htmlFor="account-edit-email">电子邮箱</label><input id="account-edit-email" aria-label="新邮箱" aria-describedby="account-email-edit-hint" type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
+          <button className="account-inline-action" disabled={emailBusy}>{emailBusy ? '发送中…' : '继续'}</button><button className="account-inline-action" type="button" disabled={emailBusy} onClick={() => { setNewEmail(''); setEditingEmail(false) }}>取消</button>
+        </form> : <div className="account-profile-row"><div><strong>电子邮箱</strong><span>{session?.user.isAnonymous ? '访客账户尚未绑定邮箱' : session?.user.email || '—'}{session && !session.user.isAnonymous && <small className={session.user.emailVerified ? 'account-email-verified' : 'account-email-unverified'}>{session.user.emailVerified ? '已验证' : '尚未验证'}</small>}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" onClick={() => setEditingEmail(true)}>更换邮箱</button>}</div>}
+        {editingEmail && <p className="account-inline-edit-hint" id="account-email-edit-hint">需先确认当前邮箱，再验证新邮箱；验证完成前原邮箱保持有效。</p>}
         {session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && (
           <button className="auth-secondary" type="button" disabled={verificationBusy} onClick={() => void resendVerification()}>
             {verificationBusy ? '正在发送…' : '重新发送验证验证码'}
