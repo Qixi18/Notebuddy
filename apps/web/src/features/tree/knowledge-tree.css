@@ -73,11 +73,11 @@
   [data-canopy-growing] { animation-name: none; }
 }
 
-/* 拖拽与滚轮缩放期间暂停所有叶片微风动画并跳过 SVG 内部命中检测，保证 60fps 丝滑平移缩放 */
+/* 拖拽与滚轮缩放期间暂停叶片微风动画；仅在真实拖拽（位移超过点击阈值）期间跳过 SVG 内部命中检测，避免按下即吞掉按钮点击 */
 .knowledge-tree-scene[data-interacting="true"] [data-canopy-breeze] {
   animation-play-state: paused !important;
 }
-.knowledge-tree-scene[data-interacting="true"] .kt-canvas > g {
+.knowledge-tree-scene[data-dragging="true"] .kt-canvas > g {
   pointer-events: none;
 }
 
