@@ -13,7 +13,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
-from app.ai.deepseek import DeepSeekClient, DeepSeekError
+from app.ai.deepseek import DeepSeekClient, DeepSeekError, model_generation_client
 from app.ai.request_control import request_checkpoint
 from app.core.feature_flags import daily_ai_limit_enabled
 from app.core.identity import ai_request_is_admitted, current_principal
@@ -32,6 +32,7 @@ from app.forest.relation_candidates import (
     candidate_snapshots,
     snapshot_fingerprint,
 )
+from app.forest.relation_evidence import EVIDENCE_RULES, is_superficial_relation
 from app.forest.relation_importance import (
     IMPORTANCE_RUBRIC,
     Importance,
@@ -137,10 +138,8 @@ def _bounded_proposals(client, snapshot: dict) -> list[RelationProposal]:
             '{"relations":[{"source_key":"s0","target_key":"t0",'
             '"relation_type":"related|prerequisite|application","reason":"两端正文支持的具体中文依据","importance":4}]}。'
             f"{IMPORTANCE_RUBRIC}"
-            f"只使用给定的端点 key，最多 {_RELATION_LIMIT} 条。优先考虑不同笔记本中最有力的联系，再补充其他联系。"
-            "只连两端正文支持的具体知识点，标题相似或证据不足时不要连接。"
+            f"只使用给定的端点 key，最多 {_RELATION_LIMIT} 条。{EVIDENCE_RULES}"
             "prerequisite 表示源小节是目标小节的先修基础，application 表示源小节使用了目标小节的方法或概念。"
-            "方向不符时，只在正文支持对应关系的前提下选择 related 或 application。"
             "依据用一句简明中文说明具体概念和联系，120 字以内，使用知识点名称，不带端点编号或其他内部标记。"
             "没有充分证据时返回空 relations。"
         )},
@@ -241,8 +240,6 @@ def process_notebook_relation_job(job_id: str) -> None:
             principal = active_task_principal(db, job, lock=True)
             if principal is None:
                 raise ValueError("账户状态或关系任务已变化")
-            from app.document_processing.config import provider_client
-
             snapshot = json.loads(job.source_snapshot_json)
             full_route = snapshot.get("processing_route") == "llm"
             rank_existing = snapshot.get("operation") == "rank_existing"
@@ -254,7 +251,10 @@ def process_notebook_relation_job(job_id: str) -> None:
                     _validate_endpoints(db, job.owner_id, snapshot["sources"] + snapshot["targets"], lock=lock)
 
             validate_scope()
-            client = provider_client(snapshot.get("provider", {})) if full_route else DeepSeekClient()
+            client = model_generation_client(
+                system_snapshot=snapshot.get("provider", {}) if full_route else None,
+                client=DeepSeekClient(),
+            )
             if not client.configured:
                 raise DeepSeekError("模型未配置，请配置后重试")
             if daily_ai_limit_enabled() and not snapshot.get("ai_admitted"):
@@ -300,7 +300,7 @@ def process_notebook_relation_job(job_id: str) -> None:
                 target = targets.get(proposal.target_key)
                 if source is None or target is None or not proposal.reason.strip():
                     raise ValueError("模型引用了输入之外的小节或没有提供依据")
-                if is_suppressed(db, source, target, proposal.relation_type):
+                if is_superficial_relation(proposal.reason) or is_suppressed(db, source, target, proposal.relation_type):
                     continue
                 for endpoint in (source, target):
                     book = db.get(Notebook, endpoint["notebook_id"], populate_existing=True)

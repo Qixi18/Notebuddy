@@ -11,7 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.core.identity import ai_endpoint
+from app.core.identity import admitted_ai_stream, ai_endpoint, current_principal
 from app.core.ownership import (
     current_owner_id,
     owned_conversation,
@@ -68,9 +68,25 @@ def send_agent_message(
         notebook_id=getattr(payload.notebook_context, "notebook_id", None),
     )
     events = agent_message_events(conversation_id, _command(payload), db)
+    principal = current_principal()
 
     def event_stream() -> Iterator[str]:
-        for event in events:
-            yield _sse(event)
+        iterator = iter(events)
+        try:
+            while True:
+                # StreamingResponse iterates a sync generator in separate thread
+                # contexts, so bind admission around each slice of generator work
+                # instead of holding a contextvar token across a yield.
+                with admitted_ai_stream(principal):
+                    try:
+                        event = next(iterator)
+                    except StopIteration:
+                        return
+                yield _sse(event)
+        finally:
+            close = getattr(iterator, "close", None)
+            if close is not None:
+                with admitted_ai_stream(principal):
+                    close()
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

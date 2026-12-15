@@ -1,7 +1,7 @@
 import type {
   DocNode, Note, Notebook, NotebookAttachment, NotebookDocumentResponse, NotebookRead,
-  NotebookEditSuggestion, NotebookRevision, NotebookRevisionSummary, NotebookSummary,
-  NotebookGenerationJob, NotebookReadingPosition,
+  NotebookEditSuggestion, NotebookGenerationOptions, NotebookRevision, NotebookRevisionSummary,
+  NotebookSummary, NotebookGenerationJob, NotebookReadingPosition,
   NotebookSelectionRevisionRequest, NotebookUploadBatch,
 } from '../types'
 import { request } from './http'
@@ -114,21 +114,60 @@ export const notebookApi = {
   }),
   visitCourse: (courseId: string) => request<{ last_opened_at: string }>(`/api/v1/courses/${courseId}/visit`, { method: 'POST' }),
   getNotebook: (courseId: string) => request<Notebook>(`/api/v1/courses/${courseId}/notebook`),
-  createNotebookGenerationJob: async (notebookId: string, assetIds: string[] = []) => request<NotebookGenerationJob>(`/api/v1/notebooks/${notebookId}/generation-jobs`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': await generationKey(notebookId, assetIds) },
-    body: JSON.stringify({ asset_ids: assetIds }),
-  }),
+  createNotebookGenerationJob: async (
+    notebookId: string,
+    assetIds: string[] = [],
+    options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'> & { idempotencyNonce?: string },
+  ) => {
+    const body: Record<string, unknown> = { asset_ids: assetIds }
+    if (options?.style) body.style = options.style
+    if (options?.custom_instruction?.trim()) body.custom_instruction = options.custom_instruction.trim()
+    return request<NotebookGenerationJob>(`/api/v1/notebooks/${notebookId}/generation-jobs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': await generationKey(notebookId, assetIds, options),
+      },
+      body: JSON.stringify(body),
+    })
+  },
   getNotebookGenerationJob: (notebookId: string, jobId: string) => request<NotebookGenerationJob>(`/api/v1/notebooks/${notebookId}/generation-jobs/${jobId}`),
   listNotebookGenerationJobs: (notebookId: string) => request<NotebookGenerationJob[]>(`/api/v1/notebooks/${notebookId}/generation-jobs`),
   listNotebookUploadBatches: (notebookId: string) => request<NotebookUploadBatch[]>(`/api/v1/notebooks/${notebookId}/upload-batches`),
   getNotebookUploadBatch: (notebookId: string, batchId: string) => request<NotebookUploadBatch>(`/api/v1/notebooks/${notebookId}/upload-batches/${batchId}`),
-  closeNotebookUploadBatch: (notebookId: string, batchId: string) => request<NotebookUploadBatch>(`/api/v1/notebooks/${notebookId}/upload-batches/${batchId}/complete`, { method: 'POST' }),
+  closeNotebookUploadBatch: (notebookId: string, batchId: string, options?: NotebookGenerationOptions) => {
+    const hasCustomOptions = options !== undefined && (
+      options.auto_generate === false
+      || Boolean(options.style)
+      || Boolean(options.custom_instruction?.trim())
+    )
+    if (!hasCustomOptions) {
+      return request<NotebookUploadBatch>(`/api/v1/notebooks/${notebookId}/upload-batches/${batchId}/complete`, { method: 'POST' })
+    }
+    return request<NotebookUploadBatch>(`/api/v1/notebooks/${notebookId}/upload-batches/${batchId}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        auto_generate: options.auto_generate ?? true,
+        ...(options.style ? { style: options.style } : {}),
+        ...(options.custom_instruction?.trim() ? { custom_instruction: options.custom_instruction.trim() } : {}),
+      }),
+    })
+  },
   cancelNotebookGenerationJob: (notebookId: string, jobId: string) => request<NotebookGenerationJob>(`/api/v1/notebooks/${notebookId}/generation-jobs/${jobId}/cancel`, { method: 'POST' }),
   retryNotebookGenerationJob: (notebookId: string, jobId: string) => request<NotebookGenerationJob>(`/api/v1/notebooks/${notebookId}/generation-jobs/${jobId}/retry`, { method: 'POST' }),
 }
 
-async function generationKey(notebookId: string, assetIds: string[]): Promise<string> {
-  const value = new TextEncoder().encode(`${notebookId}:${[...new Set(assetIds)].sort().join(',')}`)
+async function generationKey(
+  notebookId: string,
+  assetIds: string[],
+  options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'> & { idempotencyNonce?: string },
+): Promise<string> {
+  const base = `${notebookId}:${[...new Set(assetIds)].sort().join(',')}`
+  const extra = options?.style || options?.custom_instruction || options?.idempotencyNonce
+    ? `:${options.style ?? ''}:${options.custom_instruction?.trim() ?? ''}:${options.idempotencyNonce ?? ''}`
+    : ''
+  const value = new TextEncoder().encode(`${base}${extra}`)
   const digest = await crypto.subtle.digest('SHA-256', value)
   const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
   return `notebook-input-${hex}`

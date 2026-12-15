@@ -173,9 +173,18 @@ export type NotebookGenerationInputStatus = JobStageProgress & {
   retry_count: number
 }
 
+export type NotebookGenerationStyle = 'detailed' | 'concise' | 'exam'
+
+export type NotebookGenerationOptions = {
+  auto_generate?: boolean
+  style?: NotebookGenerationStyle
+  custom_instruction?: string
+}
+
 export type NotebookUploadBatch = {
   relation_jobs?: Array<{ id: string; status: string; error_message: string | null }>
   processing_route?: 'standard' | 'llm'
+  auto_generate?: boolean
   id: string
   notebook_id: string
   status: 'open' | 'waiting_parse' | 'parsing' | 'generating' | 'partial_failure' | 'completed'
@@ -183,7 +192,7 @@ export type NotebookUploadBatch = {
   updated_at: string
   closed_at: string | null
   inputs: NotebookGenerationInputStatus[]
-  generation_jobs: Array<Pick<NotebookGenerationJob, 'id' | 'status'> & JobStageProgress>
+  generation_jobs: Array<Pick<NotebookGenerationJob, 'id' | 'status' | 'plan'> & JobStageProgress>
 }
 
 export type AssetResource = {
@@ -285,6 +294,7 @@ export type NotebookGenerationJob = JobStageProgress & {
   generator?: string | null
   parse_run_ids?: string[]
   plan?: { new_count?: number; extend_count?: number; skip_count?: number; batches?: number } | null
+  generation_preferences?: { style?: NotebookGenerationStyle; custom_instruction?: string } | null
   candidate: NotebookGenerationCandidate | null
 }
 

@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 
+import { SettingsPanel } from '../../components/SettingsPanel'
 import { ApiError, setExpectedUserId } from '../../api/http'
 import { authApi, type AuthSession, type PrincipalIdentity } from './authApi'
+import { invalidateAccountAvatar, useAccountAvatar } from './avatarStore'
+import { UserAIProvidersPanel } from './UserAIProvidersPanel'
 
 const AUTH_ERROR_CODE_MESSAGES: Record<string, string> = {
   INVALID_OTP: '验证码不正确，请核对邮件中的 6 位数字。',
@@ -14,7 +17,6 @@ const AUTH_ERROR_CODE_MESSAGES: Record<string, string> = {
   SIGNUP_EXPIRED: '注册验证会话已变更，请重新填写注册信息并获取新验证码。',
   REAUTH_REQUIRED: '为了账户安全，请重新登录后再注销账户。',
 }
-
 function messageOf(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 403 && error.message.includes('account is frozen')) {
@@ -697,12 +699,144 @@ export function ResetPasswordPage() {
   )
 }
 
-export function AccountPage() {
+function sessionDeviceLabel(userAgent: string | null | undefined): string {
+  if (!userAgent) return '设备信息不可用'
+  const browser = /Edg\//.test(userAgent) ? 'Edge'
+    : /Firefox\//.test(userAgent) ? 'Firefox'
+      : /Chrome\//.test(userAgent) ? 'Chrome'
+        : /Safari\//.test(userAgent) && !/Chrome\//.test(userAgent) ? 'Safari' : '浏览器未知'
+  const platform = /Windows NT/.test(userAgent) ? 'Windows'
+    : /Android/.test(userAgent) ? 'Android'
+      : /iPhone|iPad|iPod/.test(userAgent) ? 'iOS'
+        : /Mac OS X/.test(userAgent) ? 'macOS'
+          : /Linux/.test(userAgent) ? 'Linux' : '系统未知'
+  return `${platform} · ${browser}`
+}
+
+type AccountDraftState = { dirty: boolean; saving: boolean }
+type AccountDraftSource = 'profile' | 'security' | 'settings' | 'ai'
+
+function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'ai' | 'storage' | 'logout' | 'password' | 'device' | 'claim' | 'delete' }) {
+  const paths = {
+    profile: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20v-1a7 7 0 0 1 14 0v1z" /></>,
+    security: <><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z" /><path d="m9 12 2 2 4-4" /></>,
+    settings: <><circle cx="12" cy="12" r="3" /><path d="M19 12a7 7 0 0 0-.1-1l1.5-1.2-1.6-2.8-1.8.7a7 7 0 0 0-1.7-1L15 4h-3l-.4 2.7a7 7 0 0 0-1.7 1l-1.8-.7L6.5 9.8 8 11a7 7 0 0 0 0 2l-1.5 1.2 1.6 2.8 1.8-.7a7 7 0 0 0 1.7 1L12 20h3l.4-2.7a7 7 0 0 0 1.7-1l1.8.7 1.6-2.8L18.9 13a7 7 0 0 0 .1-1z" /></>,
+    ai: <><path d="m12 3 1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Z" /><path d="m19 14 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14ZM5 15l.7 1.8L7.5 17l-1.8.7L5 19.5l-.7-1.8L2.5 17l1.8-.2L5 15Z" /></>,
+    storage: <><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" /></>,
+    logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
+    password: <><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
+    device: <><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M8 21h8M12 17v4" /></>,
+    claim: <><path d="M12 3v12M8 7l4-4 4 4" /><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" /></>,
+    delete: <><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" /></>,
+  }
+  return <svg className="account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
+}
+
+export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChange }: { onClose?: () => void; initialSection?: 'menu' | 'profile' | 'security' | 'settings'; onDraftStateChange?: (dirty: boolean, saving: boolean) => void } = {}) {
+  const [section, setSection] = useState<'menu' | 'profile' | 'security' | 'settings' | 'ai'>(initialSection)
+  const [settingsReturnSection, setSettingsReturnSection] = useState<'menu' | 'profile' | 'security' | 'ai'>('menu')
+  const [securityPane, setSecurityPane] = useState<'overview' | 'password' | 'sessions' | 'claim' | 'delete'>('overview')
+  const [settingsMounted, setSettingsMounted] = useState(initialSection === 'settings')
+  const [passwordBusy, setPasswordBusy] = useState(false)
+  const draftStates = useRef<Partial<Record<AccountDraftSource, AccountDraftState>>>({})
+  const summarizeDraft = useCallback((states: Partial<Record<AccountDraftSource, AccountDraftState>>) => ({
+    dirty: Object.values(states).some((item) => item?.dirty),
+    saving: Object.values(states).some((item) => item?.saving),
+  }), [])
+  const updateDraftSource = useCallback((source: AccountDraftSource, dirty: boolean, saving: boolean) => {
+    draftStates.current[source] = { dirty, saving }
+    const summary = summarizeDraft(draftStates.current)
+    onDraftStateChange?.(summary.dirty, summary.saving)
+  }, [onDraftStateChange, summarizeDraft])
+  const handleSettingsDraft = useCallback((dirty: boolean, saving: boolean) => updateDraftSource('settings', dirty, saving), [updateDraftSource])
+  const handleAiDraft = useCallback((dirty: boolean, saving: boolean) => updateDraftSource('ai', dirty, saving), [updateDraftSource])
+  function confirmDiscard(message: string): boolean {
+    const summary = summarizeDraft(draftStates.current)
+    if (summary.saving) return false
+    if (summary.dirty && !window.confirm(message)) return false
+    return true
+  }
+  function clearDraftRegistry() {
+    draftStates.current = {}
+    onDraftStateChange?.(false, false)
+  }
+  function discardProfileDraft() {
+    setEditingName(false)
+    setEditingEmail(false)
+    setNewEmail('')
+    setDisplayName(session?.user.name ?? '')
+    setAvatarFile(null)
+    setAvatarPreview(null)
+  }
+  function discardSecurityDraft() {
+    setCurrentPassword('')
+    setNewPassword('')
+    setDeletionConfirmed(false)
+  }
+  function leaveSecurityPane() {
+    const summary = summarizeDraft(draftStates.current)
+    if (summary.saving) return
+    if (securityPane === 'password' && draftStates.current.security?.dirty && !window.confirm('密码修改尚未保存，确定放弃修改吗？')) return
+    if (securityPane === 'password') discardSecurityDraft()
+    setDeletionConfirmed(false)
+    setSecurityPane('overview')
+  }
+  function leaveSettings() {
+    if (!confirmDiscard('设置尚未保存，确定放弃修改吗？')) return
+    updateDraftSource('settings', false, false)
+    setSettingsMounted(false)
+    setSection(settingsReturnSection)
+  }
+  function selectSection(next: 'profile' | 'security' | 'ai') {
+    if (section === next) {
+      if (next === 'security' && securityPane !== 'overview') leaveSecurityPane()
+      return
+    }
+    const message = section === 'profile' ? '个人资料修改尚未保存，确定放弃修改吗？'
+      : section === 'security' ? '账户安全信息尚未保存，确定放弃修改吗？'
+        : section === 'ai' ? '模型服务配置尚未保存，确定放弃修改吗？'
+          : '设置尚未保存，确定放弃修改吗？'
+    if (!confirmDiscard(message)) return
+    if (section === 'settings') {
+      updateDraftSource('settings', false, false)
+      setSettingsMounted(false)
+    }
+    if (section === 'profile') discardProfileDraft()
+    if (section === 'security') discardSecurityDraft()
+    setSection(next)
+    if (next === 'security') setSecurityPane('overview')
+  }
+  const popupRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    popupRef.current?.focus()
+    function trapFocus(event: KeyboardEvent) {
+      if (event.key !== 'Tab' || !popupRef.current) return
+      const scope = popupRef.current.querySelector<HTMLElement>('[data-account-inner-dialog]') ?? popupRef.current
+      const controls = Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href], select:not(:disabled), textarea:not(:disabled), summary')).filter(item => !item.closest('[hidden]') && (item.tagName === 'SUMMARY' || !item.closest('details:not([open])')) && item.getClientRects().length > 0)
+      if (!controls.length) return
+      const first = controls[0], last = controls[controls.length - 1]
+      if (!controls.includes(document.activeElement as HTMLElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
+      else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', trapFocus)
+    return () => { document.removeEventListener('keydown', trapFocus); previous?.focus() }
+  }, [])
+  useEffect(() => { if (section === 'menu') popupRef.current?.focus(); else popupRef.current?.querySelector<HTMLElement>('.account-detail-header h2, .settings-panel-embedded h3')?.focus() }, [section, securityPane])
   const location = useLocation()
   const [session, setSession] = useState<AuthSession | null>(null)
+  const [avatarFile, setAvatarFile] = useState<File | null>(null)
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
+  const [avatarBusy, setAvatarBusy] = useState(false)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
+  const [accountLoading, setAccountLoading] = useState(true)
   const [identity, setIdentity] = useState<PrincipalIdentity | null>(null)
   const [displayName, setDisplayName] = useState('')
-  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string }>>([])
+  const [editingName, setEditingName] = useState(false)
+  const [editingEmail, setEditingEmail] = useState(false)
+  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string; userAgent?: string | null }>>([])
+  const [sessionsState, setSessionsState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
@@ -719,16 +853,33 @@ export function AccountPage() {
   const [claimRejected, setClaimRejected] = useState(false)
   const claimStatusRequestInFlight = useRef(false)
   const [deletionConfirmed, setDeletionConfirmed] = useState(false)
+  const profileDirty = Boolean(avatarFile)
+    || (editingName && displayName.trim() !== (session?.user.name ?? ''))
+    || (editingEmail && newEmail.trim() !== '')
+  const profileSaving = nameBusy || emailBusy || avatarBusy
+  const securityDirty = section === 'security' && securityPane === 'password' && Boolean(currentPassword || newPassword)
+  const securitySaving = passwordBusy || claimBusy
+  useEffect(() => { updateDraftSource('profile', profileDirty, profileSaving) }, [profileDirty, profileSaving, updateDraftSource])
+  useEffect(() => { updateDraftSource('security', securityDirty, securitySaving) }, [securityDirty, securitySaving, updateDraftSource])
+  useEffect(() => () => { onDraftStateChange?.(false, false) }, [onDraftStateChange])
   const navigate = useNavigate()
   useEffect(() => {
     let active = true
     setClaimPreview(null)
-    void Promise.all([authApi.session(), authApi.sessions(), authApi.identity()]).then(async ([current, list, principal]) => {
+    setAccountLoading(true)
+    setSessionsState('loading')
+    void Promise.allSettled([authApi.session(), authApi.sessions(), authApi.identity()]).then(async ([sessionResult, sessionsResult, identityResult]) => {
       if (!active) return
+      setAccountLoading(false)
+      const current = sessionResult.status === 'fulfilled' ? sessionResult.value : null
+      if (sessionResult.status === 'rejected') setError(messageOf(sessionResult.reason))
+      else if (sessionsResult.status === 'rejected') setError(messageOf(sessionsResult.reason))
+      else if (identityResult.status === 'rejected') setError(messageOf(identityResult.reason))
       setSession(current)
       setDisplayName(current?.user.name ?? '')
-      setSessions(list)
-      setIdentity(principal)
+      if (sessionsResult.status === 'fulfilled') { setSessions(sessionsResult.value); setSessionsState('ready') }
+      else setSessionsState('error')
+      if (identityResult.status === 'fulfilled') setIdentity(identityResult.value)
       setPendingClaim(readPendingClaim(current?.user.id))
       if (!current || current.user.isAnonymous || !current.user.emailVerified) return
       try {
@@ -833,24 +984,31 @@ export function AccountPage() {
     }
   }
   async function revoke(sessionId: string) {
+    const isCurrent = sessionId === session?.session.id
+    const prompt = isCurrent
+      ? '退出当前登录后需要重新登录。确定继续吗？'
+      : '退出此登录后，该会话需要重新验证。确定继续吗？'
+    if (!window.confirm(prompt)) return
     try {
       setError(''); await authApi.revokeSession(sessionId)
-      if (sessionId === session?.session.id) { clearPendingClaim(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload(); return }
+      if (isCurrent) { clearPendingClaim(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload(); return }
       const remaining = await authApi.sessions(); setSessions(remaining)
     } catch (reason) { setError(messageOf(reason)) }
   }
-  async function revokeOtherSessions() { try { await authApi.revokeOtherSessions(); setSessions(await authApi.sessions()); setNotice('其他设备的会话已退出。') } catch (reason) { setError(messageOf(reason)) } }
-  async function revokeAllSessions() { try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
+  async function revokeOtherSessions() { if (!window.confirm('将退出当前账户在其他浏览器或设备上的所有登录，当前登录会保留。确定继续吗？')) return; try { await authApi.revokeOtherSessions(); setSessions(await authApi.sessions()); setNotice('其他设备的会话已退出。') } catch (reason) { setError(messageOf(reason)) } }
+  async function revokeAllSessions() { if (!window.confirm('将退出当前登录及其他所有登录，你需要重新登录。确定继续吗？')) return; try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
   async function changePassword(event: FormEvent) {
-    event.preventDefault(); setError(''); setNotice('')
+    event.preventDefault(); if (passwordBusy) return; setError(''); setNotice(''); setPasswordBusy(true)
     try { await authApi.changePassword(currentPassword, newPassword); setCurrentPassword(''); setNewPassword(''); setSessions(await authApi.sessions()); setNotice('密码已更新，其他设备已退出。') }
     catch (reason) { setError(messageOf(reason)) }
+    finally { setPasswordBusy(false) }
   }
   async function changeEmail(event: FormEvent) {
     event.preventDefault(); setError(''); setNotice(''); setEmailBusy(true)
     try {
       await authApi.changeEmail(newEmail.trim())
       setNewEmail('')
+      setEditingEmail(false)
       setNotice('确认邮件已发送到当前邮箱。确认后还需验证新邮箱，完成前当前邮箱不会改变。')
     } catch (reason) { setError(messageOf(reason)) }
     finally { setEmailBusy(false) }
@@ -861,9 +1019,38 @@ export function AccountPage() {
       const result = await authApi.updateName(displayName.trim())
       setSession((current) => current ? { ...current, user: result.user } : current)
       setDisplayName(result.user.name)
+      setEditingName(false)
+      window.dispatchEvent(new Event('notebuddy:profile-changed'))
       setNotice('资料已更新。')
     } catch (reason) { setError(messageOf(reason)) }
     finally { setNameBusy(false) }
+  }
+  useEffect(() => () => {
+    if (avatarPreview) URL.revokeObjectURL(avatarPreview)
+  }, [avatarPreview])
+  async function saveAvatar() {
+    if (!avatarFile || !session || session.user.isAnonymous || avatarBusy) return
+    setAvatarBusy(true); setError(''); setNotice('')
+    try {
+      await authApi.uploadAvatar(avatarFile)
+      setAvatarFile(null); setAvatarPreview(null)
+      invalidateAccountAvatar(session.user.id)
+      window.dispatchEvent(new Event('notebuddy:profile-changed'))
+      setNotice('头像已更新。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setAvatarBusy(false) }
+  }
+  async function removeAvatar() {
+    if (!session || session.user.isAnonymous || avatarBusy || !window.confirm('恢复为昵称首字母头像？')) return
+    setAvatarBusy(true); setError(''); setNotice('')
+    try {
+      await authApi.deleteAvatar()
+      setAvatarFile(null); setAvatarPreview(null)
+      invalidateAccountAvatar(session.user.id)
+      window.dispatchEvent(new Event('notebuddy:profile-changed'))
+      setNotice('已恢复默认头像。')
+    } catch (reason) { setError(messageOf(reason)) }
+    finally { setAvatarBusy(false) }
   }
   async function resendVerification() {
     if (!session?.user.email) return
@@ -874,7 +1061,11 @@ export function AccountPage() {
     } catch (reason) { setError(messageOf(reason)) }
     finally { setVerificationBusy(false) }
   }
-  async function signOut() { clearPendingClaim(); await authApi.signOut(); await authApi.clearDesktopSession(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() }
+  async function signOut() {
+    const summary = summarizeDraft(draftStates.current)
+    if (summary.saving || (summary.dirty && !window.confirm('设置尚未保存，确定放弃修改并退出登录吗？'))) return
+    try { setError(''); await authApi.signOut(); clearPendingClaim(); await authApi.clearDesktopSession(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) }
+  }
   async function beginClaim() {
     setError(''); setNotice(''); setClaimBusy(true); setClaimWaitExpired(false); setClaimRejected(false)
     try {
@@ -907,6 +1098,7 @@ export function AccountPage() {
     finally { setClaimBusy(false) }
   }
   async function deleteAccount() {
+    if (claimBusy || !deletionConfirmed || !session) return
     setError(''); setNotice(''); setClaimBusy(true)
     try {
       await authApi.requestAccountDeletion()
@@ -923,122 +1115,131 @@ export function AccountPage() {
     ? (eventClaim?.status ?? 'pending')
     : (identity?.account_claim_status ?? null)
   const claimErrorCode = eventClaim?.errorCode ?? identity?.account_claim_error_code ?? null
-  const displayInitial = (session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()
-  const storagePct = identity && identity.storage_bytes_limit > 0
-    ? Math.min(100, Math.round((identity.storage_bytes_used / identity.storage_bytes_limit) * 100))
-    : 0
+  const displayInitial = (session?.user.name?.trim() || (accountLoading ? '…' : '?')).slice(0, 1).toUpperCase()
+  const avatarUrl = useAccountAvatar(session?.user.isAnonymous ? null : session?.user.id)
+  const storagePct = identity && identity.storage_bytes_limit > 0 ? Math.min(100, Math.round((identity.storage_bytes_used / identity.storage_bytes_limit) * 100)) : 0
+  const formatStorage = (bytes: number) => bytes >= 1024 ** 3
+    ? `${(bytes / 1024 ** 3).toFixed(bytes % 1024 ** 3 === 0 ? 0 : 1)} GB`
+    : `${Math.round(bytes / 1024 ** 2)} MB`
 
   return (
-    <section className="account-page">
-      <header className="account-header">
-        <div>
-          <p className="auth-brand">NoteBuddy / 账户</p>
-          <h1>账户与会话</h1>
+    <section ref={popupRef} tabIndex={-1} className={`account-workspace${section === 'menu' ? ' account-workspace-menu' : ''}`} role="dialog" aria-label="账户设置" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+      <nav className="account-menu" aria-label="账户菜单">
+        <div className="account-menu-identity"><span className="account-avatar">{avatarUrl && <img src={avatarUrl} alt="" />}{!avatarUrl && displayInitial}</span><span><strong>{session?.user.name || (accountLoading ? '正在读取账户…' : '账户信息不可用')}</strong></span></div>
+        <div className="account-menu-nav">
+          <button className={section === 'profile' ? 'account-menu-active' : ''} type="button" aria-current={section === 'profile' ? 'page' : undefined} onClick={() => selectSection('profile')}><AccountIcon name="profile" />个人资料 <b aria-hidden="true">›</b></button>
+          <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => selectSection('security')}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
+          <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />应用设置 <b aria-hidden="true">›</b></button>
+          <button className={section === 'ai' ? 'account-menu-active' : ''} type="button" disabled={!session || session.user.isAnonymous} aria-current={section === 'ai' ? 'page' : undefined} onClick={() => selectSection('ai')}><AccountIcon name="ai" />AI 模型服务 <b aria-hidden="true">›</b></button>
+          {identity?.role === 'admin' && identity.user_admin_enabled === true && <Link className="account-admin-entry" to="/admin/user-system" onClick={(event) => { const summary = summarizeDraft(draftStates.current); if (summary.saving || (summary.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？'))) { event.preventDefault(); return } clearDraftRegistry(); onClose?.() }}>用户系统管理 ›</Link>}
         </div>
-        <div className="account-header-actions">
-          {identity?.role === 'admin' && identity.user_admin_enabled === true && (
-            <Link className="user-system-admin-link" to="/admin/user-system">打开用户系统管理</Link>
-          )}
-          <Link className="account-back-link" to="/">返回工作台</Link>
+        <div className="account-menu-footer">
+          <section className="account-menu-storage" aria-label="存储空间">
+            <div><strong><AccountIcon name="storage" />存储空间</strong><span>{identity ? `${formatStorage(identity.storage_bytes_used)} / ${formatStorage(identity.storage_bytes_limit)}` : accountLoading ? '读取中…' : '暂不可用'}</span></div>
+            <div className="account-quota-bar" role="progressbar" aria-label="存储空间使用比例" aria-valuemin={0} aria-valuemax={100} aria-valuenow={identity ? storagePct : undefined}><span style={{ width: `${storagePct}%` }} /></div>
+            {!identity && !accountLoading && <small>存储数据未能加载</small>}
+          </section>
+          {section === 'menu' && error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
+          {section === 'menu' && notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}
+          <button className="account-menu-signout" type="button" onClick={() => void signOut()}><AccountIcon name="logout" />退出登录</button>
         </div>
-      </header>
+      </nav>
+      <main className="account-detail">
+      {section !== 'settings' && <header className="account-detail-header">
+        <button className="account-menu-back" type="button" aria-label="返回账户菜单" onClick={() => setSection('menu')}>‹</button>
+        {section === 'security' && securityPane !== 'overview' && <button className="account-detail-back" type="button" aria-label="返回安全选项" onClick={leaveSecurityPane}>‹</button>}
+        <h2 tabIndex={-1}>{section === 'profile' ? '个人资料' : section === 'ai' ? 'AI 模型服务' : securityPane === 'overview' ? '账户安全' : securityPane === 'password' ? '修改密码' : securityPane === 'sessions' ? '设备与会话' : securityPane === 'delete' ? '注销账户' : '访客账户迁移'}</h2>
+        <button className="account-close" type="button" aria-label="关闭账户设置" onClick={onClose ?? (() => navigate('/'))}>×</button>
+      </header>}
+      {settingsMounted && <div className="account-settings-host" hidden={section !== 'settings'}><SettingsPanel accountError={error} accountNotice={notice} backLabel={settingsReturnSection === 'menu' ? '返回账户菜单' : '返回上一页'} onClose={leaveSettings} onCloseAccount={onClose ?? (() => navigate('/'))} onDraftStateChange={handleSettingsDraft} /></div>}
+      <div className="account-popup-body" hidden={section === 'settings'}>
+      {section !== 'menu' && error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
+      {section !== 'menu' && notice && <p className="auth-notice account-popup-message" role="status">{notice}</p>}
 
-      {error && <p className="auth-error" role="alert">{error}</p>}
-      {notice && <p className="auth-notice" role="status">{notice}</p>}
+      <section className="auth-card account-profile-card" hidden={section !== 'profile'}>
+        <div className="account-profile-row account-avatar-row"><div><strong>头像</strong><span className="account-avatar account-profile-avatar" aria-hidden="true">{(avatarPreview || avatarUrl) ? <img src={avatarPreview || avatarUrl || undefined} alt="" /> : displayInitial}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" disabled={avatarBusy} onClick={() => avatarInputRef.current?.click()}>修改头像</button>}</div>
+        {!session?.user.isAnonymous && <section className="account-avatar-editor" aria-label="头像设置">
+          <input ref={avatarInputRef} className="account-avatar-input" type="file" accept="image/jpeg,image/png,image/webp" aria-label="选择头像图片" onChange={(event) => { const file = event.currentTarget.files?.[0] ?? null; if (file && file.size > 2 * 1024 * 1024) { setError('头像文件不能超过 2 MiB。'); event.currentTarget.value = ''; return } setError(''); setAvatarFile(file); setAvatarPreview(file ? URL.createObjectURL(file) : null) }} />
+          {(avatarFile || avatarUrl) && <div className="account-avatar-actions">{avatarFile && <><button className="auth-primary" type="button" disabled={avatarBusy} onClick={() => void saveAvatar()}>{avatarBusy ? '正在保存…' : '保存头像'}</button><button className="account-inline-action" type="button" disabled={avatarBusy} onClick={() => { setAvatarFile(null); setAvatarPreview(null) }}>取消</button></>}{avatarUrl && <button className="account-inline-action" type="button" disabled={avatarBusy} onClick={() => void removeAvatar()}>恢复默认</button>}</div>}
+        </section>}
 
-      <section className="auth-card account-profile-card">
-        <div className="account-profile-hero">
-          <div className="account-avatar" aria-hidden="true">{displayInitial}</div>
-          <div className="account-profile-meta">
-            <h2>个人资料</h2>
-            <p className="account-display-name">
-              {session?.user.name || '访客'}{session?.user.isAnonymous ? ' · 访客账户' : ''}
-            </p>
-            {session?.user.email && !session.user.isAnonymous && (
-              <p className="account-email-line">
-                {session.user.email} · {session.user.emailVerified ? '已验证' : '未验证'}
-              </p>
-            )}
-          </div>
-        </div>
+        {editingName ? <form className="account-profile-row account-inline-edit" onSubmit={(event) => void updateName(event)}>
+          <label htmlFor="account-edit-name">昵称</label><input id="account-edit-name" aria-label="新昵称" autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          <button className="account-inline-action" aria-label="保存昵称" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '保存中…' : '保存'}</button><button className="account-inline-action" type="button" disabled={nameBusy} onClick={() => { setDisplayName(session?.user.name ?? ''); setEditingName(false) }}>取消</button>
+        </form> : <div className="account-profile-row"><div><strong>昵称</strong><span>{session?.user.name || (accountLoading ? '正在读取…' : '不可用')}</span></div><button disabled={!session} className="account-inline-action" type="button" onClick={() => setEditingName(true)}>编辑昵称</button></div>}
 
-        {identity && (
-          <div className="account-quota-strip">
-            <p className="auth-subtitle">
-              {identity.daily_ai_limit_enabled === true ? `今日 AI 使用 ${identity.daily_ai_calls_used} / ${identity.daily_ai_calls_limit} 次 · ` : ''}
-              文件占用 {(identity.storage_bytes_used / 1048576).toFixed(1)} / {(identity.storage_bytes_limit / 1048576).toFixed(1)} MB
-              {identity.anonymous_retention_days ? ` · 访客数据保留 ${identity.anonymous_retention_days} 天` : ''}
-            </p>
-            <div className="account-quota-bar" aria-hidden="true">
-              <span style={{ width: `${storagePct}%` }} />
-            </div>
-          </div>
-        )}
-
-        <div className="account-forms-grid">
-          <form className="auth-form" onSubmit={(event) => void updateName(event)}>
-            <label>
-              昵称
-              <input autoComplete="name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-            </label>
-            <button className="auth-primary" disabled={nameBusy || !displayName.trim()}>{nameBusy ? '正在保存…' : '保存昵称'}</button>
-          </form>
-
-          {session?.user.isAnonymous ? (
-            <div className="account-guest-note">
-              <p className="auth-subtitle">完成账户认领后可绑定邮箱。</p>
-            </div>
-          ) : (
-            <form className="auth-form" onSubmit={(event) => void changeEmail(event)}>
-              <label>
-                新邮箱
-                <input type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
-              </label>
-              <button className="auth-primary" disabled={emailBusy}>{emailBusy ? '正在发送…' : '验证并更改邮箱'}</button>
-              <p className="auth-subtitle">先确认当前邮箱，再验证新邮箱；验证完成前当前邮箱不会改变。</p>
-            </form>
-          )}
-        </div>
-
+        {session && !session.user.isAnonymous && editingEmail ? <form className="account-profile-row account-inline-edit" onSubmit={(event) => void changeEmail(event)}>
+          <label htmlFor="account-edit-email">电子邮箱</label><input id="account-edit-email" aria-label="新邮箱" aria-describedby="account-email-edit-hint" type="email" autoComplete="email" required maxLength={254} value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
+          <button className="account-inline-action" disabled={emailBusy}>{emailBusy ? '发送中…' : '继续'}</button><button className="account-inline-action" type="button" disabled={emailBusy} onClick={() => { setNewEmail(''); setEditingEmail(false) }}>取消</button>
+        </form> : <div className="account-profile-row"><div><strong>电子邮箱</strong><span className="account-email-value"><span className="account-email-address">{session?.user.isAnonymous ? '访客账户尚未绑定邮箱' : session?.user.email || '—'}</span>{session && !session.user.isAnonymous && <small className={session.user.emailVerified ? 'account-email-verified' : 'account-email-unverified'}>{session.user.emailVerified ? '已验证' : '尚未验证'}</small>}</span></div>{session && !session.user.isAnonymous && <button className="account-inline-action" type="button" onClick={() => setEditingEmail(true)}>更换邮箱</button>}</div>}
+        {editingEmail && <p className="account-inline-edit-hint" id="account-email-edit-hint">需先确认当前邮箱，再验证新邮箱；验证完成前原邮箱保持有效。</p>}
         {session?.user.email && !session.user.isAnonymous && !session.user.emailVerified && (
           <button className="auth-secondary" type="button" disabled={verificationBusy} onClick={() => void resendVerification()}>
             {verificationBusy ? '正在发送…' : '重新发送验证验证码'}
           </button>
         )}
 
-        <div className="account-signout-row">
-          <button className="auth-danger" type="button" onClick={() => void signOut()}>退出登录</button>
-        </div>
+
       </section>
 
-      <div className="account-two-col">
-        <section className="auth-card">
-          <h2>登录会话</h2>
+      {section === 'ai' && <UserAIProvidersPanel onDraftStateChange={handleAiDraft} />}
+
+      {section === 'security' && securityPane === 'overview' && <section className="account-security-overview" aria-label="账户安全">
+        <div className="account-security-group">
+          <h3>登录与安全</h3>
+          <button className="account-security-entry" type="button" disabled={!session} onClick={() => setSecurityPane('password')}>
+            <AccountIcon name="password" />
+            <span className="account-security-copy"><strong>修改密码</strong><small>更新登录密码以保护账户安全</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>
+          <button className="account-security-entry" type="button" onClick={() => setSecurityPane('sessions')}>
+            <AccountIcon name="device" />
+            <span className="account-security-copy"><strong>设备与会话</strong><small>{sessionsState === 'loading' ? '正在读取会话…' : sessionsState === 'error' ? '会话读取失败' : `${sessions.length} 个有效登录`}</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+        <div className="account-security-group">
+          <h3>账户管理</h3>
+          {(session?.user.isAnonymous || claimPreview || pendingClaim) && <button className="account-security-entry account-claim-entry" type="button" onClick={() => setSecurityPane('claim')}>
+            <AccountIcon name="claim" />
+            <span className="account-security-copy"><strong>访客账户迁移</strong><small>将访客账户的学习数据迁移到正式账户</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>}
+          <button className="account-security-entry account-delete-entry" type="button" disabled={!session} onClick={() => { setDeletionConfirmed(false); setSecurityPane('delete') }}>
+            <AccountIcon name="delete" />
+            <span className="account-security-copy"><strong>注销账户</strong><small>了解风险并申请注销</small></span>
+            <span className="account-security-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </section>}
+      {section === 'security' && securityPane === 'sessions' && <div className="account-sessions-panel">
+        <p className="account-sessions-intro">查看当前账户的有效登录状态。撤销后，对应登录需要重新验证。</p>
+        <section aria-label="有效登录列表">
           <ul className="auth-session-list">
-            {sessions.map((item) => (
+            {[...sessions].sort((left, right) => Number(right.id === session?.session.id) - Number(left.id === session?.session.id)).map((item) => (
               <li key={item.id} className={item.id === session?.session.id ? 'auth-session-current' : undefined}>
-                <span>
-                  {item.id === session?.session.id ? '当前设备 · ' : ''}
-                  创建于 {new Date(item.createdAt).toLocaleString()}
-                  <br />
-                  到期于 {new Date(item.expiresAt).toLocaleString()}
+                <span className="account-session-info">
+                  <strong>{item.id === session?.session.id ? '当前登录' : '其他登录'}</strong>
+                  <small>{item.id === session?.session.id ? '此浏览器正在使用' : sessionDeviceLabel(item.userAgent)}</small>
+                  <small>登录时间　{new Date(item.createdAt).toLocaleString()}</small>
+                  <small>有效至　{new Date(item.expiresAt).toLocaleString()}</small>
                 </span>
-                <button type="button" onClick={() => void revoke(item.id)}>撤销</button>
+                <button type="button" aria-label="撤销此登录" onClick={() => void revoke(item.id)}>退出</button>
               </li>
             ))}
           </ul>
-          {sessions.length === 0 && <p className="auth-subtitle">暂无会话信息</p>}
+          {sessionsState === 'loading' && <p className="auth-subtitle">正在读取会话…</p>}
+          {sessionsState === 'error' && <p className="auth-subtitle">会话读取失败</p>}
+          {sessionsState === 'ready' && sessions.length === 0 && <p className="auth-subtitle">暂无会话信息</p>}
           <div className="account-session-actions">
-            <button className="auth-secondary" type="button" onClick={() => void revokeOtherSessions()}>退出其他设备</button>
-            <button className="auth-danger" type="button" onClick={() => void revokeAllSessions()}>退出所有设备</button>
+            <button className="auth-secondary" type="button" disabled={!session || sessionsState !== 'ready'} onClick={() => void revokeOtherSessions()}>退出其他设备</button>
+            <button className="auth-danger" type="button" disabled={!session || sessionsState !== 'ready'} onClick={() => void revokeAllSessions()}>退出所有设备</button>
           </div>
         </section>
 
-        <section className="auth-card">
-          <h2>修改密码</h2>
-          {session?.user.isAnonymous ? (
-            <p className="auth-subtitle">访客账户尚未设置密码。完成安全的账户认领后可设置密码。</p>
-          ) : (
+      </div>}
+      {section === 'security' && securityPane === 'password' && <section className="auth-card account-security-card">
+        {!session ? <p className="auth-subtitle">账户信息尚未加载。</p> : session.user.isAnonymous ? <p className="auth-subtitle">访客账户尚未设置登录密码。</p> : (
             <form className="auth-form" onSubmit={(event) => void changePassword(event)}>
               <label>
                 当前密码
@@ -1048,14 +1249,18 @@ export function AccountPage() {
                 新密码
                 <input type="password" autoComplete="new-password" minLength={8} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
               </label>
-              <button className="auth-primary">更新密码并退出其他设备</button>
+              <button className="auth-primary" disabled={passwordBusy}>{passwordBusy ? '正在更新…' : '更新密码并退出其他设备'}</button>
             </form>
-          )}
-        </section>
-      </div>
+        )}
+      </section>}
 
-      <section className="auth-card account-security-card">
-        <h2>账户安全</h2>
+      {section === 'security' && securityPane === 'delete' && <section className="account-delete-confirm">
+        <p>注销后将停用当前账户，并清理可删除的关联数据；此操作不可撤销。</p>
+        <label className="auth-delete-confirm"><input type="checkbox" checked={deletionConfirmed} onChange={(event) => setDeletionConfirmed(event.target.checked)} />我已了解注销风险</label>
+        <button className="auth-danger" type="button" disabled={!session || claimBusy || !deletionConfirmed} onClick={() => void deleteAccount()}>{claimBusy ? '正在提交注销…' : '申请注销账户'}</button>
+      </section>}
+
+      {section === 'security' && securityPane === 'claim' && <section className="auth-card account-security-card">
         {claimStatus && (
           <p className={claimStatus === 'completed' ? 'auth-notice' : claimStatus === 'blocked' ? 'auth-error' : 'auth-subtitle'} role="status">
             账户迁移状态：{({ pending: '已提交，等待处理', frozen: '访客账户已冻结', transferring: '正在转移资源', reconciled: '正在核对迁移结果', completed: '迁移完成', failed_retryable: '迁移遇到暂时问题，系统将自动重试', blocked: '迁移失败，账户已冻结，数据仍保留' } as Record<string, string>)[claimStatus] ?? claimStatus}
@@ -1089,18 +1294,11 @@ export function AccountPage() {
             </div>
           </>
         ) : (
-          <p className="auth-subtitle">账户注销将冻结当前身份、撤销登录会话并清理归属资源。如遇无法安全清理的数据，账户将保持冻结且数据保留。</p>
+          <p className="auth-subtitle">当前没有可确认的访客账户迁移。</p>
         )}
-        {session && (
-          <div className="account-danger-zone">
-            <label className="auth-delete-confirm">
-              <input type="checkbox" checked={deletionConfirmed} onChange={(event) => setDeletionConfirmed(event.target.checked)} />
-              我已了解账户数据将被清理，且无法撤销。
-            </label>
-            <button className="auth-danger" type="button" disabled={claimBusy || !deletionConfirmed} onClick={() => void deleteAccount()}>{claimBusy ? '正在提交注销…' : '注销并删除账户数据'}</button>
-          </div>
-        )}
-      </section>
+      </section>}
+      </div>
+      </main>
     </section>
   )
 }

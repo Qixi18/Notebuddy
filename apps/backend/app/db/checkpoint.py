@@ -112,6 +112,12 @@ def validate_asset_key(key: str) -> None:
         raise ValueError(f"Unsafe Asset storage key: {key}")
 
 
+def validate_avatar_key(key: str) -> None:
+    canonical_backup_path(key)
+    if not re.fullmatch(r"[0-9a-f]{32}\.webp", key):
+        raise ValueError(f"Unsafe profile avatar storage key: {key}")
+
+
 def backup_file_path(root: Path, name: str) -> Path:
     canonical_backup_path(name)
     if root.is_symlink() or root.is_junction():
@@ -144,6 +150,7 @@ def backup_payload(manifest: dict) -> dict[str, dict]:
     for group, key, prefix, validate in (
         ("originals", "name", "originals/", validate_original_name),
         ("assets", "key", "", validate_asset_key),
+        ("avatars", "key", "profile-avatars/", validate_avatar_key),
     ):
         seen: set[str] = set()
         for section in (group, f"unavailable_{group}"):
@@ -179,7 +186,8 @@ def backup_payload(manifest: dict) -> dict[str, dict]:
 
 
 def backup_is_complete(manifest: dict) -> bool:
-    return not (manifest.get("unavailable_originals") or manifest.get("unavailable_assets"))
+    return not (manifest.get("unavailable_originals") or manifest.get("unavailable_assets")
+                or manifest.get("unavailable_avatars"))
 
 
 def copy_backup_file(source, destination: Path, *, limit: int) -> tuple[str, int]:
@@ -219,6 +227,7 @@ def staged_backup_directory(destination: Path, *, allow_empty: bool = False):
 
 def stage_referenced_files(
     data_dir: Path, staging: Path, names: list[str], keys: list[str], legacy_attachments: set[str],
+    avatar_keys: list[str] | None = None,
 ) -> dict:
     originals = {}
     assets = {}
@@ -228,9 +237,13 @@ def stage_referenced_files(
     for key in keys:
         validate_asset_key(key)
         assets[key] = key
-    targets = dict.fromkeys((*originals, *assets))
+    avatars = {}
+    for key in avatar_keys or []:
+        validate_avatar_key(key)
+        avatars[f"profile-avatars/{key}"] = key
+    targets = dict.fromkeys((*originals, *assets, *avatars))
     validate_backup_paths(("manifest.json", "database.dump", *targets))
-    result = {"originals": [], "assets": [], "unavailable_originals": [], "unavailable_assets": []}
+    result = {"originals": [], "assets": [], "avatars": [], "unavailable_originals": [], "unavailable_assets": [], "unavailable_avatars": []}
     remaining = MAX_EXPANDED_BYTES - (staging / "database.dump").stat().st_size
     if remaining < 0:
         raise ValueError("Backup expanded size exceeds the limit")
@@ -240,7 +253,7 @@ def stage_referenced_files(
         if not source.is_file() and path in legacy_attachments:
             source = backup_file_path(data_dir, f"notebook-attachments/{parts[1]}/{parts[3]}")
         entries = [(group, field, values[path]) for group, field, values in (
-            ("originals", "name", originals), ("assets", "key", assets),
+            ("originals", "name", originals), ("assets", "key", assets), ("avatars", "key", avatars),
         ) if path in values]
         if not source.is_file():
             for group, field, name in entries:
@@ -272,8 +285,11 @@ def create_checkpoint(data_dir: Path, destination: Path, *, database_url: str | 
             names = sorted(referenced_original_names(connection))
             legacy_attachments = referenced_legacy_attachment_keys(connection)
             asset_keys = sorted(referenced_asset_keys(connection) | legacy_attachments)
+            avatar_keys = sorted(row[0] for row in connection.execute(
+                "SELECT storage_key FROM user_profile_avatars ORDER BY storage_key",
+            ))
             pg_dump_custom(dsn, dump, schema=schema, snapshot=snapshot)
-            payload = stage_referenced_files(data_dir, staging, names, asset_keys, legacy_attachments)
+            payload = stage_referenced_files(data_dir, staging, names, asset_keys, legacy_attachments, avatar_keys)
         manifest = {
             "format": 2,
             "database_format": "postgresql-custom-v1",

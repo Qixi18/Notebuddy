@@ -232,6 +232,9 @@ def _collect_db_metadata(connection: psycopg.Connection) -> dict[str, Any]:
         "courses": [{"id": row[0], "name": row[1]} for row in courses],
         "original_refs": sorted(referenced_original_names(connection)),
         "asset_refs": sorted(referenced_asset_keys(connection) | legacy_attachments),
+        "avatar_refs": sorted(row[0] for row in connection.execute(
+            "SELECT storage_key FROM user_profile_avatars ORDER BY storage_key",
+        )),
         "legacy_attachments": legacy_attachments,
     }
 
@@ -332,6 +335,7 @@ def create_backup_archive(data_dir: Path, destination: Path, *, course_id: str |
         metadata = _snapshot_database(root, course_id)
         payload = stage_referenced_files(
             data_dir, root, metadata["original_refs"], metadata["asset_refs"], metadata.pop("legacy_attachments"),
+            metadata.pop("avatar_refs", []),
         )
         dump = root / "database.dump"
         manifest = {
@@ -379,7 +383,10 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[dict[str, Any], dict[str, 
     payload = backup_payload(manifest)
     for references, available, key in (
         ("original_refs", "originals", "name"), ("asset_refs", "assets", "key"),
+        ("avatar_refs", "avatars", "key"),
     ):
+        if available == "avatars" and references not in manifest:
+            continue  # Older v3 packages predate account profile media.
         refs = manifest.get(references)
         if not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs):
             raise ValueError(f"Invalid backup manifest references: {references}")
@@ -392,6 +399,7 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[dict[str, Any], dict[str, 
 def _package_files(manifest: dict) -> dict[str, str]:
     result = {f"originals/{item['name']}": f"originals/{item['name']}" for item in manifest.get("originals", [])}
     result.update({f"resources/{item['key']}": item["key"] for item in manifest.get("assets", [])})
+    result.update({f"profile-avatars/{item['key']}": f"profile-avatars/{item['key']}" for item in manifest.get("avatars", [])})
     return result
 
 
@@ -520,6 +528,7 @@ def _preview_result(manifest: dict, errors: list[str], conflicts: list[str]) -> 
         "original_count": len(originals),
         "assets": assets,
         "asset_count": len(assets),
+        "avatar_count": len(manifest.get("avatars", [])),
         "unavailable_originals": manifest.get("unavailable_originals", []),
         "unavailable_assets": manifest.get("unavailable_assets", []),
         "total_bytes": sum(item["bytes"] for item in (*originals, *assets)),

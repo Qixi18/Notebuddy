@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import type {
@@ -11,12 +11,14 @@ import type {
 } from '../types'
 import type { ConversationState } from '../features/conversation/useConversation'
 import { NotebookBridgeProvider } from '../features/notebook-editor/NotebookBridge'
-import { SettingsPanel } from './SettingsPanel'
+import { ConfirmDialog } from './ConfirmDialog'
 import { NotebookNavigationGuard } from '../features/notebook-workspace/NotebookNavigationGuard'
 import { useAssistantDockController } from '../features/assistant/useAssistantDockController'
 import { readStorage } from '../utils/safeStorage'
 import type { SidebarNavId } from '../features/navigation/sidebarNav'
 import { AppSidebar } from './AppSidebar'
+import { AccountPage } from '../features/auth/AuthPages'
+import { preloadForSidebarNav } from '../features/navigation/routePreload'
 
 const AssistantDock = lazy(() => import('../features/assistant/AssistantDock').then((module) => ({ default: module.AssistantDock })))
 
@@ -98,16 +100,42 @@ export function AppLayout() {
   const { courseId, courses, conversationCourseId, error, setError, documentDirty, setDocumentDirty } = useWorkspace()
   const navigate = useNavigate()
   const location = useLocation()
-  const isHome = location.pathname === '/'
+  const isHome = location.pathname === '/' || location.pathname === '/account'
   const isForest = location.pathname === '/forest'
   const isAssistantPage = location.pathname.endsWith('/assistant')
+  const isRecyclePage = location.pathname === '/recycle'
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readStorage('notebuddy.sidebar-collapsed') === 'true')
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [accountInitialSection, setAccountInitialSection] = useState<'menu' | 'settings'>('menu')
+  const accountDraft = useRef({ dirty: false, saving: false })
+  const updateAccountDraft = useCallback((dirty: boolean, saving: boolean) => { accountDraft.current = { dirty, saving } }, [])
+  const accountRoute = location.pathname === '/account'
+  const accountVisible = accountOpen || accountRoute
+  useEffect(() => {
+    if (!accountVisible) return
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      // A nested account dialog (AI provider editor/chooser) owns Escape until it closes itself.
+      if (document.querySelector('[data-account-inner-dialog]')) return
+      closeAccount()
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [accountVisible, accountRoute, navigate])
+  function closeAccount() {
+    if (accountDraft.current.saving) return
+    if (accountDraft.current.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？')) return
+    accountDraft.current = { dirty: false, saving: false }
+    setAccountOpen(false)
+    if (accountRoute) navigate('/', { replace: true })
+  }
+  const [assistantNoCourseConfirm, setAssistantNoCourseConfirm] = useState(false)
   const dock = useAssistantDockController()
   const wakeButton = useRef<HTMLButtonElement>(null)
-  /* 答疑页本身就是完整助手，此处再挂一个紧凑抽屉纯属重复，故该页整页不提供悬浮球与抽屉；
-     其余页面（含首页、知识森林）全局常驻 */
-  const dockSupported = !isAssistantPage
+  /* 答疑页本身就是完整助手，此处再挂一个紧凑抽屉纯属重复；回收站只做恢复/彻底删除，
+     桌宠拿不到该页的课程或笔记上下文，故这两页不提供悬浮球与抽屉。
+     其余页面（含首页、知识森林）全局常驻；此处只控制显示，不改 dock.open，离开后原样恢复。 */
+  const dockSupported = !isAssistantPage && !isRecyclePage
   const showAssistantDock = dockSupported && dock.open
 
   function closeAssistantDock() {
@@ -131,11 +159,11 @@ export function AppLayout() {
         // 与悬浮坞同一课程落点（URL 课程 → 最近访问 → 第一门）：跳到与 dock 会话
         // 相同的课程，否则 useConversation 会因课程参数变化重置、中止进行中的流。
         const target = conversationCourseId ?? courses[0]?.id
-        navigateToPage(target ? featurePath(target, 'assistant') : '/courses')
+        if (target) navigateToPage(featurePath(target, 'assistant'))
+        else setAssistantNoCourseConfirm(true)
         return
       }
-      case 'settings': setSettingsOpen(true); return
-      case 'account': navigateToPage('/account'); return
+      case 'account': setAccountInitialSection('menu'); setAccountOpen(true); return
     }
   }
 
@@ -148,6 +176,7 @@ export function AppLayout() {
     >
       <AppSidebar collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed}
         onNavigate={handleNav}
+        onPrefetch={preloadForSidebarNav}
         onCreateCourse={() => navigate('/courses', { state: { openCreateCourse: true } })}
         onCreateNote={() => navigate('/courses', { state: { openCreateNote: true } })} />
 
@@ -158,7 +187,7 @@ export function AppLayout() {
             <button onClick={() => setError(undefined)} aria-label="关闭提示">×</button>
           </div>
         )}
-        <Outlet context={() => setSettingsOpen(true)} />
+        <Outlet context={() => { setAccountInitialSection('settings'); setAccountOpen(true) }} />
       </main>
       {showAssistantDock && <Suspense fallback={null}><AssistantDock
         width={dock.width}
@@ -179,7 +208,16 @@ export function AppLayout() {
         <img className="assistant-fab-icon" src="/assets/pet/wake-portrait.png" alt="" width="54" height="54" draggable={false} />
         <span className="assistant-fab-label" aria-hidden="true">唤醒桌宠</span>
       </button>}
-      {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
+      {accountVisible && <div className="account-popup-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : accountInitialSection} onClose={closeAccount} onDraftStateChange={updateAccountDraft} /></div>}
+      {assistantNoCourseConfirm && <ConfirmDialog
+        eyebrow="AI 答疑"
+        title="暂无课程"
+        description="答疑需要先有一门课程。前往课程页面创建课程后，即可使用 AI 答疑。"
+        confirmLabel="前往课程"
+        cancelLabel="暂不"
+        onConfirm={() => { setAssistantNoCourseConfirm(false); navigateToPage('/courses') }}
+        onCancel={() => setAssistantNoCourseConfirm(false)}
+      />}
       <NotebookNavigationGuard dirty={documentDirty} onDiscard={() => setDocumentDirty(false)} />
     </div>
     </NotebookBridgeProvider>

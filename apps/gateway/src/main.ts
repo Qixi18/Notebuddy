@@ -377,7 +377,7 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
     try {
       const sessions = await auth.api.listSessions({ headers: fromNodeHeaders(req.headers) })
       res.setHeader('Cache-Control', 'no-store')
-      res.json(sessions.map(({ id, createdAt, expiresAt }) => ({ id, createdAt, expiresAt })))
+      res.json(sessions.map(({ id, createdAt, expiresAt, userAgent }) => ({ id, createdAt, expiresAt, userAgent })))
     } catch (error) {
       const status = authSessionFailureStatus(error)
       console.error('[gateway] failed to list account sessions:', status)

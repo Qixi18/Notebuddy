@@ -1,22 +1,37 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 
 import { api } from '../../../api'
-import type { Material, NotebookGenerationJob, NotebookUploadBatch } from '../../../types'
+import type {
+  Material, NotebookGenerationJob, NotebookGenerationOptions, NotebookUploadBatch,
+} from '../../../types'
 import type { DocumentRefreshResult } from './useNotebookDocument'
 
 export type UploadProgressPhase = 'uploading' | 'parsing' | 'generating' | 'refreshing' | 'complete' | 'complete-protected' | 'failed'
 export type UploadProgressErrorKind = 'upload' | 'parse' | 'generation' | 'refresh'
 const UNSAVED_GENERATION_MESSAGE = '当前有未保存的本地编辑，已保留草稿；保存后可重新载入最新内容。'
 
+export type GenerationSummary = {
+  newCount?: number
+  extendCount?: number
+  skipCount?: number
+  firstNewBlockId?: string
+  addedBlockCount?: number
+  autoGenerate: boolean
+}
+
 export type UploadProgressState = {
   phase: UploadProgressPhase
   batchId?: string
+  jobId?: string
   fileNames: string[]
   message?: string
   errorKind?: UploadProgressErrorKind
+  needsSettings?: boolean
+  autoGenerate?: boolean
+  summary?: GenerationSummary
 }
 
-export function uploadBatchFailureMessage(batch: NotebookUploadBatch): { message: string; errorKind: UploadProgressErrorKind } {
+export function uploadBatchFailureMessage(batch: NotebookUploadBatch): { message: string; errorKind: UploadProgressErrorKind; needsSettings?: boolean } {
   const parseFailures = batch.inputs.filter((input) => input.status === 'parse_failed').length
   const generationFailures = batch.inputs.filter((input) => input.status === 'generation_failed').length
   const failed = batch.inputs.filter((input) => ['parse_failed', 'generation_failed'].includes(input.status))
@@ -36,11 +51,13 @@ export function uploadBatchFailureMessage(batch: NotebookUploadBatch): { message
     ? `${parseFailures} 份资料解析失败，${generationFailures} 份笔记生成失败。`
     : parseFailures ? `${parseFailures} 份资料解析失败。`
       : generationFailures ? `${generationFailures} 份笔记生成失败。` : '部分资料未能处理完成。'
+  const needsSettings = failed.some(input => input.error_code === 'budget_config_missing' || input.error_code === 'model_not_configured')
   const nextStep = failed.some(input => input.error_code === 'budget_config_missing')
     ? '请先在设置中补齐模型价格与汇率，再重试。' : '可重试失败项。'
   return {
     message: `${summary}${nextStep}${reasons.length ? ` 原因：${reasons.join('；')}` : ''}`,
     errorKind: parseFailures || !generationFailures ? 'parse' : 'generation',
+    needsSettings,
   }
 }
 
@@ -83,14 +100,26 @@ export function useNotebookGeneration({
 
   const uploadBatchGenerationJobIds = uploadBatch?.generation_jobs.map((job) => job.id).join('|') ?? ''
 
-  const finishUploadProgress = useCallback((batchId: string, message?: string, protectedEdits = false) => {
-    setUploadProgress((current) => current?.batchId === batchId
-      ? { ...current, phase: protectedEdits ? 'complete-protected' : 'complete', ...(message ? { message } : {}) }
+  const finishUploadProgress = useCallback((
+    matchId: string,
+    message?: string,
+    protectedEdits = false,
+    summary?: GenerationSummary,
+  ) => {
+    setUploadProgress((current) => (current?.batchId === matchId || current?.jobId === matchId)
+      ? {
+        ...current,
+        phase: protectedEdits ? 'complete-protected' : 'complete',
+        ...(message ? { message } : {}),
+        ...(summary ? { summary } : {}),
+      }
       : current)
     if (uploadProgressTimerRef.current) window.clearTimeout(uploadProgressTimerRef.current)
+    // Keep protected edits notice visible until user saves & reloads or dismisses.
+    if (protectedEdits) return
     uploadProgressTimerRef.current = window.setTimeout(() => {
-      setUploadProgress((current) => current?.batchId === batchId ? null : current)
-    }, 1800)
+      setUploadProgress((current) => (current?.batchId === matchId || current?.jobId === matchId) ? null : current)
+    }, 8000)
   }, [])
 
   useEffect(() => () => {
@@ -183,14 +212,39 @@ export function useNotebookGeneration({
     if (!batch || batch.status !== 'completed' || !uploadBatchId || batch.id !== uploadBatchId) return
     if (uploadCompletionStartedRef.current === batch.id) return
     uploadCompletionStartedRef.current = batch.id
+    const autoGenerate = batch.auto_generate !== false
+    if (!autoGenerate) {
+      void refreshCurrentMaterials().catch(() => undefined)
+      finishUploadProgress(batch.id, '资料解析已完成。可随时从侧栏或「生成笔记」选择生成正文。', false, { autoGenerate: false })
+      return
+    }
+    const lastBatchJob = batch.generation_jobs.at(-1)
+    const plan = lastBatchJob?.plan ?? generationJob?.plan
     void onRefresh(batch.id).then((result) => {
-      if (result.status === 'protected') finishUploadProgress(batch.id, result.message, true)
-      else if (result.status === 'updated') finishUploadProgress(batch.id, result.message)
-      else setUploadProgress((current) => current?.batchId === batch.id
-        ? { ...current, phase: 'failed' as const, errorKind: 'refresh' as const, message: result.message }
-        : current)
+      if (result.status === 'protected') {
+        finishUploadProgress(batch.id, result.message, true, {
+          autoGenerate: true,
+          newCount: plan?.new_count,
+          extendCount: plan?.extend_count,
+          skipCount: plan?.skip_count,
+        })
+      } else if (result.status === 'updated') {
+        void reloadOutline().catch(() => undefined)
+        finishUploadProgress(batch.id, result.message, false, {
+          autoGenerate: true,
+          newCount: plan?.new_count,
+          extendCount: plan?.extend_count,
+          skipCount: plan?.skip_count,
+          firstNewBlockId: result.firstNewBlockId,
+          addedBlockCount: result.addedBlockCount,
+        })
+      } else {
+        setUploadProgress((current) => current?.batchId === batch.id
+          ? { ...current, phase: 'failed' as const, errorKind: 'refresh' as const, message: result.message }
+          : current)
+      }
     })
-  }, [finishUploadProgress, onRefresh, uploadBatch, uploadBatchId])
+  }, [finishUploadProgress, generationJob?.plan, onRefresh, refreshCurrentMaterials, reloadOutline, uploadBatch, uploadBatchId])
 
   /* 直接由生成任务触发的刷新（非上传批次）：生成完成后正文可能变新。 */
   useEffect(() => {
@@ -200,42 +254,89 @@ export function useNotebookGeneration({
       void api.getNotebookGenerationJob(notebookId, generationJob.id).then(async (job) => {
         if (!active) return
         setGenerationJob(job)
+        const trackedByUploadBatch = uploadBatchGenerationJobIds.split('|').includes(job.id)
+        if (job.status === 'failed' && !trackedByUploadBatch) {
+          setUploadProgress((current) => current?.jobId === job.id ? {
+            ...current,
+            phase: 'failed',
+            errorKind: 'generation',
+            message: job.error_message || '学习笔记生成失败，可重试。',
+            needsSettings: job.error_code === 'budget_config_missing' || job.error_code === 'model_not_configured',
+          } : current)
+          return
+        }
+        if (job.status === 'cancelled' && !trackedByUploadBatch) {
+          setUploadProgress((current) => current?.jobId === job.id ? null : current)
+          onNotice('已取消生成任务。')
+          return
+        }
         if (job.status === 'completed' && generationJob.status !== 'completed') {
-          const trackedByUploadBatch = uploadBatchGenerationJobIds.split('|').includes(job.id)
+          if (!trackedByUploadBatch) {
+            const refreshed = await onRefresh(job.id)
+            if (refreshed.status === 'protected') {
+              onNotice(`学习笔记已生成。${UNSAVED_GENERATION_MESSAGE}`)
+              finishUploadProgress(job.id, UNSAVED_GENERATION_MESSAGE, true, {
+                autoGenerate: true,
+                newCount: job.plan?.new_count,
+                extendCount: job.plan?.extend_count,
+                skipCount: job.plan?.skip_count,
+              })
+              return
+            }
+            if (refreshed.status === 'updated') {
+              void reloadOutline().catch(() => undefined)
+              finishUploadProgress(job.id, '学习笔记已生成并写入正文。', false, {
+                autoGenerate: true,
+                newCount: job.plan?.new_count,
+                extendCount: job.plan?.extend_count,
+                skipCount: job.plan?.skip_count,
+                firstNewBlockId: refreshed.firstNewBlockId,
+                addedBlockCount: refreshed.addedBlockCount,
+              })
+              return
+            }
+            onNotice('AI 已完成；正文刷新失败，请手动重新加载页面。')
+            return
+          }
           /* 有未保存修改时保留草稿：这是「后台生成不能覆盖用户正在写的内容」的硬边界。 */
           const outcome = await refreshIfNewer()
           if (outcome === 'dirty') {
             const message = UNSAVED_GENERATION_MESSAGE
             onNotice(`学习笔记已生成。${message}`)
-            if (trackedByUploadBatch && uploadBatch?.id) finishUploadProgress(uploadBatch.id, message, true)
+            if (uploadBatch?.id) finishUploadProgress(uploadBatch.id, message, true)
             return
           }
-          if (outcome === 'updated' && !trackedByUploadBatch) onNotice('AI 补充内容已追加到正式正文。')
-          if (outcome === 'failed' && !trackedByUploadBatch) onNotice('AI 已完成；正文刷新失败，请手动重新加载页面。')
         }
       }).catch((cause: unknown) => {
         if (active) setGenerationError(cause instanceof Error ? cause.message : '生成状态读取失败')
       })
     }, 1500)
     return () => { active = false; window.clearInterval(timer) }
-  }, [finishUploadProgress, generationJob?.id, generationJob?.status, notebookId, onNotice, refreshIfNewer, uploadBatch?.id, uploadBatchGenerationJobIds])
+  }, [finishUploadProgress, generationJob?.id, generationJob?.status, notebookId, onNotice, onRefresh, refreshIfNewer, reloadOutline, uploadBatch?.id, uploadBatchGenerationJobIds])
 
-  async function handleUploadMaterial(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? [])
-    event.target.value = ''
-    if (!files.length || isUnbound || !courseId || !notebookId) return
+  async function uploadFilesWithOptions(
+    files: File[],
+    options?: NotebookGenerationOptions & { allowDuplicate?: boolean },
+  ) {
+    if (!files.length || !notebookId) return false
+    if (!isUnbound && !courseId) return false
+    const autoGenerate = options?.auto_generate ?? true
+    const duplicateAllowed = options?.allowDuplicate ?? allowDuplicateUploads
     if (uploadProgressTimerRef.current) window.clearTimeout(uploadProgressTimerRef.current)
     setUploadError(undefined)
-    setUploadProgress({ phase: 'uploading', fileNames: files.map((file) => file.name) })
+    setGenerationError(undefined)
+    setUploadProgress({ phase: 'uploading', fileNames: files.map((file) => file.name), autoGenerate })
     try {
       const batchId = crypto.randomUUID()
       const results: PromiseSettledResult<unknown>[] = []
       for (const file of files) {
+        const isImage = /\.(png|jpe?g)$/i.test(file.name) || /^image\/(png|jpeg)$/i.test(file.type)
         const lectureTitle = file.name.replace(/\.[^.]+$/, '').trim() || '新资料'
         try {
-          results.push({ status: 'fulfilled', value: await uploadMaterial(
-            file, lectureTitle, notebookId, '', allowDuplicateUploads, batchId,
-          ) })
+          const value = isUnbound || isImage
+            ? await api.uploadNotebookAsset(notebookId, file, batchId)
+            : await uploadMaterial(file, lectureTitle, notebookId, '', duplicateAllowed, batchId)
+          results.push({ status: 'fulfilled', value })
         } catch (reason) {
           results.push({ status: 'rejected', reason })
         }
@@ -244,40 +345,98 @@ export function useNotebookGeneration({
       const uploadedFiles = files.filter((_, index) => results[index]?.status === 'fulfilled')
       setAllowDuplicateUploads(false)
       if (uploadFailures < files.length) {
-        const submitting = api.closeNotebookUploadBatch(notebookId, batchId)
+        const closeOptions = (
+          !autoGenerate || options?.style || options?.custom_instruction?.trim()
+        ) ? {
+          auto_generate: autoGenerate,
+          style: options?.style,
+          custom_instruction: options?.custom_instruction,
+        } : undefined
+        const submitting = closeOptions
+          ? api.closeNotebookUploadBatch(notebookId, batchId, closeOptions)
+          : api.closeNotebookUploadBatch(notebookId, batchId)
         const refreshing = Promise.allSettled([refreshCurrentMaterials(), reloadOutline()])
         const batch = await submitting
         setUploadBatchId(batchId)
         setUploadBatch(batch)
         setUploadProgress({
           batchId,
+          autoGenerate,
           phase: batch.status === 'generating' ? 'generating' : batch.status === 'partial_failure' ? 'failed' : 'parsing',
           fileNames: uploadedFiles.map((file) => file.name),
           ...(uploadFailures ? { message: `${uploadedFiles.length} 份资料已上传，${uploadFailures} 份上传失败。` } : {}),
           ...(batch.status === 'partial_failure' ? uploadBatchFailureMessage(batch) : {}),
         })
         if (uploadFailures) setUploadError(`${uploadedFiles.length} 份资料已上传，${uploadFailures} 份上传失败。`)
-        // The batch is durable before refreshing either read-only projection.
         const projections = await refreshing
         if (projections.some(result => result.status === 'rejected')) {
           onNotice('资料已提交。列表暂时未刷新，后台处理会继续。')
         }
-      } else {
-        setUploadError('所选资料均未成功上传。')
-        setUploadProgress({ phase: 'failed', fileNames: files.map((file) => file.name), errorKind: 'upload', message: '所选资料均未成功上传。请重新选择文件后重试。' })
+        return true
       }
+      setUploadError('所选资料均未成功上传。')
+      setUploadProgress({ phase: 'failed', fileNames: files.map((file) => file.name), errorKind: 'upload', message: '所选资料均未成功上传。请重新选择文件后重试。' })
+      return false
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : '资料上传失败'
       setUploadError(message)
       setUploadProgress((current) => current?.phase === 'uploading'
         ? { ...current, phase: 'failed', errorKind: 'upload', message }
         : current)
+      return false
+    }
+  }
+
+  async function handleUploadMaterial(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (!files.length || isUnbound || !courseId || !notebookId) return
+    await uploadFilesWithOptions(files, { auto_generate: true, allowDuplicate: allowDuplicateUploads })
+  }
+
+  async function startManualGeneration(
+    assetIds: string[],
+    options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'>,
+    fileNames: string[] = [],
+  ) {
+    if (!notebookId || generationBusy) return false
+    setGenerationBusy(true)
+    setGenerationError(undefined)
+    try {
+      const job = await api.createNotebookGenerationJob(notebookId, assetIds, {
+        ...options,
+        idempotencyNonce: crypto.randomUUID(),
+      })
+      setGenerationJob(job)
+      setUploadProgress({
+        phase: 'generating',
+        jobId: job.id,
+        fileNames,
+        autoGenerate: true,
+        message: fileNames.length
+          ? `正在基于 ${fileNames.length} 份资料整理学习笔记…`
+          : '正在整理学习笔记…',
+      })
+      return true
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : '无法启动笔记生成任务'
+      setGenerationError(message)
+      return false
+    } finally {
+      setGenerationBusy(false)
     }
   }
 
   async function retryUploadProgress() {
     const progress = uploadProgress
     if (!progress || generationBusy) return
+    if (progress.jobId && !progress.batchId && progress.errorKind === 'generation') {
+      await retryGenerationJob()
+      setUploadProgress((current) => current && current.jobId === progress.jobId
+        ? { ...current, phase: 'generating', errorKind: undefined, message: '正在重新生成学习笔记…' }
+        : current)
+      return 'done' as const
+    }
     if (progress.errorKind === 'upload' || !progress.batchId) {
       setUploadProgress(null)
       return 'pick-file' as const
@@ -373,7 +532,8 @@ export function useNotebookGeneration({
   const pendingReadCount = uploadBatch?.inputs.filter(item => ['waiting_parse', 'parsing'].includes(item.status)).length ?? 0
 
   const generationStatusCoveredByToast = Boolean(
-    uploadProgress?.batchId && generationJob?.id && uploadBatchGenerationJobIds.split('|').includes(generationJob.id),
+    (uploadProgress?.batchId && generationJob?.id && uploadBatchGenerationJobIds.split('|').includes(generationJob.id))
+    || (uploadProgress?.jobId && generationJob?.id && uploadProgress.jobId === generationJob.id),
   )
 
   return {
@@ -382,6 +542,7 @@ export function useNotebookGeneration({
     uploadError, setUploadError, allowDuplicateUploads, setAllowDuplicateUploads,
     uploadCompletionStartedRef, uploadProgressTimerRef, uploadBatchGenerationJobIds,
     pendingReadCount, generationStatusCoveredByToast, relationsActive,
-    finishUploadProgress, handleUploadMaterial, retryUploadProgress, retryGenerationJob, cancelGenerationJob, retryRelationJob,
+    finishUploadProgress, uploadFilesWithOptions, startManualGeneration, handleUploadMaterial,
+    retryUploadProgress, retryGenerationJob, cancelGenerationJob, retryRelationJob,
   }
 }

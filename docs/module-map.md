@@ -48,6 +48,8 @@
 | `forest/`、`knowledge/` | 知识森林及知识关联的领域逻辑 | 基于课程、Notebook、目录和关系呈现/检索；不复制 Notebook 正文 |
 | `workers/` | 持久任务队列的后台执行入口及 Worker 实现 | 任务创建由 API/服务契约发起，异步执行不依赖浏览器进程存活 |
 | `parsers/` | 文件格式解析器及兼容适配 | 培养方案导入和离线评估使用本地解析器。Notebook 的资料 Worker 统一使用 DeepSeek 原文件直读 |
+
+个人账户设置由 `api/v1/user_account.py`、`services/user_account_settings.py` 与 `db/user_account_models.py` 协作：Provider 密钥版本化加密保存，头像经规范化后存入私有数据目录。Web 界面在 `features/auth/UserAIProvidersPanel.tsx` 与 `avatarStore.ts` 中实现；Gateway 已认证 principal 是用户隔离边界。
 | `core/` | 后端共享配置、通用错误和跨模块基础能力 | 仅放多个模块确实共享的基础设施，不作为业务杂物目录 |
 | `apps/backend/migrations_pg/`、`apps/backend/alembic_pg.ini` | 当前 PostgreSQL Alembic 迁移环境及版本 | 新迁移保持单向、可审查；在隔离数据库验证 |
 | `tests/` | 后端单元、集成、契约和边界测试 | 使用隔离临时数据；测试结果须对应明确代码基线和实际执行命令 |

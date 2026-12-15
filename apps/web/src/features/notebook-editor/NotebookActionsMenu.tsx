@@ -4,6 +4,8 @@ type NotebookAction = {
   label: string
   run: () => void
   disabled?: boolean
+  group?: string
+  shortcut?: string
 }
 
 export function NotebookActionsMenu({ actions }: { actions: NotebookAction[] }) {
@@ -78,12 +80,26 @@ export function NotebookActionsMenu({ actions }: { actions: NotebookAction[] }) 
     </button>
     {open && <div className="notebook-document-more-menu" id={menuId} role="menu" aria-label="笔记操作"
       ref={menuRef} onKeyDown={moveFocus}>
-      {actions.map(({ label, run, disabled }) => (
-        <button key={label} type="button" role="menuitem" tabIndex={-1} disabled={disabled} onClick={() => {
-          closeAndFocusTrigger()
-          run()
-        }}>{label}</button>
-      ))}
+      {actions.map(({ label, run, disabled, group, shortcut }, index) => {
+        const previousGroup = index > 0 ? actions[index - 1]?.group : undefined
+        const showGroupDivider = Boolean(group && group !== previousGroup)
+        return (
+          <div key={label} className="notebook-document-more-item">
+            {showGroupDivider && (
+              <div className="notebook-document-more-group" aria-hidden="true">
+                {group}
+              </div>
+            )}
+            <button type="button" role="menuitem" tabIndex={-1} disabled={disabled} onClick={() => {
+              closeAndFocusTrigger()
+              run()
+            }}>
+              <span>{label}</span>
+              {shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
+            </button>
+          </div>
+        )
+      })}
     </div>}
   </div>
 }

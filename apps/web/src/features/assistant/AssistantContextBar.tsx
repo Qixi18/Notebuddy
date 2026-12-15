@@ -15,7 +15,7 @@ export type ScopeNotebook = { id: string; title: string }
  * 学习目标不在这里设置：后端会按问题关键词自动推断（见 ai/discipline.py），
  * 界面恒定给一个默认值只会短路那条推断，已移除。
  */
-export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNotebookId, notebooks, onScopeChange, onSelectCourse, onSelectNotebook, summary, scopeMenuOpen, onScopeMenuChange, locked, lockHint, onLockedAttempt }: {
+export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNotebookId, notebooks, onScopeChange, onSelectCourse, onSelectNotebook, summary, scopeMenuOpen, onScopeMenuChange, locked, lockHint, onLockedAttempt, variant = 'inline', courseName }: {
   courses: Course[]
   scopeKind: 'global' | 'course' | 'notebook'
   scopeTargetId?: string
@@ -35,6 +35,10 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
   lockHint?: boolean
   /** 锁定态下点击范围 chip 的回调（弹出提示，而不是打开菜单） */
   onLockedAttempt?: () => void
+  /** scope-bar = 欢迎页顶部的深色课程条；inline = 对话页的普通 chip */
+  variant?: 'inline' | 'scope-bar'
+  /** scope-bar 变体右侧显示的课程名 */
+  courseName?: string
 }) {
   const [submenu, setSubmenu] = useState<'course' | 'notebook' | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -57,7 +61,7 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
   const label = scopeKind === 'global'
     ? '全局可查'
     : scopeKind === 'notebook'
-      ? `Notebook《${selectedNotebook?.title ?? '未选择'}》`
+      ? `笔记 · ${selectedNotebook?.title ?? '未选择'}`
       : '整门课程'
 
   function pick(kind: 'global' | 'course' | 'notebook') {
@@ -74,9 +78,9 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
   }
 
   return (
-    <div className="workspace-context" aria-label="提问上下文" ref={rootRef}>
+    <div className={`workspace-context${variant === 'scope-bar' ? ' is-scope-bar' : ''}`} aria-label="提问上下文" ref={rootRef}>
       <div className="workspace-chip workspace-scope">
-        <span>范围</span>
+        <span className="workspace-scope-icon" aria-hidden="true">{variant === 'scope-bar' ? '▤' : '范围'}</span>
         <button
           type="button"
           className={`workspace-scope-trigger${locked ? ' is-locked' : ''}`}
@@ -96,6 +100,10 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             : <span className="workspace-scope-caret" aria-hidden="true">▾</span>}
         </button>
 
+        {variant === 'scope-bar' && courseName && (
+          <span className="workspace-scope-course">{courseName}</span>
+        )}
+
         {lockHint && (
           <span className="workspace-scope-lock-hint" role="status">
             对话已开始回答，范围已锁定；点「＋新对话」可重新选择
@@ -107,29 +115,41 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             <button
               type="button"
               role="menuitemradio"
-              aria-checked={scopeKind === 'global'}
-              className={`workspace-scope-option${scopeKind === 'global' ? ' is-active' : ''}`}
-              onClick={() => pick('global')}
-            >全局可查</button>
-            <button
-              type="button"
-              role="menuitemradio"
+              aria-label="整门课程"
               aria-checked={scopeKind === 'course'}
               className={`workspace-scope-option${scopeKind === 'course' ? ' is-active' : ''}`}
               onClick={() => pick('course')}
-            >整门课程</button>
+            >
+              <span>整门课程</span>
+              <small aria-hidden="true">检索当前课程资料</small>
+            </button>
             {notebooks && onSelectNotebook ? (
               <button
                 type="button"
                 role="menuitemradio"
+                aria-label="指定笔记本"
                 aria-checked={scopeKind === 'notebook'}
                 className={`workspace-scope-option${scopeKind === 'notebook' ? ' is-active' : ''}`}
                 onClick={() => pick('notebook')}
-              >一本 Notebook（核验链）</button>
+              >
+                <span>指定笔记本</span>
+                <small aria-hidden="true">仅基于单本笔记核验</small>
+              </button>
             ) : null}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-label="全局可查"
+              aria-checked={scopeKind === 'global'}
+              className={`workspace-scope-option${scopeKind === 'global' ? ' is-active' : ''}`}
+              onClick={() => pick('global')}
+            >
+              <span>全局可查</span>
+              <small aria-hidden="true">跨所有课程检索</small>
+            </button>
             {submenu === 'course' && (
               <div className="workspace-scope-picker" role="menu">
-                <span className="workspace-scope-picker-title">锁定哪一门课程</span>
+                <span className="workspace-scope-picker-title">选择课程</span>
                 <div className="workspace-scope-picker-list">
                   {courses.map((course) => (
                     <button
@@ -144,7 +164,7 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             )}
             {submenu === 'notebook' && notebooks?.length ? (
               <div className="workspace-scope-picker" role="menu">
-                <span className="workspace-scope-picker-title">锁定哪一本 Notebook</span>
+                <span className="workspace-scope-picker-title">选择笔记本</span>
                 <div className="workspace-scope-picker-list">
                   {notebooks.map((item) => (
                     <button
@@ -159,7 +179,7 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
             ) : null}
             {submenu === 'notebook' && !notebooks?.length ? (
               <div className="workspace-scope-picker" role="menu">
-                <span className="workspace-scope-picker-title">这门课还没有 Notebook</span>
+                <span className="workspace-scope-picker-title">这门课还没有笔记本</span>
               </div>
             ) : null}
           </div>
@@ -168,12 +188,8 @@ export function AssistantContextBar({ courses, scopeKind, scopeTargetId, scopeNo
 
       {/* 锁定预告：首条消息发出后范围就定死，把约束前置到用户做选择的那一刻，
           而不是等他自己改了范围却被后端静默忽略时才提示。 */}
-      {!locked ? (
+      {!locked && variant !== 'scope-bar' ? (
         <span className="workspace-scope-lock-tip">首条消息后范围将锁定</span>
-      ) : null}
-
-      {scopeKind === 'notebook' ? (
-        <span className="workspace-context-summary">Notebook 范围：答案先读正文，再用原始资料核验</span>
       ) : null}
 
       {summary && (

@@ -25,11 +25,12 @@ function positionPanel(anchor: HTMLButtonElement, panel: HTMLDivElement) {
   panel.style.top = `${Math.max(margin, Math.min(top, height - offsetHeight - margin))}px`
 }
 
-export function ConversationContextMenu({ state, saving, error, onClose, onRename, onDelete, onConfirm }: {
+export function ConversationContextMenu({ state, saving, error, onClose, onAutoTitle, onRename, onDelete, onConfirm }: {
   state: ConversationMenuState
   saving: boolean
   error?: string
   onClose: () => void
+  onAutoTitle?: (id: string) => void
   onRename: (id: string, title: string) => void
   onDelete: () => void
   onConfirm: () => void
@@ -96,8 +97,14 @@ export function ConversationContextMenu({ state, saving, error, onClose, onRenam
   ) : (
     <div className="conversation-action-panel context-menu" ref={panelRef} role="menu" aria-label={`${title} 操作菜单`}>
       <div className="context-menu-title" title={title}>{title}</div>
-      <button type="button" ref={initialFocus} role="menuitem" onClick={() => onRename(state.id, state.title)}>重命名</button>
-      <button type="button" role="menuitem" className="context-menu-danger" onClick={onDelete}>删除会话</button>
+      {onAutoTitle && (
+        <button type="button" ref={initialFocus} role="menuitem" disabled={saving} onClick={() => onAutoTitle(state.id)}>
+          {saving ? 'AI 命名中…' : 'AI 自动命名'}
+        </button>
+      )}
+      <button type="button" ref={onAutoTitle ? undefined : initialFocus} role="menuitem" disabled={saving} onClick={() => onRename(state.id, state.title)}>重命名</button>
+      <button type="button" role="menuitem" className="context-menu-danger" disabled={saving} onClick={onDelete}>删除会话</button>
+      {error && <p className="modal-error" role="alert">{error}</p>}
     </div>
   ), document.body)
 }

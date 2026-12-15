@@ -5,7 +5,6 @@ export type SidebarNavId =
   | 'forest'
   | 'recycle'
   | 'assistant'
-  | 'settings'
   | 'account'
 
 export type SidebarNavItem = {
@@ -26,11 +25,10 @@ export const primaryNavItems: SidebarNavItem[] = [
 /** 底部固定区：与主导航用分隔线隔开。 */
 export const footerNavItems: SidebarNavItem[] = [
   { id: 'account', label: '账户', icon: '◎' },
-  { id: 'settings', label: '设置', icon: '⚙' },
 ]
 
 /**
- * 当前路由对应的侧边栏项。命令型入口（新建、设置）不会成为当前项。
+ * 当前路由对应的侧边栏项。命令型入口（新建）不会成为当前项。
  * 先判定更具体的路由，否则 /courses/:id/assistant 会同时命中「课程」与「答疑桌宠」。
  */
 export function resolveActiveNav(pathname: string): SidebarNavId | undefined {

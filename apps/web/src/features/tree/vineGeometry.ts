@@ -11,6 +11,9 @@ export type VineInput = {
   startTangent?: Point; endTangent?: Point;
   /** An optional clearance waypoint for a third tree in a triangular grove. */
   midpoint?: Point;
+  /** Multi-row forests cross the upper root line through a gap beside the lower crown. */
+  staggered?: boolean;
+  crossing?: Point;
   /** Root beds and course controls are hard no-cross areas for the whole stem. */
   routeExclusions?: VineExclusionZone[];
 };
@@ -20,7 +23,7 @@ export type RelationLeaf = {
   petiole: string; variant: number; hit: { center: Point; minScreenSize: 44; radius: number };
 };
 export type VineGeometry = {
-  id: string; order: number; curves: Cubic[]; centerline: string; outline: string;
+  id: string; order: number; secondary?: boolean; curves: Cubic[]; centerline: string; outline: string;
   grain: string[]; tendrils: string[]; leaves: RelationLeaf[];
   hit: { centerline: string; minScreenWidth: 44; fromT: number; toT: number };
 };
@@ -88,87 +91,235 @@ function clearCoursePanels(input: VineInput, curves: Cubic[], mid: Point): Cubic
   return hangingArc(input.start, input.end, p(mid.x, upperY));
 }
 
-/** The authored profiles reserve separate height bands, with unequal low points. */
-function vineCurves(input: VineInput): Cubic[] {
-  if(!input.id || !Number.isInteger(input.order) || input.order<0 || input.order>3) throw new RangeError('A vine requires an authored route profile (0–3).');
-  if(![input.start.x,input.start.y,input.end.x,input.end.y,...(input.midpoint ? [input.midpoint.x,input.midpoint.y] : [])].every(Number.isFinite)) throw new Error('Finite endpoints required.');
-  const {start:a,end:b,order}=input, dx=b.x-a.x,dy=b.y-a.y,span=Math.hypot(dx,dy);
-  if(span<30) throw new RangeError('Vine endpoints need a visible separation.');
-  const along=unit(sub(b,a)), n=norm(along);
-  const depths=[-73,55,139,211], offsets=[.43,.58,.48,.65];
-  const mid=input.midpoint ?? add(mix(a,b,offsets[order]),mul(n,depths[order]));
-  const departure=unit(input.startTangent||add(along,mul(n,order===0?-.52:.4)));
-  const arrival=unit(input.endTangent||add(along,mul(n,order===0?.48:-.35)));
-  const reach=Math.min(105,span*.16), bridge=mul(along,Math.min(125,span*.19));
-  // A clearance route is one continuous hanging arc through the reserved point.
-  // Two separately steered halves created reverse hooks and a tight central bend.
-  const preferred: Cubic[]=input.midpoint
-    ? hangingArc(a,b,mid)
-    : [[a,add(a,mul(departure,reach)),sub(mid,bridge),mid],[mid,add(mid,bridge),sub(b,mul(arrival,reach)),b]];
-  return clearCoursePanels(input, preferred, mid);
+function distanceToZone(point: Point, zone: VineExclusionZone): number {
+  if ('center' in zone) return Math.hypot(point.x - zone.center.x, point.y - zone.center.y) - zone.radius;
+  const { x, y, width, height } = zone.rect;
+  return Math.hypot(Math.max(x - point.x, 0, point.x - x - width), Math.max(y - point.y, 0, point.y - y - height));
 }
 
-export function buildVine(input: VineInput): VineGeometry {
-  if(new Set(input.relationIds).size!==input.relationIds.length) throw new Error('Relation IDs must be unique within a vine.');
-  const curves = vineCurves(input);
+// A fixed seed keeps the low point and the small lift at the grafts stable across redraws.
+function vineCurves(input: VineInput, obstacles: VineExclusionZone[]): Cubic[] {
+  const { start, end, order, midpoint, crossing } = input;
+  if (!input.id || !Number.isInteger(order) || order < 0 || order > 3) throw new RangeError('Invalid vine profile.');
+  if (![start.x, start.y, end.x, end.y, midpoint?.x ?? 0, midpoint?.y ?? 0, crossing?.x ?? 0, crossing?.y ?? 0].every(Number.isFinite)) throw new Error('Finite endpoints required.');
+  const span = Math.hypot(end.x - start.x, end.y - start.y);
+  if (span < 30) throw new RangeError('Vine endpoints need a visible separation.');
+  if (midpoint) return clearCoursePanels(input, hangingArc(start, end, midpoint), midpoint);
+
+  const seed = stableHash(input.id);
+  const along = unit(sub(end, start));
+  const offset = .39 + (seed % 23) / 100;
+  const depth = Math.min(span * (.105 + (seed % 9) / 100), 148);
+  const lift = Math.min(70, span * .10);
+  const reach = Math.min(130, span * .17);
+  const shoulder = mul(along, Math.min(145, span * .16));
+  const left = add(start, mul(unit(input.startTangent ?? along), reach));
+  const right = sub(end, mul(unit(input.endTangent ?? along), reach));
+  left.y -= lift * (.4 + (seed % 11) / 10);
+  right.y -= lift * (1.3 - (seed % 9) / 10);
+
+  // Prefer a gravity-shaped route. Try a shallower or higher pass around dense crowns.
+  let best: Cubic[] = [];
+  let bestCost = Infinity;
+  const variations = crossing ? [0, 85, -85, 155, -155] : [1, .5, 1.45, -.4, -1.2];
+  for (const drop of variations) {
+    let candidate: Cubic[];
+    if (crossing) {
+      const gap = p(crossing.x + drop, crossing.y);
+      const turn = p(60, Math.sign(end.y - start.y) * 126);
+      const depart = mix(start, gap, .44), arrive = mix(end, gap, .44);
+      depart.y = start.y + (start.y < gap.y ? -lift : lift) * .65;
+      arrive.y = end.y + (end.y < gap.y ? -lift : lift) * .65;
+      candidate = [[start, depart, sub(gap, turn), gap], [gap, add(gap, turn), arrive, end]];
+    } else {
+      const middle = mix(start, end, offset);
+      middle.y += depth * drop;
+      candidate = [[start, left, sub(middle, shoulder), middle], [middle, add(middle, shoulder), right, end]];
+      // Only a single ground plane has an unbounded clear sky above all panels.
+      if (!input.staggered) candidate = clearCoursePanels(input, candidate, middle);
+    }
+    let cost = crossing ? Math.abs(drop) / 45 : Math.abs(1 - drop) * 3;
+    for (let i = 1; i < 40 && cost < bestCost; i++) {
+      const point = vinePoint(candidate, i / 40);
+      for (const zone of obstacles) {
+        if ('rect' in zone) cost += Math.max(0, 58 - distanceToZone(point, zone)) * 4;
+        if ('center' in zone && Math.abs(zone.center.x - point.x) < zone.radius + 12) {
+          cost += Math.max(0, 12 - distanceToZone(point, zone)) / 30;
+        }
+      }
+    }
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = candidate;
+    }
+    if (!cost) break;
+  }
+  return best;
+}
+
+function layoutLeaves(input: VineInput, curves: Cubic[], obstacles: VineExclusionZone[], occupied: Point[]) {
+  const { relationIds, order } = input;
+  const count = relationIds.length;
+  const [from, to] = input.leafRange ?? [.15, .85];
+  const span = Math.hypot(input.end.x - input.start.x, input.end.y - input.start.y);
+  const size = Math.max(.68, Math.min(1, span * (to - from) / (count * 62)));
+  const phase = stableHash(input.id) % 2;
+  return relationIds.map((relationId, index): RelationLeaf => {
+    const seed = stableHash(relationId + ':leaf');
+    const leafScale = size * (.84 + (seed % 22) / 100);
+    const ideal = from + (to - from) * (index + .5 + ((seed % 9) - 4) * .035) / count;
+    const preferredSide = (index + phase + order) % 2 ? 1 : -1;
+    const reach = 21 + seed % 14 + (count >= 4 && index % 3 === 1 ? 15 : 0);
+    let bestCost = Infinity;
+    let best!: { t: number; base: Point; center: Point; angle: number; joint: Point; control: Point };
+    // Try both sides and several attachment points before reducing the pointer target.
+    for (const shift of [0, -.04, .04, -.09, .09, -.16, .16, -.25, .25, -.34, .34, -.42, .42, -.5, .5, -.6, .6]) {
+      const t = ideal + shift;
+      if (t < from || t > to) continue;
+      const joint = vinePoint(curves, t);
+      const tangent = direction(curves, t);
+      const normal = norm(tangent);
+      for (const side of [preferredSide, -preferredSide]) {
+        for (const extension of [0, 25, 53]) {
+          const length = (reach + extension) * leafScale;
+          const base = add(joint, add(mul(normal, side * length), mul(tangent, 7)));
+          const angle = Math.atan2(tangent.y, tangent.x) * 180 / Math.PI
+            + (side < 0 ? -32 : 153) + seed % 43 - 21;
+          const radians = angle * Math.PI / 180;
+          const center = add(base, p(24 * leafScale * Math.sin(radians), -24 * leafScale * Math.cos(radians)));
+          let cost = Math.abs(shift) * 65 + (side === preferredSide ? 0 : 4) + extension * .14;
+          if (cost >= bestCost) continue;
+          for (const zone of obstacles) {
+            if ('center' in zone && Math.abs(center.x - zone.center.x) > zone.radius + 46) continue;
+            const gap = distanceToZone(center, zone);
+            cost += Math.max(0, 46 - gap) + 12 * Math.max(0, 35 - gap);
+            if (cost >= bestCost) break;
+          }
+          if (cost >= bestCost) continue;
+          for (const other of occupied) {
+            if (Math.abs(center.x - other.x) > 90) continue;
+            const gap = Math.hypot(center.x - other.x, center.y - other.y);
+            cost += Math.max(0, 90 - gap) * .6 + 10 * Math.max(0, 52 - gap);
+          }
+          if (cost < bestCost) {
+            bestCost = cost;
+            const control = add(joint, add(mul(normal, side * length * .63), mul(tangent, -length * .24)));
+            best = { t, base, center, angle, joint, control };
+          }
+        }
+      }
+      if (bestCost === 0) break;
+    }
+    const { t, base, center, angle, joint, control } = best;
+    occupied.push(center);
+    return {
+      relationId, t, base, center, angle,
+      transform: `translate(${xy(base)}) rotate(${fmt(angle)}) scale(${fmt(leafScale)})`,
+      petiole: `M${xy(joint)} Q${xy(control)} ${xy(base)}`, variant: stableHash(relationId) % 4,
+      hit: { center, minScreenSize: 44, radius: Math.max(13, 18 * leafScale) },
+    };
+  });
+}
+
+function paintVine(input: VineInput, curves: Cubic[], obstacles: VineExclusionZone[], occupied: Point[]): VineGeometry {
   const { order } = input;
-  const radius=(t:number)=>1.35+2.55*Math.pow(Math.sin(Math.PI*t),.58)+.22*Math.sin(t*17+order);
+  const secondary = Boolean(order || input.midpoint || (input.staggered && Math.abs(input.end.x - input.start.x) > 1600));
+  const weight = (input.relationIds.length < 4 ? .75 : 1) * (secondary ? .77 : 1);
+  const radius = (t: number) => weight * (1.2 + 1.85 * Math.pow(Math.sin(Math.PI*t), .58) + .23 * Math.sin(t*17+order));
   const samples=Array.from({length:121},(_,i)=>{const t=i/120;return {q:vinePoint(curves,t),n:norm(direction(curves,t)),r:radius(t)}});
   const edge=(s:number)=>samples.map(v=>add(v.q,mul(v.n,s*v.r)));
   const grain=[-.4,.33].map((offset,j)=>poly(samples.filter((_,i)=>i>3&&i<116).map((v,i)=>add(v.q,mul(v.n,(offset+.07*Math.sin(i*.11+j))*v.r)))));
-  const count = input.relationIds.length;
-  const dense = count > 4;
-  const [leafFrom, leafTo] = input.leafRange ?? [.2, .8];
-  const leafScale = dense ? Math.max(.55, Math.min(1, Math.abs(input.end.x - input.start.x) * (leafTo - leafFrom) / (count * 41))) : 1;
-  const leaves=input.relationIds.map((relationId,i):RelationLeaf=>{
-    const fraction = dense ? (i + .5 + (stableHash(relationId + ':spacing') % 7 - 3) * .04) / count
-      : (i * .61803398875 + [.08, .31, .16, .43][order]) % 1;
-    const t = leafFrom + fraction * (leafTo - leafFrom);
-    const q=vinePoint(curves,t),d=direction(curves,t),normal=norm(d),side=((i+order)%(dense ? 2 : 3)===1)?1:-1;
-    const base=add(q,add(mul(normal,side*(22+(stableHash(relationId+':reach')%15))*leafScale),mul(d,7)));
-    const angle=Math.atan2(d.y,d.x)*180/Math.PI + (side<0?-34:151) + (stableHash(relationId+':angle')%19-9);
-    const r=angle*Math.PI/180,center=add(base,p(24*leafScale*Math.sin(r),-24*leafScale*Math.cos(r)));
-    return {relationId,t,base,center,angle,transform:`translate(${xy(base)}) rotate(${fmt(angle)}) scale(${fmt(leafScale)})`,
-      petiole:`M${xy(q)} Q${xy(add(q,mul(normal,side*14*leafScale)))} ${xy(base)}`,variant:stableHash(relationId)%4,
-      hit:{center,minScreenSize:44,radius:Math.max(13, 18*leafScale)}};
-  });
-  const tendrils=[.32+(order*.07),.77-(order*.04)].map((t,j)=>{
-    const q=vinePoint(curves,t),d=direction(curves,t),nn=norm(d),side=j===0?-1:1;
-    const pts=Array.from({length:40},(_,k)=>{const s=k/39,theta=s*Math.PI*2.25,rad=16*(1-s*.75);return add(q,add(mul(d,rad*Math.sin(theta)),mul(nn,side*(s*31+rad*(1-Math.cos(theta))))));});
-    return poly(pts);
-  });
+  const leaves = layoutLeaves(input, curves, obstacles, occupied);
+  const tendrils: string[] = [];
+  const seed = stableHash(input.id + ':curl');
+  for (const t of [.28 + seed % 12 / 100, .74 - seed % 9 / 100, .51]) {
+    if (tendrils.length >= (leaves.length < 4 ? 1 : 2)) break;
+    const joint = vinePoint(curves, t);
+    const tangent = direction(curves, t);
+    const normal = norm(tangent);
+    const side = (seed + tendrils.length) % 2 ? 1 : -1;
+    const tip = add(joint, mul(normal, side * 32));
+    if (occupied.some(point => Math.hypot(point.x - tip.x, point.y - tip.y) < 39)
+      || obstacles.some(zone => distanceToZone(tip, zone) < 18)) continue;
+    const curl = Array.from({ length: 36 }, (_, k) => {
+      const s = k / 35, theta = s * Math.PI * 2.3, radius = 14 * (1 - s * .77);
+      return add(joint, add(mul(tangent, radius * Math.sin(theta)), mul(normal, side * (s * 30 + radius * (1 - Math.cos(theta))))));
+    });
+    tendrils.push(poly(curl));
+  }
   // Only the open middle segment is a stem target: never cover the tree crown.
   const [fromT,toT]=input.stemHitRange??[.19,.81];
   const hitLine=poly(Array.from({length:61},(_,i)=>vinePoint(curves,fromT+(toT-fromT)*i/60)));
-  return {id:input.id,order,curves,centerline:path(curves),outline:poly([...edge(1),...edge(-1).reverse()],true),grain,tendrils,leaves,
+  return {id:input.id,order,secondary,curves,centerline:path(curves),outline:poly([...edge(1),...edge(-1).reverse()],true),grain,tendrils,leaves,
     hit:{centerline:hitLine,minScreenWidth:44,fromT,toT}};
+}
+
+// Keep placements in world coordinates so panning, zooming and selecting never reshuffle the foliage.
+export function buildVines(inputs: VineInput[], exclusions: VineExclusionZone[] = []): VineGeometry[] {
+  const occupied: Point[] = [];
+  const stems: VineExclusionZone[][] = [];
+  const routes = inputs.map(input => {
+    if (new Set(input.relationIds).size !== input.relationIds.length) throw new Error('Relation IDs must be unique within a vine.');
+    const zones = input.routeExclusions ?? exclusions;
+    // Include the entire lateral route search and the petiole on the outside of a bend.
+    const margin = input.crossing ? 400 : 200;
+    const left = Math.min(input.start.x, input.end.x, input.crossing?.x ?? Infinity) - margin;
+    const right = Math.max(input.start.x, input.end.x, input.crossing?.x ?? -Infinity) + margin;
+    const within = (zone: VineExclusionZone) => 'center' in zone
+      ? zone.center.x + zone.radius >= left && zone.center.x - zone.radius <= right
+      : zone.rect.x + zone.rect.width >= left && zone.rect.x <= right;
+    const nearby = zones.filter(within);
+    const curves = vineCurves(input, nearby.concat(stems.flatMap(stem => stem.filter(within))));
+    const points = Array.from({ length: 25 }, (_, index) => ({ center: vinePoint(curves, index / 24), radius: 9 }));
+    stems.push(points);
+    return { input, curves, nearby, within };
+  });
+  return routes.map(({ input, curves, nearby, within }, index) => {
+    const obstacles = nearby.concat(stems.flatMap((stem, other) => index === other ? [] : stem.filter(within)));
+    return paintVine(input, curves, obstacles, occupied);
+  });
+}
+
+export function buildVine(input: VineInput): VineGeometry {
+  return buildVines([input])[0];
 }
 
 /** Prefer a generous hit target where it fits. All leaves are still painted and keyboard accessible. */
 export function resolveVineLod(vines: VineGeometry[], scale: number, exclusions: VineExclusionZone[] = []): {
-  visible: string[]; hidden: string[]; covered: string[]; hitRadius: number; decorations: boolean;
+  visible: string[]; hidden: string[]; covered: string[]; radii: Map<string, number>; hitRadius: number; decorations: boolean;
 } {
-  if(!Number.isFinite(scale)||scale<=0) throw new RangeError('Positive screen/world scale required.');
-  const candidates=vines.flatMap(v=>v.leaves).sort((a,b)=>a.t-b.t||a.relationId.localeCompare(b.relationId));
-  const accepted:RelationLeaf[]=[],hidden:string[]=[],covered:string[]=[],hitRadius=Math.max(27,22/scale);
-  const clearsTree = (leaf: RelationLeaf, radius: number) => exclusions.every(zone => {
-    if ('rect' in zone) {
-      const r = zone.rect;
-      return Math.hypot(Math.max(r.x-leaf.center.x,0,leaf.center.x-r.x-r.width),Math.max(r.y-leaf.center.y,0,leaf.center.y-r.y-r.height))>=radius+4/scale;
+  if (!Number.isFinite(scale) || scale <= 0) throw new RangeError('Positive screen/world scale required.');
+  const candidates = vines.flatMap(vine => vine.leaves).sort((a, b) => a.center.x - b.center.x);
+  const visible: string[] = [], hidden: string[] = [], covered: string[] = [];
+  const hitRadius = Math.max(27, 22 / scale);
+  const radii = new Map<string, number>();
+  // Split the space between neighbouring leaves. An enlarged hit target must never
+  // swallow the centre of a smaller one, even if the larger circle is painted last.
+  for (const [index, leaf] of candidates.entries()) {
+    const { center, relationId } = leaf;
+    let radius = radii.get(relationId) ?? hitRadius;
+    for (let i = index + 1; i < candidates.length; i++) {
+      const other = candidates[i];
+      if (other.center.x - center.x > hitRadius * 2) break;
+      const half = Math.hypot(center.x - other.center.x, center.y - other.center.y) / 2;
+      radius = Math.min(radius, half);
+      radii.set(other.relationId, Math.min(radii.get(other.relationId) ?? hitRadius, half));
     }
-    return Math.hypot(zone.center.x-leaf.center.x,zone.center.y-leaf.center.y)>=zone.radius+radius+4/scale;
-  });
-  for(const leaf of candidates){
-    const minSeparation=2*Math.max(22,27*scale)+10;
-    const clear=accepted.every(other=>Math.hypot(other.center.x-leaf.center.x,other.center.y-leaf.center.y)*scale>=minSeparation)
-      && clearsTree(leaf, hitRadius);
-    if(clear) accepted.push(leaf);
-    else {
-      hidden.push(leaf.relationId);
-      if (!clearsTree(leaf, leaf.hit.radius)) covered.push(leaf.relationId);
+    for (const zone of exclusions) {
+      if ('center' in zone && Math.abs(zone.center.x - center.x) > zone.radius + radius + 4 / scale) continue;
+      const gap = distanceToZone(center, zone);
+      if (gap <= 0) {
+        covered.push(relationId);
+        radius = leaf.hit.radius;
+        break;
+      }
+      radius = Math.min(radius, Math.max(gap / 2, gap - 4 / scale));
     }
+    radii.set(relationId, radius);
+    if (radius >= hitRadius) visible.push(relationId);
+    else hidden.push(relationId);
   }
-  return {visible:accepted.map(l=>l.relationId),hidden,covered,hitRadius,decorations:scale>=.35};
+  return { visible, hidden, covered, radii, hitRadius, decorations: scale >= .35 };
 }
 
 export type RelationGroupInput = { id: string; sourceNotebookId: string; targetNotebookId: string };

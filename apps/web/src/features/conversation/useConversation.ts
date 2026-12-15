@@ -92,6 +92,8 @@ export type ConversationState = {
   consumePendingMessage: () => void
   /** 重命名会话（右键菜单）；成功更新本地列表标题，返回是否成功 */
   renameConversation: (id: string, title: string) => Promise<boolean>
+  /** 使用 AI 根据会话内容自动命名主题；成功更新本地列表标题，返回是否成功 */
+  autoTitleConversation?: (id: string) => Promise<boolean>
   /** 删除整段会话（右键菜单）；删的是当前会话时切换到剩余最近一条，或清空等待下次新建 */
   deleteConversation: (id: string) => Promise<boolean>
   /** 开一段新对话（悬浮坞的「新建对话」）。后端没有删除接口，所以用新建代替清空 */
@@ -166,6 +168,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
   const historyRequestRef = useRef(0)
   /** 当前 agent 请求的中断器：用户点「停止」时 abort 掉它 */
   const abortRef = useRef<AbortController | null>(null)
+  const titleRequestRef = useRef(new Map<string, number>())
 
   /** fetch 被 abort 时抛的是 AbortError（DOMException）；部分实现把它包在 cause 里 */
   function isAbortError(cause: unknown): boolean {
@@ -194,14 +197,19 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     if (notebookId) {
       void api.listNotebookConversations(notebookId).then(async (items) => {
         if (!active || historyRequestRef.current !== request) return
-        const next = items.length > 0 ? items : [await api.createNotebookConversation(notebookId)]
+        setConversations(items)
+        const first = items[0]
+        if (first) {
+          const loaded = await api.listConversationMessages(first.id)
+          if (!active || historyRequestRef.current !== request) return
+          setHistory(loaded)
+          seedSuggestionsFromMessages(loaded)
+          setConversationId(first.id)
+        } else {
+          setHistory([])
+          setConversationId(undefined)
+        }
         if (!active || historyRequestRef.current !== request) return
-        setConversations(next)
-        setConversationId(next[0].id)
-        const loaded = await api.listConversationMessages(next[0].id)
-        if (!active || historyRequestRef.current !== request) return
-        setHistory(loaded)
-        seedSuggestionsFromMessages(loaded)
         setReady(true)
       }).catch((cause: unknown) => {
         if (!active || historyRequestRef.current !== request) return
@@ -216,15 +224,20 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     }
     void api.listConversations(courseId).then(async (items) => {
       if (!active || historyRequestRef.current !== request) return
-      /* 课程没有历史时先建一段空会话；全局范围必须由用户显式选择 */
-      const next = items.length > 0 ? items : [await api.createConversation(courseId, '新对话', { scope: 'course' })]
+      /* 没有历史就不建空会话：保持 conversationId 为空，发第一条消息时由 ensureConversation 创建 */
+      setConversations(items)
+      const first = items[0]
+      if (first) {
+        const loaded = await api.listConversationMessages(first.id)
+        if (!active || historyRequestRef.current !== request) return
+        setHistory(loaded)
+        seedSuggestionsFromMessages(loaded)
+        setConversationId(first.id)
+      } else {
+        setHistory([])
+        setConversationId(undefined)
+      }
       if (!active || historyRequestRef.current !== request) return
-      setConversations(next)
-      setConversationId(next[0].id)
-      const loaded = await api.listConversationMessages(next[0].id)
-      if (!active || historyRequestRef.current !== request) return
-      setHistory(loaded)
-      seedSuggestionsFromMessages(loaded)
       setReady(true)
     }).catch((cause: unknown) => {
       if (!active || historyRequestRef.current !== request) return
@@ -273,14 +286,31 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
   const renameConversation = useCallback(async (id: string, title: string): Promise<boolean> => {
     const trimmed = title.trim()
     if (!trimmed) return false
+    const request = (titleRequestRef.current.get(id) ?? 0) + 1
+    titleRequestRef.current.set(id, request)
     try {
       const updated = await api.renameConversation(id, trimmed)
-      if (courseRef.current === courseId) {
+      if (courseRef.current === courseId && titleRequestRef.current.get(id) === request) {
         setConversations((current) => current.map((item) => (item.id === id ? { ...item, title: updated.title } : item)))
       }
       return true
     } catch (cause) {
       if (courseRef.current === courseId) setError(cause instanceof Error ? cause.message : '重命名失败')
+      return false
+    }
+  }, [courseId])
+
+  const autoTitleConversation = useCallback(async (id: string): Promise<boolean> => {
+    const request = (titleRequestRef.current.get(id) ?? 0) + 1
+    titleRequestRef.current.set(id, request)
+    try {
+      const updated = await api.autoTitleConversation(id)
+      if (courseRef.current === courseId && titleRequestRef.current.get(id) === request) {
+        setConversations((current) => current.map((item) => (item.id === id ? { ...item, title: updated.title } : item)))
+      }
+      return true
+    } catch (cause) {
+      if (courseRef.current === courseId) setError(cause instanceof Error ? cause.message : 'AI 自动命名失败')
       return false
     }
   }, [courseId])
@@ -305,40 +335,21 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     }
   }, [courseId, notebookId, conversationId, conversations, selectConversation])
 
-  /* 悬浮坞的「新建对话」：后端只有会话级接口，没有单条消息删除，
-     因此「清空」等价于开一段新会话，旧会话仍可在答疑页的历史里找回 */
-  const startNewConversation = useCallback(async (ownership?: ConversationOwnership): Promise<void> => {
-    const requestCourseId = courseId
-    if ((!requestCourseId && !notebookId) || busyRef.current) return
-    let request = historyRequestRef.current
-    busyRef.current = true
-    setBusy(true)
+  /* 「新对话」只清空当前会话、不落库、不进历史；会话在用户发出第一条消息时
+     由 ensureConversation 创建并加入历史。空会话期间显示欢迎主界面。
+     ownership 参数保留兼容调用方：会话归属改由首条消息的发送口径决定。 */
+  const startNewConversation = useCallback(async (_ownership?: ConversationOwnership): Promise<void> => {
+    if ((!courseId && !notebookId) || busyRef.current) return
     setError(undefined)
-    /* 新会话同样中止进行中的回答（v6 P1），与 selectConversation 同一套清理 */
+    /* 中止进行中的回答，与 selectConversation 同一套清理 */
     abortRef.current?.abort()
     abortRef.current = null
+    setBusy(false)
     setAgentRun(null)
     setAgentSuggestionsByMessage({})
     setPendingMessageId(undefined)
-    try {
-      const created = notebookId
-        ? await api.createNotebookConversation(notebookId)
-        : await api.createConversation(requestCourseId!, '新对话', ownership)
-      if (historyRequestRef.current !== request || courseRef.current !== requestCourseId) return
-      request = ++historyRequestRef.current
-      setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)])
-      setConversationId(created.id)
-      setHistory([])
-    } catch (cause) {
-      if (historyRequestRef.current === request && courseRef.current === requestCourseId) {
-        setError(cause instanceof Error ? cause.message : '新建对话失败')
-      }
-    } finally {
-      busyRef.current = false
-      if (historyRequestRef.current === request && courseRef.current === requestCourseId) {
-        setBusy(false)
-      }
-    }
+    setConversationId(undefined)
+    setHistory([])
   }, [courseId, notebookId])
 
   /* 会话尚未建立就发问时补建一个（悬浮坞可能在异步建会话完成前就提交） */
@@ -676,5 +687,5 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     [history, conversationId, greeting],
   )
 
-  return { conversations, conversationId, messages, hasMessages: history.length > 0, busy, ready, error, agentRun, agentSuggestionsByMessage, pendingMessageId, selectConversation, consumePendingMessage, renameConversation, deleteConversation, startNewConversation, ask, askAgent, stopAgent }
+  return { conversations, conversationId, messages, hasMessages: history.length > 0, busy, ready, error, agentRun, agentSuggestionsByMessage, pendingMessageId, selectConversation, consumePendingMessage, renameConversation, autoTitleConversation, deleteConversation, startNewConversation, ask, askAgent, stopAgent }
 }

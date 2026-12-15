@@ -4,6 +4,8 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -44,6 +46,19 @@ app = FastAPI(
 @app.exception_handler(ApplicationError)
 async def application_error_response(_: Request, exc: ApplicationError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_response(request: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = exc.errors()
+    if request.url.path.startswith("/api/v1/account/"):
+        # Pydantic errors can echo the submitted input. Account provider
+        # requests may carry an API key, so keep only safe, structural fields.
+        errors = [
+            {key: error[key] for key in ("type", "loc", "msg") if key in error}
+            for error in errors
+        ]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
 # 身份中间件先加入、CORS 后加入：Starlette 中最后加入的最外层，

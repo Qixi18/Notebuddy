@@ -90,13 +90,55 @@ export function RecycleBinPage() {
   </div>
 
   return <main className="recycle-page page-enter" aria-labelledby="recycle-title">
-    <header className="recycle-heading"><div><span className="recycle-eyebrow">已移除内容</span><h1 id="recycle-title">回收站</h1><p>恢复误删的内容，或清除不再需要的项目。</p></div><Link className="secondary-button link-button" to="/courses">返回课程</Link></header>
-    <div className="recycle-overview" aria-live="polite"><div><strong>{courses.length}</strong><span>门课程</span></div><div><strong>{notebooks.length}</strong><span>篇笔记</span></div><p>彻底删除无法撤销。删除课程不会同时删除已独立存放的笔记。</p></div>
+    <header className="recycle-heading">
+      <div>
+        <h1 id="recycle-title">回收站</h1>
+        <p>误删的课程和笔记会保留在这里，可随时恢复或彻底清除。</p>
+      </div>
+      <Link className="secondary-button link-button" to="/courses">返回课程</Link>
+    </header>
+
     {error && <div className="recycle-error" role="alert">{error}<button type="button" onClick={() => void load()}>重新读取</button></div>}
-    {loading ? <p className="recycle-state" role="status">正在读取回收站…</p> : courses.length === 0 && notebooks.length === 0 ? <div className="recycle-empty"><span aria-hidden="true">✓</span><h2>回收站是空的</h2><p>移除的课程和笔记会显示在这里。</p></div> : <>
-      <section className="recycle-section" aria-labelledby="recycle-courses-title"><div className="recycle-section-heading"><div><h2 id="recycle-courses-title">课程</h2><p>已移除的课程可单独恢复</p></div><span>{courses.length}</span></div>{courses.length ? <div className="recycle-list">{courses.map(course => <article className="recycle-row" key={course.id}><span className="recycle-item-icon" aria-hidden="true">▦</span><div className="recycle-item-copy"><h3>{course.name}</h3><p>删除于 {date(course.deleted_at)}</p></div>{actions({ kind: 'course', id: course.id, name: course.name })}</article>)}</div> : <p className="recycle-section-empty">没有已删除的课程</p>}</section>
-      <section className="recycle-section" aria-labelledby="recycle-notebooks-title"><div className="recycle-section-heading"><div><h2 id="recycle-notebooks-title">笔记</h2><p>恢复后可继续编辑和查看关联资料</p></div><span>{notebooks.length}</span></div>{notebooks.length ? <div className="recycle-list">{notebooks.map(book => <article className="recycle-row" key={book.id}><span className="recycle-item-icon" aria-hidden="true">▤</span><div className="recycle-item-copy"><h3>{book.title}</h3><p>{book.course_id ? '课程笔记' : '未分类笔记'} · 删除于 {date(book.deleted_at)}</p></div>{actions({ kind: 'notebook', id: book.id, name: book.title }, book.course_id)}</article>)}</div> : <p className="recycle-section-empty">没有已删除的笔记</p>}</section>
-    </>}
+
+    {loading ? <p className="recycle-state" role="status">正在读取回收站…</p> : courses.length === 0 && notebooks.length === 0 ? (
+      <div className="recycle-empty">
+        <span aria-hidden="true">✓</span>
+        <h2>回收站是空的</h2>
+        <p>移除的课程和笔记会显示在这里。</p>
+      </div>
+    ) : (
+      <>
+        {courses.length > 0 && (
+          <section className="recycle-section" aria-labelledby="recycle-courses-title">
+            <div className="recycle-section-heading"><h2 id="recycle-courses-title">课程</h2><span className="recycle-count" aria-label={`${courses.length} 门`}>{courses.length}</span></div>
+            <div className="recycle-list">
+              {courses.map(course => (
+                <article className="recycle-row" key={course.id}>
+                  <span className="recycle-item-icon" aria-hidden="true">▦</span>
+                  <div className="recycle-item-copy"><h3>{course.name}</h3><p>删除于 {date(course.deleted_at)}</p></div>
+                  {actions({ kind: 'course', id: course.id, name: course.name })}
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+        {notebooks.length > 0 && (
+          <section className="recycle-section" aria-labelledby="recycle-notebooks-title">
+            <div className="recycle-section-heading"><h2 id="recycle-notebooks-title">笔记</h2><span className="recycle-count" aria-label={`${notebooks.length} 篇`}>{notebooks.length}</span></div>
+            <div className="recycle-list">
+              {notebooks.map(book => (
+                <article className="recycle-row" key={book.id}>
+                  <span className="recycle-item-icon" aria-hidden="true">▤</span>
+                  <div className="recycle-item-copy"><h3>{book.title}</h3><p>{book.course_id ? '课程笔记' : '未分类笔记'} · 删除于 {date(book.deleted_at)}</p></div>
+                  {actions({ kind: 'notebook', id: book.id, name: book.title }, book.course_id)}
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+        <p className="recycle-note">彻底删除无法撤销；删除课程不会同时删除已独立存放的笔记。</p>
+      </>
+    )}
     {purgeTarget && createPortal(<ConfirmDialog
       eyebrow="回收站"
       title={`彻底删除“${purgeTarget.name}”？`}

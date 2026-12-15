@@ -1,15 +1,25 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
 from app.services.job_progress import generation_job_progress
 
+GenerationStyle = Literal["detailed", "concise", "exam"]
+
 
 class NotebookGenerationCreate(BaseModel):
     asset_ids: list[str] = Field(default_factory=list, max_length=100)
+    style: GenerationStyle | None = None
+    custom_instruction: str | None = Field(default=None, max_length=500)
+
+
+class NotebookUploadBatchComplete(BaseModel):
+    auto_generate: bool = True
+    style: GenerationStyle | None = None
+    custom_instruction: str | None = Field(default=None, max_length=500)
 
 
 class NotebookGenerationApply(BaseModel):
@@ -43,6 +53,7 @@ class NotebookGenerationJobRead(BaseModel):
     generator: str | None = None
     parse_run_ids: list[str] = []
     plan: dict | None = None
+    generation_preferences: dict | None = None
     candidate: NotebookGenerationCandidateRead | None = None
     stage_label: str | None = None
     progress_percent: int | None = None

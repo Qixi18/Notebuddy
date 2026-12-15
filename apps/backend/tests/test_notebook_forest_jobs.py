@@ -1,5 +1,6 @@
 """Automatic cross-course links use Notebook body versions, never legacy Notes."""
 
+import contextlib
 import json
 
 import pytest
@@ -83,6 +84,33 @@ def test_automatic_links_are_versioned_idempotent_and_notebook_scoped(session, e
     assert relation.importance == 4
     jobs.process_forest_job(first.id)
     assert len(list(session.scalars(select(NotebookRelation)))) == 1
+
+
+@pytest.mark.parametrize("keep_real_link", [False, True])
+def test_automatic_links_skip_superficial_pairs_without_failing_the_batch(
+    session, engine, monkeypatch, keep_real_link,
+):
+    class MixedClient(Client):
+        def complete_json(self, messages, **kwargs):
+            assert '{"relations":[]}' in messages[0]["content"]
+            real = super().complete_json(messages, **kwargs)["relations"][0]
+            analogy = {
+                **real, "relation_type": "related", "importance": 5,
+                "reason": "有权码的权值求和式与最小二乘的平方和形式相似，但仅形式类比，无实质依赖。",
+            }
+            return {"relations": [analogy, real] if keep_real_link else [analogy]}
+
+    source, _ = _setup(session)
+    job = enqueue_notebook_relations(session, source.course_id)
+    session.commit()
+    _configure(monkeypatch, engine, MixedClient())
+    assert jobs.claim_next_forest_job() == job.id
+    jobs.process_forest_job(job.id)
+    session.expire_all()
+    assert session.get(ForestJob, job.id).status == "completed"
+    assert list(session.scalars(select(NotebookRelation.relation_type))) == (
+        ["application"] if keep_real_link else []
+    )
 
 
 @pytest.mark.parametrize("mode", ["missing_model", "invented_key", "body_changed", "invalid_importance"])
@@ -335,13 +363,13 @@ def test_automatic_forest_failure_and_retry_are_independent_and_attributed(sessi
     forest_id = generation.relation_job_id
     assert forest_id
 
-    def truncated(url, *, json, **kwargs):
-        return httpx.Response(200, request=httpx.Request("POST", url), json={
+    def truncated(_method, url, *, json, **kwargs):
+        return contextlib.nullcontext(httpx.Response(200, request=httpx.Request("POST", url), json={
             "choices": [{"finish_reason": "length", "message": {"content": '{"relations":['}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 200},
-        })
+        }))
 
-    monkeypatch.setattr(httpx, "post", truncated)
+    monkeypatch.setattr(httpx, "stream", truncated)
     assert jobs.claim_next_forest_job() == forest_id
     jobs.process_forest_job(forest_id)
     session.expire_all()
@@ -352,16 +380,16 @@ def test_automatic_forest_failure_and_retry_are_independent_and_attributed(sessi
     usage = session.scalar(select(ProviderUsageReservation))
     assert (usage.notebook_id, usage.asset_id, usage.job_id, usage.stage) == (source.id, asset.id, forest_id, "relations")
 
-    def finished(url, *, json, **kwargs):
+    def finished(_method, url, *, json, **kwargs):
         assert json["thinking"] == {"type": "disabled"}
         message = '{"relations":[{"source_key":"s0","target_key":"t0","relation_type":"application",'
         message += '"reason":"s0 中的导数可用于 t0 的梯度下降。","importance":4}]}'
-        return httpx.Response(200, request=httpx.Request("POST", url), json={
+        return contextlib.nullcontext(httpx.Response(200, request=httpx.Request("POST", url), json={
             "choices": [{"finish_reason": "stop", "message": {"content": message}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 40},
-        })
+        }))
 
-    monkeypatch.setattr(httpx, "post", finished)
+    monkeypatch.setattr(httpx, "stream", finished)
     retry_forest_job(forest_id, session)
     assert jobs.claim_next_forest_job() == forest_id
     jobs.process_forest_job(forest_id)

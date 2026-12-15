@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { TreeRelation } from '../forest/types'
 import { Dialog } from '../../components/Dialog'
@@ -75,12 +75,13 @@ function GroupPreview({ preview, id, title, text, onEnter, onLeave }: { preview:
   )
 }
 
-export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeometry, viewKey, locatedRelationId, onLocatedRoute, stemHitRange, leafExclusions, layout = 'row' }: {
+export const TreeVines = memo(function TreeVines({ relations, selectedId, onRelation, zoom, courseGeometry, viewKey, locatedRelationId, onLocatedRoute, stemHitRange, stemHitWidth, leafExclusions, layout = 'row' }: {
   relations: TreeRelation[]
   selectedId?: string; onRelation: (relation: TreeRelation) => void; zoom: number
   courseGeometry: ReadonlyMap<string, VineCourseGeometry>; viewKey?: string
   locatedRelationId?: string; onLocatedRoute?: (relationId: string, points: Point[]) => void
   stemHitRange?: [number, number]
+  stemHitWidth?: number
   leafExclusions?: VineExclusionZone[]
   layout?: 'row' | 'triangle' | 'grove'
 }) {
@@ -102,11 +103,28 @@ export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeome
   }, [])
   const exclusions = useMemo<VineExclusionZone[]>(() => [
     ...(leafExclusions ?? []),
-    ...[...courseGeometry.values()].filter(course => 'canopy' in course).map(course => {
+    ...[...courseGeometry.values()].filter(course => 'canopy' in course).flatMap(course => {
       const scale = course.scale ?? 1
-      return { rect: { x: course.x - 350 * scale, y: course.y - 85 * scale, width: 700 * scale, height: 170 * scale } }
+      return [
+        { rect: { x: course.x - 350 * scale, y: course.y - 85 * scale, width: 700 * scale, height: 170 * scale } },
+        // Sample the same primary and secondary limbs as CourseCanopy's transparent notebook targets.
+        ...course.canopy.items.flatMap(item => {
+          const pivot = item.branch.primary.curves[0][0].y
+          return item.branch.limbs.filter(limb => limb.level < 3).flatMap(limb => {
+            const steps = limb.level === 1 ? 6 : 3
+            return Array.from({ length: steps + 1 }, (_, index) => {
+              const point = pointAt(limb.curves, index / steps)
+              const y = pivot + (point.y - pivot) * (item.scaleY ?? 1)
+              return { center: { x: course.x + point.x * scale, y: course.y + y * scale }, radius: (layout === 'grove' ? 54 : 21) * scale }
+            })
+          })
+        }),
+        ...[110, 175, 240, 305].map(height => ({
+          center: { x: course.x, y: course.y - height * scale }, radius: 39 * scale,
+        })),
+      ]
     }),
-  ], [leafExclusions, courseGeometry])
+  ], [leafExclusions, courseGeometry, layout])
   const { inputs, flowByRelation, routeMap, leafIdByRecord } = useMemo(() => {
     const result: VineInput[] = []
     const flows = new Map<string, VineFlow>()
@@ -120,31 +138,48 @@ export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeome
       if (!first || !second || Math.hypot(second.x - first.x, second.y - first.y) < 30) continue
       anchors.set(group.id, { a, b, first, second })
     }
-    const plans = selectVineGroups(groups, new Set(anchors.keys()), locatedRelationId)
+    const plans = selectVineGroups(groups, new Set(anchors.keys()), locatedRelationId, (primary, other) => {
+      const main = anchors.get(primary.id)!
+      const side = anchors.get(other.id)!
+      const gapA = side.first.y - main.first.y
+      const gapB = side.second.y - main.second.y
+      // Two routes need separate corridors, with the same vertical order at both ends.
+      return gapA * gapB >= 0 && Math.abs(gapA + gapB) >= 190
+        && Math.min(Math.abs(side.first.x - side.second.x), Math.abs(main.first.x - main.second.x)) >= 360
+    })
+    const usedSlots = new Map<string, Set<number>>()
+    function graft(course: VineCourseGeometry, notebookId: string, groupId: string, fallback: Point) {
+      const preferred = stableHash(groupId) % 4
+      const used = usedSlots.get(notebookId) ?? new Set<number>()
+      const slot = [preferred, 3, 1, 2, 0].find(value => !used.has(value)) ?? preferred
+      used.add(slot)
+      usedSlots.set(notebookId, used)
+      return slot === preferred ? fallback : branchAnchor(course, notebookId, slot) ?? fallback
+    }
     for (const plan of plans) {
       const { group, id, order, links } = plan
-      const { a, b, first, second } = anchors.get(group.id)!
+      const anchor = anchors.get(group.id)!
+      const { a, b } = anchor
+      let first = graft(a, group.notebooks[0], id, anchor.first)
+      let second = graft(b, group.notebooks[1], id, anchor.second)
+      if (Math.hypot(second.x - first.x, second.y - first.y) < 30) {
+        first = anchor.first
+        second = anchor.second
+      }
       const forward = first.x <= second.x
       const start = forward ? first : second, end = forward ? second : first
       const left = forward ? a : b, right = forward ? b : a
-      const between = [...courseGeometry.values()].filter(course => course !== a && course !== b && course.x > start.x + 30 && course.x < end.x - 30)
-      const upper = between.find(course => course.y < Math.min(left.y, right.y) - 30)
-      const sameGrove = left.grove !== undefined && left.grove === right.grove
       let midpoint: Point | undefined
-      if (upper && (layout === 'triangle' || layout === 'grove' && sameGrove)) {
-        midpoint = { x: upper.x, y: upper.y + 48 + order * 16 }
-      }
-      const routeExclusions = [...exclusions]
-      for (const course of between) {
-        if ('canopy' in course && course !== (midpoint ? upper : undefined)) {
-          const { bounds } = course.canopy
-          const scale = course.scale ?? 1
-          const x = course.x + bounds.x * scale, width = bounds.width * scale
-          // Room on both sides lets the stem rise above an intermediate crown.
-          if (x > start.x + 120 && x + width < end.x - 120) {
-            routeExclusions.push({ rect: { x, y: course.y + bounds.y * scale, width, height: bounds.height * scale } })
-          }
-        }
+      let crossing: Point | undefined
+      if (layout === 'grove' && Math.abs(left.y - right.y) > 320) {
+        // The lower trunk is centred on a gap between two upper root beds.
+        const lower = left.y > right.y ? left : right
+        const upper = left === lower ? right : left
+        crossing = { x: lower.x + Math.sign(upper.x - lower.x) * (85 + order * 95), y: upper.y }
+      } else if (layout === 'triangle') {
+        const upper = [...courseGeometry.values()].find(course => course.x > start.x + 30 && course.x < end.x - 30
+          && course.y < Math.min(left.y, right.y) - 30)
+        if (upper) midpoint = { x: upper.x, y: upper.y + 48 + order * 16 }
       }
       const startCourseId = group.courses[forward ? 0 : 1]
       const relationIds = links.map(({ records }) => {
@@ -153,9 +188,8 @@ export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeome
         flows.set(leaf.id, { reverse: leaf.source_course_id !== startCourseId })
         return leaf.id
       })
-      result.push({ id, order, start, end, midpoint, routeExclusions, relationIds,
-        leafRange: 'canopy' in a && 'canopy' in b ? [.24,.76] : undefined, stemHitRange,
-        startTangent: { x: 1, y: order === 0 ? -.5 : .2 }, endTangent: { x: 1, y: order === 0 ? .35 : -.3 } })
+      result.push({ id, order, start, end, midpoint, crossing, staggered: layout === 'grove', routeExclusions: exclusions, relationIds,
+        leafRange: 'canopy' in a && 'canopy' in b ? [.13, .87] : undefined, stemHitRange })
     }
     return { inputs: result, flowByRelation: flows, routeMap: new Map(plans.map(plan => [plan.id, plan])), leafIdByRecord: leafIds }
   }, [groups, courseGeometry, stemHitRange, layout, exclusions, locatedRelationId])
@@ -181,7 +215,7 @@ export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeome
   const previewRelation = preview?.kind === 'relation' ? relationMap.get(preview.id) : undefined
   const previewGroup = preview?.kind === 'group' ? routeMap.get(preview.id) : undefined
   return <g className="kt-vines">
-    <VineLayer groups={inputs} flowByRelation={flowByRelation} leafIdByRecord={leafIdByRecord} screenScale={zoom} leafExclusions={exclusions}
+    <VineLayer groups={inputs} flowByRelation={flowByRelation} leafIdByRecord={leafIdByRecord} screenScale={zoom} leafExclusions={exclusions} stemHitWidth={stemHitWidth}
       selectedRelationId={selectedId ? leafIdByRecord.get(selectedId) : undefined} selectedGroupId={openGroup}
       locatedRelationId={locatedRelationId ? leafIdByRecord.get(locatedRelationId) : undefined} onLocatedRoute={reportLocatedRoute}
       groupMembers={id => routeMap.get(id)!.links.flatMap(link => link.records.map(row => row.id)).join('|')}
@@ -203,4 +237,4 @@ export function TreeVines({ relations, selectedId, onRelation, zoom, courseGeome
       </div>
     </Dialog>, document.body)}
   </g>
-}
+})

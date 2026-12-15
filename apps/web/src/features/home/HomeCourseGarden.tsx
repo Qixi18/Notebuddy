@@ -3,6 +3,7 @@ import type { CourseTree, NotebookRead, SectionRead } from '../../types'
 import type { TreeRelation, ForestCourse, NotebookRelation } from '../forest/types'
 import { stateLabels } from '../forest/types'
 import { notebookGeometry } from '../tree/treeGeometry'
+import { NotebookPicker } from '../notebook/NotebookPicker'
 import { HomeCourseTree, type HomeLeafPreview } from './HomeCourseTree'
 import { StoneCourseTitle } from './StoneCourseTitle'
 import { HomeNotePreview } from './HomeNotePreview'
@@ -85,7 +86,7 @@ function HomeCourseCard({ course, directory, selected, onSelect, growth, onRoot,
     <header className="home-course-card-header">
       <h2 id={`home-course-${course.course_id}`} aria-label={course.name}>
         <button type="button" className={`home-course-stone-button${Array.from(course.name).length > 10 ? ' is-long-name' : ''}`} aria-label={`课程菜单：${course.name}`} title={`${course.name} · 管理课程、资料与笔记本`} onClick={() => onRoot(course.course_id)}>
-          <img className="home-course-stone-art" src={`/assets/forest/course-garden-stone-${stoneVariant ? 'b' : 'a'}.png`} alt="" aria-hidden="true" width="2172" height="724" />
+          <img className="home-course-stone-art" src={`/assets/forest/course-garden-stone-${stoneVariant ? 'b' : 'a'}.png`} alt="" aria-hidden="true" width="2172" height="724" decoding="async" />
           <StoneCourseTitle name={course.name} />
         </button>
       </h2>
@@ -93,7 +94,8 @@ function HomeCourseCard({ course, directory, selected, onSelect, growth, onRoot,
     </header>
     <section className="home-course-controls" aria-label={`${course.name}的笔记本入口`}>
       {activeBook ? <>
-        <label className="home-book-picker"><select aria-label={`${course.name}的笔记本目录`} value={activeBook.id} onChange={event => { onSelect(event.target.value); dismissPreview() }}>{books.map(book => <option value={book.id} key={book.id}>{book.title}</option>)}</select></label>
+        <NotebookPicker courseName={course.name} books={books} currentId={activeBook.id}
+          onSelect={id => { onSelect(id); dismissPreview() }} />
         <button className="home-directory-more" aria-label={`打开${activeBook.title}的全部${leaves.length}个知识点`} onClick={() => openBook(activeBook)}>继续阅读 ↗</button>
       </> : <p className="home-course-empty" role={directory ? undefined : 'status'}>{directory ? '上传资料，让第一片知识叶子生长' : '正在读取课程目录…'}</p>}
     </section>

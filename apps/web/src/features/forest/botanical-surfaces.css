@@ -69,7 +69,6 @@
   pointer-events: none;
   aspect-ratio: 4 / 5;
   background: url('/assets/forest/forest-watercolor-corner.png') center / contain no-repeat;
-  filter: saturate(.7);
 }
 .app-shell-forest .knowledge-tree-scene::before {
   left: -14px;
@@ -89,10 +88,10 @@
 .app-shell-home .home-garden-actions button,
 .app-shell-forest .forest-header-actions .forest-action,
 .forest-dialog .forest-action {
-  min-height: 44px;
+  min-height: 38px;
   border: 1px solid #294636;
   border-radius: 9px;
-  padding: 10px 20px;
+  padding: 7px 16px;
   background: #294636;
   color: #fffdf2;
   box-shadow: inset 0 1px #ffffff12, 0 3px 8px #29463612;
@@ -117,8 +116,8 @@
 }
 .app-shell-home .home-garden-actions > a:hover { background: var(--botanical-wash); }
 .app-shell-forest .forest-header-actions > button:not(.forest-action) {
-  min-height: 44px;
-  padding: 9px 16px;
+  min-height: 38px;
+  padding: 7px 14px;
   border: 1px solid var(--garden-line);
   border-radius: 9px;
   background: #fffdf6;
@@ -127,25 +126,42 @@
   font-size: 13px;
 }
 .app-shell-forest .forest-header-actions > button:not(.forest-action):hover { background: var(--botanical-wash); }
-.app-shell-forest .forest-header { border-bottom: 1px solid #dedecf99; background: #faf8f0; }
+.app-shell-forest .forest-header {
+  padding: 14px 24px;
+  border-bottom: 1px solid #dedecf99;
+  background: #faf8f0;
+}
+.app-shell-forest .forest-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.app-shell-forest .forest-heading h1 {
+  font-size: 23px;
+}
+.app-shell-forest .forest-heading p {
+  margin: 0;
+  font-size: 12.5px;
+}
 
 /* The toolbars read as shallow paper trays, not heavy panels. */
 .app-shell-home .home-garden-toolbar,
 .app-shell-forest .kt-toolbar {
-  gap: 12px 18px;
+  gap: 10px 14px;
   border: 1px solid #dedecfbf;
   border-radius: 12px;
-  background: #fffdf7db;
+  background: #fffdf7eb;
   box-shadow: var(--botanical-shadow);
 }
 .app-shell-home .home-garden-toolbar { padding: 7px 13px; min-height: 60px; }
-.app-shell-forest .kt-toolbar { margin: 12px 18px 0; padding: 10px 13px; }
+.app-shell-forest .kt-toolbar { margin: 10px 18px 0; padding: 7px 12px; }
 .app-shell-home .home-search-field,
 .app-shell-forest .forest-search label {
-  min-height: 42px;
+  min-height: 36px;
   border: 1px solid #d7dacb;
-  border-radius: 9px;
-  padding: 0 12px;
+  border-radius: 8px;
+  padding: 0 11px;
   background: #f8f7f0;
   box-shadow: inset 0 1px 3px #29463604;
   box-sizing: border-box;
@@ -158,29 +174,39 @@
 .app-shell-home .home-search-field input::placeholder,
 .app-shell-forest .forest-search input::placeholder { color: #6d7463; }
 .app-shell-home .home-relations-link,
-.app-shell-forest .forest-home-manage {
-  min-height: 40px;
+.app-shell-forest .forest-home-manage,
+.app-shell-forest .forest-vines-toggle {
+  min-height: 34px;
   border: 1px solid #d9deca;
   border-radius: 8px;
-  padding: 7px 12px;
-  background: #eef1e4;
+  padding: 5px 11px;
+  background: #f2f4e9;
   color: #3a533c;
   font-size: 12px;
+  font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
+}
+.app-shell-forest .forest-vines-toggle.is-active {
+  background: #e5eedc;
+  border-color: #bfd0b1;
+  color: #264d36;
 }
 .app-shell-home .home-relations-link:hover,
-.app-shell-forest .forest-home-manage:hover { background: #e3e9d6; }
+.app-shell-forest .forest-home-manage:hover,
+.app-shell-forest .forest-vines-toggle:hover { background: #e3e9d6; }
 .app-shell-forest .kt-toolbar .kt-camera-controls { border: 0; background: transparent; gap: 4px; padding: 0; }
 .app-shell-forest .kt-camera-controls button {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 34px;
+  min-height: 34px;
   border: 1px solid #e2e2d5;
-  border-radius: 50%;
+  border-radius: 8px;
   background: #f9f8f1;
   color: #304a38;
+  font-size: 15px;
 }
 .app-shell-forest .kt-camera-controls button:hover { background: #e9eddd; border-color: #cbd3bc; }
-.app-shell-forest .kt-camera-controls button[aria-label="适应全部课程"] { border-radius: 9px; padding-inline: 10px; }
+.app-shell-forest .kt-camera-controls button[aria-label="适应全部课程"] { border-radius: 8px; padding-inline: 10px; font-size: 12px; font-weight: 500; }
 .app-shell-forest .forest-legend { color: #66715a; font-size: 12px; }
 
 /* Each garden stone sits in front of its own roots; controls remain course-local. */
@@ -260,15 +286,6 @@
   background: radial-gradient(ellipse, #faf8f0d9 25%, transparent 75%);
   text-shadow: 0 1px 2px #fffdf0;
 }
-.app-shell-home .home-book-picker select {
-  min-height: 44px;
-  border: 0;
-  border-bottom: 1px solid #8d9d7970;
-  border-radius: 0;
-  padding: 6px 24px 6px 6px;
-  background-color: transparent;
-  color: #3a5138;
-}
 .app-shell-home .home-directory-more {
   min-height: 44px;
   padding: 8px 4px;
@@ -319,10 +336,58 @@
 .app-shell-forest .forest-course-panel h3 { color: #4d6043; font-size: 13px; line-height: 1.7; }
 .app-shell-forest .forest-course-reading-links :is(a, button) { min-height: 32px; display: inline-flex; align-items: center; color: #45603d; }
 .app-shell-forest .forest-course-panel .forest-suggest-button { background: #edf0e3; border-color: #d0d8bf; color: #3b5538; }
-.app-shell-forest .forest-minimap { padding: 10px 14px; color: #48603f; font-size: 12px; }
-.app-shell-forest .forest-minimap summary { cursor: pointer; }
-.app-shell-forest .forest-course-map { padding-top: 10px; }
-.app-shell-forest .forest-course-map button { border-color: #dce0cf; background: #f6f7ed; }
+.app-shell-forest .forest-minimap {
+  position: relative;
+  padding: 0;
+  border-radius: 999px;
+  color: #32503a;
+  font-size: 12px;
+  font-weight: 500;
+}
+.app-shell-forest .forest-minimap summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+}
+.app-shell-forest .forest-minimap summary::-webkit-details-marker { display: none; }
+.app-shell-forest .forest-minimap summary:hover { background: #f2f5e8; }
+.app-shell-forest .forest-minimap summary:focus-visible { outline: 2px solid #698256; outline-offset: 2px; }
+.app-shell-forest .forest-course-map {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(320px, calc(100vw - 48px));
+  max-height: min(260px, 40dvh);
+  padding: 10px;
+  border: 1px solid #dadccc;
+  border-radius: 12px;
+  background: #fffdf6fa;
+  box-shadow: 0 12px 32px rgba(32, 56, 38, 0.14);
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 5px;
+  overflow-y: auto;
+}
+.app-shell-forest .forest-course-map button {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid #e2e6d6;
+  border-radius: 8px;
+  background: #f8f9f1;
+  color: #2f4b37;
+  text-align: left;
+  font-size: 12.5px;
+}
+.app-shell-forest .forest-course-map button:hover {
+  border-color: #b7c8a8;
+  background: #ebf2e1;
+}
 .home-leaf-preview,
 .forest-dialog { background: #fffdf6; border-color: #d9ddca; box-shadow: 0 16px 48px #203f3020; }
 .forest-dialog > header h2 { font-family: 'STSong', 'SimSun', 'Songti SC', Georgia, serif; color: #294636; }
@@ -350,7 +415,6 @@
   .app-shell-home .home-course-card-header > p { padding-inline: 5px; font-size: 10px; column-gap: 4px; }
   .app-shell-home .home-course-controls { padding-inline: 1px; gap: 5px; }
   .app-shell-home .home-book-picker { max-width: 100%; }
-  .app-shell-home .home-book-picker select { font-size: 11px; padding-left: 6px; }
   .app-shell-home .home-directory-more { font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {

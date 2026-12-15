@@ -30,7 +30,7 @@ test('settings hides processing routes and saves changes to the DeepSeek model',
   expect(advanced?.open).toBe(true)
   expect(advanced?.contains(screen.getByLabelText('Embedding 模型'))).toBe(true)
   fireEvent.change(model, { target: { value: 'deepseek-flash' } })
-  fireEvent.click(screen.getByRole('button', { name: /保存/ }))
+  fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
   await waitFor(() => expect(save).toHaveBeenCalledWith({ DEEPSEEK_MODEL: 'deepseek-flash' }, undefined))
   expect(model.value).toBe('deepseek-flash')
 })

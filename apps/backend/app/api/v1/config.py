@@ -85,8 +85,15 @@ def get_config_status() -> dict:
 
 
 @router.get("/config/capabilities")
-def get_capabilities() -> dict:
+def get_capabilities(db: Session = Depends(get_db)) -> dict:
     from app.document_processing.config import route_limits, source_upload_limit
+    deepseek_configured = bool((settings.deepseek_api_key or "").strip())
+    base_url = (settings.deepseek_base_url or "").rstrip("/")
+    direct_file_ready = (
+        deepseek_configured
+        and settings.deepseek_model == "deepseek-flash"
+        and base_url in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+    )
     return {
         "allowed_extensions": list(settings.allowed_extensions),
         "max_upload_bytes": settings.max_upload_bytes,
@@ -95,6 +102,8 @@ def get_capabilities() -> dict:
         "default_processing_route": settings.document_processing_route,
         "direct_file_reading": True,
         "direct_file_max_upload_bytes": source_upload_limit(),
+        "deepseek_configured": deepseek_configured,
+        "direct_file_ready": direct_file_ready,
         "processing_routes": {
             route: {"max_upload_bytes": route_limits(route)[0], "max_pages": route_limits(route)[1]}
             for route in ("standard", "llm")

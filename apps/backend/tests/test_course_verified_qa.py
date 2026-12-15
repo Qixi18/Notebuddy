@@ -38,6 +38,11 @@ def _chunk(text: str, *, kind: str = "notebook", **kwargs) -> RetrievedChunk:
 class FakeClient:
     configured = True
     last_usage = None
+    provider_type = "deepseek"
+    model = "deepseek-test"
+
+    def estimated_platform_cost(self, usage):
+        return None
 
     def __init__(self, payload: dict | None = None, *, error: bool = False) -> None:
         self.payload = payload or {}

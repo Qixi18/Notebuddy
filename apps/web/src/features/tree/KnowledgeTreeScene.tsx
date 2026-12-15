@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { forestLayout, signature, TREE_SPACING, type SavedSlot, type TreePosition } from './layout'
 import { arrangeForestGroves, forestTreeFrame, FOREST_SPACING, FOREST_CAPTION_BOTTOM, FOREST_LAYOUT_VERSION } from './forestGroveLayout'
 import { useForestCamera } from './useForestCamera'
@@ -21,7 +21,8 @@ export type { KnowledgeTreeSceneProps, KnowledgeTreeView } from './sceneTypes'
 
 function frameScene(points: Point[], viewport: { width: number; height: number }, mode: string, padding: number) {
   const top = mode === 'forest' ? 88 : 0
-  const frame = fitPoints(points, viewport.width, Math.max(240, viewport.height - top - (top ? 16 : 0)), padding)
+  const bottom = mode === 'toolbar' && points.length > 4 ? 54 : top ? 16 : 0
+  const frame = fitPoints(points, viewport.width, Math.max(240, viewport.height - top - bottom), padding)
   return { ...frame, y: frame.y + top }
 }
 
@@ -45,8 +46,11 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
   const restoredContents = useRef(initialView?.contents)
   const contentsRestored = useRef(!initialView?.contents)
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const zoomOutputRef = useRef<HTMLOutputElement>(null)
   const initial = useRef(compatibleView?.camera ?? sceneInitialCamera(courses.length, viewport.width, viewport.height))
-  const camera = useForestCamera(initial.current, viewport.width, viewport.height, viewport.ready, true)
+  const camera = useForestCamera(initial.current, viewport.width, viewport.height, viewport.ready, true, (k) => {
+    if (zoomOutputRef.current) zoomOutputRef.current.textContent = `${Math.round(k * 100)}%`
+  })
   const positions = useMemo<TreePosition[]>(() => {
     // Home preserves the caller's recency order. Forest preserves semester/manual
     // order and persisted world slots. Both use exactly the same tree geometry.
@@ -81,7 +85,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
     { rect: { x: tree.x - 290, y: (tree.captionY ?? tree.y + 76) - 36, width: 580, height: FOREST_CAPTION_BOTTOM + 36 } },
     ...(canopies.get(tree.course.course_id)?.items ?? []).flatMap(item => item.leaves.map(leaf => {
       const center = canopyLeafCenter(leaf)
-      return { center: { x: tree.x + center.x, y: tree.y + center.y }, radius: 34 }
+      return { center: { x: tree.x + center.x, y: tree.y + center.y }, radius: 51 }
     })),
   ]) : [], [positions, canopies, mode])
   const endpoints = useMemo(() => {
@@ -140,7 +144,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
       root.classList.remove('kt-growth-managed')
     }
   }, [growth, camera.sceneRef])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!host.current) return
     const measure = () => {
       const rect = host.current?.getBoundingClientRect()
@@ -155,7 +159,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
   useEffect(() => {
     if (!viewport.ready || !courses.length) return
     const initialFrame = sceneInitialCamera(courses.length, viewport.width, viewport.height)
-    const initialCourses = positions.slice(0, mode === 'forest' ? 3 : initialFrame.visibleCount)
+    const initialCourses = positions.slice(0, mode === 'forest' ? (courses.length <= 6 ? courses.length : 4) : initialFrame.visibleCount)
     const directoriesReady = initialCourses.every(tree => treeMap.has(tree.course.course_id))
     if (initialized.current) {
       if (contentFramed.current || !directoriesReady) return
@@ -200,7 +204,11 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
     })
   }
   useEffect(() => {
-    rememberView()
+    const timer = window.setTimeout(rememberView, 160)
+    return () => {
+      window.clearTimeout(timer)
+      rememberView()
+    }
   }, [camera.camera, viewport, focusCourseId, selection, revealed, trees])
   const focusTree = useCallback((tree: TreePosition) => {
     if (mode === 'forest') {
@@ -269,7 +277,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
   const controls = <div className="kt-camera-controls" role="group" aria-label="知识树画布控制">
       <button aria-label="向左浏览课程" onClick={() => camera.pan(spacing * camera.camera.k)}>‹</button>
       <button aria-label="缩小知识树" onClick={() => camera.scale(1 / 1.2)}>−</button>
-      <output aria-label="知识树缩放">{Math.round(camera.camera.k * 100)}%</output>
+      <output ref={zoomOutputRef} aria-label="知识树缩放">{Math.round(camera.camera.k * 100)}%</output>
       <button aria-label="放大知识树" onClick={() => camera.scale(1.2)}>+</button>
       <button aria-label="适应全部课程" onClick={fit}>适应</button>
       <button aria-label="向右浏览课程" onClick={() => camera.pan(-spacing * camera.camera.k)}>›</button>
@@ -305,7 +313,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
     </svg>
     {!courses.length && <p className="kt-empty">创建课程后，在树根开始第一本笔记。</p>}
     <div className="kt-bottom-controls">
-      {(mode === 'forest' ? camera.camera.k < .3 : !detailInteraction(camera.camera.k)) && courses.length > 0 && <div className="kt-overview-controls" role="group" aria-label="课程概览，选择课程放大查看">
+      {mode !== 'forest' && !detailInteraction(camera.camera.k) && courses.length > 0 && <div className="kt-overview-controls" role="group" aria-label="课程概览，选择课程放大查看">
         {visible.map(tree => <button key={tree.course.course_id} onClick={() => { onFocusCourse?.(tree.course.course_id); focusTree(tree) }} aria-label={`聚焦课程：${tree.course.name}`}>{tree.course.name}<span>放大查看</span></button>)}
       </div>}
       {bottomControls}

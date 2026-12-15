@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -27,6 +29,12 @@ from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_conversation, require_course
 
 DEFAULT_CONVERSATION_TITLE = "新对话"
+_logger = logging.getLogger(__name__)
+_AI_TITLE_TIMEOUT_SECONDS = 12.0
+_AI_TITLE_MAX_CHARS = 24
+_TITLE_PREFIX_RE = re.compile(r"^(?:对话主题|会话主题|会话标题|对话标题|主题|标题|title)\s*[:：\-—]\s*", re.IGNORECASE)
+_TITLE_TRAILING_PUNCT = "。！？!?.,，；;：:、"
+_TITLE_WRAPPERS = "\"'“”‘’「」『』《》【】[]()`*#"
 
 
 def normalize_conversation_scope(value: str | None) -> str:
@@ -81,6 +89,43 @@ def rename_conversation(db: Session, conversation_id: str, title: str) -> Conver
     if conversation is None:
         raise ApplicationError(404, "会话不存在")
     conversation.title = title
+    db.commit()
+    db.refresh(conversation)
+    return conversation
+
+
+def auto_name_conversation(db: Session, conversation_id: str) -> Conversation:
+    """Use AI to summarize an existing conversation into a concise topic title."""
+    try:
+        conversation = load_conversation(db, conversation_id)
+    except ConversationUnavailable as exc:
+        raise ApplicationError(404, exc.detail) from exc
+    transcript = [
+        (item.role, item.content)
+        for item in conversation.messages
+        if item.role in {"user", "assistant"} and item.content.strip() and item.status != "failed"
+    ]
+    first_user = next((content for role, content in transcript if role == "user"), None)
+    if not first_user:
+        raise ApplicationError(400, "还没有提问内容，暂时无法自动命名")
+    course_name = None
+    if conversation.course_id:
+        course = db.get(Course, conversation.course_id)
+        if course is not None:
+            course_name = course.name
+    elif conversation.note_title:
+        course_name = conversation.note_title
+    original_title = conversation.title
+    ai_title = generate_ai_conversation_title(
+        transcript,
+        scope=conversation.scope,
+        note_title=conversation.note_title,
+        course_name=course_name,
+    )
+    next_title = ai_title or derive_conversation_title(first_user, conversation.scope, conversation.note_title)
+    db.execute(update(Conversation).where(
+        Conversation.id == conversation_id, Conversation.title == original_title,
+    ).values(title=next_title).execution_options(synchronize_session=False))
     db.commit()
     db.refresh(conversation)
     return conversation
@@ -209,6 +254,133 @@ def record_failed_assistant_message(db: Session, conversation: Conversation, *, 
     db.commit()
     db.refresh(failed)
     return failed
+
+
+def _apply_scope_prefix(topic: str, scope: str | None, note_title: str | None) -> str:
+    if scope == "global":
+        prefix = "" if topic.startswith("全局可查") else "全局可查 · "
+    elif scope == "note":
+        label = (note_title or "锁定笔记").strip() or "锁定笔记"
+        prefix = "" if topic.startswith(label) else f"{label} · "
+    else:
+        prefix = ""
+    return (prefix + topic)[:300]
+
+
+def _clean_ai_title(raw: str) -> str | None:
+    first_line = next((line.strip() for line in raw.splitlines() if line.strip()), "")
+    if not first_line:
+        return None
+    cleaned = first_line
+    while cleaned and cleaned[0] in _TITLE_WRAPPERS:
+        cleaned = cleaned[1:].strip()
+    cleaned = _TITLE_PREFIX_RE.sub("", cleaned).strip()
+    while cleaned and cleaned[0] in _TITLE_WRAPPERS:
+        cleaned = cleaned[1:].strip()
+    while cleaned and cleaned[-1] in (_TITLE_WRAPPERS + _TITLE_TRAILING_PUNCT):
+        cleaned = cleaned[:-1].strip()
+    cleaned = " ".join(cleaned.split())
+    if not cleaned or cleaned == DEFAULT_CONVERSATION_TITLE:
+        return None
+    if len(cleaned) > _AI_TITLE_MAX_CHARS:
+        cleaned = cleaned[:_AI_TITLE_MAX_CHARS].rstrip(_TITLE_TRAILING_PUNCT) + "…"
+    return cleaned
+
+
+def _title_transcript_snippet(messages: list[tuple[str, str]]) -> str:
+    usable = [(role, " ".join(text.split())) for role, text in messages if text and text.strip()]
+    if not usable:
+        return ""
+    selected = usable[:4] if len(usable) <= 4 else [*usable[:2], *usable[-2:]]
+    lines = []
+    for role, text in selected:
+        label = "学生" if role == "user" else "助手"
+        excerpt = text[:240] + ("…" if len(text) > 240 else "")
+        lines.append(f"{label}：{excerpt}")
+    return "\n".join(lines)
+
+
+def generate_ai_conversation_title(
+    messages: list[tuple[str, str]],
+    *,
+    scope: str | None,
+    note_title: str | None,
+    course_name: str | None = None,
+) -> str | None:
+    """Ask DeepSeek for a concise topic title; gracefully return None when unavailable."""
+    snippet = _title_transcript_snippet(messages)
+    if not snippet:
+        return None
+    try:
+        from app.ai.deepseek import DeepSeekClient
+
+        client = DeepSeekClient()
+        if not client.configured:
+            return None
+        bounded_timeout = min(float(client.settings.deepseek_timeout_seconds), _AI_TITLE_TIMEOUT_SECONDS)
+        context_line = f"所属课程/笔记：{course_name}\n" if course_name else ""
+        raw = client.complete(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "你是学习笔记助手的会话命名器。请根据对话内容提炼一个简洁、精准、易识别的中文对话主题标题。\n"
+                        "要求：\n"
+                        "1. 长度控制在 4～16 个字（核心专业术语可保留英文缩写，如 SGD、Adam、PCA）。\n"
+                        "2. 直接提炼核心知识点或问题主题，去掉“请问”“帮我解释一下”等客套词。\n"
+                        "3. 只输出标题文本本身，不要加引号、书名号、序号、前缀（如“主题：”）或末尾标点。"
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"{context_line}请为下面这段学习对话生成一个主题标题：\n\n{snippet}",
+                },
+            ],
+            max_tokens=48,
+            temperature=0.2,
+            thinking=False,
+            timeout_seconds=bounded_timeout,
+        )
+    except Exception as exc:
+        _logger.debug("AI conversation title generation skipped: %s", exc)
+        return None
+    cleaned = _clean_ai_title(raw)
+    if not cleaned:
+        return None
+    return _apply_scope_prefix(cleaned, scope, note_title)
+
+
+def maybe_auto_name_conversation(
+    db: Session,
+    conversation: Conversation,
+    *,
+    expected_fallback_title: str,
+    question: str,
+    answer: str,
+    course_name: str | None = None,
+) -> str:
+    """Upgrade a first-turn fallback title with an AI topic summary without clobbering manual renames."""
+    if conversation.title != expected_fallback_title:
+        return conversation.title
+    ai_title = generate_ai_conversation_title(
+        [("user", question), ("assistant", answer)],
+        scope=conversation.scope,
+        note_title=conversation.note_title,
+        course_name=course_name,
+    )
+    if not ai_title or ai_title == conversation.title:
+        return conversation.title
+    try:
+        db.execute(update(Conversation).where(
+            Conversation.id == conversation.id, Conversation.title == expected_fallback_title,
+        ).values(title=ai_title).execution_options(synchronize_session=False))
+        db.commit()
+        db.refresh(conversation)
+        return conversation.title
+    except Exception:
+        db.rollback()
+        _logger.exception("Automatic conversation naming failed")
+        return expected_fallback_title
 
 
 def derive_conversation_title(question: str, scope: str | None, note_title: str | None) -> str:

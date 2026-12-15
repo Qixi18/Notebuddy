@@ -139,3 +139,53 @@ test('shows partial parse warnings and generation limits to the user', async () 
   fireEvent.click(screen.getByRole('button', { name: '第 2 页' }))
   expect(await screen.findByText('本页没有可用的文字或结构化内容')).toBeTruthy()
 })
+
+test('split-mode DOCX/PPTX automatically shows parsed content without a blank pane', async () => {
+  const run = {
+    id: 'run-pptx', asset_id: 'asset-pptx', status: 'completed', is_current: true,
+    file_level_source: true, page_count: 1, text_chars: 120, quality_status: 'complete',
+    quality: { status: 'complete', warnings: [] }, created_at: '2026-10-27T00:00:00Z',
+  }
+  vi.spyOn(api, 'listAssetParseRuns').mockResolvedValue([run])
+  vi.spyOn(api, 'getAssetDocument').mockResolvedValue({ run, sections: [], pages: [{
+    page_number: 1, status: 'parsed', extraction: 'vision', confidence: null, warnings: [],
+    text_chars: 120, render_url: null,
+  }] })
+  vi.spyOn(api, 'getAssetCoverage').mockRejectedValue(new Error('Coverage unavailable'))
+  vi.spyOn(api, 'getAssetPageEvidence').mockResolvedValue([{
+    block_id: 'b-slide', page_number: 1, type: 'paragraph', level: 0, text: '梯度下降收敛定理',
+    latex: null, confidence: null, extraction: 'vision', warnings: [],
+  }])
+
+  render(<DocumentSourcePreview assetId="asset-pptx" notebookId="book-1" fileName="slides.pptx" mode="split" onClose={() => undefined} />)
+
+  expect(await screen.findByText('梯度下降收敛定理')).toBeTruthy()
+  expect(screen.getByText(/当前为 PPTX 原件/)).toBeTruthy()
+})
+
+test('split-mode image renders inline original preview with zoom controls and view tabs', async () => {
+  const run = {
+    id: 'run-img', asset_id: 'asset-img', status: 'completed', is_current: true,
+    file_level_source: true, page_count: 1, text_chars: 32, quality_status: 'complete',
+    quality: { status: 'complete', warnings: [] }, created_at: '2026-10-27T00:00:00Z',
+  }
+  vi.spyOn(api, 'listAssetParseRuns').mockResolvedValue([run])
+  vi.spyOn(api, 'getAssetDocument').mockResolvedValue({ run, sections: [], pages: [{
+    page_number: 1, status: 'parsed', extraction: 'vision', confidence: null, warnings: [],
+    text_chars: 32, render_url: null,
+  }] })
+  vi.spyOn(api, 'getAssetCoverage').mockRejectedValue(new Error('Coverage unavailable'))
+  vi.spyOn(api, 'getAssetPageEvidence').mockResolvedValue([{
+    block_id: 'b-img', page_number: 1, type: 'paragraph', level: 0, text: '板书推导过程',
+    latex: null, confidence: null, extraction: 'vision', warnings: [],
+  }])
+
+  render(<DocumentSourcePreview assetId="asset-img" notebookId="book-1" fileName="board.png" mimeType="image/png" mode="split" onClose={() => undefined} />)
+
+  const img = await screen.findByRole('img', { name: 'board.png 原件预览' })
+  expect(img.getAttribute('src')).toBe('/api/v1/notebooks/book-1/assets/asset-img/content')
+  fireEvent.click(screen.getByRole('button', { name: '放大图片' }))
+  expect(screen.getByText('125%')).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: '原件 + 解析' }))
+  expect(await screen.findByText('板书推导过程')).toBeTruthy()
+})

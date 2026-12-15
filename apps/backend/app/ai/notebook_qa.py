@@ -24,14 +24,12 @@ from app.ai.qa_evidence import (
     parse_evidence_id,
     select_valid_ids,
 )
-from app.core.config import settings
 from app.db.models import Asset, DocumentChunk, DocumentParseRun, Notebook, NotebookAsset
 from app.notes.document import load_document
 from app.notes.index import build_sections
 from app.retrieval.service import RetrievedChunk, query_terms
 from app.services.provider_audit import (
     begin_call,
-    estimate_token_cost,
     finish_call,
     provider_status_from_error,
 )
@@ -168,8 +166,8 @@ def _document_chunks(db: Session, book: Notebook, question: str) -> list[Retriev
 def _call_json(db: Session, client: DeepSeekClient, book: Notebook, operation: str,
                messages: list[dict[str, str]], max_tokens: int) -> dict[str, Any]:
     audit, started = begin_call(
-        db, provider="deepseek", operation=operation, course_id=book.course_id,
-        model=settings.deepseek_model, metadata={"scope": "notebook", "notebook_id": book.id},
+        db, provider=client.provider_type, operation=operation, course_id=book.course_id,
+        model=client.model, metadata={"scope": "notebook", "notebook_id": book.id},
     )
     try:
         result = client.complete_json(messages, max_tokens=max_tokens, thinking=False)
@@ -178,10 +176,8 @@ def _call_json(db: Session, client: DeepSeekClient, book: Notebook, operation: s
         raise
     usage = client.last_usage or {}
     finish_call(db, audit, started, status="success", request_units=usage.get("prompt_tokens"),
-                response_units=usage.get("completion_tokens"), estimated_cost_usd=estimate_token_cost(
-                    usage, input_rate_per_million=settings.deepseek_input_cost_per_million,
-                    output_rate_per_million=settings.deepseek_output_cost_per_million,
-                ))
+                response_units=usage.get("completion_tokens"),
+                estimated_cost_usd=client.estimated_platform_cost(usage))
     return result
 
 
@@ -417,7 +413,7 @@ def run_notebook_answer(db: Session, *, notebook_id: str, revision: int, questio
     ).where(DocumentParseRun.is_current.is_(True), DocumentParseRun.status == "completed")).all()}
     if any(c.parse_run_id and c.parse_run_id not in current_runs for c in document_chunks):
         raise ValueError("核验期间来源解析版本发生变化；本次结果未发布，请重新提问")
-    model = settings.deepseek_model
+    model = client.model
     yield {"type": "verified_result", "result": NotebookAnswer(
         answer=answer, chunks=chunks_of(evidence), web_results=web_results,
         reviews=reviews, model_version=f"notebook-verified:{model}",

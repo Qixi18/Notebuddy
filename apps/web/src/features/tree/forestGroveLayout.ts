@@ -1,7 +1,7 @@
 import { TREE_SPACING, type TreePosition } from './layout'
 
-export const FOREST_SPACING = 820
-export const FOREST_LAYOUT_VERSION = 'grove-v2-grounded'
+export const FOREST_SPACING = 680
+export const FOREST_LAYOUT_VERSION = 'grove-v3-staggered'
 export const FOREST_CAPTION_BOTTOM = 170
 export const FOREST_ROOT_CAPTION_Y = 40
 export type GroveTreePosition = TreePosition & { grove: number; captionY: number }
@@ -10,10 +10,14 @@ export type GroveTreePosition = TreePosition & { grove: number; captionY: number
 export function arrangeForestGroves(trees: TreePosition[], spacing = FOREST_SPACING): GroveTreePosition[] {
   const roots = trees.map(tree => {
     const slot = Math.max(0, Math.round((tree.x - 280) / TREE_SPACING))
-    const lane = slot % 3
-    return { ...tree, grove: Math.floor(slot / 3),
-      x: (tree.x - 280) / TREE_SPACING * spacing + spacing / 2 + ((tree.seed >>> 4) % 51) - 25,
-      y: 750 + (tree.y - 750) * .35 + [45, -28, 10][lane] + ((tree.seed >>> 8) % 35) - 17 }
+    // Leave the gap between the first two trees for a third tree in the back.
+    // Continue in alternating half-steps so appending a course never moves its neighbours.
+    const step = slot === 1 ? 2 : slot === 2 ? 1 : slot
+    const back = step % 2 === 1
+    const drift = ((tree.seed >>> 8) % 53) - 26
+    return { ...tree, grove: Math.floor(step / 6),
+      x: (step + .6) * spacing + ((tree.seed >>> 4) % 71) - 35,
+      y: (back ? 220 : 870) + (tree.y - 750) * .35 + drift + [20, -25, -35, 30][step % 4] }
   })
   return roots.map(tree => ({ ...tree, captionY: tree.y + FOREST_ROOT_CAPTION_Y }))
 }

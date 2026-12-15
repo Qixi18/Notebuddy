@@ -1,6 +1,7 @@
 /* Shared learning-garden theme. Layout and business states remain page-owned. */
 :root {
-  --garden-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.04' filter='url(%23p)'/%3E%3C/svg%3E");
+  /* 轻量径向纸面微暖渐变：替代旧版全屏 SVG feTurbulence，消除路由切换与树景平移时的重绘卡顿 */
+  --garden-grain: radial-gradient(ellipse at 18% 12%, rgba(255, 255, 255, 0.36), transparent 48%), radial-gradient(ellipse at 86% 88%, rgba(181, 194, 152, 0.08), transparent 46%);
 }
 @font-face {
   font-family: 'Sidebar Quote';

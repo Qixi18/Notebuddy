@@ -221,6 +221,30 @@ def test_authenticated_user_cannot_access_settings_or_diagnostics(monkeypatch) -
     assert client.get("/api/v1/config/provider-calls", headers=headers).status_code == 403
 
 
+def test_authenticated_user_cannot_configure_or_probe_ai_provider(monkeypatch) -> None:
+    secret = "test-secret-0123456789"
+    principal = Principal("regular-user", "user")
+    timestamp = str(int(__import__("time").time()))
+    headers = {
+        "x-nb-internal-principal": principal.id,
+        "x-nb-internal-kind": principal.kind,
+        "x-nb-internal-timestamp": timestamp,
+        "x-nb-internal-signature": sign_principal(secret, principal, timestamp),
+    }
+    monkeypatch.setenv("GATEWAY_INTERNAL_SECRET", secret)
+    monkeypatch.setenv("NOTEBOOK_REQUIRE_IDENTITY", "true")
+    network_calls = []
+    monkeypatch.setattr("app.core.service_checks.httpx.get", lambda *a, **kw: network_calls.append((a, kw)))
+    payload = {"provider": "deepseek", "base_url": "https://attacker.invalid", "api_key": "synthetic-key"}
+    assert client.post("/api/v1/config/test-connectivity", headers=headers, json=payload).status_code == 403
+    assert client.post("/api/v1/config/test-vision-capability", headers=headers, json={
+        "base_url": payload["base_url"], "api_key": payload["api_key"],
+    }).status_code == 403
+    assert client.patch("/api/v1/settings", headers=headers, json={"DEEPSEEK_BASE_URL": payload["base_url"]}).status_code == 403
+    assert client.patch("/api/v1/user/ai-settings", headers=headers, json={"DEEPSEEK_API_KEY": payload["api_key"]}).status_code == 404
+    assert network_calls == []
+
+
 def test_secret_write_allowed_without_token_when_enabled(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """显式开启后，本地无设置口令时允许写入密钥。"""
     from app.core import settings_store

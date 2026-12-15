@@ -13,8 +13,8 @@ import { sectionGrowthKey, treeGrowthEnabled } from './growth/ledger'
 
 export type LeafPreview = { book: NotebookRead; leaf: KnowledgeLeaf; target: SVGEllipseElement }
 
-export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPreview, onLeave, onNotebook, onNote, zoom = 1, forest = false, growingBooks, growingNotes, highlighted, interactivePins }: {
-  canopy: CanopyGeometry; empty: boolean; previewId: string; previewNoteId?: string; zoom?: number; forest?: boolean
+export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPreview, onLeave, onNotebook, onNote, zoom = 1, forest = false, selectedBookId, growingBooks, growingNotes, highlighted, interactivePins }: {
+  canopy: CanopyGeometry; empty: boolean; previewId: string; previewNoteId?: string; zoom?: number; forest?: boolean; selectedBookId?: string
   onPreview: (preview: LeafPreview) => void; onLeave: () => void
   onNotebook: (book: NotebookRead) => void; onNote: (book: NotebookRead, section: SectionRead) => void
   growingBooks?: Set<string>; growingNotes?: Set<string>
@@ -34,6 +34,7 @@ export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPrevie
   const barkCrop = (empty ? ['200 796 64 160', '630 792 64 160', '1020 660 64 160'] : ['350 300 64 160', '1010 300 64 160', '1640 300 64 160'])[variant]
   const woodColors = empty ? ['#786c51', '#a18b65', '#c7b68a', '#8c7b5d'] : ['#a29776', '#c5b694', '#ded1b1', '#b3a382']
   const trunk = items[0]?.branch.trunk
+  const primaryBook = books.find(book => book.id === selectedBookId) ?? books[0]
   const show = (book: NotebookRead, leaf: KnowledgeLeaf) => {
     const target = targets.current.get(leaf.section.id)
     if (target) onPreview({ book, leaf, target })
@@ -57,9 +58,27 @@ export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPrevie
       </g>
     </g>)}
     <g mask={!empty ? `url(#${texture}-trunk)` : undefined} pointerEvents="none" aria-hidden="true">{empty ? <TrunkSprite variant={variant} empty /> : <RootstockSprite variant={variant} />}</g>
+    {!forest && (trunk || empty) && (
+      <g
+        className={`home-trunk-shield${primaryBook ? ' is-clickable' : ''}`}
+        aria-hidden="true"
+        pointerEvents="auto"
+        onClick={event => {
+          event.stopPropagation()
+          if (primaryBook) onNotebook(primaryBook)
+        }}
+      >
+        {primaryBook && <title>{primaryBook.title} · 打开笔记本</title>}
+        {trunk ? <>
+          <path d={trunk.centerPath} fill="none" stroke="transparent" strokeWidth={72} strokeLinecap="round" />
+          <path d={`M ${trunk.curves[0][0].x} ${trunk.curves[0][0].y} Q ${trunk.curves[0][0].x * 0.5} -74 0 -22`} fill="none" stroke="transparent" strokeWidth={82} strokeLinecap="round" />
+          <ellipse cx={0} cy={-20} rx={84} ry={44} fill="transparent" />
+        </> : <path d="M 0 -290 L 0 -16" fill="none" stroke="transparent" strokeWidth={72} strokeLinecap="round" />}
+      </g>
+    )}
     {books.map(book => <g className="kt-branch" key={book.id} data-notebook-id={book.id}>
       <TreeAction disabled={!detail && !interactivePins?.has(notebookVineAnchorId(book.id))} label={`续读笔记本：${book.title}`} className="kt-book-action" onActivate={() => onNotebook(book)}>
-        <title>{book.title} · 打开笔记本</title>{items.filter(item => item.book.id === book.id).map((item, index) => <path key={index} transform={item.transform} d={item.branch.hitPath} fill="none" stroke="transparent" strokeWidth={forest ? Math.min(112, operationSize(zoom)) : 30} />)}
+        <title>{book.title} · 打开笔记本</title>{items.filter(item => item.book.id === book.id).map((item, index) => <path key={index} transform={item.transform} d={item.branch.hitPath} fill="none" stroke="transparent" strokeWidth={forest ? Math.min(112, operationSize(zoom)) : 46} strokeLinecap="round" strokeLinejoin="round" />)}
       </TreeAction>
     </g>)}
     {items.flatMap(({ book, leaves }) => leaves.map(leaf => {

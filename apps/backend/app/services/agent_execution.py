@@ -30,6 +30,7 @@ from app.services.conversations import (
     ConversationUnavailable,
     derive_conversation_title,
     load_conversation,
+    maybe_auto_name_conversation,
     persist_assistant_message,
     resolve_legacy_note_target,
 )
@@ -143,8 +144,10 @@ def agent_message_events(
             conversation_id=conversation_id, role="user", content=payload.question.strip(),
             learning_goal=payload.learning_goal, status="completed", idempotency_key=payload.idempotency_key,
         ))
+        notebook_auto_title_fallback: str | None = None
         if conversation.title.strip() == DEFAULT_CONVERSATION_TITLE:
-            conversation.title = derive_conversation_title(payload.question, "notebook", book.title)
+            notebook_auto_title_fallback = derive_conversation_title(payload.question, "notebook", book.title)
+            conversation.title = notebook_auto_title_fallback
         conversation.updated_at = datetime.now(UTC)
         try:
             db.commit()
@@ -177,6 +180,15 @@ def agent_message_events(
                     process=result.process,
                 )
                 persisted = True
+                if notebook_auto_title_fallback is not None:
+                    maybe_auto_name_conversation(
+                        db,
+                        conversation,
+                        expected_fallback_title=notebook_auto_title_fallback,
+                        question=payload.question,
+                        answer=result.answer,
+                        course_name=book.title,
+                    )
                 for offset in range(0, len(result.answer), 180):
                     yield ({"type": "delta", "text": result.answer[offset:offset + 180]})
                 yield ({
@@ -289,8 +301,10 @@ def agent_message_events(
         else:
             conversation.note_id = None
             conversation.note_title = None
+    auto_title_fallback: str | None = None
     if conversation.title.strip() == DEFAULT_CONVERSATION_TITLE:
-        conversation.title = derive_conversation_title(payload.question, conversation.scope, conversation.note_title)
+        auto_title_fallback = derive_conversation_title(payload.question, conversation.scope, conversation.note_title)
+        conversation.title = auto_title_fallback
     conversation.updated_at = datetime.now(UTC)
     db.commit()
 
@@ -491,6 +505,15 @@ def agent_message_events(
                 suggestions=final_event.get("suggestions") or None,
             )
             persisted = True
+            if auto_title_fallback is not None:
+                maybe_auto_name_conversation(
+                    db,
+                    conversation,
+                    expected_fallback_title=auto_title_fallback,
+                    question=payload.question,
+                    answer=verified.answer,
+                    course_name=course.name,
+                )
             yield ({"type": "status", "status": verified.mode})
             if not draft_streamed:
                 # 草稿增量未流出时（异常路径兜底）按分段补发，保证客户端拿到完整正文。
@@ -551,6 +574,15 @@ def agent_message_events(
                 process={"verification": verified.verification},
             )
             persisted = True
+            if auto_title_fallback is not None:
+                maybe_auto_name_conversation(
+                    db,
+                    conversation,
+                    expected_fallback_title=auto_title_fallback,
+                    question=payload.question,
+                    answer=verified.answer,
+                    course_name=course.name,
+                )
             yield ({"type": "status", "status": verified.mode})
             yield ({
                 "type": "final",

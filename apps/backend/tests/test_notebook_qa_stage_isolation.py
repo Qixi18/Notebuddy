@@ -24,6 +24,11 @@ class RecordingClient:
 
     configured = True
     last_usage = None
+    provider_type = "deepseek"
+    model = "deepseek-test"
+
+    def estimated_platform_cost(self, usage):
+        return None
 
     def __init__(self, responses: list[dict], *, configured: bool = True) -> None:
         self.responses = responses

@@ -31,7 +31,6 @@ from app.ai.deepseek import DeepSeekClient, DeepSeekError
 from app.ai.discipline import infer_context
 from app.ai.personas import DEFAULT_PERSONA_ID, resolve_persona
 from app.ai.prompts import build_agent_messages
-from app.core.config import settings
 from app.retrieval.service import RetrievedChunk
 
 MAX_TOOL_ROUNDS = 6
@@ -144,7 +143,7 @@ def run_agent(
                     "type": "final",
                     "answer": "".join(total_text).strip(),
                     "mode": "agent",
-                    "model_version": settings.deepseek_model,
+                    "model_version": client.model,
                     "chunks": _dedupe_chunks(collected_chunks),
                     "web_results": collected_web,
                     "suggestions": collected_suggestions,

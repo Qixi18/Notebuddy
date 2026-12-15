@@ -1,6 +1,7 @@
 """Optional cost metadata must not reject an otherwise valid model response."""
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
@@ -39,14 +40,16 @@ def test_missing_usage_keeps_valid_output_and_allows_later_requests(ledger, monk
         def raise_for_status(self):
             pass
 
-        def json(self):
-            return {'choices': [{'finish_reason': 'stop', 'message': {'content': 'Useful text'}}]}
+        def iter_bytes(self):
+            yield json.dumps({
+                'choices': [{'finish_reason': 'stop', 'message': {'content': 'Useful text'}}],
+            }).encode()
 
     def post(*_a, **kwargs):
         original.append(kwargs)
-        return Response()
+        return contextlib.nullcontext(Response())
 
-    monkeypatch.setattr('httpx.post', post)
+    monkeypatch.setattr('httpx.stream', post)
     assert _run_stage('compose', client) == 'Useful text'
     assert _run_stage('compose', client) == 'Useful text'
     assert len(calls) == 2

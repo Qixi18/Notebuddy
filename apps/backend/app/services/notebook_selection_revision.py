@@ -19,7 +19,6 @@ from app.services.errors import ApplicationError
 from app.services.notebook_suggestions import suggestion_payload
 from app.services.provider_audit import (
     begin_call,
-    estimate_token_cost,
     finish_call,
     provider_status_from_error,
 )
@@ -103,8 +102,8 @@ def create_selection_revision(db: Session, notebook_id: str, command: SelectionR
         "selection": selected.before, "task": _INTENTS[command.intent], "instruction": command.instruction,
         "format": kind, "sources": [{key: source[key] for key in ("id", "title", "quote")} for source in sources],
     }
-    record, started = begin_call(db, provider="deepseek", operation="notebook_selection_revision",
-                                 course_id=book.course_id, model=client.settings.deepseek_model,
+    record, started = begin_call(db, provider=client.provider_type, operation="notebook_selection_revision",
+                                 course_id=book.course_id, model=client.model,
                                  metadata={"notebook_id": notebook_id})
     db.commit()  # Release the database transaction before waiting on DeepSeek.
     try:
@@ -118,10 +117,8 @@ def create_selection_revision(db: Session, notebook_id: str, command: SelectionR
         raise ApplicationError(502, "模型暂时无法生成修订，请检查连接后重试") from exc
     usage = client.last_usage or {}
     finish_call(db, record, started, status="success", request_units=usage.get("prompt_tokens"),
-                response_units=usage.get("completion_tokens"), estimated_cost_usd=estimate_token_cost(
-                    usage, input_rate_per_million=client.settings.deepseek_input_cost_per_million,
-                    output_rate_per_million=client.settings.deepseek_output_cost_per_million,
-                ))
+                response_units=usage.get("completion_tokens"),
+                estimated_cost_usd=client.estimated_platform_cost(usage))
     db.commit()
     db.refresh(book)
     if book.deleted_at is not None or book.document_revision != command.expected_revision:

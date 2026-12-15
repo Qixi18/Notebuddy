@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import { memo, useEffect, useRef, useState, type ComponentProps } from 'react'
 import type { WatercolorTree } from './WatercolorTree'
 import type { CourseCanopy as CanopyGeometry } from './courseCanopyGeometry'
 import { CourseCanopy, type LeafPreview } from './CourseCanopy'
@@ -7,7 +7,7 @@ import { detailInteraction, operationSize } from './treeInteraction'
 import { HomeNotePreview } from '../home/HomeNotePreview'
 import { FOREST_ROOT_CAPTION_Y } from './forestGroveLayout'
 
-export function ForestBotanicalTree({ tree, canopy, branches, zoom, growingBooks, growingNotes, pins, search, onRoot, onNotebook, onNote, onExpandBooks, onFocus, onReveal, viewKey, onToggleHome, homeBusy }: ComponentProps<typeof WatercolorTree> & { canopy: CanopyGeometry; viewKey: string; onToggleHome?: () => void; homeBusy?: boolean }) {
+export const ForestBotanicalTree = memo(function ForestBotanicalTree({ tree, canopy, branches, zoom, growingBooks, growingNotes, pins, search, onRoot, onNotebook, onNote, onExpandBooks, onFocus, onReveal, viewKey, onToggleHome, homeBusy }: ComponentProps<typeof WatercolorTree> & { canopy: CanopyGeometry; viewKey: string; onToggleHome?: () => void; homeBusy?: boolean }) {
   const [preview, setPreview] = useState<LeafPreview>()
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const dismissedLeaf = useRef<string | undefined>(undefined)
@@ -66,4 +66,4 @@ export function ForestBotanicalTree({ tree, canopy, branches, zoom, growingBooks
     </g>
     {preview && <HomeNotePreview id={previewId} preview={preview} courseId={course.course_id} layoutKey={viewKey} onEnter={keep} onLeave={leave} onDismiss={dismiss} />}
   </g>
-}
+})

@@ -6,9 +6,8 @@ test('primary navigation keeps the agreed order', () => {
   assert.deepEqual(primaryNavItems.map((item) => item.label), ['首页', '课程', '知识森林', '答疑桌宠', '回收站'])
 })
 
-test('settings is pinned to the footer instead of the primary list', () => {
-  assert.deepEqual(footerNavItems.map((item) => item.label), ['账户', '设置'])
-  assert.equal(primaryNavItems.some((item) => item.id === 'settings'), false)
+test('footer contains only the account entry', () => {
+  assert.deepEqual(footerNavItems.map((item) => item.label), ['账户'])
 })
 
 test('account settings is available in the footer and activates only on its route', () => {
@@ -35,7 +34,6 @@ test('command entries never become the current item', () => {
   for (const pathname of samples) {
     const active = resolveActiveNav(pathname)
     assert.notEqual(active, 'create', `${pathname} must not activate 新建`)
-    assert.notEqual(active, 'settings', `${pathname} must not activate 设置`)
   }
 })
 

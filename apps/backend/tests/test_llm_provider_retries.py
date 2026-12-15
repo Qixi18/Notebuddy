@@ -1,6 +1,7 @@
 """Recover from blank JSON responses without hiding permanent provider errors."""
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 
 import httpx
@@ -22,6 +23,13 @@ def response(content, finish_reason='stop', status=200):
               'usage': {'prompt_tokens': 3, 'completion_tokens': 2, 'total_tokens': 5}})
 
 
+def _stream(monkeypatch, handler):
+    def stream(*args, **kwargs):
+        return contextlib.nullcontext(handler(*args, **kwargs))
+
+    monkeypatch.setattr(httpx, 'stream', stream)
+
+
 def test_completion_reconnects_once_before_the_request_is_sent(monkeypatch):
     calls = []
 
@@ -31,7 +39,7 @@ def test_completion_reconnects_once_before_the_request_is_sent(monkeypatch):
             raise httpx.ConnectError('network unavailable')
         return response('正文可以生成。')
 
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     assert client().complete([{'role': 'user', 'content': 'Write notes'}]) == '正文可以生成。'
     assert len(calls) == 2
     assert calls[0] == calls[1]
@@ -44,7 +52,7 @@ def test_completion_does_not_resend_after_read_timeout(monkeypatch):
         calls.append(1)
         raise httpx.ReadTimeout('response timeout')
 
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     with pytest.raises(DeepSeekError, match='ReadTimeout'):
         client().complete([{'role': 'user', 'content': 'Write notes'}])
     assert calls == [1]
@@ -57,7 +65,7 @@ def test_blank_json_response_is_retried_then_returns_real_result(blank, monkeypa
     def post(*args, **kwargs):
         requests.append(kwargs['json'])
         return next(responses)
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     monkeypatch.setattr('time.sleep', sleeps.append)
     provider = client()
     result = structured_call(provider, [{'role': 'user', 'content': 'Return JSON'}], max_tokens=6000)
@@ -73,7 +81,7 @@ def test_persistent_blank_json_stops_after_three_attempts(monkeypatch):
     def post(*args, **kwargs):
         calls.append(1)
         return response(' ')
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     monkeypatch.setattr('time.sleep', sleeps.append)
     with pytest.raises(DeepSeekError) as captured:
         structured_call(client(), [{'role': 'user', 'content': 'Return JSON'}])
@@ -88,7 +96,7 @@ def test_authentication_and_credit_errors_are_not_retried(status, monkeypatch):
     def post(*args, **kwargs):
         calls.append(1)
         return response(None, status=status)
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     monkeypatch.setattr('time.sleep', sleeps.append)
     with pytest.raises(DeepSeekError) as captured:
         structured_call(client(), [{'role': 'user', 'content': 'Return JSON'}])
@@ -102,7 +110,7 @@ def test_blank_output_with_length_finish_stops_after_bounded_budget_growth(monke
     def post(*args, **kwargs):
         calls.append(kwargs['json']['max_tokens'])
         return response('', finish_reason='length')
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     monkeypatch.setattr('time.sleep', sleeps.append)
     with pytest.raises(DeepSeekError) as captured:
         structured_call(client(), [{'role': 'user', 'content': 'Return JSON'}])
@@ -119,7 +127,7 @@ def test_truncated_reasoning_and_partial_json_get_more_budget_without_accepting_
     def post(*args, **kwargs):
         budgets.append(kwargs['json']['max_tokens'])
         return next(responses)
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     monkeypatch.setattr('time.sleep', sleeps.append)
     result = structured_call(client(), [{'role': 'user', 'content': 'Return JSON'}], max_tokens=6000)
     assert result == {'units': []}
@@ -132,7 +140,7 @@ def test_truncated_output_budget_never_exceeds_cap(monkeypatch):
     def post(*args, **kwargs):
         budgets.append(kwargs['json']['max_tokens'])
         return response('', finish_reason='length')
-    monkeypatch.setattr(httpx, 'post', post)
+    _stream(monkeypatch, post)
     monkeypatch.setattr('time.sleep', lambda _: pytest.fail('Truncation is not a transport retry'))
     with pytest.raises(DeepSeekError) as captured:
         structured_call(client(), [{'role': 'user', 'content': 'Return JSON'}], max_tokens=20000)

@@ -1,0 +1,77 @@
+.book-picker, .book-picker-menu button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: #36583f;
+  cursor: pointer;
+  font: 500 14px/1.5 var(--nb-sans);
+}
+.book-picker span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.book-picker svg, .book-picker-menu svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.book-picker-arrow { margin-left: auto; }
+.book-picker[aria-expanded="true"] .book-picker-arrow { transform: rotate(180deg); }
+.home-book-picker.book-picker {
+  max-width: min(224px, 65%);
+  min-height: 38px;
+  padding: 6px 11px;
+  font-size: 13px;
+  border: 1px solid #bfcdb4;
+  border-radius: 12px;
+  background: #fffef6ef;
+  box-shadow: 0 2px 5px #3453310c;
+}
+.notebook-document-topbar .course-book-picker {
+  max-width: 220px;
+  min-width: 50px;
+  min-height: 36px;
+  padding: 5px 7px;
+  gap: 5px;
+  font-size: 14px;
+}
+.book-picker:is(:hover, [aria-expanded="true"]) {
+  border-color: #a4b899;
+  background: #f1f6eb;
+  color: #225635;
+}
+.book-picker:focus-visible, .book-picker-menu button:focus-visible { outline: 2px solid #467954; outline-offset: 1px; }
+.book-picker-menu {
+  position: fixed;
+  z-index: 1200;
+  box-sizing: border-box;
+  width: min(324px, calc(100% - 20px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 6px;
+  border: 1px solid #d4dfcf;
+  border-radius: 15px;
+  background: #fffffa;
+  box-shadow: 0 10px 35px #243b2826, 0 2px 6px #243b280b;
+  font: 400 13px/1.5 var(--nb-sans);
+  color: #667661;
+  overflow-wrap: anywhere;
+}
+.book-picker-heading { padding: 7px 11px 9px; font-size: 12px; }
+.book-picker-menu p { margin: 10px; }
+.book-picker-menu button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  padding: 10px;
+  min-height: 42px;
+  font-weight: 400;
+  color: #314737;
+}
+.book-picker-menu button:hover { background: #f1f4eb; }
+.book-picker-menu button[aria-checked="true"] { color: #225534; font-weight: 600; background: #e6efdf; }

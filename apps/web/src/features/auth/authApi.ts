@@ -5,6 +5,7 @@ export type AuthUser = {
   name: string
   email: string
   emailVerified: boolean
+  createdAt?: string
   isAnonymous?: boolean
 }
 
@@ -15,6 +16,31 @@ export type PrincipalIdentity = {
   display_name?: string | null; daily_ai_calls_used: number; daily_ai_calls_limit: number
   storage_bytes_used: number; storage_bytes_limit: number; anonymous_retention_days?: number | null
   account_claim_status?: string | null; account_claim_error_code?: string | null; account_deletion_status?: string | null
+}
+
+export type UserAIProvider = {
+  provider_type: 'deepseek' | 'openai'
+  model: string
+  is_enabled: boolean
+  is_default: boolean
+  key_configured: boolean
+  masked_key: string | null
+  last_tested_at: string | null
+}
+
+export type UserAIProviderTestStatus =
+  | 'connected'
+  | 'invalid_key'
+  | 'model_or_request_unsupported'
+  | 'rate_limited'
+  | 'network_unavailable'
+  | 'invalid_response'
+  | 'provider_error'
+
+export type UserAIProvidersResponse = {
+  credential_storage_available: boolean
+  system_provider_available: boolean
+  providers: UserAIProvider[]
 }
 
 function callbackUrl(path: string): string {
@@ -29,6 +55,23 @@ export const authApi = {
   publicConfig: () => request<{ allowAnonymous: boolean }>('/api/auth/public-config'),
   session: () => request<AuthSession | null>('/api/auth/get-session'),
   identity: () => request<PrincipalIdentity>('/api/v1/identity'),
+  aiProviders: () => request<UserAIProvidersResponse>('/api/v1/account/ai-providers'),
+  saveAIProvider: (providerType: UserAIProvider['provider_type'], input: { model: string; apiKey?: string; isDefault: boolean }) => request<UserAIProvider>(`/api/v1/account/ai-providers/${providerType}`, {
+    method: 'PUT',
+    body: JSON.stringify({ model: input.model, api_key: input.apiKey, is_default: input.isDefault }),
+    headers: { 'Content-Type': 'application/json' },
+  }),
+  makeDefaultAIProvider: (providerType: UserAIProvider['provider_type'] | null) => request<{ success: boolean }>('/api/v1/account/ai-providers/default', {
+    method: 'PATCH', body: JSON.stringify({ provider_type: providerType }), headers: { 'Content-Type': 'application/json' },
+  }),
+  testAIProvider: (providerType: UserAIProvider['provider_type']) => request<{ ok: boolean; status: UserAIProviderTestStatus | string }>(`/api/v1/account/ai-providers/${providerType}/test`, { method: 'POST' }),
+  deleteAIProvider: (providerType: UserAIProvider['provider_type']) => request<void>(`/api/v1/account/ai-providers/${providerType}`, { method: 'DELETE' }),
+  uploadAvatar: (file: File) => {
+    const form = new FormData()
+    form.set('image', file)
+    return request<{ updated_at: string; mime_type: string }>('/api/v1/account/profile/avatar', { method: 'PUT', body: form })
+  },
+  deleteAvatar: () => request<void>('/api/v1/account/profile/avatar', { method: 'DELETE' }),
   anonymous: () => request<AuthSession>('/api/auth/sign-in/anonymous', { method: 'POST' }),
   signIn: (email: string, password: string) => request<AuthSession>('/api/auth/sign-in/email', {
     method: 'POST', body: JSON.stringify({ email, password }), headers: { 'Content-Type': 'application/json' },
@@ -71,7 +114,7 @@ export const authApi = {
   }),
   revokeOtherSessions: () => request<{ status: boolean }>('/api/auth/revoke-other-sessions', { method: 'POST' }),
   revokeSessions: () => request<{ status: boolean }>('/api/auth/revoke-sessions', { method: 'POST' }),
-  sessions: () => request<Array<{ id: string; createdAt: string; expiresAt: string }>>('/api/auth/list-sessions'),
+  sessions: () => request<Array<{ id: string; createdAt: string; expiresAt: string; userAgent?: string | null }>>('/api/auth/list-sessions'),
   revokeSession: (sessionId: string) => request<{ status: boolean }>('/api/auth/revoke-session', {
     method: 'POST', body: JSON.stringify({ sessionId }), headers: { 'Content-Type': 'application/json' },
   }),

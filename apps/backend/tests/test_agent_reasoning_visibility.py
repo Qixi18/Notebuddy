@@ -37,6 +37,8 @@ class _FakeClient:
     """冒充 DeepSeekClient：先吐一段 reasoning，再吐正文。"""
 
     configured = True
+    provider_type = "deepseek"
+    model = "deepseek-test"
 
     def chat_stream(self, messages, tools=None, max_tokens=0):
         yield {"type": "reasoning", "text": SECRET_COT}

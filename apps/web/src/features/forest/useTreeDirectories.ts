@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { CourseTree } from '../../types'
+import { readCachedCourseTrees, writeCachedCourseTree } from './forestCache'
 import { projectDirectory } from './notebookRelations'
 
 const isProcessing = (tree?: CourseTree) => tree?.notebooks.some(book => book.processing
   || book.chapters.some(chapter => ['pending', 'processing'].includes(chapter.status))) ?? false
 
 export function useTreeDirectories() {
-  const [trees, setTrees] = useState<Record<string, CourseTree>>({})
+  const initialTrees = useRef<Record<string, CourseTree> | null>(null)
+  if (initialTrees.current === null) initialTrees.current = readCachedCourseTrees()
+  const [trees, setTrees] = useState<Record<string, CourseTree>>(initialTrees.current)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const requested = useRef(new Set<string>())
   const inFlight = useRef(new Map<string, Promise<void>>())
@@ -15,7 +18,7 @@ export function useTreeDirectories() {
   const watched = useRef<string[]>([])
   const [watchKey, setWatchKey] = useState('')
   const [settledVersion, setSettledVersion] = useState(0)
-  const snapshots = useRef<Record<string, CourseTree>>({})
+  const snapshots = useRef<Record<string, CourseTree>>({ ...initialTrees.current })
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const fetchDirectory = useCallback((id: string) => {
@@ -29,6 +32,7 @@ export function useTreeDirectories() {
       const pendingBefore = isProcessing(previous)
       const pendingAfter = isProcessing(tree)
       snapshots.current[id] = tree
+      writeCachedCourseTree(id, tree)
       if (pendingBefore && !pendingAfter) setSettledVersion(value => value + 1)
       setTrees(current => ({ ...current, [id]: tree }))
       setErrors(current => { const next = { ...current }; delete next[id]; return next })

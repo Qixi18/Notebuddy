@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.identity import ai_endpoint
 from app.core.ownership import (
     current_owner_id,
     owned_conversation,
@@ -30,6 +31,9 @@ from app.services.conversations import (
     list_conversation_messages,
     normalize_conversation_scope,
     search_course_messages,
+)
+from app.services.conversations import (
+    auto_name_conversation as auto_name_conversation_use_case,
 )
 from app.services.conversations import (
     create_course_conversation as create_course_conversation_use_case,
@@ -168,6 +172,16 @@ def rename_conversation(
     return rename_conversation_use_case(db, conversation_id, payload.title.strip())
 
 
+@router.post("/conversations/{conversation_id}/auto-title", response_model=ConversationRead)
+@ai_endpoint
+def auto_name_conversation(
+    conversation_id: str, db: Session = Depends(get_db),
+) -> Conversation:
+    """使用 AI 根据会话内容自动提炼并更新会话主题。"""
+    _guard_conversation(db, conversation_id)
+    return auto_name_conversation_use_case(db, conversation_id)
+
+
 @router.delete("/conversations/{conversation_id}", status_code=204)
 def delete_conversation(conversation_id: str, db: Session = Depends(get_db)) -> None:
     """删除整段会话。ORM 级联清空消息与证据（messages / evidence 均 delete-orphan，
@@ -199,6 +213,7 @@ def list_messages(conversation_id: str, db: Session = Depends(get_db)) -> list[C
 
 
 @router.post("/conversations/{conversation_id}/messages", response_model=ConversationMessageRead, status_code=201)
+@ai_endpoint
 def send_message(
     conversation_id: str,
     payload: ConversationMessageCreate,

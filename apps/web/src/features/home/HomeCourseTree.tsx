@@ -57,6 +57,6 @@ export function HomeCourseTree({ courseId, books, selectedBookId, previewId, pre
     return () => { cancelAnimationFrame(frame); breeze?.finish() }
   }, [blocked, growing, items, courseId])
   return <svg className="home-course-tree kt-growth-managed" viewBox={`${bounds.x - 18} ${bounds.y - 8} ${bounds.width + 36} ${bounds.height + 16}`} preserveAspectRatio="xMidYMax meet" aria-label="课程知识树，枝干打开笔记本，叶子打开知识点">
-    <g ref={root} data-course-growing={growing || undefined}><CourseCanopy canopy={{ items, variant, bounds }} empty={!books.length} previewId={previewId} previewNoteId={previewNoteId} onPreview={onPreview} onLeave={onLeave} onNotebook={onNotebook} onNote={onNote} growingBooks={growth?.books} growingNotes={growth?.sections} /></g>
+    <g ref={root} data-course-growing={growing || undefined}><CourseCanopy canopy={{ items, variant, bounds }} empty={!books.length} selectedBookId={selectedBookId} previewId={previewId} previewNoteId={previewNoteId} onPreview={onPreview} onLeave={onLeave} onNotebook={onNotebook} onNote={onNote} growingBooks={growth?.books} growingNotes={growth?.sections} /></g>
   </svg>
 }

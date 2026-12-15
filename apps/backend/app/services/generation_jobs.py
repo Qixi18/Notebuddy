@@ -15,8 +15,23 @@ from app.db.models import Notebook, NotebookAsset, NotebookGenerationInput, Note
 from app.generation.context import GenerationInputError, build_snapshot
 from app.generation.markdown_review import REVIEWED_MARKDOWN_VERSION
 from app.services.errors import ApplicationError
+from app.services.job_progress import generation_job_progress_detail
 from app.services.principal_registry import active_principal, principal_execution_snapshot
 from app.workers.notebook_generation_worker import PROMPT_VERSION
+
+
+def _normalize_generation_preferences(
+    style: str | None = None,
+    custom_instruction: str | None = None,
+) -> dict[str, str] | None:
+    preferences: dict[str, str] = {}
+    if style in {"detailed", "concise", "exam"}:
+        preferences["style"] = style
+    if isinstance(custom_instruction, str):
+        cleaned = " ".join(custom_instruction.split())[:500]
+        if cleaned:
+            preferences["custom_instruction"] = cleaned
+    return preferences or None
 
 
 def _job_read(db: Session, job: NotebookGenerationJob) -> dict:
@@ -36,6 +51,11 @@ def _job_read(db: Session, job: NotebookGenerationJob) -> dict:
         parse_run_ids = json.loads(job.parse_run_ids_json or "[]")
     except (TypeError, ValueError):
         parse_run_ids = []
+    try:
+        snapshot = json.loads(job.input_snapshot_json or "{}")
+    except (TypeError, ValueError):
+        snapshot = {}
+    stage_label, progress_percent = generation_job_progress_detail(db, job)
     return {
         "id": job.id, "notebook_id": job.notebook_id, "status": job.status,
         "base_document_revision": job.base_document_revision, "model": job.model,
@@ -44,7 +64,9 @@ def _job_read(db: Session, job: NotebookGenerationJob) -> dict:
         "created_at": job.created_at, "updated_at": job.updated_at,
         "finished_at": job.finished_at, "generator": job.generator,
         "parse_run_ids": parse_run_ids, "plan": plan,
-        "processing_route": json.loads(job.input_snapshot_json).get('processing_route', 'standard'),
+        "generation_preferences": snapshot.get("generation_preferences"),
+        "stage_label": stage_label, "progress_percent": progress_percent,
+        "processing_route": snapshot.get('processing_route', 'standard'),
     }
 
 
@@ -71,6 +93,8 @@ def create_generation_job(
     idempotency_key: str | None = None,
     *,
     execution_principal: tuple[str, int] | None = None,
+    style: str | None = None,
+    custom_instruction: str | None = None,
 ):
     owner_id, principal_version = execution_principal or principal_execution_snapshot(db)
     principal = active_principal(db, owner_id, principal_version, lock=True)
@@ -132,7 +156,11 @@ def create_generation_job(
             "details": exc.details,
         }) from exc
 
-    request_fingerprint = hashlib.sha256(json.dumps({
+    preferences = _normalize_generation_preferences(style, custom_instruction)
+    if preferences is not None:
+        snapshot["generation_preferences"] = preferences
+
+    fingerprint_payload = {
         "notebook_id": notebook_id,
         "base_document_revision": notebook.document_revision,
         "current_document_sha256": hashlib.sha256(
@@ -145,7 +173,12 @@ def create_generation_job(
             "ir_fingerprint": source["ir_fingerprint"],
             "quality": source["quality"]["status"],
         } for source in snapshot["sources"]],
-    }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    }
+    if preferences is not None:
+        fingerprint_payload["generation_preferences"] = preferences
+    request_fingerprint = hashlib.sha256(json.dumps(
+        fingerprint_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
 
     now = datetime.now(UTC)
     generator = 'deepseek' if snapshot.get('processing_route') == 'llm' else settings.notebook_generator

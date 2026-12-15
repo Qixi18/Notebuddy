@@ -38,6 +38,10 @@ from app.db.identity_models import (  # noqa: F401 - register tables
     UserSystemPolicy,
 )
 from app.db.model_utils import new_id, utc_now
+from app.db.user_account_models import (  # noqa: F401 - register tables
+    UserAIProvider,
+    UserProfileAvatar,
+)
 
 note_source_refs = Table(
     "note_source_refs",

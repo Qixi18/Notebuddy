@@ -29,6 +29,10 @@ export const conversationApi = {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title }),
     }),
+  autoTitleConversation: (conversationId: string) =>
+    request<Conversation>(`/api/v1/conversations/${conversationId}/auto-title`, {
+      method: 'POST',
+    }),
   deleteConversation: (conversationId: string) =>
     request<void>(`/api/v1/conversations/${conversationId}`, { method: 'DELETE' }),
   createNotebookConversation: (notebookId: string, title = '新对话') =>

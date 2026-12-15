@@ -10,6 +10,10 @@ Gateway/Better Auth 拥有会话及认证数据；Backend `UserPrincipal` 保存
 
 `UserSystemPolicy` 的数据库默认值包括匿名账户关闭、全局 Worker 8、每主体 2、注册用户 AI 每日 500 次。字段存在不等于功能开启：`core/identity.py` 拒绝匿名 AI；注册用户日次数限制由 `NOTEBOOK_ENABLE_DAILY_AI_LIMIT` 控制；管理页/API 由 `NOTEBOOK_ENABLE_USER_ADMIN` 控制。配置默认值核对 `core/feature_flags.py` 和 `.env.example`。
 
+注册用户的 AI Provider 凭据保存在 `user_ai_providers`，`owner_id` 只取自 Gateway 签名 principal。`api_key_ciphertext` 由 AES-GCM 加密，关联数据绑定记录、主体和 Provider；密钥从运行环境 `NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1` 读取（Base64 编码的 32 字节），活动版本由 `NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION` 选择。未配置有效密钥时 API Key 写入关闭。个人服务只支持 OpenAI/DeepSeek 官方 HTTPS 固定端点；当前覆盖文本对话、Notebook 答疑、Agent（含 SSE 流式阶段）、会话标题、选区修订、测验提交后的模型判定、知识森林关系生成，以及持有主体上下文的后台 Notebook 正文生成（含 `llm` 路线正文阶段）。资料直读/解析、培养方案导入、Embedding、联网检索以及源处理阶段的显式 Provider 快照仍使用系统配置。已选择的个人服务不可用时不回退到部署密钥；`GET /api/v1/account/ai-providers` 返回 `credential_storage_available` 与 `system_provider_available`，后者按部署配置判断系统默认服务是否可用。连接测试使用保存的个人凭据与固定官方端点，响应经结构校验和有限分类，不返回供应商原始响应正文，也不计入每日 AI 配额（按账户/服务商独立限时）。
+
+头像元数据在 `user_profile_avatars`，私有文件保存于 Backend `data_dir/profile-avatars`。服务端限制 JPG/PNG/WebP 输入不超过 2 MiB，验证后裁剪并重编码成 256px WebP，剥离 EXIF/原始元数据，输出不超过 512 KiB。读取接口要求当前注册账户身份且使用 `private, no-store`；用户替换/删除和账户注销均清理被引用的文件。常规完整备份把头像加入已校验的私有文件清单；按课程导出不包括账户资料。Backend 与 Worker 多实例需共享同一数据挂载。
+
 ## Notebook 正文
 
 `Notebook.document_json` 是唯一正式可编辑正文。`notes/store.py:write_document` 以预期 `document_revision` 执行 CAS，冲突不得静默覆盖，并保留版本历史。用户编辑和生成任务均遵守该写入路径；AI 对已有正文的选区建议经审核再应用。NotebookSection、检索块、森林目录可重建，不作为第二套正文。旧 Note/NoteRevision 模型仅在具体兼容、迁移或历史调用中保留；不能恢复为新正文源。

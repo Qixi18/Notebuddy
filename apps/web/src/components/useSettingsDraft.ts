@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import type { ProviderStatus } from '../api'
 import type { SettingsStatus } from '../types'
 import { readSidebarQuote, saveSidebarQuote } from '../features/navigation/sidebarQuote'
@@ -65,6 +65,7 @@ export function useSettingsDraft() {
   const [testResults, setTestResults] = useState<Partial<Record<ConnectiveProvider, ProviderStatus>>>({})
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
+  const [forbidden, setForbidden] = useState(false)
   const [sidebarQuote, setSidebarQuote] = useState(readSidebarQuote)
   const [originalSidebarQuote, setOriginalSidebarQuote] = useState(sidebarQuote)
 
@@ -82,7 +83,8 @@ export function useSettingsDraft() {
       setDraft(nextDraft)
       setOriginal(nextDraft)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '设置读取失败')
+      if (cause instanceof ApiError && cause.status === 403 && cause.message.includes('operator access required')) setForbidden(true)
+      else setError(cause instanceof Error ? cause.message : '设置读取失败')
     } finally {
       setLoading(false)
     }
@@ -106,7 +108,7 @@ export function useSettingsDraft() {
   const changeCount = dirty.length + secretTouched.length + Number(quoteChanged)
 
   async function handleSave() {
-    if (changeCount === 0) return
+    if (saving || changeCount === 0) return
     if (secretTouched.length > 0 && !secretWriteReady) {
       setError(
         status?.limits.secret_write_enabled
@@ -155,6 +157,25 @@ export function useSettingsDraft() {
     }
   }
 
+  /** 只保存侧边栏寄语：普通用户模式下没有系统配置可保存，仍复用同一本地存储与广播契约。 */
+  async function saveQuote() {
+    if (saving || !quoteChanged) return
+    try {
+      setSaving(true)
+      setError(undefined)
+      setNotice(undefined)
+      const savedQuote = saveSidebarQuote(sidebarQuote)
+      setSidebarQuote(savedQuote)
+      setOriginalSidebarQuote(savedQuote)
+      window.dispatchEvent(new Event('notebuddy-settings-changed'))
+      setNotice('寄语已保存。')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '寄语保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   function update(key: keyof Draft, value: string) {
     setDraft((current) => (current ? { ...current, [key]: value } : current))
   }
@@ -195,8 +216,8 @@ export function useSettingsDraft() {
 
   return {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
-    error, setError, notice, changeCount, secretTouched,
+    error, setError, notice, forbidden, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
-    sidebarQuote, setSidebarQuote,
+    sidebarQuote, setSidebarQuote, quoteChanged, saveQuote,
   }
 }

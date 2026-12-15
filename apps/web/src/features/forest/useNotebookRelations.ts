@@ -5,11 +5,12 @@ import type { NotebookRelation } from './types'
 import { projectRelations } from './notebookRelations'
 import { useNotebookRelationJobs } from './useNotebookRelationJobs'
 import { relationCoursePair } from './relationPresentation'
+import { readCachedForestRelations, writeCachedForestRelations } from './forestCache'
 import { growthLedger } from '../tree/growth/ledger'
 
 export function useNotebookRelations(trees: CourseTree[], settledVersion: number,
   watchKey: string, refreshDirectories: (ids?: string[]) => Promise<unknown>) {
-  const [records, setRecords] = useState<NotebookRelation[]>([])
+  const [records, setRecords] = useState<NotebookRelation[]>(() => readCachedForestRelations() ?? [])
   const [error, setError] = useState<string>()
   const generation = useRef(0)
   const mounted = useRef(false)
@@ -23,6 +24,7 @@ export function useNotebookRelations(trees: CourseTree[], settledVersion: number
       const rows = await api.getForestRelations()
       if (mounted.current && request === generation.current) {
         growthLedger.observeRelations(rows)
+        writeCachedForestRelations(rows)
         setRecords(rows)
         setError(undefined)
       }

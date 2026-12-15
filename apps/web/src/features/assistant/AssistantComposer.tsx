@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 
 /**
  * 输入区（WorkBuddy 式能力行，v6 用户反馈）：
@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
  * - 课件收窄（P3）仅「整门课程」档由页面传入 materials 时显示——消息级参数，
  *   收窄不写会话 scope、不触发锁定，切档/切会话由页面负责复位。
  */
-export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange }: {
+export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange, compact = false, dense = false, countLabel, quickActionsAfter }: {
   draft: string
   onDraftChange: (draft: string) => void
   /** 返回 false 表示未发出（ busy / 空文本），调用方不清空草稿 */
@@ -17,9 +17,9 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
   onStop?: () => void
   placeholder: string
   hint: string
-  scopeLabel: string
-  onScopeClick: () => void
-  onTermClick: () => void
+  scopeLabel?: string
+  onScopeClick?: () => void
+  onTermClick?: () => void
   onComposerFocus: () => void
   textareaRef?: RefObject<HTMLTextAreaElement | null>
   /** 当前课程可选课件；不传（非 course 档 / 无课件）就不显示收窄控件 */
@@ -30,6 +30,14 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
   /** 学习模式（P9）：direct=直接答 / guided=引导式；chip 点击切换 */
   learningMode?: 'direct' | 'guided'
   onLearningModeChange?: (mode: 'direct' | 'guided') => void
+  /** compact = 欢迎页紧凑布局：工具条与发送同一行，range/scope 由外层课程条承担 */
+  compact?: boolean
+  /** 紧凑布局下显示在工具条右侧的字数，如 "0 / 10,000" */
+  countLabel?: string
+  /** dense = 对话底栏：在 compact 基础上进一步压缩上下高度 */
+  dense?: boolean
+  /** 工具条尾部插槽，位于术语按钮之后；坞里放「复习」入口 */
+  quickActionsAfter?: ReactNode
 }) {
   const [materialMenuOpen, setMaterialMenuOpen] = useState(false)
   const materialRef = useRef<HTMLDivElement>(null)
@@ -71,12 +79,14 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
 
   const pickedMaterial = materials?.find((item) => item.id === materialId)
   const showMaterialPicker = Boolean(materials?.length && onMaterialChange)
+  const hasQuickActions = Boolean(onLearningModeChange || showMaterialPicker || onTermClick || quickActionsAfter)
 
   return (
     <form
-      className="workspace-composer"
+      className={`workspace-composer${compact ? ' is-compact' : ''}${dense ? ' is-dense' : ''}`}
       onSubmit={handleSubmit}
     >
+      {hasQuickActions && (
       <div className="workspace-quick-actions">
           {onLearningModeChange && (
             <button
@@ -127,8 +137,12 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
               )}
             </div>
           )}
-          <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
+          {onTermClick && (
+            <button type="button" className="workspace-quick-chip is-mode" onClick={onTermClick} title="解释一个术语的课件出处">术语</button>
+          )}
+          {quickActionsAfter}
       </div>
+      )}
       <textarea
         ref={textareaRef}
         value={draft}
@@ -140,17 +154,22 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
         aria-label="课程问题"
       />
       <div className="workspace-composer-foot">
-        <button type="button" className="workspace-composer-tool" onClick={onScopeClick} title="修改提问范围">
-          {scopeLabel}
-        </button>
+        {!compact && scopeLabel && onScopeClick && (
+          <button type="button" className="workspace-composer-tool" onClick={onScopeClick} title="修改提问范围">
+            {scopeLabel}
+          </button>
+        )}
         <span className="workspace-composer-hint">{hint}</span>
+        {compact && countLabel && <span className="workspace-composer-count">{countLabel}</span>}
         {busy && onStop ? (
-          <button className="primary-button workspace-composer-stop" type="button" onClick={onStop}>
-            停止 <span aria-hidden="true">■</span>
+          <button className={`primary-button workspace-composer-stop${compact ? ' is-round' : ''}`} type="button" onClick={onStop}>
+            <span aria-hidden="true">■</span>{compact && <span className="workspace-sr-only">停止</span>}
+            {!compact && '停止'}
           </button>
         ) : (
-          <button className="primary-button" type="submit" disabled={!draft.trim() || busy}>
-            {busy ? '正在翻资料…' : '发送'} <span aria-hidden="true">↑</span>
+          <button className={`primary-button${compact ? ' is-round' : ''}`} type="submit" disabled={!draft.trim() || busy} title={compact ? '发送' : undefined}>
+            <span aria-hidden="true">↑</span>{compact && <span className="workspace-sr-only">发送</span>}
+            {!compact && '发送'}
           </button>
         )}
       </div>

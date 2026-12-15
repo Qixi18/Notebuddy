@@ -135,5 +135,5 @@ def test_upload_batch_endpoint_projects_current_document_and_generation_job_prog
     assert response.status_code == 200
     assert response.json()["generation_jobs"] == [{
         "id": generation_job.id, "status": "processing",
-        "stage_label": "正在生成笔记", "progress_percent": None,
+        "stage_label": "正在规划笔记结构", "progress_percent": 10, "plan": None,
     }]

@@ -5,6 +5,11 @@ import { SIDEBAR_QUOTE_MAX_LENGTH } from '../features/navigation/sidebarQuote'
 
 type SettingsPanelProps = {
   onClose: () => void
+  onDraftStateChange?: (dirty: boolean, saving: boolean) => void
+  onCloseAccount?: () => void
+  backLabel?: string
+  accountError?: string
+  accountNotice?: string
 }
 
 function connectionLabel(status: string | undefined): string {
@@ -26,37 +31,32 @@ function isFailure(status: string | undefined): boolean {
 }
 
 /** 设置面板：展示脱敏状态 + 写入白名单内的安全配置项。 */
-export function SettingsPanel({ onClose }: SettingsPanelProps) {
+export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, backLabel = '返回上一页', accountError, accountNotice }: SettingsPanelProps) {
   const {
     status, draft, secrets, token, setToken, loading, saving, testing, testResults,
     error, setError, notice, changeCount, secretTouched,
     handleSave, handleTest, update, updateSecret,
-    sidebarQuote, setSidebarQuote,
+    sidebarQuote, setSidebarQuote, quoteChanged, saveQuote,
   } = useSettingsDraft()
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  useEffect(() => { onDraftStateChange?.(changeCount > 0, saving) }, [changeCount, saving, onDraftStateChange])
 
   return (
-    <div className="settings-backdrop" onClick={onClose} role="presentation">
+    <div className="settings-embedded" role="presentation">
       <aside
-        className="settings-panel"
+        className="settings-panel settings-panel-embedded"
         onClick={(event) => event.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
         aria-label="设置"
       >
         <header className="settings-header">
-          <h3>设置</h3>
-          <button className="settings-close" onClick={onClose} aria-label="关闭设置">×</button>
+          <button className="account-detail-back" type="button" onClick={onClose} aria-label={backLabel}>‹</button>
+          <h3 tabIndex={-1}>应用设置</h3>
+          <button className="settings-close" onClick={onCloseAccount} aria-label="关闭账户设置">×</button>
         </header>
 
         <div className="settings-body">
+          {accountError && <p className="auth-error account-popup-message" role="alert">{accountError}</p>}
+          {accountNotice && <p className="auth-notice account-popup-message" role="status">{accountNotice}</p>}
           {loading && <div className="muted-block">正在读取配置…</div>}
 
           {error && (
@@ -151,7 +151,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           )}
 
           <section className="settings-section">
-            <div className="settings-section-heading"><span>个性化</span><small>保存到当前浏览器</small></div>
+            <div className="settings-section-heading"><span>个性化</span><small>仅保存在当前浏览器</small></div>
             <label className="field">
               <span>侧边栏寄语</span>
               <textarea
@@ -163,7 +163,14 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 aria-describedby="sidebar-quote-hint"
               />
             </label>
-            <p className="field-hint" id="sidebar-quote-hint">最多 {SIDEBAR_QUOTE_MAX_LENGTH} 个字符。留空恢复默认寄语。</p>
+            <div className="settings-quote-actions">
+              <span className="settings-quote-count">{sidebarQuote.length} / {SIDEBAR_QUOTE_MAX_LENGTH} 字符</span>
+              <div>
+                <button className="ghost-button" type="button" disabled={saving || sidebarQuote === ''} onClick={() => setSidebarQuote('')}>恢复默认</button>
+                <button className="secondary-button" type="button" disabled={saving || !quoteChanged} onClick={() => void saveQuote()}>{saving ? '保存中…' : '保存'}</button>
+              </div>
+            </div>
+            <p className="field-hint" id="sidebar-quote-hint">留空恢复默认寄语。</p>
           </section>
 
           {status && draft && (
@@ -299,14 +306,14 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           )}
         </div>
 
-        <footer className="settings-footer">
+        {status && draft && <footer className="settings-footer">
           <span className="settings-dirty">
             {changeCount > 0
               ? `${changeCount} 项待保存${secretTouched.length > 0 ? '（含密钥）' : ''}`
               : '暂无改动'}
           </span>
           <div>
-            <button className="ghost-button" onClick={onClose}>取消</button>
+            <button className="ghost-button" onClick={onClose} disabled={saving}>取消</button>
             <button
               className="primary-button"
               onClick={() => void handleSave()}
@@ -315,7 +322,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               {saving ? '保存中…' : '保存配置'}
             </button>
           </div>
-        </footer>
+        </footer>}
       </aside>
     </div>
   )

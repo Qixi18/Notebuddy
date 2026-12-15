@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai.deepseek import DeepSeekClient, DeepSeekError
+from app.ai.deepseek import DeepSeekClient, DeepSeekError, model_generation_client
 from app.generation.budget import (
     MAX_BATCH_REQUESTS,
     NOTEBOOK_GENERATION_MAX_OUTPUT_TOKENS,
@@ -51,11 +51,12 @@ def compose(
     if generator == "offline-extractive":
         return compose_offline(snapshot, plan, unit_ids)
     if generator == "deepseek":
-        from app.document_processing.config import provider_client
         from app.generation.markdown import compose_markdown
 
-        client = (provider_client(snapshot.get('provider', {}))
-                  if snapshot.get('processing_route') == 'llm' else DeepSeekClient())
+        client = model_generation_client(
+            system_snapshot=snapshot.get('provider', {}) if snapshot.get('processing_route') == 'llm' else None,
+            client=DeepSeekClient(),
+        )
         return compose_markdown(snapshot, plan, unit_ids, client=client)
     raise CompositionError(f"未知生成器：{generator}", code="generator_unknown")
 
@@ -343,8 +344,10 @@ FORMAT_REPAIR_PROMPT = (
 def compose_deepseek(
     snapshot: dict[str, Any], plan: dict[str, Any], unit_ids: list[str],
 ) -> Composition:
-    from app.document_processing.config import provider_client
-    client = provider_client(snapshot.get('provider', {})) if snapshot.get('processing_route') == 'llm' else DeepSeekClient()
+    client = model_generation_client(
+        system_snapshot=snapshot.get('provider', {}) if snapshot.get('processing_route') == 'llm' else None,
+        client=DeepSeekClient(),
+    )
     def call_json(messages, *, max_tokens):
         if snapshot.get('processing_route') == 'llm':
             from app.document_processing.checkpoints import structured_call
@@ -352,7 +355,7 @@ def compose_deepseek(
         return client.complete_json(messages, max_tokens=max_tokens)
     if not client.configured:
         raise CompositionError(
-            "DEEPSEEK_API_KEY 未配置，无法调用模型生成正文；可改用离线结构化生成器",
+            "模型服务未配置，无法调用模型生成正文；可改用离线结构化生成器",
             code="model_not_configured",
         )
     payload_units = []
@@ -534,9 +537,14 @@ def repair_deepseek_document_format(
     source_map: dict[str, list[str]],
     allowed_source_ids: set[str],
     validation_error: str,
+    *,
+    snapshot: dict[str, Any] | None = None,
 ) -> Composition:
     """Ask the model to repair a rejected document fragment without changing its evidence."""
-    client = DeepSeekClient()
+    system_snapshot = (
+        snapshot.get("provider", {}) if snapshot and snapshot.get("processing_route") == "llm" else None
+    )
+    client = model_generation_client(system_snapshot=system_snapshot, client=DeepSeekClient())
     if not client.configured:
         raise CompositionError("格式矫正需要已配置的 DeepSeek 模型", code="model_not_configured")
     request = {

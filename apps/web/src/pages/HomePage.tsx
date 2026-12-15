@@ -9,6 +9,7 @@ import { NotebookRootMenu } from '../features/notebook/NotebookRootMenu'
 import { ForestRelationsPanel } from '../features/forest/ForestRelationsPanel'
 import { useTreeDirectories } from '../features/forest/useTreeDirectories'
 import { useNotebookRelations } from '../features/forest/useNotebookRelations'
+import { readCachedForestCourses, writeCachedForestCourses } from '../features/forest/forestCache'
 import type { ForestCourse, ForestSearchResult } from '../features/forest/types'
 import { notebookPath } from '../features/notebook/navigation'
 import { selectHomeCourses } from '../features/workspace/homeCourses'
@@ -28,8 +29,9 @@ function HomeScene() {
   const location = useLocation()
   const state = location.state as { restoreSceneEntry?: string; openCreateCourse?: boolean; pendingFeature?: Feature } | null
   const entry = state?.restoreSceneEntry ?? location.key
-  const [forestCourses, setForestCourses] = useState<ForestCourse[]>([])
-  const [forestLoading, setForestLoading] = useState(true)
+  const cachedCourses = readCachedForestCourses()
+  const [forestCourses, setForestCourses] = useState<ForestCourse[]>(() => cachedCourses ?? [])
+  const [forestLoading, setForestLoading] = useState(() => cachedCourses === undefined)
   const [forestError, setForestError] = useState<string>()
   const [forestReload, setForestReload] = useState(0)
   const [root, setRoot] = useState<string>()
@@ -37,7 +39,6 @@ function HomeScene() {
   const [requestedFeature, setRequestedFeature] = useState(state?.pendingFeature)
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
-  const [error, setError] = useState<string>()
   const [createError, setCreateError] = useState<string>()
   const directories = useTreeDirectories()
   const vines = useNotebookRelations(directories.trees, directories.settledVersion, directories.watchKey, directories.refresh)
@@ -46,8 +47,15 @@ function HomeScene() {
 
   useEffect(() => {
     let active = true
-    setForestLoading(true); setForestError(undefined)
-    void api.getForest().then(result => { if (active) { growthLedger.observeCourses(result.courses.map(course => course.course_id)); setForestCourses(result.courses) } }).catch((cause: unknown) => { if (active) setForestError(cause instanceof Error ? cause.message : '课程树读取失败') }).finally(() => { if (active) setForestLoading(false) })
+    if (readCachedForestCourses() === undefined) setForestLoading(true)
+    setForestError(undefined)
+    void api.getForest().then(result => {
+      if (active) {
+        growthLedger.observeCourses(result.courses.map(course => course.course_id))
+        writeCachedForestCourses(result.courses)
+        setForestCourses(result.courses)
+      }
+    }).catch((cause: unknown) => { if (active) setForestError(cause instanceof Error ? cause.message : '课程树读取失败') }).finally(() => { if (active) setForestLoading(false) })
     return () => { active = false }
   }, [courses, forestReload])
 
@@ -95,8 +103,7 @@ function HomeScene() {
       <footer className="home-garden-footer" aria-label="知识树操作说明"><span><i aria-hidden="true">＋</i><b>根部</b> 添加资料</span><span><i aria-hidden="true">⌁</i><b>主枝</b> 继续阅读</span><span><i aria-hidden="true">❧</i><b>叶子</b> 打开笔记</span><small>鼠标停在叶子上预览知识点，点击进入正文</small></footer>
       {forestError && <p role="alert">{forestError}<button onClick={() => setForestReload(value => value + 1)}>重新读取课程树</button></p>}
       {vines.error && <p role="alert">{vines.error}<button onClick={() => void vines.refresh()}>重试关联</button></p>}
-      {Object.values(vines.jobs).filter(job => job.status === 'failed').map(job => <p role="status" key={job.id}>{job.error_message}<button onClick={() => void api.retryForestJob(job.id).then(next => { const id = Object.keys(vines.jobs).find(id => vines.jobs[id].id === job.id); if (id) vines.track(id, next) }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '重试失败'))}>重试关联任务</button></p>)}
-      {(error || Object.keys(directories.errors).length > 0) && <p role="alert">{error ?? '部分课程目录读取失败。'}<button onClick={() => directories.load(Object.keys(directories.errors))}>重试目录</button></p>}
+      {Object.keys(directories.errors).length > 0 && <p role="alert">部分课程目录读取失败。<button onClick={() => directories.load(Object.keys(directories.errors))}>重试目录</button></p>}
     </div>
 
     {relationsOpen && <ForestRelationsPanel relations={vines.records} courses={forestCourses} selectedRelationId={selectedRelation} returnState={returnState}
