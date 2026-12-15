@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
@@ -143,12 +145,15 @@ def test_deepseek_fake_provider_is_metered_before_return(ledger, monkeypatch):
     class Response:
         def raise_for_status(self):
             return None
-        def json(self):
-            return {'choices': [{'finish_reason': 'stop', 'message': {'content': 'ok'}}],
-                    'usage': {'prompt_tokens': 12, 'completion_tokens': 4, 'total_tokens': 16}}
+
+        def iter_bytes(self):
+            yield json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': 'ok'}}],
+                              'usage': {'prompt_tokens': 12, 'completion_tokens': 4,
+                                        'total_tokens': 16}}).encode()
 
     calls = []
-    monkeypatch.setattr('app.ai.deepseek.httpx.post', lambda *args, **kwargs: calls.append(kwargs) or Response())
+    monkeypatch.setattr('app.ai.deepseek.httpx.stream',
+                        lambda *args, **kwargs: calls.append(kwargs) or contextlib.nullcontext(Response()))
     from copy import copy
     client_settings = copy(settings)
     client_settings.deepseek_api_key = 'fake-provider-key'
@@ -175,7 +180,7 @@ def test_provider_timeout_is_reported_without_a_financial_retry_gate(ledger, mon
     def timeout(*_args, **_kwargs):
         calls.append(1)
         raise httpx.ReadTimeout('fake timeout')
-    monkeypatch.setattr('app.ai.deepseek.httpx.post', timeout)
+    monkeypatch.setattr('app.ai.deepseek.httpx.stream', timeout)
     monkeypatch.setattr('time.sleep', lambda _: None)
     from copy import copy
     client_settings = copy(settings)

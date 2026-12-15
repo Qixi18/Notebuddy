@@ -26,7 +26,9 @@ Gateway Auth schema 通过 Gateway 发布流程运行其迁移入口（`npm --pr
 
 当前运行路径不读取或导入历史 SQLite 文件；是否存在待迁移的外部旧数据需按实际环境单独核实。Backend 与 Gateway 都必须配置 PostgreSQL DSN。业务库、认证库及自动化测试库必须彼此分开。
 
-个人 AI Provider 凭据只有在 Backend 与 Worker 同时注入独立的 `NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1` 后才启用。值须为 Base64 编码的随机 32 字节密钥；`NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION` 默认 `v1`。生产使用平台 Secret/密钥管理器注入，不写入仓库或镜像。轮换时先部署新版本密钥并将其设为活动版本，同时保留所有记录仍引用的旧版本密钥；完成数据库备份后，在 Backend 环境运行 `python -m app.services.rotate_user_credentials`，确认输出后再移除未引用的旧密钥。若任一旧凭据无法解密，事务整体回滚。数据库备份只有密文，不能替代密钥的受控灾备。普通完整备份会把头像私有文件与数据库一并打包；按课程导出的数据不含账户资料和头像。多实例 Backend/Worker 共享同一 `NOTEBOOK_DATA_DIR` 挂载。
+个人 AI Provider 凭据只有在 Backend 与 Worker 同时注入独立的 `NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1` 后才启用。值须为 Base64 编码的随机 32 字节密钥，可用 `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"` 生成；`NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION` 默认 `v1`。生产使用平台 Secret/密钥管理器注入，不写入仓库或镜像。本地 `.env` 会被 Backend 与 Worker 通过同样的 `dotenv` 加载；Docker Compose 通过公共 Backend 配置锚点把这两个变量同时注入 Backend 和 Worker。未配置有效活动密钥时，读取个人配置仍可工作，但保存或替换个人 API Key 会被拒绝。轮换时先部署新版本密钥并将其设为活动版本，同时保留所有记录仍引用的旧版本密钥；完成数据库备份后，在 Backend 环境运行 `python -m app.services.rotate_user_credentials`，确认输出后再移除未引用的旧密钥。若任一旧凭据无法解密，事务整体回滚。数据库备份只有密文，不能替代密钥的受控灾备；密钥须由部署方在独立 Secret 存储中受控备份。普通完整备份会把头像私有文件与数据库一并打包；按课程导出的数据不含账户资料和头像。多实例 Backend/Worker 共享同一 `NOTEBOOK_DATA_DIR` 挂载。
+
+个人 Provider 的普通请求和连接测试都只能连接代码登记的官方 HTTPS 主机（`api.openai.com`、`api.deepseek.com`），禁用环境代理、跨域重定向，并限制超时、响应读取大小及 TLS 主机证书校验；连接测试只返回有限状态分类，不返回供应商原始响应正文，不计入每日 AI 配额，按账户/服务商 30 秒独立限频。当前没有实现自定义 DNS 解析或 IP 固定：DNS 仍由 `httpx`/`httpcore` 在建立连接时解析，TLS 证书与主机名校验可阻止连接到无法出示目标主机证书的地址，但这不等同于完整消除 DNS rebinding/TOCTOU；若威胁模型要求防住受信 DNS/本地解析器劫持，需要另行扩展网络层并补充测试。
 
 本地数据库、原文件、派生目录及浏览器视图状态的归属见 [后端调用与业务数据存储契约](backend-data-contract.md)。
 

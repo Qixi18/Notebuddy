@@ -157,16 +157,18 @@ def test_complete_json_marks_invalid_output_and_truncation(
         def raise_for_status(self) -> None:
             return None
 
-        def json(self) -> dict:
-            return {
+        def iter_bytes(self):
+            import json
+
+            yield json.dumps({
                 "choices": [{"finish_reason": finish_reason,
                              "message": {"content": '{"nodes": ['}}],
-            }
+            }).encode()
 
-    def fake_post(*_args: object, **_kwargs: object) -> Response:
-        return Response()
+    def fake_post(*_args: object, **_kwargs: object):
+        return contextlib.nullcontext(Response())
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "stream", fake_post)
     client = DeepSeekClient(_test_settings())
 
     with pytest.raises(DeepSeekError, match=message) as captured:
@@ -193,12 +195,12 @@ def test_invalid_json_reports_safe_location_without_response_content(
     with pytest.raises(json.JSONDecodeError) as decoding:
         json.loads(content)
 
-    def fake_post(*_args: object, **_kwargs: object) -> httpx.Response:
-        return httpx.Response(200, json={
+    def fake_post(*_args: object, **_kwargs: object):
+        return contextlib.nullcontext(httpx.Response(200, json={
             "choices": [{"finish_reason": finish_reason, "message": {"content": content}}],
-        }, request=httpx.Request("POST", "https://test.invalid"))
+        }, request=httpx.Request("POST", "https://test.invalid")))
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "stream", fake_post)
     client = DeepSeekClient(_test_settings())
     with pytest.raises(DeepSeekError) as captured:
         client.complete_json([{"role": "user", "content": "合成 JSON"}])

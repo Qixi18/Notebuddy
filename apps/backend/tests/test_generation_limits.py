@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import replace
 
@@ -34,11 +35,13 @@ def _client(monkeypatch, responder):
     client = DeepSeekClient(replace(settings, deepseek_api_key="synthetic-test-key"))
     monkeypatch.setattr(composer, "DeepSeekClient", lambda: client)
 
-    def post(_url, **kwargs):
+    def post(_method, _url, **kwargs):
         body = responder(kwargs["json"])
-        return httpx.Response(200, json=body, request=httpx.Request("POST", "https://test.invalid"))
+        return contextlib.nullcontext(
+            httpx.Response(200, json=body, request=httpx.Request("POST", "https://test.invalid"))
+        )
 
-    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx, "stream", post)
     return client
 
 

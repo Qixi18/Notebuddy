@@ -1,4 +1,4 @@
-﻿"""P1-BUD-01/02/03：单文件 10 元预算的端到端行为（Fake Provider，零真实付费）。
+"""P1-BUD-01/02/03：单文件 10 元预算的端到端行为（Fake Provider，零真实付费）。
 
 模拟真实处理链的收费阶段顺序：视觉读页 → 规划 → 正文生成 → 格式修复。
 每个阶段都经过 `processing_budget_scope` + `DeepSeekClient`，与本机 Worker 的调用路径一致，
@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 from copy import copy
 from datetime import UTC, datetime
 
@@ -48,14 +50,14 @@ def _client(monkeypatch, *, prompt_tokens=10, completion_tokens=10):
         def raise_for_status(self):
             return None
 
-        def json(self):
-            return {'choices': [{'finish_reason': 'stop', 'message': {'content': 'ok'}}],
-                    'usage': {'prompt_tokens': prompt_tokens, 'completion_tokens': completion_tokens,
-                              'total_tokens': prompt_tokens + completion_tokens}}
+        def iter_bytes(self):
+            yield json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': 'ok'}}],
+                              'usage': {'prompt_tokens': prompt_tokens, 'completion_tokens': completion_tokens,
+                                        'total_tokens': prompt_tokens + completion_tokens}}).encode()
 
     calls: list[dict] = []
-    monkeypatch.setattr('app.ai.deepseek.httpx.post',
-                        lambda *args, **kwargs: calls.append(kwargs) or Response())
+    monkeypatch.setattr('app.ai.deepseek.httpx.stream',
+                        lambda *args, **kwargs: calls.append(kwargs) or contextlib.nullcontext(Response()))
     client_settings = copy(settings)
     client_settings.deepseek_api_key = 'fake-provider-key'
     client_settings.deepseek_model = 'text-test'

@@ -70,6 +70,11 @@ def test_api_key_encryption_fails_closed_without_key_and_on_tampering(monkeypatc
             ciphertext[:-1] + bytes([ciphertext[-1] ^ 1]), nonce, version,
             record_id="p", owner_id="u", provider_type="deepseek",
         )
+    with pytest.raises(CredentialEncryptionError):
+        decrypt_api_key(
+            ciphertext, nonce, "v9",
+            record_id="p", owner_id="u", provider_type="deepseek",
+        )
 
 
 def test_avatar_is_center_cropped_resized_and_reencoded_without_metadata():

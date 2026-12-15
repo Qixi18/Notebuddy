@@ -23,6 +23,7 @@ from app.services.user_account_settings import (
     save_profile_avatar,
     save_user_provider,
     set_user_provider_default,
+    system_provider_available,
     test_saved_user_provider,
 )
 
@@ -71,6 +72,7 @@ def get_ai_providers(request: Request, db: Session = Depends(get_db)) -> dict[st
     try:
         return {
             "credential_storage_available": provider_storage_available(),
+            "system_provider_available": system_provider_available(),
             "providers": list_user_providers(db, owner_id),
         }
     except (UserAccountSettingsError, CredentialEncryptionError) as error:

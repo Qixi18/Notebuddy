@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
 import tempfile
@@ -15,6 +16,7 @@ from uuid import uuid4
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -46,6 +48,7 @@ AVATAR_OUTPUT_SIZE = 256
 AVATAR_OUTPUT_BYTES = 512 * 1024
 _AVATAR_KEY_RE = re.compile(r"^[0-9a-f]{32}\.webp$")
 _PROVIDER_TEST_INTERVAL = timedelta(seconds=30)
+_PROVIDER_TEST_RESPONSE_BYTES = 16 * 1024
 
 
 class UserAccountSettingsError(ValueError):
@@ -65,8 +68,11 @@ class ResolvedUserProvider:
     updated_at: datetime
 
 
-def require_registered_principal(db: Session, owner_id: str) -> UserPrincipal:
-    principal = db.get(UserPrincipal, owner_id)
+def require_registered_principal(
+    db: Session, owner_id: str, *, lock: bool = False,
+) -> UserPrincipal:
+    statement = select(UserPrincipal).where(UserPrincipal.id == owner_id)
+    principal = db.scalar(statement.with_for_update() if lock else statement)
     if principal is None or principal.status != "active" or principal.kind != "user":
         raise UserAccountSettingsError("此功能仅对有效的注册账户开放", 403, "registered_account_required")
     return principal
@@ -78,6 +84,15 @@ def provider_storage_available() -> bool:
         return True
     except CredentialEncryptionError:
         return False
+
+
+def system_provider_available() -> bool:
+    """Whether this deployment actually configured its system-managed Provider."""
+    return bool(
+        (settings.deepseek_api_key or "").strip()
+        and (settings.deepseek_base_url or "").strip()
+        and (settings.deepseek_model or "").strip()
+    )
 
 
 def list_user_providers(db: Session, owner_id: str) -> list[dict[str, object]]:
@@ -105,7 +120,7 @@ def save_user_provider(
     api_key: str | None,
     make_default: bool,
 ) -> dict[str, object]:
-    require_registered_principal(db, owner_id)
+    require_registered_principal(db, owner_id, lock=True)
     if provider_type not in ALLOWED_PROVIDER_TYPES:
         raise UserAccountSettingsError("暂不支持该服务商", code="provider_not_supported")
     normalized_model = model.strip()
@@ -123,9 +138,10 @@ def save_user_provider(
     row = db.scalar(select(UserAIProvider).where(
         UserAIProvider.owner_id == owner_id,
         UserAIProvider.provider_type == provider_type,
-    ).with_for_update())
+    ).order_by(UserAIProvider.provider_type).with_for_update())
     if row is None and api_key is None:
         raise UserAccountSettingsError("首次配置时必须填写 API Key")
+    previous_model = row.model if row is not None else None
     record_id = row.id if row is not None else new_id()
     if api_key is not None:
         ciphertext, nonce, key_version = encrypt_api_key(
@@ -141,6 +157,7 @@ def save_user_provider(
             UserAIProvider.owner_id == owner_id,
             UserAIProvider.id != record_id,
         ).values(is_default=False, updated_at=utc_now()))
+        db.flush()
     now = utc_now()
     if row is None:
         row = UserAIProvider(
@@ -157,8 +174,15 @@ def save_user_provider(
         row.is_enabled = True
         row.is_default = make_default or row.is_default
         row.updated_at = now
-        row.last_tested_at = None if api_key is not None else row.last_tested_at
-    db.commit()
+        if api_key is not None or previous_model != normalized_model:
+            row.last_tested_at = None
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise UserAccountSettingsError(
+            "模型服务配置发生并发冲突，请刷新后重试", 409, "provider_conflict",
+        ) from None
     db.refresh(row)
     return next(
         provider for provider in list_user_providers(db, owner_id)
@@ -167,22 +191,38 @@ def save_user_provider(
 
 
 def set_user_provider_default(db: Session, owner_id: str, provider_type: str | None) -> None:
-    require_registered_principal(db, owner_id)
+    require_registered_principal(db, owner_id, lock=True)
     rows = db.scalars(select(UserAIProvider).where(
         UserAIProvider.owner_id == owner_id,
-    ).with_for_update()).all()
+    ).order_by(UserAIProvider.provider_type).with_for_update()).all()
     if provider_type is not None and not any(
         row.provider_type == provider_type and row.is_enabled for row in rows
     ):
         raise UserAccountSettingsError("请先保存并启用该服务商", 404, "provider_not_found")
-    for row in rows:
-        row.is_default = row.provider_type == provider_type
-        row.updated_at = utc_now()
-    db.commit()
+    now = utc_now()
+    # Clear every existing default and flush before selecting the next one so a
+    # transient two-default state can never trip the partial unique index.
+    db.execute(update(UserAIProvider).where(
+        UserAIProvider.owner_id == owner_id,
+        UserAIProvider.is_default.is_(True),
+    ).values(is_default=False, updated_at=now))
+    db.flush()
+    if provider_type is not None:
+        db.execute(update(UserAIProvider).where(
+            UserAIProvider.owner_id == owner_id,
+            UserAIProvider.provider_type == provider_type,
+        ).values(is_default=True, updated_at=now))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise UserAccountSettingsError(
+            "默认模型服务发生并发冲突，请刷新后重试", 409, "provider_conflict",
+        ) from None
 
 
 def delete_user_provider(db: Session, owner_id: str, provider_type: str) -> None:
-    require_registered_principal(db, owner_id)
+    require_registered_principal(db, owner_id, lock=True)
     row = db.scalar(select(UserAIProvider).where(
         UserAIProvider.owner_id == owner_id,
         UserAIProvider.provider_type == provider_type,
@@ -190,7 +230,13 @@ def delete_user_provider(db: Session, owner_id: str, provider_type: str) -> None
     if row is None:
         return
     db.delete(row)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise UserAccountSettingsError(
+            "模型服务配置发生并发冲突，请刷新后重试", 409, "provider_conflict",
+        ) from None
 
 
 def resolve_user_provider(db: Session, owner_id: str) -> ResolvedUserProvider | None:
@@ -260,45 +306,104 @@ def test_saved_user_provider(db: Session, owner_id: str, provider_type: str) -> 
         last_tested = last_tested.replace(tzinfo=UTC)
     if last_tested is not None and now - last_tested < _PROVIDER_TEST_INTERVAL:
         raise UserAccountSettingsError("连接测试过于频繁，请稍后再试", 429, "provider_test_rate_limited")
-    row.last_tested_at = now
-    row.updated_at = now
-    db.commit()
     credential = decrypt_api_key(
         row.api_key_ciphertext, row.api_key_nonce, row.key_version,
         record_id=row.id, owner_id=row.owner_id, provider_type=row.provider_type,
     )
-    outcome = "unavailable"
+    row.last_tested_at = now
+    row.updated_at = now
+    db.commit()
+    outcome = "provider_error"
     ok = False
     try:
-        with (httpx.Client(timeout=httpx.Timeout(10.0, connect=4.0), follow_redirects=False, trust_env=False,
-                           limits=httpx.Limits(max_connections=1, max_keepalive_connections=0)) as client,
-              client.stream(
-                "POST", PROVIDER_ENDPOINTS[provider_type],
-                headers={"Authorization": f"Bearer {credential}", "Content-Type": "application/json"},
-                json={
-                    "model": row.model,
-                    "messages": [{"role": "user", "content": "Reply with OK."}],
-                    "max_tokens": 4, "stream": False,
-                },
-            ) as response):
-                if response.status_code == 200:
-                    remaining = 16 * 1024
-                    for chunk in response.iter_raw(chunk_size=4096):
-                        remaining -= len(chunk)
-                        if remaining < 0:
-                            outcome = "response_too_large"
-                            break
-                    else:
-                        ok, outcome = True, "connected"
-                elif response.status_code in (401, 403):
-                    outcome = "invalid_key"
-                elif response.status_code == 429:
-                    outcome = "rate_limited"
+        with (httpx.Client(
+            timeout=httpx.Timeout(10.0, connect=4.0), follow_redirects=False, trust_env=False,
+            verify=True, limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
+        ) as client, client.stream(
+            "POST", PROVIDER_ENDPOINTS[row.provider_type],
+            headers={"Authorization": f"Bearer {credential}", "Content-Type": "application/json"},
+            json={
+                "model": row.model,
+                "messages": [{"role": "user", "content": "Reply with OK."}],
+                "max_tokens": 8, "stream": False,
+            },
+        ) as response):
+            if response.status_code == 200:
+                raw, too_large = _read_provider_test_body(response)
+                if too_large:
+                    outcome = "invalid_response"
                 else:
-                    outcome = "provider_error"
-    except (httpx.TimeoutException, httpx.NetworkError, httpx.ProtocolError):
-        outcome = "unavailable"
+                    try:
+                        body = json.loads(raw.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        outcome = "invalid_response"
+                    else:
+                        if _valid_chat_completion(body):
+                            ok, outcome = True, "connected"
+                        else:
+                            outcome = "invalid_response"
+            elif response.status_code in (401, 403):
+                outcome = "invalid_key"
+            elif response.status_code == 429:
+                outcome = "rate_limited"
+            elif response.status_code in (400, 404):
+                raw, _too_large = _read_provider_test_body(response)
+                outcome = (
+                    "model_or_request_unsupported"
+                    if _unsupported_model_or_request(response.status_code, raw)
+                    else "provider_error"
+                )
+            else:
+                outcome = "provider_error"
+    except httpx.TimeoutException:
+        outcome = "network_unavailable"
+    except httpx.NetworkError:
+        outcome = "network_unavailable"
+    except httpx.ProtocolError:
+        outcome = "invalid_response"
+    except httpx.HTTPError:
+        outcome = "provider_error"
     return {"ok": ok, "status": outcome}
+
+
+def _read_provider_test_body(response: object) -> tuple[bytes, bool]:
+    raw = bytearray()
+    for chunk in response.iter_raw(chunk_size=4096):
+        raw.extend(chunk)
+        if len(raw) > _PROVIDER_TEST_RESPONSE_BYTES:
+            return bytes(raw[:_PROVIDER_TEST_RESPONSE_BYTES]), True
+    return bytes(raw), False
+
+
+def _valid_chat_completion(body: object) -> bool:
+    if not isinstance(body, dict):
+        return False
+    choices = body.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return False
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        return False
+    content = message.get("content")
+    return isinstance(content, str) and bool(content.strip())
+
+
+def _unsupported_model_or_request(status_code: int, raw: bytes) -> bool:
+    markers: set[str] = set()
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict):
+        for key in ("code", "type", "param"):
+            value = error.get(key)
+            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", value):
+                markers.add(value.lower())
+    if status_code == 404:
+        return True
+    keywords = ("model", "unsupported", "invalid_request", "context_length", "max_tokens")
+    return any(keyword in marker for marker in markers for keyword in keywords)
 
 
 def _avatar_path(storage_key: str) -> Path:

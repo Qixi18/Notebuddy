@@ -13,6 +13,8 @@
 | `GATEWAY_AUTH_SECRET` | 必填，仅注入 Gateway | 至少 32 字符，Better Auth 会话签名；不得与内部签名密钥复用 |
 | `ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALIBABA_CLOUD_ACCESS_KEY_SECRET`、`AUTH_EMAIL_FROM` | 必填，仅注入 Gateway | `EMAIL_REQUIRED=true`；发信地址须已验证；Provider 默认 `aliyun-directmail` |
 | `DEEPSEEK_API_KEY` | 可选，传给 Backend/Worker，缺省为空 | 服务可启动，但 Notebook 原文件读取及依赖它的 AI 能力不能完成 |
+| `NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1` | 可选，传给 Backend/Worker，缺省为空 | 个人 AI Provider 凭据加密密钥；必须为 Base64 编码的随机 32 字节。缺失时个人 API Key 保存入口关闭 |
+| `NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION` | 可选，传给 Backend/Worker，默认 `v1` | 与密钥变量后缀对应；轮换时先部署新版本并保留旧版本密钥 |
 | `HTTP_BIND_ADDRESS`、`HTTP_PORT` | 可选，默认 `127.0.0.1:8088` | 仅发布 Web/Nginx；Gateway、Backend 和 PostgreSQL 不直接映射到主机公网 |
 
 Compose 固定向 Backend/Worker 注入 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true`、`NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true`，向 Gateway 注入 `GATEWAY_DEPLOYMENT_MODE=shared`、`EMAIL_REQUIRED=true` 和 `GATEWAY_TRUST_PROXY=true`。Backend 的 shared 启动检查强制身份开关及至少 16 字符内部密钥；`NOTEBOOK_REQUIRE_REQUEST_SIGNATURE` 是本部署显式启用的额外请求 HMAC v2 校验，不能误称为 shared 模式启动检查自动强制。Gateway shared 启动检查强制认证库、会话密钥、HTTPS 基址、显式可信 Origin 和邮件配置，并拒绝 `GATEWAY_ALLOW_MISSING_ORIGIN=true`。

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import replace
 from datetime import UTC, datetime
 
 from sqlalchemy import select, update
@@ -319,7 +318,6 @@ def generate_ai_conversation_title(
         if not client.configured:
             return None
         bounded_timeout = min(float(client.settings.deepseek_timeout_seconds), _AI_TITLE_TIMEOUT_SECONDS)
-        client = DeepSeekClient(replace(client.settings, deepseek_timeout_seconds=bounded_timeout))
         context_line = f"所属课程/笔记：{course_name}\n" if course_name else ""
         raw = client.complete(
             [
@@ -341,6 +339,7 @@ def generate_ai_conversation_title(
             max_tokens=48,
             temperature=0.2,
             thinking=False,
+            timeout_seconds=bounded_timeout,
         )
     except Exception as exc:
         _logger.debug("AI conversation title generation skipped: %s", exc)

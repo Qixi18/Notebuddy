@@ -2,15 +2,22 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.core.config import Settings, settings
 
 _provider_logger = logging.getLogger("notebuddy.providers")
+_MAX_PROVIDER_RESPONSE_BYTES = 8 * 1024 * 1024
+_USER_PROVIDER_ENDPOINTS = {
+    "deepseek": ("api.deepseek.com", "/chat/completions"),
+    "openai": ("api.openai.com", "/v1/chat/completions"),
+}
 
 
 def log_deepseek_provider_failure(
@@ -52,6 +59,47 @@ def _json_failure_details(error: json.JSONDecodeError, finish_reason: str | None
     )
 
 
+def _validate_user_provider_url(provider_type: str, url: str) -> None:
+    """Keep user-owned credentials on their registered official HTTPS endpoint."""
+    expected = _USER_PROVIDER_ENDPOINTS.get(provider_type)
+    if expected is None:
+        raise DeepSeekError("暂不支持该模型服务商", code="provider_not_supported")
+    host, path = expected
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != host
+        or parsed.port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path != path
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise DeepSeekError("模型服务端点配置无效", code="provider_endpoint_invalid")
+
+
+def _read_limited_json(response: Any) -> Any:
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        length = headers.get("content-length")
+        if length:
+            try:
+                if int(length) > _MAX_PROVIDER_RESPONSE_BYTES:
+                    raise DeepSeekError("模型服务响应过大", code="provider_response_too_large")
+            except (TypeError, ValueError):
+                pass
+    raw = bytearray()
+    for chunk in response.iter_bytes():
+        raw.extend(chunk)
+        if len(raw) > _MAX_PROVIDER_RESPONSE_BYTES:
+            raise DeepSeekError("模型服务响应过大", code="provider_response_too_large")
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid provider JSON response") from exc
+
+
 class DeepSeekError(RuntimeError):
     """Raised when the configured DeepSeek provider cannot return a result."""
 
@@ -74,6 +122,21 @@ class DeepSeekClient:
         self._provider_resolved = False
         self.last_usage: dict[str, int] | None = None
         self.last_finish_reason: str | None = None
+
+    def _request_url(self) -> str:
+        url = f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions"
+        if self.billing_source == "byok":
+            _validate_user_provider_url(self.provider_type, url)
+        return url
+
+    def _timeout(self, override: float | None) -> float:
+        try:
+            value = float(self.settings.deepseek_timeout_seconds if override is None else override)
+        except (TypeError, ValueError):
+            value = float(self.settings.deepseek_timeout_seconds)
+        if not math.isfinite(value) or value <= 0:
+            value = float(self.settings.deepseek_timeout_seconds)
+        return value
 
     def _resolve_user_provider(self) -> None:
         if self._explicit_settings or self._provider_resolved:
@@ -105,7 +168,7 @@ class DeepSeekClient:
         self.provider_type = provider.provider_type
         self.billing_source = "byok"
         self.settings = replace(
-            settings,
+            self.settings,
             deepseek_api_key=provider.api_key,
             deepseek_base_url=PROVIDER_BASE_URLS[provider.provider_type],
             deepseek_model=provider.model,
@@ -141,6 +204,7 @@ class DeepSeekClient:
         temperature: float = 0.2,
         thinking: bool | None = None,
         preserve_whitespace: bool = False,
+        timeout_seconds: float | None = None,
     ) -> str:
         from app.ai.request_control import check_request_allowed
         check_request_allowed()
@@ -162,6 +226,8 @@ class DeepSeekClient:
             except ProcessingBudgetError as exc:
                 raise DeepSeekError(str(exc), code=exc.code) from exc
         self.last_finish_reason = None
+        url = self._request_url()
+        timeout = self._timeout(timeout_seconds)
 
         payload: dict[str, Any] = {
             "model": self.settings.deepseek_model,
@@ -178,16 +244,21 @@ class DeepSeekClient:
         try:
             for attempt in range(2):
                 try:
-                    response = httpx.post(
-                        self._chat_completions_url(),
+                    with httpx.stream(
+                        "POST",
+                        url,
                         headers={
                             "Authorization": f"Bearer {self.settings.deepseek_api_key}",
                             "Content-Type": "application/json",
                         },
                         json=payload,
-                        timeout=self.settings.deepseek_timeout_seconds,
+                        timeout=timeout,
                         trust_env=False,
-                    )
+                        follow_redirects=False,
+                        verify=True,
+                    ) as response:
+                        response.raise_for_status()
+                        body = _read_limited_json(response)
                     break
                 except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                     if attempt:
@@ -200,8 +271,8 @@ class DeepSeekClient:
                         if guard is not None and reservation is not None:
                             guard.request_failed(reservation, exc)
                         raise
-            response.raise_for_status()
-            body = response.json()
+            if not isinstance(body, dict):
+                raise TypeError("provider response is not a JSON object")
             choices = body.get("choices") or []
             finish_reason = choices[0].get("finish_reason") if choices and isinstance(choices[0], dict) else None
             self.last_finish_reason = finish_reason if isinstance(finish_reason, str) else None
@@ -240,7 +311,9 @@ class DeepSeekClient:
                 status_code=exc.response.status_code,
                 retry_after=_retry_after(exc.response.headers.get('Retry-After')),
             ) from exc
-        except DeepSeekError:
+        except DeepSeekError as exc:
+            if exc.code == "provider_response_too_large" and guard is not None and reservation is not None:
+                guard.request_failed(reservation, exc)
             raise
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             reason = "provider_transport" if isinstance(exc, httpx.HTTPError) else "provider_response_invalid"
@@ -257,9 +330,11 @@ class DeepSeekClient:
         *,
         max_tokens: int = 3000,
         thinking: bool | None = None,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         content = self.complete(
             messages, json_mode=True, max_tokens=max_tokens, thinking=thinking,
+            timeout_seconds=timeout_seconds,
         )
         try:
             decoded = json.loads(content)
@@ -279,6 +354,7 @@ class DeepSeekClient:
         tools: list[dict[str, Any]] | None = None,
         max_tokens: int = 3000,
         temperature: float = 0.2,
+        timeout_seconds: float | None = None,
     ) -> Iterator[dict[str, Any]]:
         """流式 chat completions，支持 function calling（agent 循环专用）。
 
@@ -316,20 +392,28 @@ class DeepSeekClient:
         pending: dict[int, dict[str, str]] = {}
         reasoning_parts: list[str] = []
         usage: dict[str, int] | None = None
+        url = self._request_url()
+        timeout = self._timeout(timeout_seconds)
         try:
             with httpx.stream(
                 "POST",
-                self._chat_completions_url(),
+                url,
                 headers={
                     "Authorization": f"Bearer {self.settings.deepseek_api_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,
-                timeout=self.settings.deepseek_timeout_seconds,
+                timeout=timeout,
                 trust_env=False,
+                follow_redirects=False,
+                verify=True,
             ) as response:
                 response.raise_for_status()
+                streamed_bytes = 0
                 for line in response.iter_lines():
+                    streamed_bytes += len(line.encode("utf-8")) + 1
+                    if streamed_bytes > _MAX_PROVIDER_RESPONSE_BYTES:
+                        raise DeepSeekError("模型服务响应过大", code="provider_response_too_large")
                     if not line.startswith("data:"):
                         continue
                     data = line[len("data:"):].strip()
@@ -396,4 +480,24 @@ class DeepSeekClient:
             }
 
     def _chat_completions_url(self) -> str:
-        return f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions"
+        return self._request_url()
+
+
+def model_generation_client(
+    *, system_snapshot: dict[str, Any] | None = None, client: DeepSeekClient | None = None,
+) -> DeepSeekClient:
+    """Select the provider for user-facing text generation.
+
+    A personal default wins when the caller is admitted/bound to its owner.
+    When the user has no personal default, an explicit system snapshot (source
+    processing route) is preserved for backward compatibility; source parsing
+    itself never calls this helper and keeps using ``provider_client``.
+    """
+    client = client or DeepSeekClient()
+    if client.configured and getattr(client, "billing_source", "system") == "byok":
+        return client
+    if system_snapshot:
+        from app.document_processing.config import provider_client
+
+        return provider_client(system_snapshot)
+    return client

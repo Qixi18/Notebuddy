@@ -28,6 +28,21 @@ export type UserAIProvider = {
   last_tested_at: string | null
 }
 
+export type UserAIProviderTestStatus =
+  | 'connected'
+  | 'invalid_key'
+  | 'model_or_request_unsupported'
+  | 'rate_limited'
+  | 'network_unavailable'
+  | 'invalid_response'
+  | 'provider_error'
+
+export type UserAIProvidersResponse = {
+  credential_storage_available: boolean
+  system_provider_available: boolean
+  providers: UserAIProvider[]
+}
+
 function callbackUrl(path: string): string {
   if (typeof window !== 'undefined' && window.noteBuddyDesktop) return `notebuddy://auth${path}`
   return `${location.origin}${path}`
@@ -40,7 +55,7 @@ export const authApi = {
   publicConfig: () => request<{ allowAnonymous: boolean }>('/api/auth/public-config'),
   session: () => request<AuthSession | null>('/api/auth/get-session'),
   identity: () => request<PrincipalIdentity>('/api/v1/identity'),
-  aiProviders: () => request<{ credential_storage_available: boolean; providers: UserAIProvider[] }>('/api/v1/account/ai-providers'),
+  aiProviders: () => request<UserAIProvidersResponse>('/api/v1/account/ai-providers'),
   saveAIProvider: (providerType: UserAIProvider['provider_type'], input: { model: string; apiKey?: string; isDefault: boolean }) => request<UserAIProvider>(`/api/v1/account/ai-providers/${providerType}`, {
     method: 'PUT',
     body: JSON.stringify({ model: input.model, api_key: input.apiKey, is_default: input.isDefault }),
@@ -49,7 +64,7 @@ export const authApi = {
   makeDefaultAIProvider: (providerType: UserAIProvider['provider_type'] | null) => request<{ success: boolean }>('/api/v1/account/ai-providers/default', {
     method: 'PATCH', body: JSON.stringify({ provider_type: providerType }), headers: { 'Content-Type': 'application/json' },
   }),
-  testAIProvider: (providerType: UserAIProvider['provider_type']) => request<{ ok: boolean; status: string }>(`/api/v1/account/ai-providers/${providerType}/test`, { method: 'POST' }),
+  testAIProvider: (providerType: UserAIProvider['provider_type']) => request<{ ok: boolean; status: UserAIProviderTestStatus | string }>(`/api/v1/account/ai-providers/${providerType}/test`, { method: 'POST' }),
   deleteAIProvider: (providerType: UserAIProvider['provider_type']) => request<void>(`/api/v1/account/ai-providers/${providerType}`, { method: 'DELETE' }),
   uploadAvatar: (file: File) => {
     const form = new FormData()

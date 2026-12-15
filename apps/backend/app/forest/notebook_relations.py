@@ -13,7 +13,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
-from app.ai.deepseek import DeepSeekClient, DeepSeekError
+from app.ai.deepseek import DeepSeekClient, DeepSeekError, model_generation_client
 from app.ai.request_control import request_checkpoint
 from app.core.feature_flags import daily_ai_limit_enabled
 from app.core.identity import ai_request_is_admitted, current_principal
@@ -240,8 +240,6 @@ def process_notebook_relation_job(job_id: str) -> None:
             principal = active_task_principal(db, job, lock=True)
             if principal is None:
                 raise ValueError("账户状态或关系任务已变化")
-            from app.document_processing.config import provider_client
-
             snapshot = json.loads(job.source_snapshot_json)
             full_route = snapshot.get("processing_route") == "llm"
             rank_existing = snapshot.get("operation") == "rank_existing"
@@ -253,7 +251,10 @@ def process_notebook_relation_job(job_id: str) -> None:
                     _validate_endpoints(db, job.owner_id, snapshot["sources"] + snapshot["targets"], lock=lock)
 
             validate_scope()
-            client = provider_client(snapshot.get("provider", {})) if full_route else DeepSeekClient()
+            client = model_generation_client(
+                system_snapshot=snapshot.get("provider", {}) if full_route else None,
+                client=DeepSeekClient(),
+            )
             if not client.configured:
                 raise DeepSeekError("模型未配置，请配置后重试")
             if daily_ai_limit_enabled() and not snapshot.get("ai_admitted"):

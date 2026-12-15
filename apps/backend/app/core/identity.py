@@ -185,6 +185,32 @@ def background_ai_access(
         _BACKGROUND_AI_CHECK.reset(token)
 
 
+@contextmanager
+def admitted_ai_stream(principal: Principal | None) -> Iterator[None]:
+    """Carry an already-admitted HTTP AI request into a lazy streaming body.
+
+    The endpoint decorator reserves usage and resolves the principal before it
+    returns a StreamingResponse; contextvars set in that endpoint thread do not
+    survive into the later response iteration. Re-bind the same admission here
+    without reserving quota a second time.
+    """
+    if principal is None:
+        yield
+        return
+    principal_token = _CURRENT_PRINCIPAL.set(principal)
+    ai_token = _AI_REQUEST_ALLOWED.set(True)
+    provider_allowed = principal.kind == "user"
+    provider_token = _USER_PROVIDER_ALLOWED.set(provider_allowed)
+    owner_token = _BACKGROUND_PROVIDER_OWNER_ID.set(principal.id if provider_allowed else None)
+    try:
+        yield
+    finally:
+        _BACKGROUND_PROVIDER_OWNER_ID.reset(owner_token)
+        _USER_PROVIDER_ALLOWED.reset(provider_token)
+        _AI_REQUEST_ALLOWED.reset(ai_token)
+        _CURRENT_PRINCIPAL.reset(principal_token)
+
+
 def user_provider_owner_id() -> str | None:
     """Return the trusted owner only inside an admitted user AI request or task."""
     if not _USER_PROVIDER_ALLOWED.get():

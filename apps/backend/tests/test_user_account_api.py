@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import base64
+import json
 import time
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.core.identity import Principal, sign_principal
 from app.db.database import SessionLocal
 from app.db.identity_models import UserPrincipal, UserSystemPolicy
+from app.db.user_account_models import UserAIProvider
 from app.main import app
 
 SECRET = "account-api-test-secret-0123456789"
@@ -79,6 +82,10 @@ def test_provider_api_hides_keys_and_enforces_owner_isolation(client: TestClient
     assert cross_delete.status_code == 204
     still_there = client.get("/api/v1/account/ai-providers", headers=headers_a)
     assert [item["provider_type"] for item in still_there.json()["providers"]] == ["openai"]
+
+    cross_test = client.post("/api/v1/account/ai-providers/openai/test", headers=headers_b)
+    assert cross_test.status_code == 404
+    assert cross_test.json()["detail"]["code"] == "provider_not_found"
 
     second = client.put(
         "/api/v1/account/ai-providers/deepseek",
@@ -176,7 +183,7 @@ def test_provider_api_connection_test_uses_saved_encrypted_credential(
             return False
 
         def iter_raw(self, chunk_size=4096):
-            yield b'{"ok":true}'
+            yield b'{"choices":[{"message":{"role":"assistant","content":"OK"}}]}'
 
     class FakeClient:
         def __init__(self, *_args, **_kwargs):
@@ -195,3 +202,190 @@ def test_provider_api_connection_test_uses_saved_encrypted_credential(
     tested = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
     assert tested.status_code == 200
     assert tested.json() == {"ok": True, "status": "connected"}
+
+
+def test_provider_api_reports_system_provider_availability_without_echoing_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.config import settings
+
+    _add_principal("account-api-system-availability")
+    headers = _headers("account-api-system-availability")
+    monkeypatch.setattr(settings, "deepseek_api_key", None)
+    unavailable = client.get("/api/v1/account/ai-providers", headers=headers)
+    assert unavailable.status_code == 200
+    assert unavailable.json()["system_provider_available"] is False
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "synthetic-system-key-must-not-leak")
+    monkeypatch.setattr(settings, "deepseek_base_url", "https://api.deepseek.com")
+    monkeypatch.setattr(settings, "deepseek_model", "deepseek-chat")
+    available = client.get("/api/v1/account/ai-providers", headers=headers)
+    assert available.status_code == 200
+    assert available.json()["system_provider_available"] is True
+    assert "synthetic-system-key-must-not-leak" not in available.text
+
+
+def test_provider_api_validation_errors_do_not_echo_submitted_api_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_key(monkeypatch)
+    _add_principal("account-api-validation")
+    headers = _headers("account-api-validation")
+    secret = "synthetic-validation-secret-value"
+
+    invalid_field = client.put(
+        "/api/v1/account/ai-providers/openai",
+        headers=headers,
+        json={"model": "gpt-4.1-mini", "api_key": {"value": secret}, "is_default": True},
+    )
+    assert invalid_field.status_code == 422
+    assert secret not in invalid_field.text
+
+    extra_field = client.put(
+        "/api/v1/account/ai-providers/openai",
+        headers=headers,
+        json={
+            "model": "gpt-4.1-mini", "api_key": secret, "is_default": True,
+            "base_url": f"https://attacker.invalid/{secret}",
+        },
+    )
+    assert extra_field.status_code == 422
+    assert secret not in extra_field.text
+
+    invalid_body = client.put(
+        "/api/v1/account/ai-providers/openai",
+        headers={**headers, "Content-Type": "application/json"},
+        content=json.dumps(secret),
+    )
+    assert invalid_body.status_code == 422
+    assert secret not in invalid_body.text
+
+
+def _save_openai_provider(client: TestClient, principal_id: str) -> dict[str, str]:
+    _add_principal(principal_id)
+    headers = _headers(principal_id)
+    saved = client.put(
+        "/api/v1/account/ai-providers/openai",
+        headers=headers,
+        json={"model": "gpt-4.1-mini", "api_key": "synthetic-test-key", "is_default": True},
+    )
+    assert saved.status_code == 200, saved.text
+    return headers
+
+
+def _install_fake_provider_http(
+    monkeypatch: pytest.MonkeyPatch, *, status: int, body: bytes, error: Exception | None = None,
+) -> dict[str, object]:
+    import app.services.user_account_settings as account_settings
+
+    calls: dict[str, object] = {}
+
+    class FakeResponse:
+        status_code = status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_raw(self, chunk_size=4096):
+            yield body
+
+    class FakeClient:
+        def __init__(self, *_args, **kwargs):
+            calls["client_kwargs"] = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def stream(self, method, url, **kwargs):
+            calls["stream"] = (method, url, kwargs)
+            if error is not None:
+                raise error
+            return FakeResponse()
+
+    monkeypatch.setattr(account_settings.httpx, "Client", FakeClient)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected", "ok"),
+    [
+        (200, b'{"choices":[{"message":{"role":"assistant","content":"OK"}}]}', "connected", True),
+        (200, b'{"choices":[]}', "invalid_response", False),
+        (200, b'{"choices":[{"message":{"content":""}}]}', "invalid_response", False),
+        (200, b'{"choices":[{"oops":"synthetic-provider-private-body"}]}', "invalid_response", False),
+        (200, b'not-json synthetic-provider-private-body', "invalid_response", False),
+        (200, b'{"padding":"' + b"x" * 20000 + b'"}', "invalid_response", False),
+        (401, b'{"error":{"message":"synthetic-provider-private-body"}}', "invalid_key", False),
+        (403, b'{"error":{"message":"synthetic-provider-private-body"}}', "invalid_key", False),
+        (429, b'{"error":{"message":"synthetic-provider-private-body"}}', "rate_limited", False),
+        (
+            400, b'{"error":{"code":"model_not_found","message":"synthetic-provider-private-body"}}',
+            "model_or_request_unsupported", False,
+        ),
+        (
+            400, b'{"error":{"code":"unknown_error","message":"synthetic-provider-private-body"}}',
+            "provider_error", False,
+        ),
+        (404, b'{"error":{"message":"synthetic-provider-private-body"}}', "model_or_request_unsupported", False),
+        (500, b'{"error":{"message":"synthetic-provider-private-body"}}', "provider_error", False),
+    ],
+)
+def test_provider_api_connection_test_validates_and_classifies_responses(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+    status: int, body: bytes, expected: str, ok: bool,
+) -> None:
+    _set_key(monkeypatch)
+    headers = _save_openai_provider(client, "account-api-connection")
+    calls = _install_fake_provider_http(monkeypatch, status=status, body=body)
+    tested = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
+
+    assert tested.status_code == 200
+    assert tested.json() == {"ok": ok, "status": expected}
+    assert "synthetic-provider-private-body" not in tested.text
+    assert calls["stream"][0] == "POST"
+    assert calls["stream"][1] == "https://api.openai.com/v1/chat/completions"
+    assert calls["client_kwargs"]["follow_redirects"] is False
+    assert calls["client_kwargs"]["trust_env"] is False
+    assert calls["client_kwargs"]["verify"] is True
+
+
+def test_provider_api_connection_test_maps_network_failures(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    _set_key(monkeypatch)
+    headers = _save_openai_provider(client, "account-api-network")
+    _install_fake_provider_http(monkeypatch, status=200, body=b"", error=httpx.ReadTimeout("timeout"))
+    tested = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
+    assert tested.json() == {"ok": False, "status": "network_unavailable"}
+
+    with SessionLocal() as db:
+        row = db.scalar(select(UserAIProvider).where(UserAIProvider.owner_id == "account-api-network"))
+        assert row is not None
+        row.last_tested_at = None
+        db.commit()
+    _install_fake_provider_http(monkeypatch, status=200, body=b"", error=httpx.ConnectError("refused"))
+    retried = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
+    assert retried.json() == {"ok": False, "status": "network_unavailable"}
+
+
+def test_provider_api_connection_test_is_independently_rate_limited(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_key(monkeypatch)
+    headers = _save_openai_provider(client, "account-api-rate-limit")
+    _install_fake_provider_http(
+        monkeypatch, status=200, body=b'{"choices":[{"message":{"content":"OK"}}]}',
+    )
+    first = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
+    assert first.status_code == 200
+    second = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
+    assert second.status_code == 429
+    assert second.json()["detail"]["code"] == "provider_test_rate_limited"
