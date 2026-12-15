@@ -11,6 +11,7 @@ type ProviderTestUiState =
   | 'unsupported'
   | 'rate_limited'
   | 'network_unavailable'
+  | 'invalid_response'
   | 'provider_error'
 
 const supportedProviders = ['openai', 'deepseek'] as const
@@ -27,9 +28,10 @@ const testStatusLabels: Record<ProviderTestUiState, string> = {
   testing: '测试中…',
   connected: '连接成功',
   auth_failed: '认证失败',
-  unsupported: '请求或模型不受支持',
+  unsupported: '模型或请求不受支持',
   rate_limited: '限流',
   network_unavailable: '网络不可用',
+  invalid_response: '响应格式无效',
   provider_error: '其他供应商错误',
 }
 
@@ -43,6 +45,7 @@ function mapTestStatus(status: string): ProviderTestUiState {
   if (status === 'model_or_request_unsupported') return 'unsupported'
   if (status === 'rate_limited') return 'rate_limited'
   if (status === 'network_unavailable') return 'network_unavailable'
+  if (status === 'invalid_response') return 'invalid_response'
   return 'provider_error'
 }
 
@@ -262,7 +265,14 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
       })
       setApiKey('')
       setEditing(null)
-      setTestStates((previous) => ({ ...previous, [providerType]: 'untested' }))
+      const requiresRetest = isNew
+        || !current
+        || model.trim() !== current.model
+        || apiKey.trim().length > 0
+      setTestStates((previous) => ({
+        ...previous,
+        [providerType]: requiresRetest ? 'untested' : (previous[providerType] ?? 'untested'),
+      }))
       await reload()
       const savedAsDefault = saved?.is_default ?? requestedDefault
       if (isNew) {

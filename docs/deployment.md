@@ -33,7 +33,7 @@ docker compose -p notebuddy --env-file deploy/.env.production -f deploy/docker-c
 docker compose -p notebuddy --env-file deploy/.env.production -f deploy/docker-compose.yml up -d --build --wait
 ```
 
-`PUBLIC_ORIGIN` 填写完整 HTTPS origin，例如 `https://notes.example.com`。为两个数据库服务角色、PostgreSQL 管理员和两个 Gateway 用途分别生成随机密钥，可分别执行 `openssl rand -hex 32`。数据库密码直接填写原值，容器构建连接串时会做 URI 转义。为避免 Compose 插值，包含 `$` 的密码请使用单引号。发信配置用于 shared 模式的注册和验证流程。
+`PUBLIC_ORIGIN` 填写完整 HTTPS origin，例如 `https://notes.example.com`。为两个数据库服务角色、PostgreSQL 管理员和两个 Gateway 用途分别生成随机密钥，可分别执行 `openssl rand -hex 32`。个人 AI Provider 凭据加密密钥使用独立 Secret：必须是 32 个随机字节的 Base64 编码（不是 hex），可执行 `python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"` 生成，并确保 `deploy/production.env.template` 中的 `NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1` 与 `NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION` 由平台 Secret 注入 Backend 和 Worker。真实密钥不得提交到 Git。数据库密码直接填写原值，容器构建连接串时会做 URI 转义。为避免 Compose 插值，包含 `$` 的密码请使用单引号。发信配置用于 shared 模式的注册和验证流程。
 
 `backend-migrate` 和 `gateway-migrate` 分别升级业务库与认证库。迁移成功后，Backend、Worker 和 Gateway 在各自启动时核对 schema。Backend 和 Worker 均显式使用 `NOTEBOOK_DEPLOYMENT_MODE=shared`、`NOTEBOOK_REQUIRE_IDENTITY=true` 及 `NOTEBOOK_REQUIRE_REQUEST_SIGNATURE=true`。Gateway 使用 `GATEWAY_DEPLOYMENT_MODE=shared`，向 Backend 签发与方法及路径绑定的 HMAC。容器镜像按 `uv.lock` 及两个 `package-lock.json` 安装依赖。Web 从站点根路径加载资源，Worker 使用 Web 锁文件中相同版本的 KaTeX 验收生成公式。Backend 镜像里的 `pg_dump` 和 `pg_restore` 与 Compose 数据库服务器同为 PostgreSQL 16。
 

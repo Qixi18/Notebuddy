@@ -30,7 +30,11 @@ from app.db.model_utils import new_id
 from app.db.user_account_models import UserAIProvider
 from app.document_processing.config import provider_client
 from app.services.conversations import generate_ai_conversation_title
-from app.services.user_account_settings import resolve_user_provider, save_user_provider
+from app.services.user_account_settings import (
+    list_user_providers,
+    resolve_user_provider,
+    save_user_provider,
+)
 
 
 def _set_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -424,3 +428,117 @@ def test_blank_key_keeps_the_saved_ciphertext_and_new_key_replaces_it(monkeypatc
         )
         replaced = resolve_user_provider(db, owner_id)
         assert replaced is not None and replaced.api_key == "synthetic-replacement-key"
+
+
+def test_switching_between_two_configured_providers_changes_the_resolved_provider(monkeypatch):
+    from app.services.user_account_settings import set_user_provider_default
+
+    _set_key(monkeypatch)
+    owner_id = new_id()
+    _add_principal(owner_id)
+    with SessionLocal() as db:
+        save_user_provider(
+            db, owner_id, provider_type="openai", model="gpt-personal",
+            api_key="synthetic-openai-key", make_default=True,
+        )
+        save_user_provider(
+            db, owner_id, provider_type="deepseek", model="deepseek-personal",
+            api_key="synthetic-deepseek-key", make_default=False,
+        )
+        assert resolve_user_provider(db, owner_id).provider_type == "openai"
+        set_user_provider_default(db, owner_id, "deepseek")
+        resolved = resolve_user_provider(db, owner_id)
+        assert resolved is not None
+        assert (resolved.provider_type, resolved.model) == ("deepseek", "deepseek-personal")
+        set_user_provider_default(db, owner_id, "openai")
+        resolved = resolve_user_provider(db, owner_id)
+        assert resolved is not None and resolved.provider_type == "openai"
+
+
+def test_deleting_the_default_personal_provider_restores_system_default(monkeypatch):
+    from app.services.user_account_settings import delete_user_provider
+
+    _set_key(monkeypatch)
+    owner_id = new_id()
+    _add_principal(owner_id)
+    with SessionLocal() as db:
+        save_user_provider(
+            db, owner_id, provider_type="openai", model="gpt-personal",
+            api_key="synthetic-openai-key", make_default=False,
+        )
+        save_user_provider(
+            db, owner_id, provider_type="deepseek", model="deepseek-personal",
+            api_key="synthetic-deepseek-key", make_default=True,
+        )
+        delete_user_provider(db, owner_id, "deepseek")
+        assert resolve_user_provider(db, owner_id) is None
+        remaining = list_user_providers(db, owner_id)
+        assert [(item["provider_type"], item["is_default"]) for item in remaining] == [
+            ("openai", False),
+        ]
+
+
+def test_deleting_a_non_default_personal_provider_keeps_the_default(monkeypatch):
+    from app.services.user_account_settings import delete_user_provider
+
+    _set_key(monkeypatch)
+    owner_id = new_id()
+    _add_principal(owner_id)
+    with SessionLocal() as db:
+        save_user_provider(
+            db, owner_id, provider_type="openai", model="gpt-personal",
+            api_key="synthetic-openai-key", make_default=True,
+        )
+        save_user_provider(
+            db, owner_id, provider_type="deepseek", model="deepseek-personal",
+            api_key="synthetic-deepseek-key", make_default=False,
+        )
+        delete_user_provider(db, owner_id, "deepseek")
+        resolved = resolve_user_provider(db, owner_id)
+        assert resolved is not None and resolved.provider_type == "openai"
+
+
+def test_personal_authentication_failure_never_falls_back_to_the_system_key(monkeypatch):
+    import httpx
+
+    owner_id = _save_provider(
+        monkeypatch, provider_type="openai", model="gpt-personal", api_key="synthetic-openai-key",
+    )
+    monkeypatch.setattr(settings, "deepseek_api_key", "synthetic-system-key")
+    calls: list[dict] = []
+
+    def unauthorized_stream(method: str, url: str, **kwargs: object):
+        calls.append({"method": method, "url": url, **kwargs})
+        request = httpx.Request(method, url)
+
+        def raise_status() -> None:
+            raise httpx.HTTPStatusError(
+                "unauthorized", request=request, response=httpx.Response(401, request=request),
+            )
+
+        class UnauthorizedResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def raise_for_status(self) -> None:
+                raise_status()
+
+        return UnauthorizedResponse()
+
+    monkeypatch.setattr("app.ai.deepseek.httpx.stream", unauthorized_stream)
+    with (
+        background_ai_access(lambda: None, principal_id=owner_id, check_on_enter=False),
+        pytest.raises(DeepSeekError) as captured,
+    ):
+        _call_complete(DeepSeekClient())
+
+    assert captured.value.status_code == 401
+    assert str(captured.value).startswith("OpenAI 认证失败")
+    assert "DeepSeek" not in str(captured.value)
+    assert "synthetic-openai-key" not in str(captured.value)
+    assert "synthetic-system-key" not in str(captured.value)
+    assert len(calls) == 1
+    assert calls[0]["url"] == "https://api.openai.com/v1/chat/completions"

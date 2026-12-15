@@ -368,7 +368,9 @@ def test_saved_user_provider(db: Session, owner_id: str, provider_type: str) -> 
 
 def _read_provider_test_body(response: object) -> tuple[bytes, bool]:
     raw = bytearray()
-    for chunk in response.iter_raw(chunk_size=4096):
+    # iter_bytes decodes Content-Encoding (for example gzip) before yielding,
+    # so the limit applies to the actual decoded response body.
+    for chunk in response.iter_bytes(chunk_size=4096):
         raw.extend(chunk)
         if len(raw) > _PROVIDER_TEST_RESPONSE_BYTES:
             return bytes(raw[:_PROVIDER_TEST_RESPONSE_BYTES]), True

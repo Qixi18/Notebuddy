@@ -20,6 +20,7 @@ from app.services.credential_encryption import (
 from app.services.user_account_settings import (
     list_user_providers,
     normalize_avatar,
+    provider_storage_available,
     read_profile_avatar,
     remove_profile_avatar,
     resolve_user_provider,
@@ -75,6 +76,24 @@ def test_api_key_encryption_fails_closed_without_key_and_on_tampering(monkeypatc
             ciphertext, nonce, "v9",
             record_id="p", owner_id="u", provider_type="deepseek",
         )
+
+
+@pytest.mark.parametrize("raw_value,version", [
+    (None, "v1"),
+    ("not-base64-secret", "v1"),
+    (base64.b64encode(b"short" * 3).decode(), "v1"),
+    (base64.b64encode(b"x" * 32).decode(), "v2"),
+    (base64.b64encode(b"x" * 32).decode(), "invalid-version"),
+])
+def test_credential_configuration_missing_or_mismatched_closes_storage(
+    monkeypatch, raw_value: str | None, version: str,
+):
+    if raw_value is None:
+        monkeypatch.delenv("NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1", raising=False)
+    else:
+        monkeypatch.setenv("NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1", raw_value)
+    monkeypatch.setenv("NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION", version)
+    assert provider_storage_available() is False
 
 
 def test_avatar_is_center_cropped_resized_and_reencoded_without_metadata():
@@ -146,6 +165,35 @@ def test_provider_credentials_can_be_rotated_atomically(monkeypatch):
         row = db.scalar(select(UserAIProvider).where(UserAIProvider.owner_id == owner_id))
         assert row is not None and row.key_version == "v2"
         assert resolve_user_provider(db, owner_id).api_key == "synthetic-rotation-key"
+
+
+def test_provider_credential_rotation_rolls_back_when_one_credential_cannot_decrypt(monkeypatch):
+    _set_key(monkeypatch)
+    first_id, second_id = new_id(), new_id()
+    with SessionLocal() as db:
+        db.add_all([
+            UserPrincipal(id=first_id, kind="user", status="active", status_version=1),
+            UserPrincipal(id=second_id, kind="user", status="active", status_version=1),
+        ])
+        db.commit()
+        for owner_id in (first_id, second_id):
+            save_user_provider(
+                db, owner_id, provider_type="openai", model="gpt-4.1-mini",
+                api_key="synthetic-rotation-key", make_default=True,
+            )
+        tampered = db.scalar(select(UserAIProvider).where(UserAIProvider.owner_id == first_id))
+        assert tampered is not None
+        tampered.api_key_ciphertext = tampered.api_key_ciphertext[:-1] + bytes(
+            [tampered.api_key_ciphertext[-1] ^ 1]
+        )
+        db.commit()
+    with SessionLocal() as db:
+        monkeypatch.setenv("NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_2", base64.b64encode(b"y" * 32).decode())
+        monkeypatch.setenv("NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION", "v2")
+        with pytest.raises(CredentialEncryptionError):
+            rotate_user_provider_credentials(db)
+        versions = set(db.scalars(select(UserAIProvider.key_version)).all())
+        assert versions == {"v1"}
 
 
 def test_avatar_storage_is_private_owner_scoped_and_removable(monkeypatch, tmp_path):

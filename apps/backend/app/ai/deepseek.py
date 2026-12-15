@@ -18,6 +18,33 @@ _USER_PROVIDER_ENDPOINTS = {
     "deepseek": ("api.deepseek.com", "/chat/completions"),
     "openai": ("api.openai.com", "/v1/chat/completions"),
 }
+_PROVIDER_NAMES = {"deepseek": "DeepSeek", "openai": "OpenAI"}
+
+
+def _provider_name(provider_type: str) -> str:
+    return _PROVIDER_NAMES.get(provider_type, "模型服务")
+
+
+def _http_error_message(provider_type: str, status_code: int) -> str:
+    label = _provider_name(provider_type)
+    if status_code in (401, 403):
+        return f"{label} 认证失败（HTTP {status_code}）"
+    if status_code == 429:
+        return f"{label} 请求被限流（HTTP {status_code}）"
+    if status_code == 404:
+        return f"{label} 模型不存在或接口不可用（HTTP {status_code}）"
+    if status_code == 400:
+        return f"{label} 请求参数不受支持（HTTP {status_code}）"
+    return f"{label} 调用失败：HTTP {status_code}"
+
+
+def _transport_error_message(provider_type: str, exc: Exception) -> str:
+    label = _provider_name(provider_type)
+    if isinstance(exc, httpx.TimeoutException):
+        return f"{label} 请求超时（{type(exc).__name__}）"
+    if isinstance(exc, httpx.NetworkError):
+        return f"{label} 网络不可用（{type(exc).__name__}）"
+    return f"{label} 调用失败：{type(exc).__name__}"
 
 
 def log_deepseek_provider_failure(
@@ -101,7 +128,7 @@ def _read_limited_json(response: Any) -> Any:
 
 
 class DeepSeekError(RuntimeError):
-    """Raised when the configured DeepSeek provider cannot return a result."""
+    """Raised when the configured model provider cannot return a result."""
 
     def __init__(
         self, message: str, *, status_code: int | None = None, code: str = "provider_error",
@@ -122,6 +149,9 @@ class DeepSeekClient:
         self._provider_resolved = False
         self.last_usage: dict[str, int] | None = None
         self.last_finish_reason: str | None = None
+
+    def _provider_label(self) -> str:
+        return _provider_name(self.provider_type)
 
     def _request_url(self) -> str:
         url = f"{self.settings.deepseek_base_url.rstrip('/')}/chat/completions"
@@ -212,7 +242,7 @@ class DeepSeekClient:
         ensure_ai_provider_access()
         self._resolve_user_provider()
         if not self.configured:
-            raise DeepSeekError("DEEPSEEK_API_KEY 未配置")
+            raise DeepSeekError("模型服务 API Key 未配置")
         from app.services.processing_budget import ProcessingBudgetError, active_budget_guard
 
         guard = None if self.billing_source == "byok" else active_budget_guard()
@@ -292,13 +322,13 @@ class DeepSeekClient:
                 # A thinking model may exhaust the budget before emitting any
                 # content. Even parseable JSON cannot prove the answer is whole.
                 raise DeepSeekError(
-                    "DeepSeek JSON 输出达到输出长度限制，结果可能被截断",
+                    f"{self._provider_label()} JSON 输出达到输出长度限制，结果可能被截断",
                     code="output_truncated",
                 )
             if not isinstance(content, str) or not content.strip():
                 if self.last_finish_reason == 'length':
                     raise DeepSeekError('模型输出被截断，请减小批次后重试', code='output_truncated')
-                raise DeepSeekError("DeepSeek 返回了空内容", code='provider_empty')
+                raise DeepSeekError(f"{self._provider_label()} 返回了空内容", code='provider_empty')
             return content if preserve_whitespace else content.strip()
         except httpx.HTTPStatusError as exc:
             log_deepseek_provider_failure("chat", "http_status", exc.response.status_code, provider=self.provider_type)
@@ -307,7 +337,7 @@ class DeepSeekClient:
             self.last_usage = None
             self.last_finish_reason = None
             raise DeepSeekError(
-                f"DeepSeek 调用失败：HTTP {exc.response.status_code}",
+                _http_error_message(self.provider_type, exc.response.status_code),
                 status_code=exc.response.status_code,
                 retry_after=_retry_after(exc.response.headers.get('Retry-After')),
             ) from exc
@@ -322,7 +352,12 @@ class DeepSeekClient:
                 guard.request_failed(reservation, exc)
             self.last_usage = None
             self.last_finish_reason = None
-            raise DeepSeekError(f"DeepSeek 调用失败：{type(exc).__name__}", code=reason) from exc
+            message = (
+                _transport_error_message(self.provider_type, exc)
+                if isinstance(exc, httpx.HTTPError)
+                else f"{self._provider_label()} 返回了无效内容"
+            )
+            raise DeepSeekError(message, code=reason) from exc
 
     def complete_json(
         self,
@@ -341,10 +376,10 @@ class DeepSeekClient:
         except json.JSONDecodeError as exc:
             details = _json_failure_details(exc, self.last_finish_reason)
             raise DeepSeekError(
-                f"DeepSeek 返回内容不是有效 JSON（{details}）", code="invalid_json",
+                f"{self._provider_label()} 返回内容不是有效 JSON（{details}）", code="invalid_json",
             ) from exc
         if not isinstance(decoded, dict):
-            raise DeepSeekError("DeepSeek JSON 输出不是对象", code="invalid_json")
+            raise DeepSeekError(f"{self._provider_label()} JSON 输出不是对象", code="invalid_json")
         return decoded
 
     def chat_stream(
@@ -374,7 +409,7 @@ class DeepSeekClient:
         ensure_ai_provider_access()
         self._resolve_user_provider()
         if not self.configured:
-            raise DeepSeekError("DEEPSEEK_API_KEY 未配置")
+            raise DeepSeekError("模型服务 API Key 未配置")
 
         payload: dict[str, Any] = {
             "model": self.settings.deepseek_model,
@@ -455,14 +490,20 @@ class DeepSeekClient:
             log_deepseek_provider_failure("chat_stream", "http_status", exc.response.status_code, provider=self.provider_type)
             self.last_usage = None
             raise DeepSeekError(
-                f"DeepSeek 调用失败：HTTP {exc.response.status_code}",
+                _http_error_message(self.provider_type, exc.response.status_code),
                 status_code=exc.response.status_code,
+                retry_after=_retry_after(exc.response.headers.get('Retry-After')),
             ) from exc
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             reason = "provider_transport" if isinstance(exc, httpx.HTTPError) else "provider_response_invalid"
             log_deepseek_provider_failure("chat_stream", reason, provider=self.provider_type)
             self.last_usage = None
-            raise DeepSeekError(f"DeepSeek 调用失败：{type(exc).__name__}") from exc
+            message = (
+                _transport_error_message(self.provider_type, exc)
+                if isinstance(exc, httpx.HTTPError)
+                else f"{self._provider_label()} 返回了无效内容"
+            )
+            raise DeepSeekError(message, code=reason) from exc
 
         self.last_usage = usage
         if pending:

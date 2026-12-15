@@ -14,6 +14,7 @@ compose=(docker compose --env-file "$env_file" -f "$deploy_dir/docker-compose.ym
 unset PUBLIC_ORIGIN HTTP_BIND_ADDRESS HTTP_PORT POSTGRES_SUPERUSER_PASSWORD
 unset NOTEBUDDY_BUSINESS_PASSWORD NOTEBUDDY_AUTH_PASSWORD GATEWAY_INTERNAL_SECRET GATEWAY_AUTH_SECRET
 unset ALIBABA_CLOUD_ACCESS_KEY_ID ALIBABA_CLOUD_ACCESS_KEY_SECRET AUTH_EMAIL_FROM DEEPSEEK_API_KEY
+unset NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1 NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION
 cat > "$env_file" <<'ENV'
 PUBLIC_ORIGIN=https://notes.invalid
 HTTP_BIND_ADDRESS=127.0.0.1
@@ -26,6 +27,8 @@ GATEWAY_AUTH_SECRET=synthetic-gateway-auth-secret-test-only
 ALIBABA_CLOUD_ACCESS_KEY_ID=synthetic-directmail-id
 ALIBABA_CLOUD_ACCESS_KEY_SECRET=synthetic-directmail-secret
 AUTH_EMAIL_FROM=no-reply@notes.invalid
+NOTEBUDDY_USER_CREDENTIAL_ENCRYPTION_KEY_1=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+NOTEBUDDY_USER_CREDENTIAL_ACTIVE_KEY_VERSION=v1
 ENV
 
 cleanup() {
@@ -49,6 +52,15 @@ stack=("${compose[@]}" -p "$project")
 "${stack[@]}" exec -T worker sh /app/database-url.sh DATABASE_URL notebuddy_business_app notebuddy_business \
     python -c 'from app.generation.katex_check import invalid_formulas; assert invalid_formulas([{"latex": "x^2", "displayMode": True}]) == []'
 printf 'Worker formula rendering passed.\n'
+credential_probe='import hashlib; from app.services.credential_encryption import active_key_version, _key_for_version; version = active_key_version(); print(version, hashlib.sha256(_key_for_version(version)).hexdigest())'
+backend_credential=$("${stack[@]}" exec -T backend python -c "$credential_probe")
+worker_credential=$("${stack[@]}" exec -T worker python -c "$credential_probe")
+test "$backend_credential" = "$worker_credential"
+case "$backend_credential" in
+    "v1 "*) ;;
+    *) echo "Backend and Worker credential key version mismatch: $backend_credential" >&2; exit 1 ;;
+esac
+printf 'Backend and Worker credential encryption key versions match.\n'
 base_url="http://$("${stack[@]}" port web 80)"
 http=(curl --noproxy '*' --connect-timeout 5 --max-time 30)
 "${http[@]}" -fsS "$base_url/courses/smoke/notebooks/smoke" -o "$scratch/index.html"

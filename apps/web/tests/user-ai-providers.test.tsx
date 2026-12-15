@@ -326,6 +326,7 @@ test('deleting the default provider explains the system-default result and reloa
   await waitFor(() => expect(authMocks.deleteAIProvider).toHaveBeenCalledWith('openai'))
   await waitFor(() => expect(authMocks.aiProviders).toHaveBeenCalledTimes(2))
   expect(await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')).toBeTruthy()
+  expect(within(document.querySelector('.account-ai-system') as HTMLElement).getByText('当前默认')).toBeTruthy()
 })
 
 test('deleting a non-default provider says the current default is unchanged', async () => {
@@ -373,9 +374,10 @@ test('provider cards show untested, testing and each finite connection-test resu
 test.each([
   ['connected', '连接成功'],
   ['invalid_key', '认证失败'],
-  ['model_or_request_unsupported', '请求或模型不受支持'],
+  ['model_or_request_unsupported', '模型或请求不受支持'],
   ['rate_limited', '限流'],
   ['network_unavailable', '网络不可用'],
+  ['invalid_response', '响应格式无效'],
   ['provider_error', '其他供应商错误'],
 ])('connection test status %s renders as %s', async (status, label) => {
   authMocks.aiProviders.mockResolvedValue({
@@ -446,4 +448,87 @@ test('changing only the save-as-default checkbox still triggers the unsaved-draf
   fireEvent.keyDown(window, { key: 'Escape' })
   expect(confirm).toHaveBeenCalledWith('配置尚未保存，确定放弃修改吗？')
   expect(screen.getByRole('dialog', { name: '添加服务商' })).toBeTruthy()
+})
+
+test('an unchanged save keeps the test status while a model or key change requires retesting', async () => {
+  const provider = savedProvider('openai')
+  authMocks.aiProviders.mockResolvedValue({
+    credential_storage_available: true, system_provider_available: true,
+    providers: [provider],
+  })
+  authMocks.testAIProvider.mockResolvedValue({ ok: true, status: 'connected' })
+  render(<UserAIProvidersPanel />)
+
+  await screen.findByText('OpenAI')
+  fireEvent.click(screen.getByLabelText('OpenAI 操作'))
+  fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+  expect(await screen.findByText('连接成功')).toBeTruthy()
+
+  fireEvent.click(screen.getByLabelText('OpenAI 操作'))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑配置' }))
+  fireEvent.click(screen.getByRole('button', { name: '加密保存' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('连接成功')).toBeTruthy()
+
+  fireEvent.click(screen.getByLabelText('OpenAI 操作'))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑配置' }))
+  fireEvent.change(await screen.findByLabelText('模型名称'), { target: { value: 'gpt-4o' } })
+  fireEvent.click(screen.getByRole('button', { name: '加密保存' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('未测试')).toBeTruthy()
+})
+
+test('replacing the API key requires retesting the provider', async () => {
+  const provider = savedProvider('openai')
+  authMocks.aiProviders.mockResolvedValue({
+    credential_storage_available: true, system_provider_available: true,
+    providers: [provider],
+  })
+  authMocks.testAIProvider.mockResolvedValue({ ok: true, status: 'connected' })
+  render(<UserAIProvidersPanel />)
+
+  await screen.findByText('OpenAI')
+  fireEvent.click(screen.getByLabelText('OpenAI 操作'))
+  fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+  expect(await screen.findByText('连接成功')).toBeTruthy()
+
+  fireEvent.click(screen.getByLabelText('OpenAI 操作'))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑配置' }))
+  fireEvent.change(await screen.findByLabelText('API Key'), {
+    target: { value: 'synthetic-replacement-key' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: '加密保存' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('未测试')).toBeTruthy()
+  expect(document.body.textContent).not.toContain('synthetic-replacement-key')
+})
+
+test('a failing connection test cannot be submitted twice and restores the controls', async () => {
+  authMocks.aiProviders.mockResolvedValue({
+    credential_storage_available: true, system_provider_available: true,
+    providers: [savedProvider('openai')],
+  })
+  let rejectTest: ((reason?: unknown) => void) | undefined
+  authMocks.testAIProvider.mockImplementation(() => new Promise((_resolve, reject) => {
+    rejectTest = reject
+  }))
+  render(<UserAIProvidersPanel />)
+
+  await screen.findByText('OpenAI')
+  fireEvent.click(screen.getByLabelText('OpenAI 操作'))
+  const testButton = screen.getByRole('button', { name: '测试连接' }) as HTMLButtonElement
+  fireEvent.click(testButton)
+  expect(await screen.findByText('测试中…')).toBeTruthy()
+  expect((screen.getByRole('button', { name: '测试连接' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+  expect(authMocks.testAIProvider).toHaveBeenCalledTimes(1)
+
+  await act(async () => {
+    rejectTest?.(Object.assign(new Error('连接测试请求失败'), { status: 502 }))
+  })
+  expect(await screen.findByText('连接测试请求失败')).toBeTruthy()
+  expect(await screen.findByText('其他供应商错误')).toBeTruthy()
+  await waitFor(() => expect(
+    (screen.getByRole('button', { name: '测试连接' }) as HTMLButtonElement).disabled,
+  ).toBe(false))
 })

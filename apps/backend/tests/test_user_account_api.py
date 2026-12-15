@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -17,6 +19,7 @@ from app.db.user_account_models import UserAIProvider
 from app.main import app
 
 SECRET = "account-api-test-secret-0123456789"
+_REAL_HTTPX_CLIENT = httpx.Client
 
 
 def _headers(principal_id: str, kind: str = "user") -> dict[str, str]:
@@ -182,7 +185,7 @@ def test_provider_api_connection_test_uses_saved_encrypted_credential(
         def __exit__(self, *_args):
             return False
 
-        def iter_raw(self, chunk_size=4096):
+        def iter_bytes(self, chunk_size=4096):
             yield b'{"choices":[{"message":{"role":"assistant","content":"OK"}}]}'
 
     class FakeClient:
@@ -289,7 +292,7 @@ def _install_fake_provider_http(
         def __exit__(self, *_args):
             return False
 
-        def iter_raw(self, chunk_size=4096):
+        def iter_bytes(self, chunk_size=4096):
             yield body
 
     class FakeClient:
@@ -320,6 +323,7 @@ def _install_fake_provider_http(
         (200, b'{"choices":[{"message":{"content":""}}]}', "invalid_response", False),
         (200, b'{"choices":[{"oops":"synthetic-provider-private-body"}]}', "invalid_response", False),
         (200, b'not-json synthetic-provider-private-body', "invalid_response", False),
+        (200, b'', "invalid_response", False),
         (200, b'{"padding":"' + b"x" * 20000 + b'"}', "invalid_response", False),
         (401, b'{"error":{"message":"synthetic-provider-private-body"}}', "invalid_key", False),
         (403, b'{"error":{"message":"synthetic-provider-private-body"}}', "invalid_key", False),
@@ -389,3 +393,52 @@ def test_provider_api_connection_test_is_independently_rate_limited(
     second = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
     assert second.status_code == 429
     assert second.json()["detail"]["code"] == "provider_test_rate_limited"
+
+
+def _install_gzip_provider_http(
+    monkeypatch: pytest.MonkeyPatch, *, body: bytes,
+) -> dict[str, object]:
+    import app.services.user_account_settings as account_settings
+
+    calls: dict[str, object] = {}
+    compressed = gzip.compress(body)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["request"] = request
+        return httpx.Response(
+            200,
+            headers={"Content-Encoding": "gzip", "Content-Type": "application/json"},
+            content=compressed,
+            request=request,
+        )
+
+    def factory(*_args, **kwargs):
+        return _REAL_HTTPX_CLIENT(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(account_settings.httpx, "Client", factory)
+    return calls
+
+
+def test_provider_api_connection_test_decodes_gzip_and_limits_decoded_bytes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_key(monkeypatch)
+    headers = _save_openai_provider(client, "account-api-gzip")
+    valid_body = json.dumps({
+        "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "OK"}}],
+    }).encode()
+    _install_gzip_provider_http(monkeypatch, body=valid_body)
+    connected = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
+    assert connected.status_code == 200
+    assert connected.json() == {"ok": True, "status": "connected"}
+
+    with SessionLocal() as db:
+        row = db.scalar(select(UserAIProvider).where(UserAIProvider.owner_id == "account-api-gzip"))
+        assert row is not None
+        row.last_tested_at = None
+        db.commit()
+    oversized = json.dumps({"padding": "x" * 20000}).encode()
+    _install_gzip_provider_http(monkeypatch, body=oversized)
+    rejected = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
+    assert rejected.status_code == 200
+    assert rejected.json() == {"ok": False, "status": "invalid_response"}

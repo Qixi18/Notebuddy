@@ -355,7 +355,7 @@ def compose_deepseek(
         return client.complete_json(messages, max_tokens=max_tokens)
     if not client.configured:
         raise CompositionError(
-            "DEEPSEEK_API_KEY 未配置，无法调用模型生成正文；可改用离线结构化生成器",
+            "模型服务未配置，无法调用模型生成正文；可改用离线结构化生成器",
             code="model_not_configured",
         )
     payload_units = []

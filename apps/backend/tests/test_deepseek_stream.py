@@ -116,7 +116,7 @@ def test_chat_stream_passes_back_reasoning_content(monkeypatch: pytest.MonkeyPat
 def test_chat_stream_requires_api_key() -> None:
     client = DeepSeekClient(_test_settings(api_key=None))
 
-    with pytest.raises(DeepSeekError, match="DEEPSEEK_API_KEY"):
+    with pytest.raises(DeepSeekError, match="API Key 未配置"):
         list(client.chat_stream([{"role": "user", "content": "问题"}]))
 
 
