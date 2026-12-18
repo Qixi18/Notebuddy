@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type R
  * - 课件收窄（P3）仅「整门课程」档由页面传入 materials 时显示——消息级参数，
  *   收窄不写会话 scope、不触发锁定，切档/切会话由页面负责复位。
  */
-export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange, compact = false, dense = false, countLabel, quickActionsAfter }: {
+export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop, placeholder, hint, scopeLabel, onScopeClick, onTermClick, onComposerFocus, textareaRef, materials, materialId, onMaterialChange, learningMode, onLearningModeChange, permissionMode, onPermissionModeChange, compact = false, dense = false, countLabel, quickActionsAfter }: {
   draft: string
   onDraftChange: (draft: string) => void
   /** 返回 false 表示未发出（ busy / 空文本），调用方不清空草稿 */
@@ -30,6 +30,9 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
   /** 学习模式（P9）：direct=直接答 / guided=引导式；chip 点击切换 */
   learningMode?: 'direct' | 'guided'
   onLearningModeChange?: (mode: 'direct' | 'guided') => void
+  /** ask/write 权限：write 允许 Agent 提出待审笔记修改建议；仅传入时显示切换 chip */
+  permissionMode?: 'ask' | 'write'
+  onPermissionModeChange?: (mode: 'ask' | 'write') => void
   /** compact = 欢迎页紧凑布局：工具条与发送同一行，range/scope 由外层课程条承担 */
   compact?: boolean
   /** 紧凑布局下显示在工具条右侧的字数，如 "0 / 10,000" */
@@ -79,7 +82,7 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
 
   const pickedMaterial = materials?.find((item) => item.id === materialId)
   const showMaterialPicker = Boolean(materials?.length && onMaterialChange)
-  const hasQuickActions = Boolean(onLearningModeChange || showMaterialPicker || onTermClick || quickActionsAfter)
+  const hasQuickActions = Boolean(onLearningModeChange || onPermissionModeChange || showMaterialPicker || onTermClick || quickActionsAfter)
 
   return (
     <form
@@ -99,6 +102,19 @@ export function AssistantComposer({ draft, onDraftChange, onSubmit, busy, onStop
               aria-pressed={learningMode === 'guided'}
             >
               {learningMode === 'guided' ? '引导我' : '直接答'}
+            </button>
+          )}
+          {onPermissionModeChange && (
+            <button
+              type="button"
+              className={`workspace-quick-chip is-mode${permissionMode === 'write' ? ' is-writing' : ''}`}
+              onClick={() => onPermissionModeChange(permissionMode === 'write' ? 'ask' : 'write')}
+              title={permissionMode === 'write'
+                ? '写入模式已开：AI 可提出笔记修改建议，需你逐块审核后才会写入正文；点击切回只问答'
+                : '切换到写入模式：AI 可提出笔记修改建议（需审核）；默认只问答'}
+              aria-pressed={permissionMode === 'write'}
+            >
+              {permissionMode === 'write' ? 'Write · 可改笔记' : 'Ask · 只问答'}
             </button>
           )}
           {showMaterialPicker && (

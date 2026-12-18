@@ -61,6 +61,8 @@ export type AgentAskOptions = {
   allowQuiz?: boolean
   /** P9 学习模式：答疑页可切「引导我」；悬浮坞不传即 direct */
   learningMode?: 'direct' | 'guided'
+  /** 会话级权限：write 允许 Agent 提出待审笔记修改建议；默认 ask */
+  permissionMode?: 'ask' | 'write'
 }
 
 export type ConversationState = {
@@ -85,6 +87,8 @@ export type ConversationState = {
    * 只有换会话/换课程/删会话才重置；刷新页面后仍会丢失（建议未持久化，属已知边界）。
    */
   agentSuggestionsByMessage: Record<string, AgentSuggestion[]>
+  /** 当前会话的 ask/write 权限：无会话时为本地乐观值，首条消息落库 */
+  permissionMode: 'ask' | 'write'
   /** 搜索命中消息带来的定位目标：历史加载完后由线程滚动高亮，消费后清除（P6） */
   pendingMessageId?: string
   selectConversation: (id: string, pendingMessageId?: string) => Promise<void>
@@ -104,6 +108,8 @@ export type ConversationState = {
   askAgent: (text: string, options: AgentAskOptions) => Promise<boolean>
   /** 中断正在进行的 agent 回答：中止本次请求，保留已收到的正文（标记「已中断」） */
   stopAgent: () => void
+  /** 切换当前会话 ask/write 权限；无会话时仅返回 false（调用方先建会话） */
+  setPermissionMode: (mode: 'ask' | 'write') => Promise<boolean>
 }
 
 function greetingMessage(conversationId: string | undefined, content: string): ConversationMessage {
@@ -130,6 +136,8 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
 
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [conversationId, setConversationId] = useState<string>()
+  /* ask/write 权限：会话未建立时先存本地乐观值，首条消息随请求落库；有会话后以落库值为准 */
+  const [permissionMode, setPermissionModeState] = useState<'ask' | 'write'>('ask')
   const [history, setHistory] = useState<ConversationMessage[]>([])
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState(false)
@@ -257,6 +265,9 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     setAgentRun(null)
     setAgentSuggestionsByMessage({})
     setConversationId(id)
+    /* 权限是会话级属性：切会话时同步该会话的落库值 */
+    const target = conversations.find((item) => item.id === id)
+    setPermissionModeState(target?.permission_mode ?? 'ask')
     /* P6：带消息命中的跳转记录定位目标；普通切换传 undefined 顺带清掉遗留目标 */
     setPendingMessageId(pendingMessageId)
     setHistory([])
@@ -278,7 +289,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
         setReady(true)
       }
     }
-  }, [])
+  }, [conversations])
 
   /* 线程完成滚动高亮后消费定位目标 */
   const consumePendingMessage = useCallback(() => setPendingMessageId(undefined), [])
@@ -548,6 +559,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
         allow_note_discovery: options.allowNoteDiscovery,
         allow_quiz: options.allowQuiz,
         learning_mode: options.learningMode,
+        permission_mode: options.permissionMode ?? permissionMode,
       }, {
       /* 三个实时分支都必须过双守门（v6 P1）：否则切会话后旧流继续写 agentRun，
           在新会话线程里渲染旧会话的流式块 */
@@ -670,7 +682,7 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
           抢先 setBusy(false)，吞掉加载态；门内表示仍是本会话的本请求，正常复位 */
       if (courseRef.current === requestCourseId && historyRequestRef.current === historyRequest) setBusy(false)
     }
-  }, [courseId, notebookId, ensureConversation])
+  }, [courseId, notebookId, ensureConversation, permissionMode])
 
   /* 中断正在进行的回答：abort 当前请求，已收到的正文保留（实时块改渲染成「已中断」） */
   const stopAgent = useCallback(() => {
@@ -680,6 +692,22 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     setAgentRun((current) => current ? { ...current, aborted: true } : current)
   }, [])
 
+  /* 切换当前会话的 ask/write 权限：立即落库并同步本地会话列表。
+     没有会话时返回 false，由调用方先建会话再切换。 */
+  const setPermissionMode = useCallback(async (mode: 'ask' | 'write'): Promise<boolean> => {
+    setPermissionModeState(mode)
+    const id = conversationId
+    /* 尚无会话：只改本地乐观值，首条消息经 AgentMessageCreate.permission_mode 落库 */
+    if (!id) return true
+    try {
+      const updated = await api.setPermissionMode(id, mode)
+      setConversations((current) => current.map((item) => item.id === updated.id ? updated : item))
+      return true
+    } catch {
+      return false
+    }
+  }, [conversationId])
+
   /* 会话为空时由前端补一条开场白（不入库）；已有历史则原样展示。
      注意：messages 因此永远非空，判断「会话是否已有真实问答」必须用 hasMessages。 */
   const messages = useMemo(
@@ -687,5 +715,5 @@ export function useConversation(courseId?: string, notebookId?: string): Convers
     [history, conversationId, greeting],
   )
 
-  return { conversations, conversationId, messages, hasMessages: history.length > 0, busy, ready, error, agentRun, agentSuggestionsByMessage, pendingMessageId, selectConversation, consumePendingMessage, renameConversation, autoTitleConversation, deleteConversation, startNewConversation, ask, askAgent, stopAgent }
+  return { conversations, conversationId, messages, hasMessages: history.length > 0, busy, ready, error, permissionMode, agentRun, agentSuggestionsByMessage, pendingMessageId, selectConversation, consumePendingMessage, renameConversation, autoTitleConversation, deleteConversation, startNewConversation, ask, askAgent, stopAgent, setPermissionMode }
 }

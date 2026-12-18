@@ -39,6 +39,8 @@ export function AssistantWelcome({
   onMaterialChange,
   learningMode,
   onLearningModeChange,
+  permissionMode,
+  onPermissionModeChange,
   scopeBar,
   mascot,
   history,
@@ -65,6 +67,8 @@ export function AssistantWelcome({
   onMaterialChange?: (materialId?: string) => void
   learningMode?: 'direct' | 'guided'
   onLearningModeChange?: (mode: 'direct' | 'guided') => void
+  permissionMode?: 'ask' | 'write'
+  onPermissionModeChange?: (mode: 'ask' | 'write') => void
   /** 范围选择条，与输入框同属一个容器、紧贴其上方 */
   scopeBar?: ReactNode
   /** 吉祥物插槽，渲染在 hero 标题上方；答疑页不传，悬浮坞传入项目桌宠 */
@@ -115,6 +119,8 @@ export function AssistantWelcome({
           onMaterialChange={onMaterialChange}
           learningMode={learningMode}
           onLearningModeChange={onLearningModeChange}
+          permissionMode={permissionMode}
+          onPermissionModeChange={onPermissionModeChange}
           compact
           countLabel={`${draft.length} / 10,000`}
           quickActionsAfter={quickActionsAfter}

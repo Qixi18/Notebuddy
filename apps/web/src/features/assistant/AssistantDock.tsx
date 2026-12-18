@@ -106,6 +106,11 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
   const draftKey = `${assistantNotebookId ? `notebook:${assistantNotebookId}` : `course:${conversationCourseId ?? ''}`}:${activeConversation?.id ?? ''}`
   const draft = drafts.get(draftKey) ?? ''
   const scopeChoice = scopeSelection?.key === draftKey ? scopeSelection.value : ''
+  const permissionMode = conversation.permissionMode
+
+  async function changePermissionMode(next: 'ask' | 'write') {
+    await conversation.setPermissionMode(next)
+  }
 
   function setDraft(value: string) {
     if (value) drafts.set(draftKey, value)
@@ -315,6 +320,7 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
       scope,
       materialId: agentMaterialId,
       notebookContext,
+      permissionMode,
     })
     if (!ok && !drafts.has(draftKey)) setDraft(text)
     return ok
@@ -442,6 +448,8 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
           materials={scope === 'course' && scopeMaterials.length > 0 ? scopeMaterials.map((m) => ({ id: m.id, lecture_title: m.lecture_title })) : undefined}
           materialId={agentMaterialId}
           onMaterialChange={(id) => setScopeSelection({ key: draftKey, value: id ?? '' })}
+          permissionMode={permissionMode}
+          onPermissionModeChange={changePermissionMode}
           quickActionsAfter={reviewQuickAction}
           mascot={<TeacherCharacter status={conversation.busy ? 'thinking' : 'idle'} />}
         >
@@ -533,6 +541,8 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
                 materials={scope === 'course' && scopeMaterials.length > 0 ? scopeMaterials.map((m) => ({ id: m.id, lecture_title: m.lecture_title })) : undefined}
                 materialId={agentMaterialId}
                 onMaterialChange={(id) => setScopeSelection({ key: draftKey, value: id ?? '' })}
+                permissionMode={permissionMode}
+                onPermissionModeChange={changePermissionMode}
                 quickActionsAfter={reviewQuickAction}
                 compact
                 dense

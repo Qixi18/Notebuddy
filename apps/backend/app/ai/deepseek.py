@@ -389,6 +389,7 @@ class DeepSeekClient:
         tools: list[dict[str, Any]] | None = None,
         max_tokens: int = 3000,
         temperature: float = 0.2,
+        thinking: bool | None = None,
         timeout_seconds: float | None = None,
     ) -> Iterator[dict[str, Any]]:
         """流式 chat completions，支持 function calling（agent 循环专用）。
@@ -422,6 +423,8 @@ class DeepSeekClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if thinking is not None and self.provider_type == "deepseek":
+            payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
 
         # 工具调用按 index 分槽聚合：id/name 与 arguments 分片可能落在不同 chunk
         pending: dict[int, dict[str, str]] = {}

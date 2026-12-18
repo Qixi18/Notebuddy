@@ -17,6 +17,7 @@ import { loadAssistantPage, loadForestPage, loadNotebookPage, scheduleWorkspaceW
 const ForestPage = lazy(() => loadForestPage().then((module) => ({ default: module.ForestPage })))
 const AssistantPage = lazy(() => loadAssistantPage().then((module) => ({ default: module.AssistantPage })))
 const NotebookPage = lazy(() => loadNotebookPage().then((module) => ({ default: module.NotebookPage })))
+const AiCanvasPage = lazy(() => import('./features/ai-canvas/AiCanvasPage').then((module) => ({ default: module.AiCanvasPage })))
 
 function RouteSuspenseFallback({ label }: { label: string }) {
   return <div className="route-suspense-shell" role="status" aria-live="polite"><span>{label}</span></div>
@@ -109,6 +110,7 @@ export const appRoutes: RouteObject[] = [{
       { path: '/notebooks/unbound/:notebookId', element: <Suspense fallback={<RouteSuspenseFallback label="正在打开笔记本…" />}><NotebookPage /></Suspense>, errorElement: <RouteErrorPage /> },
       { path: '/recycle', element: <RecycleBinPage /> },
       { path: '/forest', element: <Suspense fallback={<RouteSuspenseFallback label="正在打开知识森林…" />}><ForestPage /></Suspense>, errorElement: <RouteErrorPage /> },
+      { path: '/ai-canvas', element: <Suspense fallback={<RouteSuspenseFallback label="正在打开 AI 画布…" />}><AiCanvasPage /></Suspense>, errorElement: <RouteErrorPage /> },
       { path: '/courses/:courseId', element: <CourseRouteGuard><CourseLibraryRedirect /></CourseRouteGuard> },
       { path: '/notes', element: <Navigate to="/courses" replace /> },
       { path: '/courses/:courseId/notebook', element: <CourseRouteGuard><LegacyNotebookRedirectV2 /></CourseRouteGuard> },

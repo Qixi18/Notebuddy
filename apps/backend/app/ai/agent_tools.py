@@ -43,6 +43,42 @@ CHAT_MARKERS = (
 )
 
 
+def resolve_editable_notebook(
+    db: Session,
+    *,
+    scope: AgentScope,
+    course_id: str,
+    locked_notebook_id: str | None,
+    requested_notebook_id: str | None,
+    owner_id: str | None,
+) -> tuple[Notebook | None, str]:
+    """按会话范围解析可编辑笔记；不信任模型传入的 notebook_id。
+
+    允许集合：notebook/note=锁定笔记，course=本课程笔记，global=本人名下笔记。
+    归属必须匹配当前主体；无主体（内部调用）时不放宽为全局，仍要求范围边界。
+    """
+    from app.core.ownership import notebook_owner_id
+
+    target_id = str(requested_notebook_id or locked_notebook_id or "").strip()
+    if not target_id:
+        return None, "没有指定可编辑的笔记。请先锁定一篇笔记或提供 notebook_id。"
+    book = db.get(Notebook, target_id)
+    if book is None or book.deleted_at is not None:
+        return None, "目标笔记不存在或已删除。"
+
+    if scope in ("notebook", "note"):
+        if locked_notebook_id and target_id != locked_notebook_id:
+            return None, "只能修改本轮锁定的那一篇笔记。"
+    elif scope == "course":
+        if course_id and book.course_id != course_id:
+            return None, "该笔记不属于当前课程，不能修改。"
+    # global：仅按本人归属校验，见下。
+
+    if owner_id is not None and notebook_owner_id(db, book) != owner_id:
+        return None, "目标笔记不属于你，不能修改。"
+    return book, ""
+
+
 def _spec(name: str, description: str, properties: dict, required: list[str]) -> dict:
     return {
         "type": "function",
@@ -61,15 +97,45 @@ def build_tool_specs(
     allow_web: bool = True,
     allow_quiz: bool = False,
     fixed_material_id: str | None = None,
+    write_mode: bool | None = None,
 ) -> list[dict]:
+    # write_mode 是会话级 ask/write 权限，是唯一权威开关；显式传入 False（ask）时
+    # 必须关闭编辑工具，即使旧口径 editable_notebook 为真。未传时才回落旧行为以兼容旧调用方。
+    can_edit = editable_notebook if write_mode is None else write_mode
     if scope == "notebook":
-        # Notebook sessions get no course/global/skill/edit tools. The current
-        # answer endpoint is intentionally guarded until the A2 verifier exists.
-        return [_spec(
+        # Notebook 会话默认只读；write 模式下追加"对锁定笔记提修改建议"，其余工具仍不开放。
+        specs = [_spec(
             "read_notebook",
             "只读取本轮锁定的 Notebook 正文，不得检索课程或其他 Notebook。",
             {}, [],
         )]
+        # notebook 范围历史上被硬限制为只读，只有显式 write_mode=True 才解锁编辑，
+        # 不因旧口径 editable_notebook 而放开，保持旧调用方行为不变。
+        if write_mode is True:
+            specs.append(_spec(
+                "propose_notebook_edits",
+                "对当前锁定的笔记提交结构化修改建议，用户逐块审核后才写入正文。"
+                "只能修改本轮锁定的那一篇笔记。",
+                {
+                    "rationale": {"type": "string", "description": "一句话说明这批修改的意图"},
+                    "edits": {
+                        "type": "array", "description": "1-8 个按顺序执行的操作",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "op": {"type": "string", "enum": [
+                                    "append", "insert_after_heading", "replace_section", "remove_section"
+                                ]},
+                                "anchor": {"type": "string"},
+                                "content": {"type": "string"},
+                            },
+                            "required": ["op"],
+                        },
+                    },
+                },
+                ["edits"],
+            ))
+        return specs
     search_scope_desc = (
         "只检索本轮锁定的 Notebook 正文，不得访问课程其他笔记或课件。"
         if scope == "note" else
@@ -146,7 +212,7 @@ def build_tool_specs(
             {"query": {"type": "string", "description": "课程名、笔记标题或知识点关键词"}},
             ["query"],
         ))
-    if editable_notebook and scope in ("course", "global"):
+    if can_edit and scope in ("course", "global"):
         specs.append(_spec(
             "propose_knowledge_node",
             "提议在课程知识图谱中新增一个知识点节点（pending，用户审核后才进入图谱）。",
@@ -158,14 +224,19 @@ def build_tool_specs(
             },
             ["candidate_name", "candidate_summary", "rationale"],
         ))
-    if editable_notebook and scope in ("note", "course", "global"):
+    if can_edit and scope in ("note", "course", "global"):
         # ADR-0007：编辑建议产生端重新开放；只创建待审建议，不直接改动正文。
         specs.append(_spec(
             "propose_notebook_edits",
-            "对当前打开（或锁定）的笔记提交结构化修改建议，用户在前端逐块审核后才写入正文。"
-            "用户要求修改、整理、补充或纠错笔记内容时使用；不要在回答正文里复述整篇修改结果。",
+            (
+                "对笔记提交结构化修改建议，用户在前端逐块审核后才写入正文。"
+                "用户要求修改、整理、补充或纠错笔记内容时使用；不要在回答正文里复述整篇修改结果。"
+                + ("只能修改当前锁定的那一篇笔记。" if scope == "note" else
+                   "只能修改当前课程内的笔记，不能改其他课程。" if scope == "course" else
+                   "只能修改你本人名下的笔记。")
+            ),
             {
-                "notebook_id": {"type": "string", "description": "可选：笔记 ID，默认当前打开的笔记"},
+                "notebook_id": {"type": "string", "description": "目标笔记 ID；省略时按当前锁定笔记（若有）"},
                 "rationale": {"type": "string", "description": "一句话说明这批修改的意图"},
                 "edits": {
                     "type": "array",
@@ -377,19 +448,22 @@ def _propose_notebook_edits(
     db: Session,
     *,
     course_id: str,
+    scope: AgentScope,
     editable_notebook_id: str | None,
     arguments: dict[str, Any],
 ) -> ToolOutcome:
-    if not editable_notebook_id:
-        return ToolOutcome(
-            "没有可编辑的笔记",
-            "当前没有打开的笔记，无法提交修改建议。请告诉用户先打开一本笔记再提问。",
-        )
-    if str(arguments.get("notebook_id") or editable_notebook_id) != editable_notebook_id:
-        return ToolOutcome("超出可编辑范围", "只能对当前打开（或锁定）的笔记提交修改建议。")
-    notebook, error = load_notebook(db, course_id, editable_notebook_id)
+    from app.core.identity import current_principal
+
+    principal = current_principal()
+    owner_id = principal.id if principal else None
+    notebook, error = resolve_editable_notebook(
+        db, scope=scope, course_id=course_id,
+        locked_notebook_id=editable_notebook_id,
+        requested_notebook_id=arguments.get("notebook_id"),
+        owner_id=owner_id,
+    )
     if notebook is None:
-        return ToolOutcome("读取失败", error)
+        return ToolOutcome("超出可编辑范围", error)
     edits = arguments.get("edits")
     if not isinstance(edits, list) or not 1 <= len(edits) <= _MAX_EDITS:
         return ToolOutcome(
@@ -495,7 +569,7 @@ _EXECUTOR_PARAMS: dict[str, tuple[str, ...]] = {
     "explain_term": ("course_id", "arguments", "scope", "locked_notebook_id", "fixed_material_id"),
     "web_search": ("course_id", "arguments", "allow_web"),
     "propose_knowledge_node": ("course_id", "arguments"),
-    "propose_notebook_edits": ("course_id", "arguments", "editable_notebook_id"),
+    "propose_notebook_edits": ("course_id", "scope", "arguments", "editable_notebook_id"),
     "generate_quiz": ("course_id", "arguments", "conversation_id", "scope", "locked_notebook_id", "fixed_material_id"),
     "generate_review_outline": ("course_id", "arguments", "conversation_id", "scope", "locked_notebook_id", "fixed_material_id"),
     "generate_concept_contrast": ("course_id", "arguments", "conversation_id", "scope", "locked_notebook_id", "fixed_material_id"),
@@ -516,6 +590,7 @@ def execute_tool(
     allow_quiz: bool = False,
     conversation_id: str | None = None,
     fixed_material_id: str | None = None,
+    write_mode: bool | None = None,
 ) -> ToolOutcome:
     if name in {"generate_quiz", "generate_review_outline", "generate_concept_contrast"} and not allow_quiz:
         return ToolOutcome("学习技能未启用", "当前对话未启用测验与复习技能。")
@@ -529,6 +604,7 @@ def execute_tool(
             allow_web=allow_web,
             allow_quiz=allow_quiz,
             fixed_material_id=fixed_material_id,
+            write_mode=write_mode,
         )
     }
     if name not in allowed_names:

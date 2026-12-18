@@ -155,6 +155,7 @@ export function AppLayout() {
       case 'courses': navigateToPage('/courses'); return
       case 'forest': navigateToPage('/forest'); return
       case 'recycle': navigateToPage('/recycle'); return
+      case 'ai-canvas': navigateToPage('/ai-canvas'); return
       case 'assistant': {
         // 与悬浮坞同一课程落点（URL 课程 → 最近访问 → 第一门）：跳到与 dock 会话
         // 相同的课程，否则 useConversation 会因课程参数变化重置、中止进行中的流。

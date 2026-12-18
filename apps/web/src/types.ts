@@ -542,6 +542,8 @@ export type Conversation = {
   updated_at: string
   /** 会话归属：course / global / notebook；note 仅用于历史兼容 */
   scope?: 'course' | 'global' | 'notebook' | 'note' | null
+  /** 会话级权限：ask 只回答，write 允许提出待审笔记修改建议 */
+  permission_mode?: 'ask' | 'write'
   note_id?: string | null
   note_title?: string | null
 }

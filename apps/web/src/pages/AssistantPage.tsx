@@ -44,7 +44,7 @@ export function AssistantPage() {
     openMaterialSource,
     conversation,
   } = useWorkspace()
-  const { askAgent, stopAgent, ready, busy, hasMessages, messages, renameConversation, deleteConversation, agentRun } = conversation
+  const { askAgent, stopAgent, setPermissionMode, permissionMode, ready, busy, hasMessages, messages, renameConversation, deleteConversation, agentRun } = conversation
   /* 当前会话对象：顶栏标题显示它，无会话时显示占位 */
   const currentConversation = conversation.conversations.find((item) => item.id === conversation.conversationId)
   const navigate = useNavigate()
@@ -79,6 +79,7 @@ export function AssistantPage() {
   const [scopeLockHint, setScopeLockHint] = useState(false)
   const scopeLockTimer = useRef<number | undefined>(undefined)
   const [webStatus, setWebStatus] = useState<{ configured: boolean; status: string }>({ configured: false, status: 'unconfigured' })
+  const [errorHint, setErrorHint] = useState<string>()
   const [mistakesOpen, setMistakesOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [termOpen, setTermOpen] = useState(false)
@@ -103,10 +104,10 @@ export function AssistantPage() {
   }, [courseId])
 
   /* 独立答疑页只把 Notebook 范围交给 NotebookScopePanel；课程/全局仍走 agent 通道。 */
-  const agentOptions = useMemo<{ scope: AgentScope; materialId?: string; allowNoteDiscovery: boolean; allowQuiz: boolean; learningMode: 'direct' | 'guided' }>(() => {
-    if (scope.kind === 'global') return { scope: 'global', allowNoteDiscovery: false, allowQuiz: true, learningMode }
-    return { scope: 'course', materialId, allowNoteDiscovery: false, allowQuiz: true, learningMode }
-  }, [scope.kind, materialId, learningMode])
+  const agentOptions = useMemo<{ scope: AgentScope; materialId?: string; allowNoteDiscovery: boolean; allowQuiz: boolean; learningMode: 'direct' | 'guided'; permissionMode: 'ask' | 'write' }>(() => {
+    if (scope.kind === 'global') return { scope: 'global', allowNoteDiscovery: false, allowQuiz: true, learningMode, permissionMode }
+    return { scope: 'course', materialId, allowNoteDiscovery: false, allowQuiz: true, learningMode, permissionMode }
+  }, [scope.kind, materialId, learningMode, permissionMode])
 
   /* 切换会话时，把范围 chip 对齐到该会话的真实归属。
      范围是会话级属性，存在 Conversation 行上；只有「还没有消息」的会话才允许再改。
@@ -314,6 +315,12 @@ export function AssistantPage() {
       yRatio: placement?.yRatio ?? 0.62,
     })
   }
+
+  /* 切换 ask/write：hook 内无会话时保存乐观值，首条消息落库；有会话时立即落库 */
+  const changePermissionMode = useCallback(async (next: 'ask' | 'write') => {
+    const ok = await setPermissionMode(next)
+    if (!ok) setErrorHint('切换模式失败，请重试')
+  }, [setPermissionMode])
 
   function useStarter(prompt: string) {
     setDraft(prompt)
@@ -575,6 +582,8 @@ export function AssistantPage() {
             onMaterialChange={setMaterialId}
             learningMode={learningMode}
             onLearningModeChange={setLearningMode}
+            permissionMode={permissionMode}
+            onPermissionModeChange={changePermissionMode}
           >
             {!courseContentLoading && materials.length === 0 && (
               <div className="workspace-no-materials">
@@ -633,7 +642,7 @@ export function AssistantPage() {
         />
 
         <div className="workspace-chat-foot" ref={composerAreaRef}>
-          {conversation.error && <p className="workspace-error" role="alert">{conversation.error}</p>}
+          {(conversation.error || errorHint) && <p className="workspace-error" role="alert">{conversation.error ?? errorHint}</p>}
           {courseContentLoading ? (
             <p className="workspace-inline-status" role="status">正在读取课程资料…</p>
           ) : materials.length === 0 && (
@@ -660,6 +669,8 @@ export function AssistantPage() {
             onMaterialChange={setMaterialId}
             learningMode={learningMode}
             onLearningModeChange={setLearningMode}
+            permissionMode={permissionMode}
+            onPermissionModeChange={changePermissionMode}
             compact
             dense
             countLabel={`${draft.length} / 10,000`}

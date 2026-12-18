@@ -167,6 +167,8 @@ export type AgentQuestionPayload = {
   allow_quiz?: boolean
   /** P9 学习模式：guided=引导式答疑（先诊断再分步提示）；默认 direct */
   learning_mode?: 'direct' | 'guided'
+  /** 会话级权限：write 允许 Agent 提出待审笔记修改建议；默认 ask */
+  permission_mode?: 'ask' | 'write'
 }
 
 export type AgentStreamHandlers = {
