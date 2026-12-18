@@ -945,8 +945,8 @@ export function AiCanvasPage() {
                     })}
                     placeholder="一级标题（留空则不建立）" />
                 </div>
-                {s.children?.length > 0 && (
-                  <div className="ac-suggest-children">下级：{s.children.map((c) => c.title).join(' · ')}</div>
+                {(s.children?.length ?? 0) > 0 && (
+                  <div className="ac-suggest-children">下级：{s.children?.map((c) => c.title).join(' · ')}</div>
                 )}
               </div>
             ))}

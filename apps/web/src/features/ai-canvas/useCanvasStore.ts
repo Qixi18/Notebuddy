@@ -345,8 +345,13 @@ export function useCanvasStore() {
       n.parent = m.to
       n.aiSuggestParent = null
       let depth = 0
-      let cur = n.parent
-      while (cur && c.nodes[cur]) { depth++; cur = c.nodes[cur].parent }
+      let cursor: string | null = n.parent
+      while (cursor) {
+        const parent: CanvasNode | undefined = c.nodes[cursor]
+        if (!parent) break
+        depth++
+        cursor = parent.parent
+      }
       n.summary = `层级已被 AI 调整 · 继承 ${depth} 代前辈`
     })
   }, [commit])

@@ -82,7 +82,7 @@ export interface CanvasStore {
 export interface SuggestTreeNode {
   title: string
   label: { text: string; color: string }
-  children: SuggestTreeNode[]
+  children?: SuggestTreeNode[]
 }
 
 export interface ScopePick {
