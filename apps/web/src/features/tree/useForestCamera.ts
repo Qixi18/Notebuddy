@@ -39,11 +39,17 @@ export function useForestCamera(
     if (viewportReady) viewport.current = { width, height }
     let frame = 0
     let settleTimer = 0
+    let dragOrigin: { x: number; y: number } | null = null
     const sceneHost = svgRef.current.closest('.knowledge-tree-scene')
     const setInteracting = (active: boolean) => {
       if (!sceneHost) return
       if (active) sceneHost.setAttribute('data-interacting', 'true')
       else sceneHost.removeAttribute('data-interacting')
+    }
+    const setDragging = (active: boolean) => {
+      if (!sceneHost) return
+      if (active) sceneHost.setAttribute('data-dragging', 'true')
+      else sceneHost.removeAttribute('data-dragging')
     }
     const commit = (next: Camera) => {
       committedRef.current = next
@@ -65,9 +71,31 @@ export function useForestCamera(
           !event.button,
       )
       .on('start', (event: { sourceEvent?: Event }) => {
-        if (event.sourceEvent) {
-          window.clearTimeout(settleTimer)
+        const source = event.sourceEvent
+        if (!source) return
+        window.clearTimeout(settleTimer)
+        if (source.type === 'wheel') {
+          dragOrigin = null
+          setDragging(false)
           setInteracting(true)
+          return
+        }
+        if (source.type === 'mousedown') {
+          const mouse = source as MouseEvent
+          dragOrigin = { x: mouse.clientX, y: mouse.clientY }
+          setDragging(false)
+          return
+        }
+        if (source.type === 'touchstart') {
+          const touchEvent = source as TouchEvent
+          if (touchEvent.touches.length >= 2) {
+            dragOrigin = null
+            setInteracting(true)
+            setDragging(true)
+          } else if (touchEvent.touches[0]) {
+            dragOrigin = { x: touchEvent.touches[0].clientX, y: touchEvent.touches[0].clientY }
+            setDragging(false)
+          }
         }
       })
       .on('zoom', (event: { transform: Camera; sourceEvent?: Event }) => {
@@ -77,9 +105,27 @@ export function useForestCamera(
           sceneRef.current.setAttribute('transform', `translate(${next.x},${next.y}) scale(${next.k})`)
         }
         liveZoomRef.current?.(next.k)
-        if (!event.sourceEvent) {
+        const source = event.sourceEvent
+        if (!source) {
           commit(next)
           return
+        }
+        if (source.type === 'mousemove') {
+          const mouse = source as MouseEvent
+          if (dragOrigin && Math.hypot(mouse.clientX - dragOrigin.x, mouse.clientY - dragOrigin.y) > 6) {
+            setInteracting(true)
+            setDragging(true)
+          }
+        } else if (source.type === 'touchmove') {
+          const touchEvent = source as TouchEvent
+          const touch = touchEvent.touches[0]
+          if (
+            touchEvent.touches.length >= 2 ||
+            (dragOrigin && touch && Math.hypot(touch.clientX - dragOrigin.x, touch.clientY - dragOrigin.y) > 6)
+          ) {
+            setInteracting(true)
+            setDragging(true)
+          }
         }
         const committed = committedRef.current
         const crossedTier = zoomTier(next.k) !== zoomTier(committed.k)
@@ -87,7 +133,7 @@ export function useForestCamera(
         if (crossedTier || pannedFar) {
           commit(next)
         }
-        if (event.sourceEvent.type === 'wheel') {
+        if (source.type === 'wheel') {
           window.clearTimeout(settleTimer)
           settleTimer = window.setTimeout(() => {
             setInteracting(false)
@@ -96,11 +142,18 @@ export function useForestCamera(
         }
       })
       .on('end', (event: { sourceEvent?: Event }) => {
-        if (!event.sourceEvent) return
-        if (event.sourceEvent.type === 'wheel') return
+        const source = event.sourceEvent
+        if (!source) return
+        if (source.type === 'wheel') return
+        dragOrigin = null
         window.clearTimeout(settleTimer)
         setInteracting(false)
-        commit(cameraRef.current)
+        setDragging(false)
+        const current = cameraRef.current
+        const committed = committedRef.current
+        if (current.x !== committed.x || current.y !== committed.y || current.k !== committed.k) {
+          commit(current)
+        }
       })
     behavior.current = controller
     svg
@@ -113,7 +166,9 @@ export function useForestCamera(
     return () => {
       cancelAnimationFrame(frame)
       window.clearTimeout(settleTimer)
+      dragOrigin = null
       setInteracting(false)
+      setDragging(false)
       svg.on('.zoom', null)
     }
   }, [width, height, viewportReady, allowInteractivePan])

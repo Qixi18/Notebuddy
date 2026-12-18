@@ -95,13 +95,14 @@ def run_agent(
     teacher_persona: str = DEFAULT_PERSONA_ID,
     conversation_id: str | None = None,
     learning_mode: str = "direct",
+    write_mode: bool | None = None,
 ) -> Iterator[dict[str, Any]]:
     persona = resolve_persona(teacher_persona)
     teaching_context = infer_context(question, learning_goal)
     specs = build_tool_specs(
         scope=scope, editable_notebook=bool(editable_notebook_id),
         allow_web=allow_web, allow_quiz=allow_quiz,
-        fixed_material_id=material_id,
+        fixed_material_id=material_id, write_mode=write_mode,
     )
     messages = build_agent_messages(
         question,
@@ -191,6 +192,7 @@ def run_agent(
                     allow_quiz=allow_quiz,
                     conversation_id=conversation_id,
                     fixed_material_id=material_id,
+                    write_mode=write_mode,
                 )
                 collected_chunks.extend(outcome.chunks)
                 collected_web.extend(outcome.web_results)

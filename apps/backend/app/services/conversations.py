@@ -94,6 +94,21 @@ def rename_conversation(db: Session, conversation_id: str, title: str) -> Conver
     return conversation
 
 
+def set_conversation_permission_mode(
+    db: Session, conversation_id: str, permission_mode: str,
+) -> Conversation:
+    """切换会话的 ask/write 权限；只影响本会话的后续提问。"""
+    if permission_mode not in {"ask", "write"}:
+        raise ApplicationError(422, "权限模式无效")
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None:
+        raise ApplicationError(404, "会话不存在")
+    conversation.permission_mode = permission_mode
+    db.commit()
+    db.refresh(conversation)
+    return conversation
+
+
 def auto_name_conversation(db: Session, conversation_id: str) -> Conversation:
     """Use AI to summarize an existing conversation into a concise topic title."""
     try:

@@ -72,6 +72,7 @@ class AgentMessageCommand:
     teacher_persona: str
     reading_context: ReadingContextCommand | None = None
     notebook_context: NotebookContextCommand | None = None
+    permission_mode: str = "ask"
 
 
 def _require_conversation(db: Session, conversation_id: str) -> Conversation:
@@ -237,6 +238,13 @@ def agent_message_events(
     if not is_first_turn and payload.scope != effective_scope:
         raise ApplicationError(409, "本会话的提问范围已锁定，请新建对话后切换范围")
 
+    # 权限模式是会话级属性：以落库值为准，请求值只作为本轮兜底（切换端点已即时落库）。
+    # 非法值一律按 ask 处理，避免 tools 侧拿到未知模式。
+    requested_mode = payload.permission_mode if payload.permission_mode in {"ask", "write"} else "ask"
+    effective_mode = conversation.permission_mode if not is_first_turn else requested_mode
+    if effective_mode not in {"ask", "write"}:
+        effective_mode = "ask"
+
     if payload.idempotency_key:
         existing = db.scalar(select(ConversationMessage).where(
             ConversationMessage.conversation_id == conversation_id,
@@ -301,6 +309,7 @@ def agent_message_events(
         else:
             conversation.note_id = None
             conversation.note_title = None
+        conversation.permission_mode = effective_mode
     auto_title_fallback: str | None = None
     if conversation.title.strip() == DEFAULT_CONVERSATION_TITLE:
         auto_title_fallback = derive_conversation_title(payload.question, conversation.scope, conversation.note_title)
@@ -369,6 +378,7 @@ def agent_message_events(
                 scope=effective_scope,
                 locked_notebook_id=locked_notebook_id if effective_scope == "note" else None,
                 editable_notebook_id=locked_notebook_id,
+                write_mode=effective_mode == "write",
                 reading_context=reading_section,
                 material_id=payload.material_id,
                 allow_web=payload.allow_web,

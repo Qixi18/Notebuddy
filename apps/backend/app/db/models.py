@@ -25,6 +25,7 @@ from app.db.account_models import (  # noqa: F401 - register tables
     AccountDeletion,
     AuthInbox,
 )
+from app.db.ai_canvas_models import AiCanvas  # noqa: F401 - register tables
 from app.db.database import Base
 from app.db.forest_models import (
     CrossCourseRelation,  # noqa: F401 - compatibility exports
@@ -1181,6 +1182,11 @@ class Conversation(Base):
     # 会话归属：course / global / notebook；note 仅用于旧历史兼容。
     # 首次提问时确定，之后同一会话内改范围不搬家，避免历史列表跳动。
     scope: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Ask/write 权限模式：ask 只回答，write 允许 Agent 提出待审笔记修改建议。
+    # 与 scope 同为会话级属性，首轮确定，后续轮次忽略请求携带的变更。
+    permission_mode: Mapped[str] = mapped_column(
+        String(10), default="ask", server_default="ask", nullable=False,
+    )
     # 仅旧 scope='note' 时保留历史快照；新 Notebook 会话使用 notebook_id。
     note_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     note_title: Mapped[str | None] = mapped_column(String(300), nullable=True)

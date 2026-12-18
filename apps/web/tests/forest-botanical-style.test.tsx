@@ -156,3 +156,52 @@ it.each([4, 6])('gives every knowledge leaf an exclusive target with %i notebook
     }
   }
 })
+
+it('keeps tree action buttons clickable on mousedown and only disables pointer hits after drag threshold', () => {
+  const onToggleHome = vi.fn()
+  const { container } = render(
+    <KnowledgeTreeScene
+      {...props}
+      onToggleHome={onToggleHome}
+      initialView={{ layoutVersion: FOREST_LAYOUT_VERSION, camera: { x: 400, y: 500, k: 0.7 }, viewport: { width: 1100, height: 720 }, slots: {} }}
+    />,
+  )
+  const scene = container.querySelector('.knowledge-tree-scene')!
+  const homeButton = screen.getByRole('button', { name: `移出首页：${course.name}` })
+  const directoryButton = screen.getByRole('button', { name: `查看${course.name}的完整目录` })
+
+  const dispatchMouse = (target: EventTarget, type: string, init: MouseEventInit) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init })
+    Object.defineProperty(event, 'view', { value: window })
+    fireEvent(target, event)
+  }
+  // Pressing down on a button (or moving within the 6px click tolerance) must not disable SVG pointer-events.
+  dispatchMouse(homeButton, 'mousedown', { button: 0, clientX: 100, clientY: 100 })
+  expect(scene.getAttribute('data-dragging')).toBeNull()
+  dispatchMouse(window, 'mousemove', { clientX: 103, clientY: 102 })
+  expect(scene.getAttribute('data-dragging')).toBeNull()
+  dispatchMouse(window, 'mouseup', { clientX: 103, clientY: 102 })
+  fireEvent.click(homeButton)
+  expect(onToggleHome).toHaveBeenCalledWith(course.course_id)
+
+  dispatchMouse(directoryButton, 'mousedown', { button: 0, clientX: 200, clientY: 100 })
+  expect(scene.getAttribute('data-dragging')).toBeNull()
+  dispatchMouse(window, 'mouseup', { clientX: 200, clientY: 100 })
+  fireEvent.click(directoryButton)
+  expect(screen.getByRole('dialog', { name: `${course.name}笔记目录` })).toBeTruthy()
+
+  // Exceeding the 6px drag threshold activates data-dragging/data-interacting and clears them on mouseup.
+  dispatchMouse(homeButton, 'mousedown', { button: 0, clientX: 100, clientY: 100 })
+  dispatchMouse(window, 'mousemove', { clientX: 120, clientY: 100 })
+  expect(scene.getAttribute('data-dragging')).toBe('true')
+  expect(scene.getAttribute('data-interacting')).toBe('true')
+  dispatchMouse(window, 'mouseup', { clientX: 120, clientY: 100 })
+  expect(scene.getAttribute('data-dragging')).toBeNull()
+  expect(scene.getAttribute('data-interacting')).toBeNull()
+
+  // Wheel zoom pauses breeze animations via data-interacting without disabling SVG pointer-events.
+  const canvas = container.querySelector('.kt-canvas')!
+  fireEvent.wheel(canvas, { deltaY: -100, clientX: 200, clientY: 200 })
+  expect(scene.getAttribute('data-interacting')).toBe('true')
+  expect(scene.getAttribute('data-dragging')).toBeNull()
+})

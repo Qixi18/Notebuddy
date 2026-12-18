@@ -33,6 +33,11 @@ export const conversationApi = {
     request<Conversation>(`/api/v1/conversations/${conversationId}/auto-title`, {
       method: 'POST',
     }),
+  setPermissionMode: (conversationId: string, permissionMode: 'ask' | 'write') =>
+    request<Conversation>(`/api/v1/conversations/${conversationId}/permission-mode`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permission_mode: permissionMode }),
+    }),
   deleteConversation: (conversationId: string) =>
     request<void>(`/api/v1/conversations/${conversationId}`, { method: 'DELETE' }),
   createNotebookConversation: (notebookId: string, title = '新对话') =>
