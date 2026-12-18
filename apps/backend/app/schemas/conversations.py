@@ -32,10 +32,17 @@ class ConversationRead(BaseModel):
     title: str
     default_scope: str
     scope: str | None = None
+    permission_mode: Literal["ask", "write"] = "ask"
     note_id: str | None = None
     note_title: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ConversationPermissionUpdate(BaseModel):
+    """切换会话的 ask/write 权限模式。"""
+
+    permission_mode: Literal["ask", "write"]
 
 
 class ConversationTitleUpdate(BaseModel):
@@ -146,6 +153,9 @@ class AgentMessageCreate(BaseModel):
     allow_web: bool = True
     allow_quiz: bool = True
     learning_mode: Literal["direct", "guided"] = "direct"
+    # Ask/write 权限：ask 只回答，write 允许提出待审笔记修改建议。
+    # 会话级属性，仅在首轮建立会话时落库，后续轮次忽略。
+    permission_mode: Literal["ask", "write"] = "ask"
     idempotency_key: str | None = Field(default=None, max_length=120)
     teacher_persona: TeacherPersonaId = DEFAULT_TEACHER_PERSONA
     reading_context: ReadingContext | None = None

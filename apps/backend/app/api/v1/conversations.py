@@ -18,6 +18,7 @@ from app.schemas.api import (
     ConversationMessageCreate,
     ConversationMessageHit,
     ConversationMessageRead,
+    ConversationPermissionUpdate,
     ConversationRead,
     ConversationTitleUpdate,
     MessageEvidenceRead,
@@ -52,6 +53,9 @@ from app.services.conversations import (
 )
 from app.services.conversations import (
     rename_conversation as rename_conversation_use_case,
+)
+from app.services.conversations import (
+    set_conversation_permission_mode as set_permission_mode_use_case,
 )
 
 router = APIRouter()
@@ -170,6 +174,15 @@ def rename_conversation(
     """重命名会话：仅改标题。手动改名后，首条问题的自动命名不会再覆盖它。"""
     _guard_conversation(db, conversation_id)
     return rename_conversation_use_case(db, conversation_id, payload.title.strip())
+
+
+@router.patch("/conversations/{conversation_id}/permission-mode", response_model=ConversationRead)
+def update_permission_mode(
+    conversation_id: str, payload: ConversationPermissionUpdate, db: Session = Depends(get_db),
+) -> Conversation:
+    """切换本会话的 ask/write 权限，只影响该会话后续提问。"""
+    _guard_conversation(db, conversation_id)
+    return set_permission_mode_use_case(db, conversation_id, payload.permission_mode)
 
 
 @router.post("/conversations/{conversation_id}/auto-title", response_model=ConversationRead)

@@ -44,6 +44,7 @@ def _command(payload: AgentMessageCreate) -> AgentMessageCommand:
         allow_web=payload.allow_web,
         allow_quiz=payload.allow_quiz,
         learning_mode=payload.learning_mode,
+        permission_mode=payload.permission_mode,
         idempotency_key=payload.idempotency_key,
         teacher_persona=str(payload.teacher_persona),
         reading_context=ReadingContextCommand(**reading.model_dump()) if reading else None,

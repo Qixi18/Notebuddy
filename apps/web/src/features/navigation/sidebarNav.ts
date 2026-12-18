@@ -5,6 +5,7 @@ export type SidebarNavId =
   | 'forest'
   | 'recycle'
   | 'assistant'
+  | 'ai-canvas'
   | 'account'
 
 export type SidebarNavItem = {
@@ -19,6 +20,7 @@ export const primaryNavItems: SidebarNavItem[] = [
   { id: 'courses', label: '课程', icon: '▦' },
   { id: 'forest', label: '知识森林', icon: 'forest' },
   { id: 'assistant', label: '答疑桌宠', icon: '✧' },
+  { id: 'ai-canvas', label: 'AI 画布', icon: '◇' },
   { id: 'recycle', label: '回收站', icon: 'recycle' },
 ]
 
@@ -35,6 +37,7 @@ export function resolveActiveNav(pathname: string): SidebarNavId | undefined {
   if (pathname === '/') return 'home'
   if (pathname === '/forest') return 'forest'
   if (pathname === '/recycle') return 'recycle'
+  if (pathname === '/ai-canvas') return 'ai-canvas'
   if (pathname === '/account') return 'account'
   if (pathname.endsWith('/assistant')) return 'assistant'
   if (pathname === '/courses' || pathname.startsWith('/courses/')) return 'courses'

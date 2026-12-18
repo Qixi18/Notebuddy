@@ -588,6 +588,13 @@
   color: var(--nb-forest-deep);
   font-weight: 600;
 }
+/* ask/write 权限切换：write 态用暖色强调"可改笔记"，与只读态明确区分 */
+.workspace-quick-chip.is-writing {
+  border-color: var(--warning, #b8860b);
+  background: var(--warning-soft, var(--ws-tint-2));
+  color: var(--warning, #b8860b);
+  font-weight: 600;
+}
 
 /* ---- P10 自测卷（考卷形态：卷头/题号/选项状态色/答案区与题目分离） ---- */
 .quiz-paper { border-left: 3px solid var(--nb-forest); }
