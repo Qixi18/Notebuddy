@@ -708,6 +708,14 @@
 .ac-page .ac-toolbar { border-color: #e5e2d7; border-radius: 13px; background: #fffefaed; box-shadow: 0 8px 22px #263b2a0a; backdrop-filter: blur(12px); }
 .ac-page .ac-node { border-color: #e5e2d7; border-radius: 15px; background: #fffefa; box-shadow: 0 12px 26px #263b2a12; }
 .ac-page .ac-node.is-selected { box-shadow: 0 0 0 3px #2d5b401c, 0 14px 30px #263b2a17; }
+.ac-page .ac-node-head { align-items: center; gap: 9px; padding: 12px 14px 9px; }
+.ac-page .ac-node-label { flex: none; border-radius: 999px; padding: 4px 9px; font-size: 10px; letter-spacing: .01em; }
+.ac-page .ac-node-title { min-width: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.ac-page .ac-node-body { display: -webkit-box; overflow: hidden; padding: 0 14px 12px; color: #677267; font-size: 12px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.ac-page .ac-node-foot { gap: 5px; padding: 8px 12px; }
+.ac-page .ac-node-foot button { min-height: 30px; padding: 6px 9px; border-radius: 8px; font-size: 11px; }
+.ac-page .ac-node-foot button.is-ghost { color: #617066; }
+.ac-page .ac-node-foot button.is-ai { border-style: solid; }
 @media(prefers-reduced-motion:reduce) { .ac-page * { scroll-behavior: auto; } }
 @media(max-width:640px) {
   .ac-page :is(.ac-source-panel,.ac-chat-panel,.ac-history-panel) { max-width: 100vw; }

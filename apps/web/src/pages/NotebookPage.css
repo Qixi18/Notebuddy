@@ -3118,14 +3118,14 @@
 .notebook-document-topbar { border-color: #e4e1d6; background: #fffefaed; backdrop-filter: blur(18px) saturate(1.1); }
 .notebook-document-sidebar { border-color: #e4e1d6; background: #fbfaf4; }
 .notebook-document-canvas { padding: 20px clamp(18px, 3vw, 44px) 40px; background: #f4f2e9; }
-.notebook-document-paper { width: min(960px,100%); border-color: #ebe8de; border-radius: 16px; padding: 42px clamp(30px,5vw,72px) 104px; background: #fffefa; box-shadow: 0 12px 38px #283a2809, 0 1px 2px #283a2807; }
+.notebook-document-paper { width: min(1020px,100%); border-color: #ebe8de; border-radius: 16px; padding: 46px clamp(34px,5.4vw,80px) 112px; background: #fffefa; box-shadow: 0 12px 38px #283a2809, 0 1px 2px #283a2807; }
 .notebook-document-paper .notebook-document-title { color: #263d2e; font-family: var(--nb-serif) !important; font-size: clamp(28px,2.5vw,36px) !important; font-weight: 500 !important; letter-spacing: -.025em; }
 .notebook-document-meta { color: #697468; }
 .notebook-document-sidebar-heading { color: #344d38; }
 .notebook-document-sidebar .notebook-document-outline-item.is-active { border-radius: 8px; background: #e9eee2; }
 @media(max-width:760px) {
   .notebook-document-canvas { padding: 10px; }
-  .notebook-document-paper { border-radius: 13px; padding: 28px 22px 76px; }
+  .notebook-document-paper { width: 100%; border-radius: 13px; padding: 30px clamp(20px,6vw,28px) 80px; }
 }
 
 @media (max-width: 760px) {
