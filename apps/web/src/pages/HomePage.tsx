@@ -86,13 +86,13 @@ function HomeScene() {
   return <div className="home-tree-page home-garden-page">
     <div className="home-canvas">
       <header className="home-garden-header">
-        <div><span className="home-garden-eyebrow">我的学习花园</span><h1>让知识慢慢生长</h1><p>在知识森林选择最多三门正在学的课程，从一片叶子继续今天的学习。</p></div>
-        <div className="home-garden-actions"><Link to="/forest">走进知识森林<span aria-hidden="true"> ↗</span></Link><button onClick={() => setCreateOpen(true)}><span aria-hidden="true">＋ </span>新建课程</button></div>
+        <div className="home-heading"><h1>让知识慢慢生长</h1>{!visible.length && <p>在知识森林选择最多三门正在学的课程，从一片叶子继续今天的学习。</p>}</div>
+        <div className="home-header-search">
+          <HomeSearch courses={courses} onCourse={id => navigate(`/forest?course=${encodeURIComponent(id)}`)} onNote={(item: ForestSearchResult) => navigate(item.block_id ? `/courses/${item.course_id}/notebooks/${item.notebook_id}?section=${encodeURIComponent(item.block_id)}` : `/courses/${item.course_id}/notebooks/${item.notebook_id}`, { state: returnState })} />
+          {vines.records.length > 0 && <button className="home-relations-link" onClick={() => { setSelectedRelation(undefined); setRelationsOpen(true) }}>查看知识关联 ↗</button>}
+        </div>
+        <div className="home-garden-actions" data-has-courses={visible.length > 0}><Link to="/forest">走进知识森林<span aria-hidden="true"> ↗</span></Link><button onClick={() => setCreateOpen(true)}><span aria-hidden="true">＋ </span>新建课程</button></div>
       </header>
-      <div className="home-garden-toolbar">
-        <HomeSearch courses={courses} onCourse={id => navigate(`/forest?course=${encodeURIComponent(id)}`)} onNote={(item: ForestSearchResult) => navigate(item.block_id ? `/courses/${item.course_id}/notebooks/${item.notebook_id}?section=${encodeURIComponent(item.block_id)}` : `/courses/${item.course_id}/notebooks/${item.notebook_id}`, { state: returnState })} />
-        {vines.records.length > 0 && <button className="home-relations-link" onClick={() => { setSelectedRelation(undefined); setRelationsOpen(true) }}>查看知识关联 ↗</button>}
-      </div>
       <div className="home-tree-surface">
         {visible.length > 0 && <HomeCourseGarden key={entry} courses={visible} trees={directories.trees} onVisibleCourseIdsChange={directories.watch} relations={vines.relations} relationRecords={vines.records}
           onRoot={setRoot} onNotebook={(courseId, notebookId) => navigate(notebookPath(courseId, undefined, undefined, notebookId), { state: returnState })}

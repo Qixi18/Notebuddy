@@ -1,5 +1,10 @@
 /* Account settings workspace: persistent menu with a focused detail pane. */
 .account-popup-backdrop { position:fixed; inset:0; z-index:150; box-sizing:border-box; display:flex; align-items:flex-end; justify-content:flex-start; padding:16px 20px 80px; background:transparent; backdrop-filter:none; }
+/* 直接访问 /account（含桌面深链）时以居中对话框呈现，避免浮层贴在侧栏下方被遮挡。 */
+.account-popup-backdrop.is-route { align-items:center; justify-content:center; padding:16px; background:rgba(31,42,34,.22); }
+@media (min-width:701px) {
+  .account-popup-backdrop.is-route .account-workspace { --account-width:760px; --account-height:560px; }
+}
 .account-workspace {
   --account-width:580px;
   --account-height:380px;

@@ -1,0 +1,303 @@
+/* 回收站页面局部样式（从 styles.css 迁出）。仅作用域于 .recycle-*。 */
+.recycle-page {
+  width: min(100%, 960px);
+  margin: 0 auto;
+  padding-bottom: 56px;
+  color: var(--nb-ink);
+}
+
+.recycle-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 6px 0 20px;
+}
+
+.recycle-heading h1 {
+  margin: 0 0 8px;
+  color: var(--nb-ink);
+  font-family: var(--nb-sans);
+  font-size: clamp(26px, 2.6vw, 32px);
+  font-weight: 700;
+  letter-spacing: -.025em;
+  line-height: 1.15;
+}
+
+.recycle-heading p {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--nb-muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.recycle-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 6px;
+  color: var(--nb-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.recycle-section { margin-top: 30px; }
+
+.recycle-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.recycle-section-heading h2 {
+  margin: 0;
+  color: var(--nb-ink);
+  font-family: var(--nb-sans);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -.015em;
+}
+
+.recycle-count {
+  display: inline-grid;
+  min-width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--nb-selected);
+  color: var(--nb-forest);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.recycle-list {
+  overflow: hidden;
+  border: 1px solid var(--nb-line);
+  border-radius: 14px;
+  background: var(--nb-white);
+}
+
+.recycle-row {
+  display: flex;
+  align-items: center;
+  min-height: 78px;
+  gap: 14px;
+  padding: 14px 18px;
+  transition: background 160ms ease;
+}
+
+.recycle-row + .recycle-row { border-top: 1px solid var(--nb-line); }
+.recycle-row:hover { background: #fafbf8; }
+
+.recycle-item-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--nb-selected);
+  color: var(--nb-forest);
+  font-size: 19px;
+  line-height: 1;
+}
+
+.recycle-item-copy { min-width: 0; flex: 1; }
+
+.recycle-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.recycle-item-copy h3 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--nb-ink);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recycle-kind {
+  flex: none;
+  border: 1px solid var(--nb-line);
+  border-radius: 6px;
+  padding: 1px 6px;
+  color: var(--nb-muted);
+  background: var(--nb-paper);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.recycle-item-copy p {
+  margin: 5px 0 0;
+  color: var(--nb-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.recycle-item-copy time { font-variant-numeric: tabular-nums; }
+
+.recycle-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.recycle-actions button {
+  min-height: 38px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.recycle-actions button:focus-visible {
+  outline: 2px solid var(--nb-focus);
+  outline-offset: 2px;
+}
+
+.recycle-actions button:disabled { cursor: not-allowed; opacity: .55; }
+
+.recycle-restore {
+  border-color: color-mix(in srgb, var(--nb-forest) 28%, var(--nb-line));
+  color: var(--nb-forest);
+  background: var(--nb-white);
+}
+
+.recycle-restore:hover:not(:disabled) {
+  border-color: #a9c0aa;
+  background: var(--nb-selected);
+}
+
+.recycle-purge {
+  margin-left: 2px;
+  color: var(--nb-danger);
+  background: transparent;
+}
+
+.recycle-purge:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--nb-danger) 24%, var(--nb-white));
+  background: color-mix(in srgb, var(--nb-danger) 6%, var(--nb-white));
+}
+
+.recycle-note {
+  margin: 24px 0 0;
+  color: var(--nb-muted);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.recycle-state,
+.recycle-empty {
+  border: 1px dashed var(--nb-line);
+  border-radius: 14px;
+  padding: 34px;
+  background: var(--nb-paper);
+  color: var(--nb-muted);
+  text-align: center;
+  font-size: 13px;
+}
+
+.recycle-empty { margin-top: 8px; padding: 64px 25px; }
+
+.recycle-empty > span {
+  display: inline-grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--nb-selected);
+  color: var(--nb-forest);
+  font-size: 24px;
+}
+
+.recycle-empty h2 {
+  margin: 16px 0 8px;
+  color: var(--nb-ink);
+  font-family: var(--nb-sans);
+  font-size: 18px;
+}
+
+.recycle-empty p { margin: 0; }
+
+.recycle-empty-link {
+  display: inline-block;
+  margin-top: 18px;
+  color: var(--nb-forest);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.recycle-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+  border: 1px solid color-mix(in srgb, var(--nb-danger) 30%, var(--nb-white));
+  border-radius: 10px;
+  padding: 10px 12px 10px 15px;
+  color: var(--nb-danger);
+  background: color-mix(in srgb, var(--nb-danger) 6%, var(--nb-white));
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.recycle-error button {
+  flex: none;
+  min-height: 32px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  padding: 0 10px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recycle-error button:focus-visible { outline: 2px solid var(--nb-danger); outline-offset: 2px; }
+.recycle-error button:hover { background: color-mix(in srgb, var(--nb-danger) 8%, var(--nb-white)); }
+
+@media (max-width: 700px) {
+  .recycle-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+    padding: 0 0 18px;
+  }
+
+  .recycle-row { flex-wrap: wrap; gap: 10px; padding: 15px; }
+  .recycle-item-copy { flex-basis: calc(100% - 58px); }
+  .recycle-actions { width: 100%; justify-content: flex-end; gap: 8px; }
+  .recycle-actions button { min-height: 42px; flex: 1; }
+  .recycle-purge { margin-left: 0; }
+  .recycle-note { text-align: left; }
+  .recycle-error { flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recycle-row,
+  .recycle-actions button { transition: none; }
+
+  .recycle-page { animation: none !important; }
+}

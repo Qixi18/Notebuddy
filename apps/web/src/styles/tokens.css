@@ -1,0 +1,26 @@
+:root {
+  --nb-paper: #f5f6f2;
+  --nb-white: #fefefc;
+  --nb-mist: #edf1eb;
+  --nb-ink: #242b27;
+  --nb-muted: #59665e;
+  --nb-muted-strong: #52634d;
+  --nb-line: #dfe4dd;
+  --nb-forest: #286347;
+  --nb-forest-deep: #204e39;
+  --nb-sage: #7b916b;
+  --nb-sage-light: #c5d19c;
+  --nb-clay: #966345;
+  --nb-clay-ink: #885137;
+  --nb-focus: #27694a;
+  --nb-focus-on-dark: #e2d48e;
+  --nb-danger: #a33730;
+  --nb-success: #256443;
+  --nb-warning: #875016;
+  --nb-scene: #f7f5ea;
+  --nb-nav: #233f34;
+  --nb-selected: #e5efe7;
+  --nb-control-radius: 8px;
+  --nb-control-height: 38px;
+  --nb-float-shadow: 0 4px 18px #203f3212, 0 1px 3px #203f3209;
+}

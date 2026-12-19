@@ -2377,3 +2377,25 @@
 /* 绿色范围条：用答疑页 scope-bar 组件，窄栏下去掉堆叠、贴紧输入框上方 */
 .assistant-welcome.is-dock .workspace-context.is-scope-bar { padding: 0; }
 .assistant-welcome.is-dock .workspace-context.is-scope-bar .workspace-chip.workspace-scope { padding: 9px 12px; border-radius: 10px; }
+
+/* ================================================================
+   窄屏收口（<900px）：覆盖后置的桌面规则
+   - 顶部桌宠条不再渲染栏头（会话列表改由顶栏「会话」抽屉打开）
+   - 即使曾在桌面收起侧栏，窄屏仍完整显示桌宠条与输入区
+   ================================================================ */
+@media (max-width: 899.98px) {
+  .assistant-page .workspace-rail {
+    padding: 7px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--nb-line);
+  }
+  .assistant-page .workspace-rail-head { display: none; }
+  .assistant-page.is-rail-collapsed .workspace-rail { align-items: center; padding: 7px 12px; }
+  .assistant-page.is-rail-collapsed .workspace-pet-block { display: flex; }
+  .assistant-page.is-rail-collapsed .workspace-pet-identity { display: flex; }
+  .assistant-page .workspace-topbar { padding: 10px 12px 6px; }
+  .assistant-page .workspace-context { padding: 0 12px 10px; }
+  .assistant-page .workspace-thread { padding: 4px 12px 14px; }
+  .assistant-page .workspace-composer { margin: 0 12px 12px; }
+  .assistant-page .workspace-pet-identity-text h2 { white-space: nowrap; }
+}

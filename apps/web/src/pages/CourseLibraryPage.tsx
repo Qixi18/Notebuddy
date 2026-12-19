@@ -70,6 +70,7 @@ export function CourseLibraryPage() {
   const [bindError, setBindError] = useState<string>()
   const [libraryError, setLibraryError] = useState<string>()
   const [libraryNotice, setLibraryNotice] = useState<{ text: string; showRecycle?: boolean }>()
+  const [viewMode, setViewMode] = useState<'cover' | 'list'>('cover')
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedNotebookIds, setSelectedNotebookIds] = useState<Set<string>>(() => new Set())
   const [bulkTargetCourseId, setBulkTargetCourseId] = useState('')
@@ -506,16 +507,29 @@ export function CourseLibraryPage() {
 
   return (
     <section className="course-notes-page page-enter" aria-label="按课程分组的笔记">
+      <header className="course-notes-header">
+        <div>
+          <h1>课程</h1>
+          <p>按课程整理你的笔记。每门课程最多 {COURSE_NOTEBOOK_LIMIT} 本笔记，名额已满时可以先移动或删除其中一本。</p>
+        </div>
+      </header>
       {libraryError && <p className="course-notes-error" role="alert">{libraryError}</p>}
       {libraryNotice && <div className="course-notes-notice">
         <span role="status">{libraryNotice.text}</span>
         {libraryNotice.showRecycle && <Link to="/recycle">前往回收站</Link>}
       </div>}
       <div className="course-notes-toolbar">
-        <label className="course-notes-search">
+        <div className="course-notes-search">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="7.1" /><path d="m16 16 5 5" /></svg>
           <input value={query} onChange={(event) => setQuery(event.target.value)} type="search" aria-label="搜索笔记或课程" placeholder="搜索笔记或课程…" />
-        </label>
+          {query && <button type="button" className="course-notes-search-clear" aria-label="清空搜索" onClick={() => setQuery('')}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>}
+        </div>
+        <div className="course-notes-view" role="group" aria-label="笔记显示方式">
+          <button type="button" className={viewMode === 'cover' ? 'is-active' : ''} aria-pressed={viewMode === 'cover'} onClick={() => setViewMode('cover')}>封面</button>
+          <button type="button" className={viewMode === 'list' ? 'is-active' : ''} aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}>列表</button>
+        </div>
         <div className="course-notes-create" ref={createAreaRef}>
           <button className={`course-notes-create-trigger course-notes-create-secondary${selectionMode ? ' is-active' : ''}`} type="button" aria-pressed={selectionMode} onClick={() => { setSelectionMode(value => !value); setSelectedNotebookIds(new Set()) }}>{selectionMode ? '退出批量管理' : '批量管理'}</button>
           <button ref={courseTriggerRef} className="course-notes-create-trigger course-notes-create-secondary" type="button" onClick={openCreateCourse} aria-expanded={coursePopoverOpen} aria-controls={coursePopoverOpen ? 'course-notes-course-popover' : undefined}>新建课程文件夹</button>
@@ -536,7 +550,11 @@ export function CourseLibraryPage() {
       </div>
 
       {selectionMode && <div className="course-bulk-toolbar" role="region" aria-label="批量管理笔记">
-        <span className="course-bulk-count">已选 <strong>{selectedNotebookIds.size}</strong> 篇</span>
+        <span className="course-bulk-count">已选 <strong>{selectedNotebookIds.size}</strong> 篇{(() => {
+          const visibleIds = new Set([...visibleUnboundNotes.map(note => note.id), ...visibleGroups.flatMap(group => group.notes.map(note => note.id))])
+          const hidden = [...selectedNotebookIds].filter(id => !visibleIds.has(id)).length
+          return hidden > 0 ? <em className="course-bulk-hidden">其中 {hidden} 篇在筛选范围外</em> : null
+        })()}</span>
         <button type="button" className="course-bulk-select-all" onClick={() => {
           const ids = [...visibleUnboundNotes.map(note => note.id), ...visibleGroups.flatMap(group => group.notes.map(note => note.id))]
           setSelectedNotebookIds(new Set(ids))
@@ -568,7 +586,7 @@ export function CourseLibraryPage() {
       ) : visibleGroups.length === 0 && visibleUnboundNotes.length === 0 ? (
         <div className="course-notes-empty"><h2>还没有课程</h2><p>先新建课程文件夹，再在课程中创建空白笔记。</p><button type="button" onClick={openCreateCourse}>新建课程文件夹</button></div>
       ) : (
-        <div className="course-notes-groups">
+        <div className={`course-notes-groups${viewMode === 'list' ? ' is-list-view' : ''}`}>
           {visibleUnboundNotes.length > 0 && <section className="course-notes-group" aria-labelledby="course-notes-unbound">
             <div className="course-notes-group-heading"><div className="course-notes-group-title"><h2 id="course-notes-unbound">未分类</h2><span>{visibleUnboundNotes.length} 篇笔记</span></div></div>
             <div className="course-notes-grid">
@@ -595,7 +613,11 @@ export function CourseLibraryPage() {
             <section className="course-notes-group" key={course.id} aria-labelledby={`course-notes-${course.id}`}>
               <div className="course-notes-group-heading">
                 <div className="course-notes-group-title"><h2 id={`course-notes-${course.id}`}>{course.name}</h2><span>{notebookCount} 篇笔记{notebookCount >= COURSE_NOTEBOOK_LIMIT && ' · 名额已满'}</span></div>
-                <button className="course-group-menu-trigger" type="button" aria-label={`课程“${course.name}”的更多操作`} aria-expanded={activeCourseMenu === course.id} aria-controls={activeCourseMenu === course.id ? 'course-group-menu' : undefined} onClick={event => toggleCourseMenu(event, course.id)}><span aria-hidden="true"><i /><i /><i /></span></button>
+                <div className="course-notes-group-actions">
+                  <span className="course-capacity" title={`每门课程最多 ${COURSE_NOTEBOOK_LIMIT} 本笔记`} aria-label={`笔记名额 ${notebookCount}/${COURSE_NOTEBOOK_LIMIT}`}><i aria-hidden="true" style={{ width: `${Math.min(100, Math.round(notebookCount / COURSE_NOTEBOOK_LIMIT * 100))}%` }} />{notebookCount}/{COURSE_NOTEBOOK_LIMIT}</span>
+                  {notebookCount < COURSE_NOTEBOOK_LIMIT && !error && <button className="course-group-add" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建笔记`}><span aria-hidden="true">＋</span>新建笔记</button>}
+                  <button className="course-group-menu-trigger" type="button" aria-label={`课程“${course.name}”的更多操作`} aria-expanded={activeCourseMenu === course.id} aria-controls={activeCourseMenu === course.id ? 'course-group-menu' : undefined} onClick={event => toggleCourseMenu(event, course.id)}><span aria-hidden="true"><i /><i /><i /></span></button>
+                </div>
                 {activeCourseMenu === course.id && createPortal(<div id="course-group-menu" className="course-note-menu course-group-menu" role="menu" ref={courseMenuRef}>
                   <button type="button" role="menuitem" onClick={() => { setCourseAction({ course, kind: 'rename' }); setCourseActionValue(course.name); setCourseActionError(undefined); setActiveCourseMenu(undefined) }}>重命名课程</button>
                   <button type="button" role="menuitem" className="course-note-menu-danger" disabled={Boolean(courseDeletionPreviewingId)} onClick={() => void deleteCourseImmediately(course)}>{courseDeletionPreviewingId === course.id ? '正在删除…' : '删除课程'}</button>

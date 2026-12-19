@@ -21,10 +21,10 @@ body, #root { min-width: min(360px, 100%); }
 .app-shell-garden.app-shell-sidebar-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
 .app-shell-garden.app-shell-sidebar-collapsed.app-shell-with-assistant { grid-template-columns: 64px minmax(0, 1fr) var(--dock-w, 340px); }
 .app-shell-garden .app-sidebar {
-  padding: 32px 12px 24px;
+  padding: 26px 12px 20px;
   border: 0;
   border-right: 1px solid #61705455;
-  background: radial-gradient(ellipse at 5% 0, #49624866, transparent 65%), linear-gradient(165deg, #263e32, #213d30 70%, #294435);
+  background: linear-gradient(155deg, #ffffff06, transparent 55%), var(--nb-nav);
   box-shadow: inset -1px 0 #ffffff0b;
   color: #f7f5ea;
 }
@@ -35,13 +35,13 @@ body, #root { min-width: min(360px, 100%); }
 .app-shell-garden .brand-mark svg { width: 25px; fill: #c5d19c; stroke: #dae0b7; stroke-width: 1.7; }
 .app-shell-garden .sidebar-collapse-toggle { width: 22px; height: 32px; border-color: #f7f5ea26; color: #d1d9c1; background: transparent; }
 .app-shell-garden .sidebar-collapse-toggle:hover { color: #fff; background: #ffffff12; }
-.app-shell-garden .sidebar-create-area { position: relative; margin: 38px 0 17px; padding-bottom: 18px; border-bottom: 1px solid #f7f5ea25; }
-.app-shell-garden .sidebar-create-button { display: flex; width: 100%; min-height: 50px; align-items: center; justify-content: center; gap: 11px; border: 1.5px solid #c9d1af77; border-radius: 9px; color: #f7f5ea; background: #c3d1ab0e; box-shadow: inset 0 1px #ffffff0b; font: 500 17px var(--nb-sans); cursor: pointer; }
+.app-shell-garden .sidebar-create-area { position: relative; margin: 28px 0 14px; padding-bottom: 16px; border-bottom: 1px solid #f7f5ea25; }
+.app-shell-garden .sidebar-create-button { display: flex; width: 100%; min-height: 40px; align-items: center; justify-content: center; gap: 8px; border: 1px solid #e2edd745; border-radius: var(--nb-control-radius); color: #f7f5ea; background: #c3d1ab0e; box-shadow: inset 0 1px #ffffff0b; font: 500 14px var(--nb-sans); cursor: pointer; }
 .app-shell-garden .sidebar-create-button:hover { background: #c3d1ab22; }
-.app-shell-garden .sidebar-create-menu { position: absolute; z-index: 10; top: 55px; left: 0; width: max(100%, 160px); padding: 5px; border: 1px solid #d9dcc9; border-radius: 9px; background: #fdfbf3; box-shadow: 0 10px 26px #142d2280; }
+.app-shell-garden .sidebar-create-menu { position: absolute; z-index: 10; top: calc(100% - 10px); left: 0; width: max(100%, 160px); padding: 5px; border: 1px solid #d9dcc9; border-radius: 9px; background: #fdfbf3; box-shadow: 0 10px 26px #142d2280; }
 .app-shell-garden .sidebar-create-menu button { display: block; width: 100%; min-height: 38px; border: 0; border-radius: 5px; padding: 7px 10px; color: #284b39; background: transparent; text-align: left; cursor: pointer; }
 .app-shell-garden .sidebar-create-menu button:hover { background: #e9eddb; }
-.app-shell-garden .sidebar-create-button > span:first-child { font: 300 30px/1 var(--nb-sans); }
+.app-shell-garden .sidebar-create-button > span:first-child { font: 300 23px/1 var(--nb-sans); }
 .app-shell-garden.app-shell-sidebar-collapsed .sidebar-header { position: relative; display: block; min-height: 38px; }
 .app-shell-garden.app-shell-sidebar-collapsed .brand-lockup { width: 100%; min-height: 38px; }
 .app-shell-garden.app-shell-sidebar-collapsed .sidebar-collapse-toggle { position: absolute; inset: 0; width: 100%; height: 38px; opacity: 0; }
@@ -52,13 +52,13 @@ body, #root { min-width: min(360px, 100%); }
 .app-shell-garden.app-shell-sidebar-collapsed .sidebar-create-label { display: none; }
 .app-shell-garden.app-shell-sidebar-collapsed .sidebar-link { width: 100%; min-height: 50px; justify-content: center; padding-inline: 0; }
 .app-shell-garden.app-shell-sidebar-collapsed .sidebar-link-icon { width: 28px; }
-.app-shell-garden .sidebar-link-icon svg { display: block; width: 25px; height: 25px; }
+.app-shell-garden .sidebar-link-icon svg { display: block; width: 20px; height: 20px; }
 .app-shell-garden .sidebar-section-label { margin: 66px 12px 14px; font-size: 10px; letter-spacing: 2px; color: #bfccb5; }
-.app-shell-garden .sidebar-nav { gap: 8px; }
-.app-shell-garden .sidebar-link { min-height: 47px; padding: 10px 14px; border: 1px solid transparent; border-radius: 9px; color: #e2e7d8; font-size: 14px; gap: 12px; transition: background-color 150ms ease, border-color 150ms ease; }
+.app-shell-garden .sidebar-nav { gap: 5px; }
+.app-shell-garden .sidebar-link { min-height: 42px; padding: 8px 14px; border: 1px solid transparent; border-radius: 9px; color: #e2e7d8; font-size: 14px; gap: 12px; transition: background-color 150ms ease, border-color 150ms ease; }
 .app-shell-garden .sidebar-link-icon { width: 20px; color: #c4d1b9; font-size: 21px; }
 .app-shell-garden .sidebar-link:hover { color: #fffdf0; background: #e5edc810; }
-.app-shell-garden .sidebar-link-active { color: #fcf9e9; background: #c3d1ab24; border-color: #d4dfbd15; box-shadow: inset 3px 0 #c5ce9d; }
+.app-shell-garden .sidebar-link-active { color: #ffffff; background: #d4e8cf25; font-weight: 600; box-shadow: none; }
 .app-shell-garden .sidebar-link-active .sidebar-link-icon { color: #d6dfa9; }
 .app-shell-garden .home-sidebar-quote {
   margin: auto 12px 26px;

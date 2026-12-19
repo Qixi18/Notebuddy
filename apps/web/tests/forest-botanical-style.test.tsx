@@ -205,3 +205,14 @@ it('keeps tree action buttons clickable on mousedown and only disables pointer h
   expect(scene.getAttribute('data-interacting')).toBe('true')
   expect(scene.getAttribute('data-dragging')).toBeNull()
 })
+
+it.each([.18, .44])('keeps a readable, single focus target at zoom %s', k => {
+  const onFocusCourse = vi.fn()
+  const { container } = render(<KnowledgeTreeScene {...props} onFocusCourse={onFocusCourse}
+    initialView={{ layoutVersion: FOREST_LAYOUT_VERSION, camera: { x: 0, y: 0, k }, viewport: { width: 1100, height: 720 }, slots: {} }} />)
+  const target = screen.getByRole('button', { name: '聚焦课程：离散数学' })
+  expect(container.querySelectorAll('.kt-overview-label')).toHaveLength(1)
+  expect(parseFloat(target.querySelector('text')!.style.fontSize) * k).toBeCloseTo(14)
+  fireEvent.keyDown(target, { key: 'Enter' })
+  expect(onFocusCourse).toHaveBeenCalledWith('c')
+})

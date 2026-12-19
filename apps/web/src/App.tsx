@@ -10,7 +10,7 @@ import { HomePage } from './pages/HomePage'
 import { RecycleBinPage } from './pages/RecycleBinPage'
 import { RouteErrorPage } from './components/RouteErrorPage'
 import { LegacyNotebookRedirect as LegacyNotebookRedirectV2 } from './features/notebook-workspace/LegacyNotebookRedirect'
-import { AccountPage, AuthGate, AuthPage, ResetPasswordPage, VerifyEmailPage } from './features/auth/AuthPages'
+import { AuthGate, AuthPage, ResetPasswordPage, VerifyEmailPage } from './features/auth/AuthPages'
 import { UserSystemAdminPage } from './features/auth/UserSystemAdminPage'
 import { loadAssistantPage, loadForestPage, loadNotebookPage, scheduleWorkspaceWarmup } from './features/navigation/routePreload'
 
@@ -102,7 +102,9 @@ export const appRoutes: RouteObject[] = [{
       children: [{
         element: <AppLayout />,
         children: [
-      { path: '/account', element: <AccountPage /> },
+      // 账户弹层由 AppLayout 统一渲染（含 /account 深链）。这里不再挂载第二份 AccountPage，
+      // 避免直接访问 /account 时出现重复的菜单与详情、重复请求和两份未保存草稿状态。
+      { path: '/account' },
       { path: '/admin/user-system', element: <UserSystemAdminPage /> },
       { path: '/account/claim', element: <Navigate to="/account" replace /> },
       { index: true, element: <HomePage /> },

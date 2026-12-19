@@ -123,3 +123,16 @@ test('clicking the home tree trunk opens the selected notebook and shields point
   fireEvent.click(container.querySelector('.home-trunk-shield')!)
   expect(onNotebook).toHaveBeenLastCalledWith('c0', 'b2')
 })
+
+test('compact course selection keeps the selected book and falls back when that course leaves home', () => {
+  const props = { trees: [tree], onRoot: vi.fn(), onNotebook: vi.fn(), onNote: vi.fn() }
+  const { container, rerender } = render(<HomeCourseGarden {...props} courses={courses} />)
+  const current = () => container.querySelector('[data-current="true"]')?.getAttribute('data-course-id')
+  fireEvent.click(screen.getByRole('button', { name: '课程0的笔记本目录' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '笔记本2' }))
+  fireEvent.click(screen.getByRole('button', { name: '课程1' }))
+  expect(current()).toBe('c1')
+  rerender(<HomeCourseGarden {...props} courses={[courses[0], courses[2]]} />)
+  expect(current()).toBe('c0')
+  expect(screen.getByRole('button', { name: '课程0的笔记本目录' }).textContent).toContain('笔记本2')
+})

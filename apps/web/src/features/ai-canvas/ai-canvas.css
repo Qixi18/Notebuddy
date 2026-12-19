@@ -541,6 +541,33 @@
   .ac-chat-panel.is-maximized { inset: 12px; }
 }
 
+/* 窄屏：画布位置与工具分两行，按钮不换字，工具条自动折行。 */
+@media (max-width: 760px) {
+  :root { --ac-node-w: 210px; }
+  .ac-page { min-height: calc(100dvh - 112px); }
+  .ac-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 10px 0;
+  }
+  .ac-crumb {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    padding: 7px 10px;
+    white-space: nowrap;
+  }
+  .ac-crumb > span:first-child { flex: none; }
+  .ac-crumb strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-crumb-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-toolbar { flex-wrap: wrap; justify-content: flex-start; gap: 4px; padding: 5px; }
+  .ac-toolbar button { flex: none; padding: 8px 9px; white-space: nowrap; }
+  .ac-toolbar-sep { display: none; }
+  .ac-zoom { flex: none; min-width: 38px; }
+  .ac-history-panel { top: 118px; right: 10px; width: min(230px, calc(100vw - 96px)); }
+}
+
 /* ---- AI 回答富文本（Markdown / 公式 / 表格 / 代码） ---- */
 .ac-msg-text { white-space: pre-wrap; word-break: break-word; }
 .ac-msg-md { word-break: break-word; }

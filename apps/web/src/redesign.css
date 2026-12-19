@@ -6,24 +6,6 @@
 
 :root {
   /* Shared palette: one paper, forest, and sage scale across every workspace. */
-  --nb-paper: #f7f5ea;
-  --nb-white: #fdfbf3;
-  --nb-mist: #eeeedf;
-  --nb-ink: #284535;
-  --nb-muted: #65745c;
-  --nb-muted-strong: #52634d;
-  --nb-line: #d9dcc9;
-  --nb-forest: #284b39;
-  --nb-forest-deep: #1f3e2e;
-  --nb-sage: #7b916b;
-  --nb-sage-light: #c5d19c;
-  --nb-clay: #966345;
-  --nb-clay-ink: #885137;
-  --nb-focus: #55724f;
-  --nb-focus-on-dark: #e2d48e;
-  --nb-danger: #a95d4c;
-  --nb-success: #4f7d5d;
-  --nb-warning: #a87828;
   --nb-radius-control: 8px;
   --nb-radius-card: 12px;
   --nb-shadow: 0 16px 40px rgba(40, 75, 57, .075);

@@ -5,7 +5,6 @@
 .home-garden-page .home-garden-eyebrow { display: none; }
 .home-garden-page .home-garden-header p { margin-top: 8px; }
 .home-garden-page .home-tree-surface { display: block; flex: 1; min-height: 0; padding-top: 10px; }
-.home-garden-toolbar { display: flex; align-items: center; gap: 20px; min-height: 50px; border-block: 1px solid #d9dcc9; position: relative; z-index: 4; }
 .home-relations-link { margin-left: auto; min-height: 44px; border: 0; background: transparent; color: #4e6648; font-size: 11px; }
 .home-relations-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .home-course-garden { width: 100%; min-width: 0; }
@@ -58,14 +57,12 @@
   .home-garden-page .home-garden-header { padding-block: 16px 8px; }
   .home-garden-page .home-garden-header p { display: none; }
   .home-garden-page .home-tree-surface { padding-top: 4px; }
-  .home-garden-toolbar { min-height: 44px; }
   .home-course-grid-triangle { --home-triangle-depth: clamp(64px, 10dvh, 82px); --home-tree-min: 280px; }
   .home-course-grid { --home-tree-height: clamp(var(--home-tree-min, 280px), min(calc(100dvh - 330px - var(--home-triangle-depth, 0px)), calc((100cqw - (var(--home-columns, 1) - 1) * var(--home-course-gap, 30px)) / var(--home-columns, 1) * 1.12)), 640px); }
   .home-garden-page .home-garden-footer { display: none; }
 }
 @media (max-width: 600px) {
-  .home-garden-page .home-canvas { --home-canvas-inset: 18px; padding-bottom: 92px; }
-  .home-garden-toolbar { flex-wrap: wrap; gap: 0; padding-block: 5px; }
+  .home-garden-page .home-canvas { --home-canvas-inset: 18px; padding-bottom: 12px; }
   .home-search { width: 100%; min-width: 0; }
   .home-search-field kbd { display: none; }
   .home-relations-link { min-height: 32px; margin-left: 0; }

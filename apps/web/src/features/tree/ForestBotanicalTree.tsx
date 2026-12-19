@@ -25,12 +25,16 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({ tree, can
   const previewId = `forest-preview-${course.course_id}`
   const detail = detailInteraction(zoom)
   const size = detail ? operationSize(zoom) : 44
-  const captionActive = detail || zoom >= .3
-  const titleSize = Math.max(17, Math.min(30, 14 / zoom, 520 / Math.max(1, course.name.length)))
+  const captionActive = detail || zoom >= .16
+  // Keep captions readable in screen pixels without a second overlay or hit target.
+  const compact = zoom < .7
+  const titleSize = compact ? 14 / Math.max(.16, zoom) : Math.max(17, 15 / zoom)
   const titleGlyphs = Array.from(course.name)
-  const titleLimit = Math.floor(260 / titleSize)
+  const titleLimit = Math.floor((compact ? 488 : 260) / titleSize)
   const displayName = titleGlyphs.length > titleLimit ? `${titleGlyphs.slice(0, titleLimit - 1).join('')}…` : course.name
-  const titleWidth = Math.min(580, Math.max(360, titleSize * Math.min(titleGlyphs.length, titleLimit) / .46, captionActive ? operationSize(zoom) : 44))
+  const titleWidth = compact
+    ? Math.min(580, Math.max(operationSize(zoom), (Math.min(titleGlyphs.length, titleLimit) + 2) * titleSize))
+    : Math.min(580, Math.max(360, titleSize * Math.min(titleGlyphs.length, titleLimit) / .46))
   const titleHitHeight = Math.max(70, captionActive ? operationSize(zoom) : 44)
   const actionsY = titleHitHeight - 30 + size / 2 + 12
   const highlighted = new Set([...pins, ...canopy.items.flatMap(item => item.leaves.filter(leaf => search && leaf.section.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())).map(leaf => leaf.section.id))])
@@ -45,10 +49,13 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({ tree, can
       }} onLeave={leave} onNotebook={onNotebook} onNote={onNote} />
     <g className="kt-forest-course-info" transform={`translate(0,${(tree.captionY ?? tree.y + FOREST_ROOT_CAPTION_Y) - tree.y})`}>
     <TreeAction disabled={!captionActive} label={`${detail ? '课程菜单' : '聚焦课程'}：${course.name}`} onActivate={detail ? onRoot : onFocus} onFocus={detail ? onFocus : undefined} className="kt-root">
-      <title>{course.name} · 新建或扩充笔记本</title>
-      <image className="kt-course-stone" href={`/assets/forest/course-garden-stone-${tree.seed % 2 ? 'b' : 'a'}.png`} x={-titleWidth / 2} y={-titleHitHeight * .6} width={titleWidth} height={titleHitHeight * 1.2} preserveAspectRatio="none" pointerEvents="none" aria-hidden="true" />
+      <title>{course.name} · {detail ? '新建或扩充笔记本' : '放大查看课程'}</title>
+      {compact ? (
+        <rect className="kt-label-plate" x={-titleWidth / 2} y={-titleSize * 1.1} width={titleWidth}
+          height={titleSize * 2.2} rx={titleSize * .65} fill="#fffef7" stroke="#c4d0bb" vectorEffect="non-scaling-stroke" />
+      ) : <image className="kt-course-stone" href={`/assets/forest/course-garden-stone-${tree.seed % 2 ? 'b' : 'a'}.png`} x={-titleWidth / 2} y={-titleHitHeight * .6} width={titleWidth} height={titleHitHeight * 1.2} preserveAspectRatio="none" pointerEvents="none" aria-hidden="true" />}
       <rect x={-titleWidth / 2} y={-titleHitHeight * .6} width={titleWidth} height={titleHitHeight * 1.2} fill="transparent" />
-      <text y="0" textAnchor="middle" className="kt-course-title" style={{ fontSize: titleSize, fontWeight: 700 }}>{displayName}</text>
+      <text y="0" textAnchor="middle" dominantBaseline="central" className={compact ? 'kt-course-title kt-overview-label' : 'kt-course-title'} style={{ fontSize: titleSize, fontWeight: compact ? 600 : 700 }}>{displayName}</text>
       {detail && <path d="M-5 28H5M0 23V33" fill="none" stroke="#71825c" strokeWidth="1.5" />}
     </TreeAction>
     {detail && onToggleHome && <TreeAction disabled={homeBusy} label={`${course.learning_state === 'learning' ? '移出首页' : '放到首页'}：${course.name}`} onActivate={onToggleHome} transform={`translate(-56,${actionsY})`} className="kt-home-course-action">

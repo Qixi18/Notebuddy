@@ -28,7 +28,7 @@ function frameScene(points: Point[], viewport: { width: number; height: number }
 
 export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialView, onViewChange, focusCourseId, onFocusCourse, search = '', pinnedNoteIds = [], relations = [], selectedRelationId, relationLocation, onVisibleCourseIdsChange, onRoot, onNotebook, onNote, onRelation, className = '', toolbar, bottomControls, backdrop, onToggleHome, homeBusyCourseId }: KnowledgeTreeSceneProps) {
   const spacing = mode === 'forest' ? FOREST_SPACING : BOTANICAL_SPACING
-  const framingMode = toolbar ? 'toolbar' : mode
+  const framingMode = toolbar || mode === 'forest' ? 'toolbar' : mode
   const compatibleView = mode !== 'forest' || initialView?.layoutVersion === FOREST_LAYOUT_VERSION ? initialView : undefined
   const host = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState({ width: initialView?.viewport.width ?? 1100, height: initialView?.viewport.height ?? 760, ready: false })
@@ -284,7 +284,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
     </div>
   const scene = <div ref={host} className={`knowledge-tree-scene ${className}`} data-scene-mode={mode}>
     {backdrop}
-    {!toolbar && controls}
+    {!toolbar && mode !== 'forest' && controls}
     <svg ref={camera.svgRef} width="100%" height="100%" className="kt-canvas" aria-label="课程知识树，拖动画布或使用方向键浏览" tabIndex={0}
       onMouseDownCapture={event => { drag.current = { x: event.clientX, y: event.clientY, moved: false } }}
       onMouseMoveCapture={event => { if (drag.current && Math.hypot(event.clientX - drag.current.x, event.clientY - drag.current.y) > 6) drag.current.moved = true }}
@@ -317,6 +317,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
         {visible.map(tree => <button key={tree.course.course_id} onClick={() => { onFocusCourse?.(tree.course.course_id); focusTree(tree) }} aria-label={`聚焦课程：${tree.course.name}`}>{tree.course.name}<span>放大查看</span></button>)}
       </div>}
       {bottomControls}
+      {!toolbar && mode === 'forest' && controls}
       <p className="kt-hint">根部创建或扩充 · 枝干继续阅读 · 叶片打开知识点</p>
     </div>
     {selection && <TreeContents selection={{ ...selection, books: allBooks(selection.courseId) }} onClose={closeContents} onNotebook={(courseId, notebookId) => { rememberView(); onNotebook(courseId, notebookId) }} onNote={(courseId, notebookId, section) => { rememberView(); onNote(courseId, notebookId, section) }} onReveal={(_courseId, noteId) => setRevealed(noteId)} />}

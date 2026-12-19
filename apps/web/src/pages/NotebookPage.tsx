@@ -100,7 +100,7 @@ function NotebookPageBody() {
   const resourcesToggle = useRef<HTMLButtonElement>(null)
   const [directoryOpen, setDirectoryOpen] = useState(true)
   const [sidebarFocus, setSidebarFocus] = useState<'all' | 'directory' | 'materials'>('directory')
-  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false)
+  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(() => window.matchMedia?.('(max-width: 760px)').matches ?? false)
   const [activeBlockId, setActiveBlockId] = useState<string>()
   const [sourceBlockId, setSourceBlockId] = useState<string>()
   const [sourcePreviewMode, setSourcePreviewMode] = useState<'split' | 'modal'>('split')
@@ -600,7 +600,7 @@ function NotebookPageBody() {
         </section>
 
         {isUnbound ? <SourceUploadPanel notebookId={notebookId} onOpenSettings={openSettings ?? undefined}
-          onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <div className="notebook-sidebar-upload-card">
+          onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <div className={`notebook-sidebar-upload-card${wordCount > 0 ? ' has-content' : ''}`}>
         <input ref={fileInput} className="notebook-document-file-input" type="file" accept=".pptx,.pdf,.docx" multiple onChange={(event) => void handleUploadMaterial(event)} aria-label="选择课程资料" />
         <input ref={sourceImageInput} className="notebook-document-file-input" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={(event) => void handleUploadSourceImage(event)} aria-label="选择原始图片资料" />
 

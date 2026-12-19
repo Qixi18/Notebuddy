@@ -164,10 +164,10 @@ export function ForestPage() {
     </details>
   )
   return <div className="forest-page">
-    <header className="forest-header"><div className="forest-heading"><h1>知识森林</h1><p>沿着学期，让知识慢慢生长</p></div><div className="forest-header-actions"><button onClick={() => { setSettingsOpen(true); if (!focusId && courses[0]) focus(courses[0].course_id) }}>课程设置</button><button onClick={() => setDialog('relations')}>跨课藤蔓</button><button className="forest-action" onClick={() => setDialog('import')}>导入培养方案</button></div></header>
+    <header className="forest-header"><div className="forest-heading"><h1>知识森林</h1></div>{tools}<div className="forest-header-actions"><button onClick={() => { setSettingsOpen(true); if (!focusId && courses[0]) focus(courses[0].course_id) }}>课程设置</button><button onClick={() => setDialog('relations')}>跨课藤蔓</button><button className="forest-action" onClick={() => setDialog('import')}>导入培养方案</button></div></header>
     <div className="forest-surface">
       <LeafPreviewProvider relations={vines.records}>
-        <KnowledgeTreeScene toolbar={tools} bottomControls={bottomControls} courses={courses} trees={directories.trees} initialView={restored?.view} onViewChange={rememberView} focusCourseId={focusId} onFocusCourse={setFocusId} search={search} relations={showVines ? relations : []} selectedRelationId={selectedRelation} relationLocation={relationLocation} onVisibleCourseIdsChange={visibleDirectories} homeBusyCourseId={homeBusy} onToggleHome={id => { const course = courses.find(row => row.course_id === id); if (course) void toggleHome(course) }}
+        <KnowledgeTreeScene bottomControls={bottomControls} courses={courses} trees={directories.trees} initialView={restored?.view} onViewChange={rememberView} focusCourseId={focusId} onFocusCourse={setFocusId} search={search} relations={showVines ? relations : []} selectedRelationId={selectedRelation} relationLocation={relationLocation} onVisibleCourseIdsChange={visibleDirectories} homeBusyCourseId={homeBusy} onToggleHome={id => { const course = courses.find(row => row.course_id === id); if (course) void toggleHome(course) }}
           onRoot={setRoot} onNotebook={(courseId, notebookId) => navigate(notebookPath(courseId, undefined, undefined, notebookId), { state: returnState })} onNote={openNote} onRelation={relation => { setSelectedRelation(relation.id); setDialog('relations') }} />
       </LeafPreviewProvider>
       {loading && <p role="status" className="forest-scene-message">正在打开森林…</p>}

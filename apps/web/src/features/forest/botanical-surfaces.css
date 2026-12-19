@@ -1,7 +1,7 @@
 /* Watercolor scenery, limestone course markers, and quiet field-journal controls. */
 .app-shell-garden:is(.app-shell-home, .app-shell-forest) {
   --garden-assistant-clearance: 96px;
-  --garden-paper: var(--nb-paper);
+  --garden-paper: var(--nb-scene);
   --garden-green: var(--nb-forest);
   --garden-muted: var(--nb-muted);
   --garden-line: var(--nb-line);
@@ -145,24 +145,13 @@
   font-size: 12.5px;
 }
 
-/* The toolbars read as shallow paper trays, not heavy panels. */
-.app-shell-home .home-garden-toolbar,
-.app-shell-forest .kt-toolbar {
-  gap: 10px 14px;
-  border: 1px solid #dedecfbf;
-  border-radius: 12px;
-  background: #fffdf7eb;
-  box-shadow: var(--botanical-shadow);
-}
-.app-shell-home .home-garden-toolbar { padding: 7px 13px; min-height: 60px; }
-.app-shell-forest .kt-toolbar { margin: 10px 18px 0; padding: 7px 12px; }
 .app-shell-home .home-search-field,
 .app-shell-forest .forest-search label {
   min-height: 36px;
   border: 1px solid #d7dacb;
   border-radius: 8px;
   padding: 0 11px;
-  background: #f8f7f0;
+  background: #fffef9;
   box-shadow: inset 0 1px 3px #29463604;
   box-sizing: border-box;
 }
@@ -269,9 +258,9 @@
   width: fit-content;
   max-width: 100%;
   margin: -3px auto 0;
-  padding: 3px 10px;
-  border-radius: 0;
-  background: radial-gradient(ellipse, #faf8f0b3, transparent 75%);
+  padding: 4px 12px;
+  border-radius: 16px;
+  background: #fffdf1eb;
   color: #33472d;
   font-size: 12px;
   text-shadow: 0 1px 1px #fffdf0;
@@ -287,18 +276,19 @@
   text-shadow: 0 1px 2px #fffdf0;
 }
 .app-shell-home .home-directory-more {
-  min-height: 44px;
-  padding: 8px 4px;
+  min-height: 40px;
+  padding: 8px 14px;
   border: 0;
-  border-bottom: 1px solid #8d9d7970;
-  border-radius: 0;
-  background: transparent;
-  color: #354d32;
-  font-size: 12px;
-  text-decoration: none;
+  border-radius: var(--nb-control-radius);
+  background: var(--nb-forest);
+  color: white;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--nb-float-shadow);
 }
-.app-shell-home .home-directory-more:hover { background: #e6edd580; border-color: #95a580; text-decoration: underline; text-underline-offset: 4px; }
-.app-shell-home .home-course-empty { padding: 7px 10px; background: #fcfaf1d9; border-radius: 7px; }
+.app-shell-home .home-directory-more:hover { background: var(--nb-forest-deep); text-decoration: none; }
+.app-shell-home button.home-course-empty:hover { text-decoration: underline; }
+.app-shell-home .home-course-empty { border: 0; padding: 7px 10px; background: #fcfaf1d9; border-radius: 7px; }
 .app-shell-forest .kt-course-title { font-family: 'KaiTi', 'STKaiti', var(--botanical-serif); fill: #1f3d2b; }
 .app-shell-forest .kt-root:hover .kt-course-stone { filter: brightness(1.04); }
 .app-shell-forest .kt-root:focus-visible .kt-course-stone { filter: drop-shadow(0 0 5px #56753f); }
@@ -400,7 +390,6 @@
 @media (max-width: 760px) {
   .app-shell-garden:is(.app-shell-home, .app-shell-forest) { --garden-assistant-clearance: 82px; }
   .app-shell-forest .forest-page { min-height: 560px; }
-  .app-shell-home .home-garden-toolbar { padding: 8px 10px; gap: 9px; }
   .app-shell-forest .kt-toolbar { margin: 8px 10px 0; padding: 9px; gap: 9px; }
   .app-shell-forest .forest-header-actions > button { min-height: 44px; padding: 8px 12px; font-size: 12px; }
   .app-shell-forest .forest-header { gap: 12px; flex-wrap: wrap; }
@@ -423,26 +412,118 @@
   .app-shell-home .home-course-stone-button { transition: none; }
   .app-shell-home .home-course-stone-button:is(:hover, :active) { translate: none; }
 }
-@media (max-width: 600px) {
-  .app-shell-home .home-course-grid-triangle .home-course-stone-button {
-    height: 76px;
-    min-height: 76px;
-    padding-inline: 28%;
-    font-size: 14px;
-    letter-spacing: .02em;
+/* One continuous header above each illustration. */
+.app-shell-home .home-garden-header {
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding-block: clamp(18px, 3.2vh, 32px);
+}
+.app-shell-home .home-heading { margin-right: auto; }
+.app-shell-home .home-header-search {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 360px;
+}
+.home-header-search .home-search { flex: 1; width: auto; }
+.app-shell-home .home-garden-actions { width: auto; gap: 10px; }
+.app-shell-home .home-garden-actions a { min-height: var(--nb-control-height); border: 0; background: transparent; font-size: 13px; }
+.app-shell-home .home-garden-actions[data-has-courses="true"] button:not(:hover) {
+  background: #fffdf7;
+  color: var(--nb-forest-deep);
+  border-color: #c6d1c2;
+  box-shadow: none;
+}
+.app-shell-home .home-garden-footer { font-size: 13px; }
+.app-shell-home .home-garden-footer small { font-size: 12px; }
+.app-shell-forest .forest-header { position: relative; z-index: 6; flex-wrap: wrap; gap: 12px 20px; }
+.app-shell-forest .forest-header-actions { gap: 8px; }
+.app-shell-forest .forest-header .forest-explore-tools { gap: 10px; }
+.app-shell-forest .forest-header .forest-search { flex: 1 1 180px; max-width: 320px; }
+.app-shell-forest .forest-header .forest-search input { min-height: 36px; }
+.app-shell-forest .kt-bottom-controls { align-items: center; }
+.app-shell-forest .kt-bottom-controls .kt-camera-controls {
+  position: static;
+  order: 2;
+  pointer-events: auto;
+  gap: 2px;
+  padding: 4px;
+  border-color: var(--nb-line);
+  background: var(--nb-white);
+  box-shadow: var(--nb-float-shadow);
+}
+.app-shell-forest .kt-camera-controls button:not(:hover) { border-color: transparent; background: transparent; }
+.app-shell-forest .kt-camera-controls output { color: var(--nb-ink); font-variant-numeric: tabular-nums; }
+.app-shell-forest .kt-hint { background: #fffdf7bf; box-shadow: none; border: 0; }
+.app-shell-forest .kt-overview-label { font-family: var(--nb-sans); fill: var(--nb-forest-deep); }
+.app-shell-forest .kt-root:is(:hover, :focus-visible) .kt-label-plate { stroke: var(--nb-forest); fill: #eff7ed; }
+@container home-garden (max-width: 940px) {
+  .app-shell-home .home-header-search { flex-basis: 100%; order: 3; }
+  .app-shell-home .home-header-search .home-search { min-width: 0; }
+  .app-shell-home .home-garden-header { padding-block: 16px; }
+}
+@media (max-width: 1120px) {
+  .app-shell-forest .forest-header .forest-explore-tools { flex-basis: 100%; order: 3; }
+  .app-shell-forest .kt-hint { display: none; }
+}
+@media (max-width: 760px) {
+  .app-shell-forest .forest-header { padding: 12px; gap: 8px; }
+  .app-shell-forest .forest-header .forest-search { max-width: none; flex-basis: 100%; }
+  .app-shell-forest .forest-header .forest-legend { gap: 8px; }
+  .app-shell-forest .kt-camera-controls button { min-height: 40px; }
+  .app-shell-home .home-garden-actions { gap: 8px; }
+  .app-shell-home .home-garden-actions a { padding-inline: 4px; }
+  .app-shell-home .home-garden-footer small { display: none; }
+}
+
+.home-course-switch { display: none; }
+/* A single tree per narrow pane. Keep every course mounted and preserve book choices. */
+@container home-garden (max-width: 900px) {
+  .home-course-switch {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 12px;
+    padding: 4px;
+    border-radius: 12px;
+    background: #e7ebdf;
   }
-  .app-shell-home .home-course-grid-triangle .home-course-stone-button.is-long-name {
-    height: 92px;
-    min-height: 92px;
-    padding-inline: 28%;
-    font-size: 12px;
-    letter-spacing: 0;
+  .home-course-switch button {
+    flex: 1;
+    min-width: 0;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 8px 5px;
+    min-height: 38px;
+    border: none;
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--nb-muted);
+    background: transparent;
   }
-  .app-shell-home .home-course-grid-triangle .home-course-controls {
-    display: grid;
-    justify-items: stretch;
-    width: 100%;
-    gap: 2px;
-    padding-inline: 2px;
+  .home-course-switch button[aria-pressed="true"] {
+    color: var(--nb-forest-deep);
+    background: var(--nb-white);
+    box-shadow: var(--nb-float-shadow);
+    font-weight: 600;
   }
+  .app-shell-home:not(.app-shell-with-assistant) .home-course-grove { margin: 0; }
+  .app-shell-home .home-course-grid {
+    --home-tree-height: clamp(250px, clamp(36dvh, 80cqw, 46dvh), 440px);
+    --home-triangle-depth: 0px;
+    --home-tree-clearance: 0px;
+    grid-template-columns: 1fr;
+  }
+  .app-shell-home .home-course-grid .home-course-card[data-current="false"] { display: none; }
+  .app-shell-home .home-course-grid .home-course-card[data-current="true"] {
+    grid-column: 1;
+    --home-tree-x: 0px;
+    --home-tree-y: 0px;
+  }
+  .app-shell-home .home-course-card-header > p { font-size: 12px; padding: 4px 10px; }
+  .app-shell-home .home-directory-more { font-size: 13px; }
+  .app-shell-home .home-tree-surface::before { --home-ground-rise: 28px; }
+  .app-shell-home .home-garden-footer { padding: 10px 52px 10px 0; font-size: 12px; gap: 8px; }
 }

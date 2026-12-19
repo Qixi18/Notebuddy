@@ -209,7 +209,7 @@ export function AppLayout() {
         <img className="assistant-fab-icon" src="/assets/pet/wake-portrait.png" alt="" width="54" height="54" draggable={false} />
         <span className="assistant-fab-label" aria-hidden="true">唤醒桌宠</span>
       </button>}
-      {accountVisible && <div className="account-popup-backdrop" onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : accountInitialSection} onClose={closeAccount} onDraftStateChange={updateAccountDraft} /></div>}
+      {accountVisible && <div className={`account-popup-backdrop${accountRoute ? ' is-route' : ''}`} onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : accountInitialSection} onClose={closeAccount} onDraftStateChange={updateAccountDraft} /></div>}
       {assistantNoCourseConfirm && <ConfirmDialog
         eyebrow="AI 答疑"
         title="暂无课程"
