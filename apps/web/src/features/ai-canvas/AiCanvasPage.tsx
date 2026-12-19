@@ -104,7 +104,7 @@ export function AiCanvasPage() {
     store, canvas, ancestors, unnamedConcepts,
     addDeepNode, editNode, sendMessage, importMaterial, addSuggestedNodes, buildFullTree,
     detectMisplacement, adoptMisplacement, buildNote, generateNote, fetchSuggestions, fetchHierarchy, fetchMindmap,
-    saveNote, saveMindmap, reparentNode, pullLibrary, remoteReady,
+    saveNote, saveMindmap, reparentNode, pullLibrary, syncStatus, retrySync,
     addCanvas, switchCanvas, removeCanvas, setView, moveNode, setInteracting,
     removeNode, subtreeSize,
   } = useCanvasStore()
@@ -450,11 +450,11 @@ export function AiCanvasPage() {
   /** 后台拉取真实资料库；失败保留本地 mock */
   useEffect(() => {
     let alive = true
-    void pullLibrary().then((rows) => { if (alive && rows?.length) setLibrary(rows) })
+    void pullLibrary().then((rows) => { if (alive && rows) setLibrary(rows) })
     return () => { alive = false }
   }, [])
 
-  const suggestions = suggestTree ?? IMPORT_SUGGESTIONS
+  const suggestions = suggestBusy ? [] : suggestTree ?? IMPORT_SUGGESTIONS
   /** 推荐路径：用输入框里（AI 预填、用户可改）的标题建一级节点 */
   const confirmSuggest = () => {
     if (!suggestRootId) return
@@ -609,6 +609,11 @@ export function AiCanvasPage() {
     <div className="ac-page">
       <div className="ac-topbar">
         <div className="ac-crumb">
+          <span className="ac-sync-status" role="status">
+            {syncStatus}
+            {/失败|未同步|云端不可用|保留当前编辑/.test(syncStatus) &&
+              <button type="button" className="ac-crumb-item" onClick={retrySync}>重试保存</button>}
+          </span>
           <span>当前位置：</span>
           {chain.length === 0 ? <strong>根目录 · {canvas.title}</strong> : chain.map((n, i) => (
             <span key={n.id}>
@@ -668,6 +673,15 @@ export function AiCanvasPage() {
               <div key={n.id}
                 className={`ac-node ac-node-${n.kind}${selected === n.id ? ' is-selected' : ''}`}
                 style={{ left: dragPos?.id === n.id ? dragPos.x : n.x, top: dragPos?.id === n.id ? dragPos.y : n.y }}
+                tabIndex={0}
+                role="group"
+                aria-label={n.title || '未命名节点'}
+                onKeyDown={event => {
+                  if (event.target !== event.currentTarget || event.key !== 'Enter') return
+                  event.preventDefault()
+                  setSelected(n.id)
+                  openChat(n.id)
+                }}
                 onMouseDown={(e) => onNodeMouseDown(e, n)}
                 onClick={() => setSelected(n.id)}
                 onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); askDeleteNode(n.id, e.clientX, e.clientY) }}
@@ -820,7 +834,7 @@ export function AiCanvasPage() {
             )}
             <textarea value={draft} onChange={(e) => setDraft(e.target.value)}
               onPaste={onComposerPaste}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitChat() } }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); submitChat() } }}
               placeholder={pendingImages.length || pendingFiles.length ? '对附件补充说明…（Enter 发送，也可直接粘贴图片/文件）' : '发消息或粘贴图片/文件…（Enter 发送，Shift+Enter 换行）'} rows={2} />
             <div className="ac-composer-foot">
               <div className="ac-attach-wrap">
@@ -905,7 +919,8 @@ export function AiCanvasPage() {
         <div className="ac-modal-mask">
           <div className="ac-modal">
             <h3>导入资料</h3>
-            <p>从项目已解析的资料中选择，AI 会基于真实内容给一级节点建议。导入后只建立资料起点，AI 不会自动建节点。</p>
+            <p>选择资料后先建立起点，再手动添加节点或请求 AI 建议。</p>
+            {library.length === 0 && <p role="status">还没有可导入的资料，请先在笔记中添加资料。</p>}
             <div className="ac-library-list">
                 {library.map((item) => (
                   <button type="button" key={item.id}
@@ -913,7 +928,7 @@ export function AiCanvasPage() {
                     onClick={() => setPickedLibraryId(item.id)}>
                     <span className="ac-lib-icon">{item.kind === 'material' ? '文' : item.kind === 'notebook' ? '笔' : '导'}</span>
                     <span className="ac-lib-main">
-                      <span className="ac-lib-title">{item.title}</span>
+                      <span className="ac-lib-title">{/^lib-[mn]\d+$/.test(item.id) && '示例 · '}{item.title}</span>
                       <span className="ac-lib-meta">{item.kind === 'material' ? '已解析课件' : item.kind === 'notebook' ? '已有笔记' : '导入资料'} · {item.meta}</span>
                     </span>
                     <span className="ac-lib-check">{pickedLibraryId === item.id ? '✓' : ''}</span>
@@ -933,7 +948,7 @@ export function AiCanvasPage() {
         <div className="ac-modal-mask">
           <div className="ac-modal">
             <h3>AI 辅助建立节点</h3>
-            <p>资料：「{canvas.nodes[suggestRootId]?.title || '—'}」。AI 从资料里提炼了一级标题（已填入下方输入框），你可以直接改。</p>
+            <p>资料：「{canvas.nodes[suggestRootId]?.title || '—'}」。{suggestBusy ? '正在准备建议。' : suggestTree ? '可直接修改下方建议标题。' : '暂时无法获取资料分析结果。以下为示例结构，未根据资料生成。'}</p>
             {suggestBusy && <p className="ac-ai-busy">AI 正在分析资料结构…</p>}
             {suggestions.map((s, i) => (
               <div key={i} className="ac-suggest">
@@ -952,8 +967,8 @@ export function AiCanvasPage() {
             ))}
             <div className="ac-modal-actions">
               <button type="button" className="is-ghost" onClick={() => setSuggestRootId(null)}>取消</button>
-              <button type="button" className="is-ghost" title="先预览整张画布，确认后再应用" onClick={confirmFullTree}>预览整张画布</button>
-              <button type="button" className="is-primary" onClick={confirmSuggest}>按这些标题建一级节点</button>
+              <button type="button" className="is-ghost" title="先预览整张画布，确认后再应用" disabled={suggestBusy} onClick={confirmFullTree}>预览整张画布</button>
+              <button type="button" className="is-primary" disabled={suggestBusy} onClick={confirmSuggest}>按这些标题建一级节点</button>
             </div>
             <p className="ac-hint-muted">提示：自己一步步深挖、亲自命名，通常比一键生成更贴合你的理解。</p>
           </div>
@@ -964,8 +979,8 @@ export function AiCanvasPage() {
       {previewOpen && (
         <div className="ac-modal-mask">
           <div className="ac-modal is-wide">
-            <h3>预览 AI 生成的画布</h3>
-            <p>AI 会从《{canvas.nodes[suggestRootId ?? '']?.title || '资料'}》按下面的层级建好整张画布。这只是预览，点「应用」才会真正创建。</p>
+            <h3>{suggestTree ? '预览 AI 生成的画布' : '预览示例画布'}</h3>
+            <p>点「应用」后，才会按下方层级创建节点。</p>
             <div className="ac-preview-tree">
               <div className="ac-preview-root">◈ {canvas.nodes[suggestRootId ?? '']?.title || '资料'}</div>
               {suggestions.map((n, i) => (
@@ -1174,7 +1189,7 @@ export function AiCanvasPage() {
               <h4>保存与可用状态</h4>
               <ul>
                 <li>画布操作会自动保存到当前浏览器。登录后会尝试同步到服务端；离线时保留本地数据。</li>
-                <li>本地画布存在浏览器缓存中。离线修改后重新登录时，云端已有数据可能覆盖本地状态；当前没有冲突合并提示。切换账号前请先确认重要内容已同步。</li>
+                <li>本地画布存在浏览器缓存中。未同步的修改优先保留在本机。不同设备上的更改不会自动合并。切换账号前请先确认重要内容已同步。</li>
                 <li>AI 问答、真实资料建议和知识导图需要登录及可用的模型服务。部分功能不可用时会退回本地示例或简化笔记；知识导图没有离线生成能力。</li>
                 <li>对话框中的「新对话」和「更多」目前尚未开放。</li>
               </ul>

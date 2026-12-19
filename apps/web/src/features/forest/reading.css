@@ -1,0 +1,46 @@
+.home-search .home-search-results {
+  max-height: min(420px, 48dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--nb-line);
+  border-radius: 13px;
+  box-shadow: 0 12px 32px #233f341c;
+}
+.home-search .home-search-results button { padding: 11px 12px; border-radius: 8px; min-height: 44px; }
+.home-search .home-search-results button:is(:hover,:focus-visible) { background: var(--nb-selected); outline-offset: -2px; }
+.home-search-results :is(strong,small), .home-leaf-preview .home-leaf-preview-content { overflow-wrap: anywhere; }
+.home-leaf-preview .home-leaf-preview-body { line-height: 1.75; overscroll-behavior: contain; }
+.home-course-card .home-course-controls button:focus-visible { box-shadow: 0 0 0 5px var(--nb-scene); }
+.home-course-grove .home-course-empty { max-width: 100%; text-wrap: balance; line-height: 1.6; }
+.forest-dialog :is(.forest-dialog-intro,.forest-settings-hint,.forest-import-preview-hint) {
+  line-height: 1.7; color: var(--nb-muted); text-wrap: pretty;
+}
+.forest-dialog :is(.forest-import-table-wrap,.forest-relation-list,.forest-home-course-list) {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.forest-dialog .forest-import-table th { position: sticky; top: 0; background: var(--nb-mist); z-index: 1; }
+.forest-dialog .forest-import-table :is(td,th) { padding: 10px 12px; text-align: left; }
+.forest-dialog .forest-import-table tbody tr:hover { background: var(--nb-paper); }
+.forest-dialog .forest-import-warning { border-inline-start: 3px solid #c58a42; color: var(--nb-warning); background: #fff8ea; padding: 10px 14px; }
+.forest-relation-panel .forest-relation-reason { line-height: 1.8; color: var(--nb-ink); overflow-wrap: anywhere; }
+.forest-relation-panel .forest-relation-endpoint-title { text-wrap: balance; overflow-wrap: anywhere; }
+.forest-course-panel .forest-chapter-toggle { min-height: 40px; text-align: start; }
+.forest-course-panel .forest-chapter-toggle[aria-expanded=true] { color: var(--nb-forest-deep); background: var(--nb-selected); }
+.forest-course-panel .forest-chapter-notes { margin-inline-start: 12px; border-inline-start: 1px solid var(--nb-sage-light); padding-inline-start: 9px; }
+@media(max-width:680px) {
+  .forest-dialog :is(.forest-import-comparison,.forest-relation-formula-grid,.forest-import-metadata) { grid-template-columns: minmax(0,1fr); }
+  .forest-dialog :is(.forest-import-confirm,.forest-relation-actions,.forest-course-reading-links) { flex-wrap: wrap; }
+  .forest-dialog .forest-import-table-wrap { max-width: 100%; overflow-x: auto; }
+}
+
+.forest-dialog .forest-home-course-row.is-on-home { background: var(--nb-selected); }
+.forest-home-course-row button { flex-shrink: 0; white-space: nowrap; }
+.forest-dialog .forest-home-limit { color: var(--nb-warning); line-height: 1.65; }
+.forest-relation-detail .forest-relation-meta { color: var(--nb-muted); font-size: 13px; }
+.kt-note:focus-visible .kt-leaf-hit { stroke: var(--nb-focus); stroke-width: 2; vector-effect: non-scaling-stroke; }
+@media(max-width:680px) {
+  .forest-relation-panel .forest-relation-formula-grid { grid-template-columns: minmax(0,1fr); }
+  .forest-relation-panel .forest-relation-actions { flex-wrap: wrap; }
+}

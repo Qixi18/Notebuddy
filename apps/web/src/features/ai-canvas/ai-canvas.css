@@ -543,7 +543,7 @@
 
 /* 窄屏：画布位置与工具分两行，按钮不换字，工具条自动折行。 */
 @media (max-width: 760px) {
-  :root { --ac-node-w: 210px; }
+  /* Node width must agree with NODE_W used by the edge projection. */
   .ac-page { min-height: calc(100dvh - 112px); }
   .ac-topbar {
     flex-direction: column;
@@ -691,3 +691,19 @@
   background: var(--nb-forest); color: #fff; font-size: 11.5px; font-weight: 600; cursor: pointer;
   box-shadow: var(--nb-shadow-float); white-space: nowrap; }
 .ac-ask-float:hover { filter: brightness(1.12); }
+
+.ac-page .ac-sync-status { flex: none; color: var(--nb-muted); font-size: 12px; border-inline-end: 1px solid var(--nb-line); padding-inline-end: 10px; }
+.ac-page .ac-stage { background-color: var(--nb-paper); }
+.ac-page .ac-node { border-radius: 13px; box-shadow: var(--nb-float-shadow); }
+.ac-page .ac-node.is-selected { border-color: var(--nb-forest); box-shadow: 0 0 0 3px #28634724, 0 6px 20px #233f3412; }
+.ac-page .ac-node-title { font-weight: 600; color: var(--nb-ink); }
+.ac-page .ac-node-count { font-variant-numeric: tabular-nums; color: var(--nb-muted); }
+.ac-page :is(.ac-history-title,.ac-source-title,.ac-msg-md,.ac-note-rendered) { overflow-wrap: anywhere; }
+.ac-page :is(.ac-note-rendered,.ac-source-md,.ac-msg-md) { line-height: 1.8; }
+.ac-page :is(.ac-zoom,.ac-history-panel,.ac-context-menu) { border-radius: 12px; box-shadow: var(--nb-float-shadow); }
+.ac-page .ac-composer:focus-within { border-color: var(--nb-forest); }
+@media(max-width:640px) {
+  .ac-page :is(.ac-source-panel,.ac-chat-panel,.ac-history-panel) { max-width: 100vw; }
+  .ac-page .ac-modal-actions { flex-wrap: wrap; gap: 8px; }
+  .ac-page .ac-sync-status { max-width: 40vw; white-space: normal; }
+}

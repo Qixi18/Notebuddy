@@ -74,6 +74,6 @@ export function NotebookProcessingProgress({ phase, batch, generationJob }: {
       max={pageCounts?.total ?? (percent === undefined ? undefined : 100)}
       value={pageCounts?.completed ?? percent}
     />
-    <small id={descriptionId}>{[stage || (pageCounts ? '' : fallback), detail].filter(Boolean).join(' · ')}</small>
+    <small id={descriptionId} aria-live="polite" aria-atomic="true">{[stage || (pageCounts ? '' : fallback), detail].filter(Boolean).join(' · ')}</small>
   </div>
 }

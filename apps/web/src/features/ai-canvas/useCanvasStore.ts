@@ -6,8 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { Mindmap } from '../../api/aiCanvas'
 import { getExpectedUserId } from '../../api/http'
-import { createCanvas, loadStore, newId, saveStore } from './storage'
-import { pullRemote, pullLibrary, pushRemote, pushNewCanvas, deleteRemote } from './remoteSync'
+import { createCanvas, hasLocalStore, loadStore, newId, saveStore } from './storage'
+import { pending, pullRemote, pullLibrary, pushRemote, pushNewCanvas, deleteRemote } from './remoteSync'
 import { defaultLabel, type NodeLabel } from './types'
 import type { Canvas, CanvasNode, ChatMessage, SuggestTreeNode } from './types'
 
@@ -30,28 +30,98 @@ export interface Misplacement {
 
 export function useCanvasStore() {
   const [store, setStore] = useState(loadStore)
-  const [remoteReady, setRemoteReady] = useState(false)
+  const [owner] = useState(getExpectedUserId)
+  const [syncStatus, setSyncStatus] = useState(owner ? '正在读取画布…' : '本机模式')
   const canvas = store.canvases.find((c) => c.id === store.currentId) ?? store.canvases[0]
-
-  /** 后台拉取后端画布（未登录/离线则保留本地） */
-  useEffect(() => {
-    let alive = true
-    void pullRemote().then((merged) => {
-      if (alive && merged) setStore(merged)
-      if (alive) setRemoteReady(true)
-    })
-    return () => { alive = false }
-  }, [])
-
-  /** 拖动节点/平移期间暂停存档：避免每帧同步写 localStorage + 序列化整个画布导致卡顿 */
-  const suspendedRef = useRef(false)
+  const initial = useRef(store)
+  const [hasCachedStore] = useState(hasLocalStore)
+  const previous = useRef(store)
   const storeRef = useRef(store)
   storeRef.current = store
+  const suspendedRef = useRef(false)
+  const hydrated = useRef<typeof store | null>(null)
+  const creating = useRef(new Set<string>())
+  const createRemote = useCallback(async (created: Canvas) => {
+    if (!owner || owner !== getExpectedUserId()) return
+    if (creating.current.has(created.id)) return
+    creating.current.add(created.id)
+    const remoteId = await pushNewCanvas(created)
+    creating.current.delete(created.id)
+    if (owner !== getExpectedUserId()) return
+    if (!remoteId) {
+      setSyncStatus('创建云端副本失败')
+      return
+    }
+    if (!storeRef.current.canvases.some(c => c.id === created.id)) return
+    setStore(prev => ({
+      currentId: prev.currentId === created.id ? remoteId : prev.currentId,
+      canvases: prev.canvases.map(c => c.id === created.id ? { ...c, id: remoteId } : c),
+    }))
+  }, [owner])
+
+  useEffect(() => {
+    if (!owner) return
+    let alive = true
+    void pullRemote().then(remote => {
+      if (!alive || getExpectedUserId() !== owner) return
+      if (!remote) { setSyncStatus('云端不可用'); return }
+      const local = storeRef.current
+      if (local !== initial.current) { setSyncStatus('已保留当前编辑'); return }
+      if (!remote.canvases.length) {
+        if (hasCachedStore) {
+          setSyncStatus('正在创建云端副本…')
+          for (const c of local.canvases) void createRemote(c)
+        } else {
+          setSyncStatus('云端暂无画布')
+        }
+        return
+      }
+      const localOnly = local.canvases.filter(c => (pending(c.id) || (hasCachedStore && c.id.startsWith('local-'))) && !remote.canvases.some(r => r.id === c.id))
+      const canvases = [...localOnly, ...remote.canvases.map(r =>
+        pending(r.id) ? local.canvases.find(c => c.id === r.id) ?? r : r)]
+      const currentId = canvases.some(c => c.id === local.currentId) ? local.currentId : remote.currentId
+      const next = { currentId, canvases }
+      hydrated.current = next
+      setStore(next)
+    })
+    return () => { alive = false }
+  }, [owner, createRemote, hasCachedStore])
+
   const persist = useCallback((s: typeof store) => {
-    saveStore(s)
-    const current = s.canvases.find((c) => c.id === s.currentId)
-    if (current) pushRemote(current)
-  }, [])
+    if (owner !== getExpectedUserId() || previous.current === s) return
+    const old = previous.current
+    previous.current = s
+    const stored = saveStore(s)
+    const current = s.canvases.find(c => c.id === s.currentId)
+    if (!current) return
+    if (!stored) setSyncStatus('本机保存失败，请勿关闭')
+    else if (!owner) setSyncStatus('已保存到本机')
+    else setSyncStatus((current.id.startsWith('local-') || pending(current.id)) ? '有未同步更改' : '本机已保存')
+    if (!owner || hydrated.current === s) return
+    for (const c of s.canvases) {
+      if (old.canvases.includes(c)) continue
+      if (stored && c === current) setSyncStatus('正在同步…')
+      if (c.id.startsWith('local-')) {
+        void createRemote(c)
+        continue
+      }
+      pushRemote(c, ok => {
+        if (owner !== getExpectedUserId() || !stored) return
+        const latest = storeRef.current
+        if (latest.currentId === c.id && latest.canvases.includes(c)) {
+          setSyncStatus(ok ? '已同步' : '本机已保存，未同步')
+        }
+      })
+    }
+  }, [owner, createRemote])
+  // Requeue only the active canvas, preserving edits in every other tab.
+  const retrySync = useCallback(() => {
+    if (owner !== getExpectedUserId()) return
+    setStore(prev => ({
+      ...prev,
+      canvases: prev.canvases.map(c => c.id === prev.currentId ? { ...c } : c),
+    }))
+  }, [owner])
   const setInteracting = useCallback((active: boolean) => {
     const was = suspendedRef.current
     suspendedRef.current = active
@@ -92,29 +162,19 @@ export function useCanvasStore() {
 
   const addCanvas = useCallback(() => {
     const created = createCanvas()
-    // 后端创建成功会返回真实 id，用它替换本地临时 id
-    void pushNewCanvas(created).then((remoteId) => {
-      if (!remoteId) return
-      setStore((prev) => {
-        return {
-          ...prev,
-          currentId: prev.currentId === created.id ? remoteId : prev.currentId,
-          canvases: prev.canvases.map((c) => (c.id === created.id ? { ...c, id: remoteId } : c)),
-        }
-      })
-    })
     setStore((prev) => ({ currentId: created.id, canvases: [created, ...prev.canvases] }))
   }, [])
 
   const removeCanvas = useCallback((id: string) => {
-    deleteRemote(id)
+    if (storeRef.current.canvases.length <= 1) return
+    if (!id.startsWith('local-') && owner === getExpectedUserId()) deleteRemote(id)
     setStore((prev) => {
       if (prev.canvases.length <= 1) return prev
       const canvases = prev.canvases.filter((c) => c.id !== id)
       const currentId = id === prev.currentId ? canvases[0].id : prev.currentId
       return { currentId, canvases }
     })
-  }, [])
+  }, [owner])
 
   /** 祖先链（祖宗 → 父亲） */
   const ancestors = useCallback((id: string): CanvasNode[] => {
@@ -153,7 +213,7 @@ export function useCanvasStore() {
       const msgs: ChatMessage[] = []
       if (question.trim()) {
         msgs.push({ who: 'me', text: question.trim() })
-        msgs.push({ who: 'ai', text: `【mock】继承前辈记忆（${chain.map((n) => n.title || '未命名').join(' → ')}）后回答：${title.trim() || '这个新概念'} —— ${question.trim()}` })
+        msgs.push({ who: 'ai', text: `【示例，未调用模型】继承前辈记忆（${chain.map((n) => n.title || '未命名').join(' → ')}）后回答：${title.trim() || '这个新概念'} —— ${question.trim()}` })
       }
       c.chats[id] = msgs
     })
@@ -214,7 +274,7 @@ export function useCanvasStore() {
 
     // 未登录降级 mock
     if (!getExpectedUserId()) {
-      const answer = `【离线回答】带着前辈记忆（${snapshot.titles.join(' → ')}）回答「${snapshot.nodeTitle}」：${text}。`
+      const answer = `【离线示例，未调用模型】带着前辈记忆（${snapshot.titles.join(' → ')}）回答「${snapshot.nodeTitle}」：${text}。`
       updateAi((m) => { m.text = answer; m.streaming = false })
       return
     }
@@ -242,7 +302,7 @@ export function useCanvasStore() {
         }
       })
     } catch {
-      updateAi((m) => { m.text = `【离线回答】带着前辈记忆（${snapshot.titles.join(' → ')}）回答「${snapshot.nodeTitle}」：${text}。`; m.streaming = false })
+      updateAi((m) => { m.text = `【离线示例，未调用模型】带着前辈记忆（${snapshot.titles.join(' → ')}）回答「${snapshot.nodeTitle}」：${text}。`; m.streaming = false })
     }
   }, [commit, canvas, store.currentId])
 
@@ -505,7 +565,7 @@ export function useCanvasStore() {
     store, canvas, ancestors, unnamedConcepts,
     addDeepNode, editNode, sendMessage, importMaterial, addSuggestedNodes, buildFullTree,
     detectMisplacement, adoptMisplacement, buildNote, generateNote, fetchSuggestions, fetchHierarchy, fetchMindmap,
-    saveNote, saveMindmap, reparentNode, pullLibrary, remoteReady,
+    saveNote, saveMindmap, reparentNode, pullLibrary, syncStatus, retrySync,
     addCanvas, switchCanvas, removeCanvas, setView, moveNode, setInteracting,
     removeNode, subtreeSize,
   }

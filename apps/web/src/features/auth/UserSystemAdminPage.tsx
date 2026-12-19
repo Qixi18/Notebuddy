@@ -51,7 +51,7 @@ export function UserSystemAdminPage() {
   const [loaded, setLoaded] = useState(false)
 
   const refresh = useCallback(async () => {
-    setError(''); setForbidden(false)
+    setError(''); setForbidden(false); setLoaded(false)
     try {
       const [nextPolicy, nextPrincipals, nextDeletions, nextClaims] = await Promise.all([
         request<Policy>(`${endpoint}/policy`),
@@ -59,12 +59,13 @@ export function UserSystemAdminPage() {
         request<Deletion[]>(`${endpoint}/deletions`),
         request<Claim[]>(`${endpoint}/claims`),
       ])
+      setLoaded(true)
       setPolicy(nextPolicy); setPrincipals(nextPrincipals); setDeletions(nextDeletions); setClaims(nextClaims)
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 404) setAvailable(false)
       else if (reason instanceof ApiError && reason.status === 403) setForbidden(true)
       else setError(errorText(reason))
-    } finally { setLoaded(true) }
+    }
   }, [])
   useEffect(() => { void refresh() }, [refresh])
 
@@ -125,13 +126,14 @@ export function UserSystemAdminPage() {
     <header className="admin-head">
       <div>
         <h1>用户系统管理</h1>
-        <p>管理账户策略、主体角色和待处理生命周期请求。所有变更由 Backend 管理员权限再次校验。</p>
+        <p>管理账户策略、主体角色和待处理生命周期请求。保存时，服务器会再次核对管理员权限。</p>
       </div>
-      <button className="admin-refresh" type="button" onClick={() => void refresh()} disabled={busy}>刷新</button>
+      <button className="admin-refresh" type="button" onClick={() => void refresh()} disabled={busy || !loaded}>刷新</button>
     </header>
     {error && <div className="admin-notice is-error" role="alert"><span>{error}</span><button type="button" onClick={() => void refresh()}>重新读取</button></div>}
     {notice && <div className="admin-notice is-success" role="status">{notice}</div>}
-    {!loaded ? <section className="admin-state" role="status"><h2>正在读取用户系统…</h2><p>策略、主体与队列读取完成后会显示在这里。</p></section> : <>
+    {!loaded && !error && <section className="admin-state" role="status"><h2>正在读取用户系统…</h2><p>策略、主体与队列读取完成后会显示在这里。</p></section>}
+    {loaded && <>
       <section className="admin-section" aria-labelledby="admin-policy-title">
         <header className="admin-section-head"><h2 id="admin-policy-title">账户与 Worker 策略</h2><p>保存后立即生效，并会重新读取服务端返回值。</p></header>
         <form className="admin-policy" onSubmit={(event) => void savePolicy(event)}>

@@ -1,0 +1,44 @@
+.assistant-dock .scope-picker-course { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.assistant-dock .scope-picker-submenu { grid-column: 1/-1; }
+.scope-picker-course .scope-expand {
+  border: 0; color: var(--nb-forest); background: var(--nb-mist);
+  padding: 7px 10px; border-radius: 7px; font-size: 12px;
+}
+.scope-expand[aria-expanded=true] { background: var(--nb-selected); font-weight: 600; }
+.workspace-thread .workspace-msg-body, .assistant-dock .assistant-dock-message { min-width: 0; }
+.workspace-thread .workspace-msg-content, .assistant-dock .assistant-dock-answer {
+  line-height: 1.8; overflow-wrap: anywhere; color: var(--nb-ink);
+}
+:is(.workspace-msg-content,.assistant-dock-answer,.ac-msg-md,.nb-editor) :is(pre,.katex-display) {
+  max-width: 100%; overflow-x: auto; padding-block: 6px;
+}
+:is(.workspace-msg-content,.assistant-dock-answer,.ac-msg-md) table {
+  display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse;
+}
+:is(.workspace-msg-content,.assistant-dock-answer,.ac-msg-md) :is(th,td) {
+  padding: 8px 12px; border: 1px solid var(--nb-line); text-align: start;
+}
+.workspace-thread .workspace-msg-verification, .assistant-dock .assistant-dock-agent-notice {
+  line-height: 1.6; font-size: 13px; overflow-wrap: anywhere;
+}
+.workspace-sources .workspace-source-row { scroll-snap-type: x proximity; padding: 4px 2px 8px; }
+.workspace-sources .workspace-source-chip { scroll-snap-align: start; border-radius: 9px; }
+.workspace-sources .workspace-source-chip.is-active { border-color: var(--nb-forest); background: var(--nb-selected); }
+.agent-steps .agent-step { align-items: baseline; gap: 9px; line-height: 1.65; }
+.agent-step .agent-step-text { min-width: 0; overflow-wrap: anywhere; }
+.agent-step .agent-step-duration { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.assistant-page .workspace-composer:focus-within, .assistant-dock .assistant-dock-composer:focus-within {
+  border-color: var(--nb-sage); box-shadow: 0 0 0 3px #28634712;
+}
+.assistant-dock .assistant-dock-history-panel, .mistake-book .review-tabs { overscroll-behavior: contain; }
+.mistake-book .review-tabs { overflow-x: auto; gap: 6px; }
+.mistake-book .review-tabs button { white-space: nowrap; min-height: 36px; }
+.mistake-book .review-tabs [aria-selected=true] { color: var(--nb-forest-deep); background: var(--nb-selected); }
+.workspace-petfloat .workspace-pet-bubble { max-width: min(240px,65vw); overflow-wrap: anywhere; line-height: 1.55; }
+.workspace-petfloat:not(.is-dragging) .workspace-petfloat-inner:focus-within { outline: 2px solid var(--nb-focus); border-radius: 50%; }
+@media(max-width:600px) {
+  .assistant-dock .scope-picker-menu { max-height: 48dvh; }
+  .assistant-dock .scope-picker-option, .scope-picker-course .scope-expand { min-height: 42px; }
+  .assistant-dock .assistant-dock-compose-links { flex-wrap: wrap; gap: 6px; }
+  .workspace-composer .workspace-quick-actions { overflow-x: auto; scrollbar-width: thin; }
+}

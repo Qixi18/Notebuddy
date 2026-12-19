@@ -1,0 +1,39 @@
+.nb-editor .ProseMirror :is(h1,h2,h3,h4) { scroll-margin-top: 88px; text-wrap: pretty; }
+.nb-editor .ProseMirror :is(p,li) { overflow-wrap: anywhere; }
+.nb-editor .ProseMirror :is(ul,ol) { padding-inline-start: 1.6em; }
+.nb-editor .ProseMirror blockquote { border-inline-start: 3px solid var(--nb-sage); padding-inline-start: 18px; color: var(--nb-muted-strong); }
+.nb-editor .ProseMirror pre { padding: 14px 18px; line-height: 1.65; background: var(--nb-mist); color: var(--nb-ink); border-radius: 9px; }
+.nb-editor .ProseMirror th { background: var(--nb-mist); text-align: start; }
+.nb-selection-menu button.is-active { background: var(--nb-selected); color: var(--nb-forest-deep); }
+.nb-gen-modal .nb-gen-dropzone { border-radius: 12px; background: var(--nb-paper); border-color: var(--nb-sage); }
+.nb-gen-modal .nb-gen-dropzone:is(.is-dragover,:focus-within,:hover) { background: var(--nb-selected); border-color: var(--nb-forest); }
+.nb-gen-modal .nb-gen-file-list, .nb-gen-modal .nb-gen-existing-list { max-height: min(30dvh,280px); overflow-y: auto; overscroll-behavior: contain; }
+.nb-gen-modal :is(.nb-gen-file-meta,.nb-gen-instruction), .notebook-source-panel :is(.notebook-source-files,.notebook-source-status) {
+  min-width: 0; overflow-wrap: anywhere; line-height: 1.65;
+}
+.notebook-processing-progress progress { accent-color: var(--nb-forest); height: 7px; width: 100%; }
+.notebook-processing-progress small { font-variant-numeric: tabular-nums; line-height: 1.7; }
+.nb-modal .notebook-document-history-list button.is-active { background: var(--nb-selected); box-shadow: inset 3px 0 var(--nb-forest); }
+.nb-modal :is(.notebook-document-history-preview,.notebook-document-conflict-preview,.nb-revision-rationale) {
+  line-height: 1.8; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.document-source-dialog .document-source-header { gap: 14px; border-bottom: 1px solid var(--nb-line); }
+.document-source-dialog .document-source-title-block { min-width: 0; overflow-wrap: anywhere; }
+.document-source-dialog .document-source-header-meta { color: var(--nb-muted); line-height: 1.65; }
+.document-source-dialog .document-source-evidence-markdown { line-height: 1.75; overflow-wrap: anywhere; }
+@media(max-width:740px) {
+  .nb-modal :is(.nb-revision-compare,.notebook-document-history,.nb-gen-style-grid) { grid-template-columns: minmax(0,1fr); }
+  .nb-modal .notebook-document-history-list { max-height: 24dvh; overflow: auto; }
+  .document-source-dialog :is(.document-source-header,.document-source-header-actions) { flex-wrap: wrap; gap: 8px; }
+  .nb-selection-menu { max-width: calc(100vw - 28px); flex-wrap: wrap; }
+}
+
+.notebook-source-panel .notebook-source-status li {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+  border-block-end: 1px solid var(--nb-line); padding: 10px 0;
+}
+.notebook-source-status li strong { flex: 1 1 120px; font-size: 13px; font-weight: 550; }
+.notebook-source-status li small { flex-basis: 100%; color: var(--nb-danger); }
+.notebook-source-status li.status-completed span { color: var(--nb-success); }
+.notebook-empty-launchpad .notebook-empty-copy { max-width: 46ch; text-wrap: pretty; line-height: 1.75; }
+.notebook-empty-launchpad .notebook-empty-actions { flex-wrap: wrap; gap: 10px; }

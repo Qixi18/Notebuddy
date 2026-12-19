@@ -17,6 +17,10 @@ import './features/forest/botanical-surfaces.css'
 import './dialogs.css'
 import './features/auth/auth.css'
 import './features/auth/account.css'
+import './styles/controls.css'
+import './features/forest/reading.css'
+import './features/notebook-workspace/reading.css'
+import './features/assistant/reading.css'
 
 const router = createBrowserRouter(appRoutes)
 

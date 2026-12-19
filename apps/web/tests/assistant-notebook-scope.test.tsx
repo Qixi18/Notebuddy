@@ -106,8 +106,8 @@ test('Notebook Bridge context stays stable on unrelated parent renders', async (
 
 test('真实 Notebook 上下文固定使用 Notebook 范围，答疑不修改正文', async () => {
   render(<Harness />)
-  expect(await screen.findByLabelText('本次提问的作用范围')).toHaveProperty('value', 'notebook:book-1')
-  fireEvent.change(screen.getByLabelText('快速提问'), { target: { value: '这份笔记的核心内容是什么？' } })
+  expect((await screen.findByRole('button', { name: '选择范围' })).textContent).toContain('真实编辑上下文')
+  fireEvent.change(screen.getByLabelText('课程问题'), { target: { value: '这份笔记的核心内容是什么？' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(askAgent).toHaveBeenCalled())
   expect(askAgent.mock.calls[0]?.[1]).toMatchObject({
@@ -118,8 +118,10 @@ test('真实 Notebook 上下文固定使用 Notebook 范围，答疑不修改正
 
 test('当前笔记有历史消息时，范围选择仍显示当前笔记并可选同课的其他笔记', async () => {
   render(<Harness locked />)
-  expect(await screen.findByRole('option', { name: '组合逻辑笔记' })).toBeTruthy()
-  expect(screen.getByLabelText('本次提问的作用范围')).toHaveProperty('value', 'notebook:book-1')
+  fireEvent.click(screen.getByRole('button', { name: '选择范围' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看逻辑电路的笔记' }))
+  expect(await screen.findByRole('menuitemradio', { name: '组合逻辑笔记' })).toBeTruthy()
+  expect((await screen.findByRole('button', { name: '选择范围' })).textContent).toContain('真实编辑上下文')
 })
 
 test('森林悬浮答疑选择具体笔记后，历史与提问均使用该笔记，切课清除旧范围', async () => {
@@ -130,28 +132,29 @@ test('森林悬浮答疑选择具体笔记后，历史与提问均使用该笔�
     </NotebookBridgeProvider></WorkspaceProvider>
   }
   render(<MemoryRouter initialEntries={['/forest']}><WorkspaceHarness /></MemoryRouter>)
-  const courseSelect = await screen.findByLabelText('切换答疑课程')
-  fireEvent.change(courseSelect, { target: { value: 'c1' } })
-  await screen.findByRole('option', { name: '组合逻辑笔记' })
-  const scope = screen.getByLabelText('本次提问的作用范围')
-  fireEvent.change(scope, { target: { value: 'notebook:nb1' } })
-  await screen.findByRole('option', { name: '较早的对话' })
-  expect(screen.queryByRole('option', { name: '整门课的对话' })).toBeNull()
-  const history = screen.getByLabelText('选择历史对话')
-  await waitFor(() => expect(history).toHaveProperty('disabled', false))
-  fireEvent.change(history, { target: { value: 'conv-older' } })
+  const courseSelect = await screen.findByRole('button', { name: '选择范围' })
+  fireEvent.click(courseSelect)
+  fireEvent.click(await screen.findByRole('button', { name: '查看逻辑电路的笔记' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: '组合逻辑笔记' }))
+  fireEvent.click(screen.getByRole('button', { name: '历史对话' }))
+  const older = await screen.findByText('较早的对话')
+  expect(screen.queryByText('整门课的对话')).toBeNull()
+  fireEvent.click(older)
   expect(await screen.findByText('较早的笔记答疑回复')).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('快速提问'), { target: { value: '整理组合逻辑的重点' } })
+  fireEvent.change(screen.getByLabelText('课程问题'), { target: { value: '整理组合逻辑的重点' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(streamAgentMessage).toHaveBeenCalledWith('conv-older', expect.objectContaining({
     scope: 'notebook',
     notebook_context: { course_id: 'c1', notebook_id: 'nb1', revision: 7, title: '组合逻辑笔记' },
   }), expect.any(Object), expect.any(AbortSignal)))
   await waitFor(() => expect(courseSelect).toHaveProperty('disabled', false))
-  fireEvent.change(courseSelect, { target: { value: 'c2' } })
-  expect(await screen.findByRole('option', { name: '极限笔记' })).toBeTruthy()
-  expect(scope).toHaveProperty('value', '')
-  expect(screen.queryByRole('option', { name: '组合逻辑笔记' })).toBeNull()
+  fireEvent.click(courseSelect)
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '数学' }))
+  await waitFor(() => expect(courseSelect.textContent).toContain('数学'))
+  fireEvent.click(courseSelect)
+  fireEvent.click(screen.getByRole('button', { name: '查看数学的笔记' }))
+  expect(await screen.findByRole('menuitemradio', { name: '极限笔记' })).toBeTruthy()
+  expect(screen.queryByRole('menuitemradio', { name: '组合逻辑笔记' })).toBeNull()
   expect(screen.queryByText('较早的笔记答疑回复')).toBeNull()
 })
 

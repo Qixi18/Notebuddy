@@ -75,18 +75,17 @@ async function renderShell(overrides: Record<string, unknown> = {}) {
   await screen.findByRole('complementary', { name: '课程学习助手' }, { timeout: 5000 })
 }
 
-function scopeSelect() {
-  return screen.getByLabelText(/本次提问的作用范围/) as HTMLSelectElement
+function openScope() {
+  fireEvent.click(screen.getByRole('button', { name: '选择范围' }))
+  expect(screen.queryByRole('menuitemradio', { name: /锁定当前小节|当前 Note/ })).toBeNull()
+  return screen.getByRole('menuitemradio', { name: /全局可查/ })
 }
 
 test('旧 Note 路径不再提供锁定入口，也不发送 reading_context.note_id', async () => {
   await renderShell()
-  const select = scopeSelect()
-  const options = Array.from(select.options).map((option) => option.value)
-  expect(options).not.toContain('__note__')
-  expect(options).toContain('__global__')
-
-  fireEvent.change(screen.getByLabelText(/快速提问/), { target: { value: '帮我整理这一节' } })
+  expect(openScope()).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '选择范围' }))
+  fireEvent.change(screen.getByLabelText(/课程问题/), { target: { value: '帮我整理这一节' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
   await waitFor(() => expect(askAgent).toHaveBeenCalled())
@@ -97,8 +96,8 @@ test('旧 Note 路径不再提供锁定入口，也不发送 reading_context.not
 
 test('全局档不带笔记节选，scope 传 global', async () => {
   await renderShell()
-  fireEvent.change(scopeSelect(), { target: { value: '__global__' } })
-  fireEvent.change(screen.getByLabelText(/快速提问/), { target: { value: '别的课程里有相关内容吗' } })
+  fireEvent.click(openScope())
+  fireEvent.change(screen.getByLabelText(/课程问题/), { target: { value: '别的课程里有相关内容吗' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
   await waitFor(() => expect(askAgent).toHaveBeenCalled())
@@ -173,6 +172,5 @@ test('普通页面不再提示进入旧 Note 编辑流程，也没有锁定 Note
   await renderShell({ selectedNote: undefined })
 
   expect(screen.queryByText(/点开一个具体小节/)).toBeNull()
-  const select = screen.getByRole('combobox', { name: '本次提问的作用范围' }) as HTMLSelectElement
-  expect(Array.from(select.options).some((option) => option.value === '__note__')).toBe(false)
+  expect(openScope()).toBeTruthy()
 })

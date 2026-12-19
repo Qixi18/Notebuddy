@@ -341,7 +341,7 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
 
   /* 空会话（初次进入或点「新建对话」后）显示欢迎页；有真实消息或正在流式回答时留在对话态。
      注意用 hasMessages 而非 messages 长度：messages 恒含 local-greeting，不能代表真实问答。 */
-  const showWelcome = hasContext && transcriptReady && !conversation.hasMessages && !agentRun
+  const showWelcome = hasContext && transcriptReady && !conversation.hasMessages && messages.length === 0 && !agentRun
   const welcomeCourseName = conversationCourse?.name ?? notebookTitle ?? '当前课程'
   const reviewQuickAction = (
     <button type="button" className="workspace-quick-chip is-mode" onClick={() => setMistakesOpen(true)}
@@ -412,6 +412,7 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
 
       {historyOpen && <div className="assistant-dock-history-panel">
         <ConversationList
+          notebookId={assistantNotebookId ?? undefined}
           conversations={ownedConversations}
           conversationId={conversation.conversationId}
           busy={conversation.busy}
@@ -455,6 +456,7 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
         >
           {conversation.error && <p className="assistant-dock-status assistant-dock-status-error" role="status">{conversation.error}</p>}
           {isRemoteNotebook && remoteRevision === null && <p className="assistant-dock-status assistant-dock-status-error" role="status">读取笔记失败，请重新选择笔记。</p>}
+          {notebookJump && <Link className="text-button" to={notebookJump.path} state={notebookJump.state}>在完整答疑页打开</Link>}
         </AssistantWelcome>
       ) : (
         <>

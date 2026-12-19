@@ -32,6 +32,7 @@ export function SourceUploadPanel({
   const [batch, setBatch] = useState<NotebookUploadBatch>()
   const [job, setJob] = useState<NotebookGenerationJob>()
   const [error, setError] = useState<string>()
+  const [fileNames, setFileNames] = useState<Record<string, string>>({})
   const [lastFiles, setLastFiles] = useState<string[]>([])
   const notified = useRef<string | undefined>(undefined)
   const updateDocument = useRef(onDocumentUpdated)
@@ -100,19 +101,21 @@ export function SourceUploadPanel({
     const batchId = crypto.randomUUID()
     setLastFiles(Array.from(files).map((file) => file.name))
     try {
-      const failures: unknown[] = []
+      const failures: string[] = []
       for (const file of Array.from(files)) {
         try {
-          await api.uploadNotebookAsset(notebookId, file, batchId)
+          const result = await api.uploadNotebookAsset(notebookId, file, batchId)
+          const id = result?.asset?.id
+          if (id) setFileNames(names => ({ ...names, [id]: file.name }))
         } catch (cause) {
-          failures.push(cause)
+          failures.push(`${file.name} · ${cause instanceof Error ? cause.message : '上传失败'}`)
         }
       }
-      if (failures.length === files.length) throw failures[0]
+      if (failures.length === files.length) throw new Error(failures.join('；'))
       const closed = await api.closeNotebookUploadBatch(notebookId, batchId)
       setBatch(closed)
       notified.current = undefined
-      if (failures.length) setError(`${files.length - failures.length} 份资料已上传，${failures.length} 份上传失败。`)
+      if (failures.length) setError(`${files.length - failures.length} 份资料已上传，${failures.length} 份上传失败。${failures.join('；')}`)
       void poll()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '资料上传失败')
@@ -174,8 +177,9 @@ export function SourceUploadPanel({
       {error && <p className="form-error" role="alert">{error}</p>}
       {batch && (
         <ul className="notebook-source-status">
-          {batch.inputs.map((item) => (
+          {batch.inputs.map((item, index) => (
             <li key={item.asset_id} className={`status-${item.status}`}>
+              <strong title={fileNames[item.asset_id]}>{fileNames[item.asset_id] ?? `资料 ${index + 1}`}</strong>
               <span>{inputStatusLabels[item.status] ?? item.status}</span>
               {item.error_message && <small>{item.error_message}</small>}
               {item.status === 'parse_failed' && <button type="button" onClick={() => {

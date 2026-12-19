@@ -1,14 +1,9 @@
-/**
- * AI 画布远程同步：后端优先、localStorage 兜底。
- * - 拉取：登录后从后端拿画布，覆盖本地；失败则保留本地数据。
- * - 推送：commit 后防抖写回后端；无后端/未登录时静默降级到本地。
- */
 import { api } from '../../api'
 import { getExpectedUserId } from '../../api/http'
-import { loadStore, saveStore, type LibraryItem } from './storage'
+import { canvasKey, type LibraryItem } from './storage'
 import type { Canvas, CanvasStore } from './types'
 
-let pushTimer: ReturnType<typeof setTimeout> | undefined
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
 
 /** 未登录时不触后端，避免触发全局登录提示；纯本地模式照常可用 */
 const online = () => Boolean(getExpectedUserId())
@@ -20,6 +15,7 @@ function fromRemote(rows: Array<{ id: string; title: string; data: Record<string
     return {
       id: r.id, title: r.title,
       nodes: d.nodes ?? {}, chats: d.chats ?? {},
+      mindmap: d.mindmap, mindmapUpdatedAt: d.mindmapUpdatedAt,
       note: d.note, noteUpdatedAt: d.noteUpdatedAt,
       view: d.view ?? { x: 0, y: 0, scale: 1 },
       updatedAt: r.updatedAt ? new Date(r.updatedAt).getTime() : Date.now(),
@@ -28,41 +24,43 @@ function fromRemote(rows: Array<{ id: string; title: string; data: Record<string
   return { currentId: canvases[0]?.id ?? '', canvases }
 }
 
-/** 后台拉取：成功则写回 localStorage 并把合并后的 store 交给调用方 */
+// A pull must never write storage before its caller checks identity and edits.
 export async function pullRemote(): Promise<CanvasStore | null> {
-  if (!online()) return null
+  const owner = getExpectedUserId()
+  if (!owner) return null
   try {
     const rows = await api.listCanvases()
-    if (rows && rows.length) {
-      const merged = fromRemote(rows)
-      saveStore(merged)
-      return merged
-    }
-    // 后端为空但本地有数据 => 把本地推上去（一次性迁移）
-    const local = loadStore()
-    for (const c of local.canvases) {
-      try { await api.createCanvas({ title: c.title, data: c as unknown as Record<string, unknown> }) } catch { /* 忽略单条失败 */ }
-    }
-    return null
-  } catch {
-    return null
-  }
+    return owner === getExpectedUserId() ? fromRemote(rows) : null
+  } catch { return null }
 }
 
-/** 防抖推送单个画布到后端 */
-export function pushRemote(canvas: Canvas): void {
-  if (!online()) return
-  if (pushTimer) clearTimeout(pushTimer)
-  pushTimer = setTimeout(() => {
-    void api.updateCanvas(canvas.id, {
-      title: canvas.title,
-      data: {
-        nodes: canvas.nodes, chats: canvas.chats, note: canvas.note,
-        noteUpdatedAt: canvas.noteUpdatedAt, view: canvas.view,
-        mindmap: canvas.mindmap, mindmapUpdatedAt: canvas.mindmapUpdatedAt,
-      },
-    }).catch(() => { /* 离线/未登录：本地已存，静默降级 */ })
-  }, 600)
+export function pending(id: string) {
+  try { return Boolean(localStorage.getItem(canvasKey('ac.pending.' + id))) }
+  catch { return true }
+}
+
+export function pushRemote(canvas: Canvas, done: (ok: boolean) => void): void {
+  const owner = getExpectedUserId()
+  if (!owner) return
+  const key = canvasKey('ac.pending.' + canvas.id)
+  const token = String(canvas.updatedAt) + Math.random()
+  try { localStorage.setItem(key, token) } catch { /* storage unavailable */ }
+  clearTimeout(timers.get(key))
+  timers.set(key, setTimeout(async () => {
+    timers.delete(key)
+    if (getExpectedUserId() !== owner) return
+    try {
+      await api.updateCanvas(canvas.id, {
+        title: canvas.title,
+        data: { nodes: canvas.nodes, chats: canvas.chats, note: canvas.note,
+          noteUpdatedAt: canvas.noteUpdatedAt, view: canvas.view,
+          mindmap: canvas.mindmap, mindmapUpdatedAt: canvas.mindmapUpdatedAt },
+      })
+      if (getExpectedUserId() !== owner) return
+      if (localStorage.getItem(key) === token) localStorage.removeItem(key)
+      done(true)
+    } catch { done(false) }
+  }, 600))
 }
 
 /** 新建画布：后端创建后把返回的 id 同步回本地 */
@@ -71,7 +69,9 @@ export async function pushNewCanvas(canvas: Canvas): Promise<string | null> {
   try {
     const row = await api.createCanvas({
       title: canvas.title,
-      data: { nodes: canvas.nodes, chats: canvas.chats, view: canvas.view },
+      data: { nodes: canvas.nodes, chats: canvas.chats, view: canvas.view,
+        note: canvas.note, noteUpdatedAt: canvas.noteUpdatedAt,
+        mindmap: canvas.mindmap, mindmapUpdatedAt: canvas.mindmapUpdatedAt },
     })
     return row.id
   } catch {
@@ -81,6 +81,9 @@ export async function pushNewCanvas(canvas: Canvas): Promise<string | null> {
 
 export function deleteRemote(id: string): void {
   if (!online()) return
+  const key = canvasKey('ac.pending.' + id)
+  clearTimeout(timers.get(key))
+  timers.delete(key)
   void api.deleteCanvas(id).catch(() => {})
 }
 

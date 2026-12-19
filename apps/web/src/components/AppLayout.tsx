@@ -100,7 +100,8 @@ export function AppLayout() {
   const { courseId, courses, conversationCourseId, error, setError, documentDirty, setDocumentDirty } = useWorkspace()
   const navigate = useNavigate()
   const location = useLocation()
-  const isHome = location.pathname === '/' || location.pathname === '/account'
+  const accountRoute = /^\/account\/?$/i.test(location.pathname)
+  const isHome = location.pathname === '/' || accountRoute
   const isForest = location.pathname === '/forest'
   const isAssistantPage = location.pathname.endsWith('/assistant')
   const isRecyclePage = location.pathname === '/recycle'
@@ -109,7 +110,6 @@ export function AppLayout() {
   const [accountInitialSection, setAccountInitialSection] = useState<'menu' | 'settings'>('menu')
   const accountDraft = useRef({ dirty: false, saving: false })
   const updateAccountDraft = useCallback((dirty: boolean, saving: boolean) => { accountDraft.current = { dirty, saving } }, [])
-  const accountRoute = location.pathname === '/account'
   const accountVisible = accountOpen || accountRoute
   useEffect(() => {
     if (!accountVisible) return

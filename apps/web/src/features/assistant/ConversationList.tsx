@@ -84,7 +84,8 @@ function ConversationTitle({ text }: { text: string }) {
  * 左栏历史：扁平时间分组（今天 / 昨天 / 更早），消除多层课程/笔记树嵌套。
  * 仅对跨课程（全局）或旧版锁定笔记会话附一个轻量角标，普通课程对话保持单行清爽展示。
  */
-export function ConversationList({ conversations, conversationId, busy, error, onSelect, onAutoTitle, onRename, onDelete }: {
+export function ConversationList({ notebookId, conversations, conversationId, busy, error, onSelect, onAutoTitle, onRename, onDelete }: {
+  notebookId?: string
   conversations: Conversation[]
   courses?: Course[]
   conversationId?: string
@@ -97,9 +98,11 @@ export function ConversationList({ conversations, conversationId, busy, error, o
   onDelete: (id: string) => Promise<boolean>
 }) {
   const groups = useMemo(() => {
-    const visible = conversations.filter((item) => item.scope !== 'notebook' && Boolean(item.course_id))
+    const visible = conversations.filter((item) => notebookId
+      ? item.scope === 'notebook' && item.notebook_id === notebookId
+      : item.scope !== 'notebook' && Boolean(item.course_id))
     return groupConversations(visible)
-  }, [conversations])
+  }, [conversations, notebookId])
   const [menu, setMenu] = useState<ConversationMenuState>(null)
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null)
   const [saving, setSaving] = useState(false)

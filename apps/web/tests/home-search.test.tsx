@@ -45,3 +45,17 @@ test('search errors are visible and clearing the query removes the error', async
   expect(screen.queryByRole('region', { name: '搜索结果' })).toBeNull()
   expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('')
 })
+
+test('arrow keys visit visible results and Escape restores search focus', () => {
+  vi.mocked(api.searchForest).mockResolvedValue([])
+  render(<HomeSearch courses={courses} onCourse={vi.fn()} onNote={vi.fn()} />)
+  const input = screen.getByRole('searchbox')
+  input.focus()
+  fireEvent.change(input, { target: { value: '离散' } })
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  const course = screen.getByRole('button', { name: '课程 离散数学' })
+  expect(document.activeElement).toBe(course)
+  fireEvent.keyDown(course, { key: 'Escape' })
+  expect(document.activeElement).toBe(input)
+  expect(screen.queryByLabelText('搜索结果')).toBeNull()
+})

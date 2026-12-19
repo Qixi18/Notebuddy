@@ -47,7 +47,16 @@ export function HomeSearch({ courses, onCourse, onNote }: {
   }, [])
 
   function choose(action: () => void) { setOpen(false); setQuery(''); action() }
-  return <div className="home-search" ref={host} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); input.current?.focus(); setOpen(false) } }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
+  return <div className="home-search" ref={host} onKeyDown={event => { if (event.nativeEvent.isComposing) return
+    if (open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      const buttons = Array.from(host.current?.querySelectorAll<HTMLButtonElement>('.home-search-results button') ?? [])
+      if (!buttons.length) return
+      event.preventDefault()
+      const at = buttons.indexOf(event.target as HTMLButtonElement)
+      const next = event.key === 'ArrowDown' ? (at + 1) % buttons.length : at <= 0 ? buttons.length - 1 : at - 1
+      buttons[next]?.focus()
+    }
+    if (event.key === 'Escape') { event.stopPropagation(); input.current?.focus(); setOpen(false) } }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
     <div className="home-search-field" role="search" aria-label="学习花园搜索">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
       <input ref={input} type="search" aria-label="搜索课程或知识点" placeholder="搜索课程或知识点" value={query} aria-controls={open && text ? resultsId : undefined} onFocus={() => setOpen(true)} onChange={event => { setQuery(event.target.value); setOpen(true) }} />

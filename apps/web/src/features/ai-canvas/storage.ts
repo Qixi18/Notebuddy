@@ -2,6 +2,7 @@
  * AI 画布本地存储（阶段 2）。
  * 只在本机保存，不上传、不接后端；localStorage 不可用时降级为内存。
  */
+import { getExpectedUserId } from '../../api/http'
 import { MOCK_NODES } from './mockCanvas'
 import { defaultLabel } from './types'
 import type { Canvas, CanvasNode, CanvasStore } from './types'
@@ -18,6 +19,11 @@ function migrateLabels(c: Canvas): void {
   }
 }
 
+// Legacy unscoped records have no trustworthy owner. Never claim them on login.
+export function canvasKey(key: string) {
+  const id = getExpectedUserId()
+  return key + (id ? ':user:' + encodeURIComponent(id) : ':guest')
+}
 const STORE_KEY = 'notebuddy.ai-canvas.v1'
 const LIB_KEY = 'notebuddy.ai-canvas.library.v1'
 
@@ -37,23 +43,25 @@ const SEED_LIBRARY: LibraryItem[] = [
   { id: 'lib-n1', title: '线性代数笔记', kind: 'notebook', meta: '已有笔记 · 12 节', addedAt: Date.now() - 259200000 },
 ]
 
-let memoryFallback: CanvasStore | undefined
-let libraryFallback: LibraryItem[] | undefined
+const memoryFallback = new Map<string, CanvasStore>()
+const libraryFallback = new Map<string, LibraryItem[]>()
 
 export function loadLibrary(): LibraryItem[] {
   try {
-    const raw = localStorage.getItem(LIB_KEY)
+    const cached = libraryFallback.get(canvasKey(LIB_KEY))
+    if (cached) return cached
+    const raw = localStorage.getItem(canvasKey(LIB_KEY))
     if (raw) {
       const parsed = JSON.parse(raw) as LibraryItem[]
       if (Array.isArray(parsed)) return parsed
     }
   } catch { /* 走种子数据 */ }
-  return [...SEED_LIBRARY]
+  return libraryFallback.get(canvasKey(LIB_KEY)) ?? (getExpectedUserId() ? [] : [...SEED_LIBRARY])
 }
 
 export function saveLibrary(items: LibraryItem[]): void {
-  try { localStorage.setItem(LIB_KEY, JSON.stringify(items)) }
-  catch { libraryFallback = items }
+  try { localStorage.setItem(canvasKey(LIB_KEY), JSON.stringify(items)); libraryFallback.delete(canvasKey(LIB_KEY)) }
+  catch { libraryFallback.set(canvasKey(LIB_KEY), items) }
 }
 
 export function addLibraryItem(title: string, kind: LibraryItem['kind'], meta: string): LibraryItem {
@@ -68,7 +76,7 @@ function uid(prefix = 'c'): string {
 
 function emptyCanvas(): Canvas {
   return {
-    id: uid(), title: '空白画布', nodes: {}, chats: {},
+    id: uid('local-'), title: '空白画布', nodes: {}, chats: {},
     view: { x: 0, y: 0, scale: 1 }, updatedAt: Date.now(),
   }
 }
@@ -81,14 +89,22 @@ function seedCanvas(): Canvas {
     d1: [{ who: 'me', text: '为什么目标函数要取最小值？' }, { who: 'ai', text: '继承前辈记忆后：f(x) 把"做得好不好"变成可计算的数。' }],
   }
   return {
-    id: uid(), title: 'RE 最优化讲义', nodes, chats,
+    id: uid('local-'), title: '示例 · 最优化讲义', nodes, chats,
     view: { x: 0, y: 0, scale: 1 }, updatedAt: Date.now(),
   }
 }
 
+export function hasLocalStore() {
+  const key = canvasKey(STORE_KEY)
+  try { return memoryFallback.has(key) || Boolean(localStorage.getItem(key)) }
+  catch { return memoryFallback.has(key) }
+}
+
 export function loadStore(): CanvasStore {
   try {
-    const raw = localStorage.getItem(STORE_KEY)
+    const cached = memoryFallback.get(canvasKey(STORE_KEY))
+    if (cached) return cached
+    const raw = localStorage.getItem(canvasKey(STORE_KEY))
     if (raw) {
       const parsed = JSON.parse(raw) as CanvasStore
       if (parsed && Array.isArray(parsed.canvases) && parsed.canvases.length) {
@@ -101,13 +117,19 @@ export function loadStore(): CanvasStore {
   } catch { /* localStorage 不可用或内容损坏，走初始数据 */ }
   const first = seedCanvas()
   const store = { currentId: first.id, canvases: [first] }
-  memoryFallback = store
   return store
 }
 
-export function saveStore(store: CanvasStore): void {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)) }
-  catch { memoryFallback = store }
+export function saveStore(store: CanvasStore): boolean {
+  const key = canvasKey(STORE_KEY)
+  try {
+    localStorage.setItem(key, JSON.stringify(store))
+    memoryFallback.delete(key)
+    return true
+  } catch {
+    memoryFallback.set(key, store)
+    return false
+  }
 }
 
 export function createCanvas(): Canvas {

@@ -1064,7 +1064,7 @@ function NotebookHistoryPanel({ notebookApi, notebookId, beforeRestore, onClose,
       {error && <p className="notebook-document-error" role="alert">{error}</p>}
       <div className="notebook-document-history">
         <div className="notebook-document-history-list">
-          {items.length ? items.map((item) => <button key={item.revision} type="button" disabled={busy} className={selectedRevision === item.revision ? 'is-active' : ''} onClick={() => void loadPreview(item.revision)}>
+          {items.length ? items.map((item) => <button key={item.revision} type="button" disabled={busy} aria-pressed={selectedRevision === item.revision} className={selectedRevision === item.revision ? 'is-active' : ''} onClick={() => void loadPreview(item.revision)}>
             <strong>revision {item.revision}</strong>
             <span>{serverDate(item.created_at).toLocaleString('zh-CN')}</span>
             <small>{historyOriginLabel(item.origin)}</small>
