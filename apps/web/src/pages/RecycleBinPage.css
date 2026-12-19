@@ -147,6 +147,115 @@
 
 .recycle-item-copy time { font-variant-numeric: tabular-nums; }
 
+.app-shell-garden .recycle-page {
+  width: min(100%, 1020px);
+  padding: clamp(24px, 4vw, 50px) clamp(20px, 4vw, 48px) 64px;
+}
+
+.app-shell-garden .recycle-heading {
+  padding-bottom: 23px;
+  border-bottom: 1px solid #e2e1d2;
+}
+
+.app-shell-garden .recycle-heading h1 {
+  color: #2f4b3a;
+  font-family: var(--nb-display, var(--nb-sans));
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 500;
+  letter-spacing: .01em;
+}
+
+.app-shell-garden .recycle-heading p,
+.app-shell-garden .recycle-summary {
+  color: #72796d;
+}
+
+.app-shell-garden .recycle-section {
+  margin-top: 30px;
+}
+
+.app-shell-garden .recycle-section-heading h2 {
+  color: #344d3b;
+  font-family: var(--nb-display, var(--nb-sans));
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.app-shell-garden .recycle-count,
+.app-shell-garden .recycle-item-icon {
+  border-radius: 9px;
+  background: #edf0e4;
+  color: #48664e;
+}
+
+.app-shell-garden .recycle-list {
+  border-color: #dfdfd0;
+  border-radius: 11px;
+  background: #fffef9;
+  box-shadow: 0 8px 24px rgba(42, 58, 40, .035);
+}
+
+.app-shell-garden .recycle-row + .recycle-row {
+  border-top-color: #e7e6da;
+}
+
+.app-shell-garden .recycle-row:hover {
+  background: #faf9f1;
+}
+
+.app-shell-garden .recycle-item-copy h3 {
+  color: #344b3b;
+  font-weight: 600;
+}
+
+.app-shell-garden .recycle-restore {
+  border-color: #d9dfcf;
+  background: #f7f7ee;
+  color: #49664c;
+}
+
+.app-shell-garden .recycle-restore:hover:not(:disabled) {
+  border-color: #b5c3a9;
+  background: #eef1e5;
+}
+
+.app-shell-garden .recycle-purge {
+  border-radius: 8px;
+}
+
+.app-shell-garden .recycle-empty {
+  border-color: #dfdfd0;
+  border-radius: 12px;
+  background: #fffef9;
+}
+
+@media (max-width: 700px) {
+  .app-shell-garden .recycle-page {
+    padding: 22px 16px 44px;
+  }
+
+  .app-shell-garden .recycle-heading {
+    align-items: flex-start;
+  }
+
+  .app-shell-garden .recycle-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    padding: 14px;
+  }
+
+  .app-shell-garden .recycle-item-copy {
+    flex-basis: calc(100% - 58px);
+  }
+
+  .app-shell-garden .recycle-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-left: 54px;
+  }
+}
+
 .recycle-actions {
   display: flex;
   flex: none;

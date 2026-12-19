@@ -19,6 +19,7 @@ import { notebookPath } from '../features/notebook/navigation'
 import type { ForestCourse, ForestSearchResult } from '../features/forest/types'
 import type { NotebookSection } from '../types'
 import '../features/forest/forest.css'
+import '../features/forest/forest-polish.css'
 
 export function ForestPage() {
   const navigate = useNavigate()

@@ -36,6 +36,14 @@
 .mistake-book .review-tabs [aria-selected=true] { color: var(--nb-forest-deep); background: var(--nb-selected); }
 .workspace-petfloat .workspace-pet-bubble { max-width: min(240px,65vw); overflow-wrap: anywhere; line-height: 1.55; }
 .workspace-petfloat:not(.is-dragging) .workspace-petfloat-inner:focus-within { outline: 2px solid var(--nb-focus); border-radius: 50%; }
+.assistant-page .workspace-thread { max-width: 920px; }
+.assistant-page .workspace-msg-content { font-size: 14px; line-height: 1.85; }
+.assistant-page .workspace-msg-verification { border-radius: 10px; }
+.assistant-page .workspace-composer { border-radius: 16px; box-shadow: 0 10px 30px #243b2b0b; }
+.assistant-page .workspace-composer textarea { line-height: 1.7; }
+.assistant-dock { border-color: #e2e0d5; background: #fffefa; box-shadow: -14px 0 36px #243b2b0a; }
+.assistant-dock .assistant-dock-header { background: #fbfaf4; }
+.assistant-dock .assistant-dock-composer { border-radius: 13px; background: #fffefa; }
 @media(max-width:600px) {
   .assistant-dock .scope-picker-menu { max-height: 48dvh; }
   .assistant-dock .scope-picker-option, .scope-picker-course .scope-expand { min-height: 42px; }

@@ -6,12 +6,12 @@
 
 :root {
   /* Shared palette: one paper, forest, and sage scale across every workspace. */
-  --nb-radius-control: 8px;
-  --nb-radius-card: 12px;
-  --nb-shadow: 0 16px 40px rgba(40, 75, 57, .075);
-  --nb-shadow-soft: 0 6px 20px rgba(40, 75, 57, .05);
+  --nb-radius-control: 10px;
+  --nb-radius-card: 16px;
+  --nb-shadow: 0 18px 44px rgba(47, 63, 43, .08);
+  --nb-shadow-soft: 0 8px 24px rgba(47, 63, 43, .055);
   --nb-sans: "Noto Sans SC Variable", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  --nb-serif: var(--nb-sans);
+  --nb-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
   --nb-mono: "Cascadia Mono", "Consolas", monospace;
 
   /* Compatibility aliases used by older page styles. */

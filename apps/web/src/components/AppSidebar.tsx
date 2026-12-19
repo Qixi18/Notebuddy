@@ -6,6 +6,7 @@ import { useAccountAvatar } from '../features/auth/avatarStore'
 import { readSidebarQuote } from '../features/navigation/sidebarQuote'
 import { footerNavItems, primaryNavItems, resolveActiveNav, type SidebarNavId } from '../features/navigation/sidebarNav'
 import { readStorage, writeStorage } from '../utils/safeStorage'
+import './app-shell-polish.css'
 
 function SidebarIcon({ id, fallback }: { id: SidebarNavId; fallback: string }) {
   if (id === 'forest') return <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3 5 12l3 2-5 6 4 3h10l4-3-5-6 3-2-7-9ZM12 23v6M23 12l-3 4 2 2-2 3 2 3h6l2-3-3-3 2-2-6-4ZM25 24v5"/></svg>

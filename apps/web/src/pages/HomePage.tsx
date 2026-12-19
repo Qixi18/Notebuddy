@@ -5,6 +5,7 @@ import { useWorkspace, type Feature } from '../components/AppLayout'
 import { CourseGate } from '../components/CourseGate'
 import { Dialog } from '../components/Dialog'
 import { HomeCourseGarden } from '../features/home/HomeCourseGarden'
+import { HomeStudyOverview } from '../features/home/HomeStudyOverview'
 import { NotebookRootMenu } from '../features/notebook/NotebookRootMenu'
 import { ForestRelationsPanel } from '../features/forest/ForestRelationsPanel'
 import { useTreeDirectories } from '../features/forest/useTreeDirectories'
@@ -93,12 +94,19 @@ function HomeScene() {
         </div>
         <div className="home-garden-actions" data-has-courses={visible.length > 0}><Link to="/forest">走进知识森林<span aria-hidden="true"> ↗</span></Link><button onClick={() => setCreateOpen(true)}><span aria-hidden="true">＋ </span>新建课程</button></div>
       </header>
+      <div className="home-dashboard-layout">
       <div className="home-tree-surface">
         {visible.length > 0 && <HomeCourseGarden key={entry} courses={visible} trees={directories.trees} onVisibleCourseIdsChange={directories.watch} relations={vines.relations} relationRecords={vines.records}
           onRoot={setRoot} onNotebook={(courseId, notebookId) => navigate(notebookPath(courseId, undefined, undefined, notebookId), { state: returnState })}
           onNote={(courseId, notebookId, section) => navigate(notebookPath(courseId, section, undefined, notebookId), { state: returnState })} selectedRelationId={selectedRelation} onRelation={relation => { setSelectedRelation(relation.id); setRelationsOpen(true) }} />}
         {(coursesLoading || forestLoading) && <p className="forest-scene-message" role="status">正在读取课程…</p>}
         {!coursesLoading && !forestLoading && !forestError && !visible.length && <div className="home-learning-empty"><h2>{courses.length ? '选择你正在学的课程' : '从一门课程开始'}</h2><p>{courses.length ? '从知识森林把课程树放到首页，最多三棵。其他课程随时可以在森林中找到。' : '创建课程，然后从树根新建笔记本并上传第一讲。'}</p>{courses.length ? <Link to="/forest?home=manage">选择首页课程</Link> : <button onClick={() => setCreateOpen(true)}>创建课程</button>}</div>}
+      </div>
+      {!!visible.length && <HomeStudyOverview courses={visible} trees={directories.trees} errors={directories.errors}
+        onRoot={setRoot}
+        onNotebook={(courseId, notebookId) => navigate(notebookPath(courseId, undefined, undefined, notebookId), { state: returnState })}
+        onRetry={courseId => directories.load([courseId])}
+      />}
       </div>
       <footer className="home-garden-footer" aria-label="知识树操作说明"><span><i aria-hidden="true">＋</i><b>根部</b> 添加资料</span><span><i aria-hidden="true">⌁</i><b>主枝</b> 继续阅读</span><span><i aria-hidden="true">❧</i><b>叶子</b> 打开笔记</span><small>鼠标停在叶子上预览知识点，点击进入正文</small></footer>
       {forestError && <p role="alert">{forestError}<button onClick={() => setForestReload(value => value + 1)}>重新读取课程树</button></p>}

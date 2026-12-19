@@ -1,0 +1,86 @@
+/* App chrome refinements. Navigation behavior remains owned by AppSidebar. */
+.app-shell-garden .app-sidebar {
+  padding: 24px 13px 18px;
+  border-right-color: color-mix(in srgb, #e6e4cf 18%, transparent);
+  background:
+    radial-gradient(ellipse at 16% 0%, rgba(198, 211, 162, .11), transparent 45%),
+    linear-gradient(180deg, #243d32 0%, #20382f 54%, #1d352d 100%);
+}
+
+.app-shell-garden .brand-lockup {
+  min-height: 42px;
+  border-radius: 9px;
+}
+
+.app-shell-garden .brand-lockup:focus-visible,
+.app-shell-garden .sidebar-collapse-toggle:focus-visible,
+.app-shell-garden .sidebar-create-button:focus-visible,
+.app-shell-garden .sidebar-create-menu button:focus-visible,
+.app-shell-garden .sidebar-link:focus-visible,
+.app-shell-garden .sidebar-account-button:focus-visible {
+  outline: 2px solid #d8dfb7;
+  outline-offset: 3px;
+}
+
+.app-shell-garden .sidebar-create-area {
+  margin-top: 26px;
+  padding-bottom: 18px;
+}
+
+.app-shell-garden .sidebar-create-button {
+  min-height: 44px;
+  justify-content: flex-start;
+  padding: 0 13px;
+  border-color: #d9e1c533;
+  background: #f2f0df0c;
+}
+
+.app-shell-garden .sidebar-create-button > span:first-child {
+  width: 20px;
+  text-align: center;
+}
+
+.app-shell-garden .sidebar-create-button:hover {
+  border-color: #d9e1c54d;
+  background: #f2f0df17;
+}
+
+.app-shell-garden .sidebar-nav {
+  gap: 4px;
+}
+
+.app-shell-garden .sidebar-link {
+  min-height: 43px;
+  padding-inline: 12px;
+  color: #dce4d6;
+}
+
+.app-shell-garden .sidebar-link-active {
+  border-color: #dce9c51c;
+  background: linear-gradient(100deg, #dce9c521, #dce9c50d);
+  box-shadow: inset 2px 0 #c5d49a;
+}
+
+.app-shell-garden .sidebar-account-button {
+  width: 100%;
+  padding: 8px 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  text-align: left;
+}
+
+.app-shell-garden .sidebar-account-button:hover {
+  border-color: #e2e5d11b;
+  background: #f2f0df0b;
+}
+
+.app-shell-garden.app-shell-sidebar-collapsed .sidebar-create-button {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+@media (max-width: 760px) {
+  .app-shell-garden .app-sidebar {
+    background: #20382f;
+  }
+}
