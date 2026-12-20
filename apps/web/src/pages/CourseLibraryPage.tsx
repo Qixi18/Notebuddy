@@ -49,6 +49,8 @@ function NoteLink({ to, title, children, onClick }: { to: string; title: string;
 }
 
 export function CourseLibraryPage() {
+  const uploadAfterCreate = useRef(false)
+  const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const { courses, coursesLoading, createCourse, refreshCourses } = useWorkspace()
   const navigate = useNavigate()
   const location = useLocation()
@@ -234,9 +236,10 @@ export function CourseLibraryPage() {
 
   // 承接侧边栏快捷新建入口。
   useEffect(() => {
-    const state = location.state as { openCreateCourse?: boolean; openCreateNote?: boolean } | null
+    const state = location.state as { openCreateCourse?: boolean; openCreateNote?: boolean; uploadAfterCreate?: boolean } | null
     if (!state?.openCreateCourse && !state?.openCreateNote) return
     if (state.openCreateNote) {
+      uploadAfterCreate.current = Boolean(state.uploadAfterCreate)
       setCoursePopoverOpen(false)
       setNoteName('')
       setNoteError(undefined)
@@ -277,17 +280,18 @@ export function CourseLibraryPage() {
   }, [bindNote, bindingNote, coursePopoverOpen, creatingCourse, notePopoverOpen, creatingNote])
 
   useEffect(() => {
-    if (!coursePopoverOpen && !notePopoverOpen) return
+    if (!coursePopoverOpen && !notePopoverOpen && !createMenuOpen) return
     function onPointerDown(event: PointerEvent) {
       const target = event.target
       if (!(target instanceof Node)) return
       if (createAreaRef.current?.contains(target)) return
       setCoursePopoverOpen(false)
       setNotePopoverOpen(false)
+      setCreateMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown)
     return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [coursePopoverOpen, notePopoverOpen])
+  }, [coursePopoverOpen, notePopoverOpen, createMenuOpen])
 
   const visibleGroups = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase()
@@ -336,6 +340,7 @@ export function CourseLibraryPage() {
   }
 
   function openCreateNote() {
+    uploadAfterCreate.current = false
     setCoursePopoverOpen(false)
     if (notePopoverOpen) setNotePopoverOpen(false)
     else { setNoteName(''); setNoteError(undefined); setNotePopoverOpen(true) }
@@ -351,7 +356,8 @@ export function CourseLibraryPage() {
       setUnboundNotes((current) => [notebook, ...current])
       setNotePopoverOpen(false)
       setNoteName('')
-      navigate(`/notebooks/unbound/${notebook.id}`)
+      navigate(`/notebooks/unbound/${notebook.id}${uploadAfterCreate.current ? '?upload=1' : ''}`)
+      uploadAfterCreate.current = false
     } catch (cause) {
       setNoteError(cause instanceof Error ? cause.message : '笔记创建失败，请重试。')
     } finally { setCreatingNote(false) }
@@ -510,7 +516,7 @@ export function CourseLibraryPage() {
       <header className="course-notes-header">
         <div>
           <h1>课程</h1>
-          <p>按课程整理你的笔记。每门课程最多 {COURSE_NOTEBOOK_LIMIT} 本笔记，名额已满时可以先移动或删除其中一本。</p>
+          <p>按课程整理笔记本，查找、打开和管理学习内容。</p>
         </div>
       </header>
       {libraryError && <p className="course-notes-error" role="alert">{libraryError}</p>}
@@ -532,8 +538,11 @@ export function CourseLibraryPage() {
         </div>
         <div className="course-notes-create" ref={createAreaRef}>
           <button className={`course-notes-create-trigger course-notes-create-secondary${selectionMode ? ' is-active' : ''}`} type="button" aria-pressed={selectionMode} onClick={() => { setSelectionMode(value => !value); setSelectedNotebookIds(new Set()) }}>{selectionMode ? '退出批量管理' : '批量管理'}</button>
-          <button ref={courseTriggerRef} className="course-notes-create-trigger course-notes-create-secondary" type="button" onClick={openCreateCourse} aria-expanded={coursePopoverOpen} aria-controls={coursePopoverOpen ? 'course-notes-course-popover' : undefined}>新建课程文件夹</button>
-          <button ref={noteTriggerRef} className="course-notes-create-trigger" type="button" onClick={openCreateNote} aria-expanded={notePopoverOpen} aria-controls={notePopoverOpen ? 'course-notes-note-popover' : undefined}><span aria-hidden="true">＋</span> 新建笔记</button>
+          {!selectionMode && <button type="button" className="course-notes-create-trigger" aria-expanded={createMenuOpen} onClick={() => setCreateMenuOpen(v => !v)}>＋ 新建 ▾</button>}
+          {(createMenuOpen || coursePopoverOpen || notePopoverOpen) && <div className="course-create-options">
+                    <button ref={courseTriggerRef} className="course-notes-create-trigger course-notes-create-secondary" hidden={selectionMode} type="button" onClick={() => { setCreateMenuOpen(false); openCreateCourse() }} aria-expanded={coursePopoverOpen} aria-controls={coursePopoverOpen ? 'course-notes-course-popover' : undefined}>新建课程</button>
+          <button hidden={selectionMode} ref={noteTriggerRef} className="course-notes-create-trigger" type="button" onClick={() => { setCreateMenuOpen(false); openCreateNote() }} aria-expanded={notePopoverOpen} aria-controls={notePopoverOpen ? 'course-notes-note-popover' : undefined}><span aria-hidden="true">＋</span> 新建笔记</button>
+          </div>}
           {coursePopoverOpen && <form id="course-notes-course-popover" className="course-notes-create-popover" onSubmit={(event) => void handleCreateCourse(event)}>
             <label htmlFor="course-notes-create-name">课程名称</label>
             <input id="course-notes-create-name" autoFocus value={courseName} onChange={(event) => setCourseName(event.target.value)} placeholder="例如：数学分析" maxLength={120} />
@@ -588,7 +597,7 @@ export function CourseLibraryPage() {
       ) : (
         <div className={`course-notes-groups${viewMode === 'list' ? ' is-list-view' : ''}`}>
           {visibleUnboundNotes.length > 0 && <section className="course-notes-group" aria-labelledby="course-notes-unbound">
-            <div className="course-notes-group-heading"><div className="course-notes-group-title"><h2 id="course-notes-unbound">未分类</h2><span>{visibleUnboundNotes.length} 篇笔记</span></div></div>
+            <div className="course-notes-group-heading"><div className="course-notes-group-title"><h2 id="course-notes-unbound">未分类</h2><span>{visibleUnboundNotes.length} 本笔记本</span></div></div>
             <div className="course-notes-grid">
               {visibleUnboundNotes.map((note) => <article className={`course-note-card-unbound course-note-card-menuable${activeMenu === note.id ? ' is-menu-open' : ''}${selectedNotebookIds.has(note.id) ? ' is-selected' : ''}`} key={note.id} onContextMenu={event => { event.preventDefault(); beginBulkSelection(note.id) }}>
                 {selectionMode && <button type="button" role="checkbox" aria-checked={selectedNotebookIds.has(note.id)} aria-label={`选择笔记：${note.title}`} className="course-note-select" onClick={() => toggleNotebookSelection(note.id)}><span /></button>}
@@ -612,10 +621,10 @@ export function CourseLibraryPage() {
           {visibleGroups.map(({ course, notes, error, notebookCount }) => (
             <section className="course-notes-group" key={course.id} aria-labelledby={`course-notes-${course.id}`}>
               <div className="course-notes-group-heading">
-                <div className="course-notes-group-title"><h2 id={`course-notes-${course.id}`}>{course.name}</h2><span>{notebookCount} 篇笔记{notebookCount >= COURSE_NOTEBOOK_LIMIT && ' · 名额已满'}</span></div>
+                <div className="course-notes-group-title"><h2 id={`course-notes-${course.id}`}>{course.name}</h2><span>{notebookCount} 本笔记本{notebookCount >= COURSE_NOTEBOOK_LIMIT && ' · 名额已满'}</span></div>
                 <div className="course-notes-group-actions">
-                  <span className="course-capacity" title={`每门课程最多 ${COURSE_NOTEBOOK_LIMIT} 本笔记`} aria-label={`笔记名额 ${notebookCount}/${COURSE_NOTEBOOK_LIMIT}`}><i aria-hidden="true" style={{ width: `${Math.min(100, Math.round(notebookCount / COURSE_NOTEBOOK_LIMIT * 100))}%` }} />{notebookCount}/{COURSE_NOTEBOOK_LIMIT}</span>
-                  {notebookCount < COURSE_NOTEBOOK_LIMIT && !error && <button className="course-group-add" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建笔记`}><span aria-hidden="true">＋</span>新建笔记</button>}
+                  <span className="course-capacity" hidden title={`每门课程最多 ${COURSE_NOTEBOOK_LIMIT} 本笔记`} aria-label={`笔记名额 ${notebookCount}/${COURSE_NOTEBOOK_LIMIT}`}><i aria-hidden="true" style={{ width: `${Math.min(100, Math.round(notebookCount / COURSE_NOTEBOOK_LIMIT * 100))}%` }} />{notebookCount}/{COURSE_NOTEBOOK_LIMIT}</span>
+
                   <button className="course-group-menu-trigger" type="button" aria-label={`课程“${course.name}”的更多操作`} aria-expanded={activeCourseMenu === course.id} aria-controls={activeCourseMenu === course.id ? 'course-group-menu' : undefined} onClick={event => toggleCourseMenu(event, course.id)}><span aria-hidden="true"><i /><i /><i /></span></button>
                 </div>
                 {activeCourseMenu === course.id && createPortal(<div id="course-group-menu" className="course-note-menu course-group-menu" role="menu" ref={courseMenuRef}>
@@ -646,9 +655,9 @@ export function CourseLibraryPage() {
                     </div>, document.body)}
                   </article>
                 ))}
-                {notebookCount < COURSE_NOTEBOOK_LIMIT && <button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button>}
+                {!selectionMode && notebookCount === 0 && <button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button>}
               </div>}
-              {notes.length === 0 && !error && notebookCount < COURSE_NOTEBOOK_LIMIT && <div className="course-notes-grid"><button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button></div>}
+              {!selectionMode && notes.length === 0 && !error && notebookCount < COURSE_NOTEBOOK_LIMIT && <div className="course-notes-grid"><button className="course-note-create-card" type="button" onClick={() => void createBlankNotebook(course.id)} aria-label={`在${course.name}中新建空白笔记`}><span aria-hidden="true">＋</span><strong>新建空白笔记</strong></button></div>}
             </section>
           ))}
         </div>

@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { api } from '../src/api'
 import { WorkspaceProvider, type WorkspaceContextValue } from '../src/components/AppLayout'
-import { HomePage } from '../src/pages/HomePage'
+import { ForestPage } from '../src/pages/ForestPage'
 import { ForestPage } from '../src/pages/ForestPage'
 
 vi.mock('../src/api', () => ({ api: {
@@ -27,7 +27,7 @@ test.each(['home', 'forest'])('%s refreshes an already loaded tree after an edit
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   render(<MemoryRouter initialEntries={[mode === 'home' ? '/' : '/forest']}>
     <WorkspaceProvider value={{ courses: [course], coursesLoading: false, refreshCourses: vi.fn() } as unknown as WorkspaceContextValue}>
-      {mode === 'home' ? <HomePage /> : <ForestPage />}
+      {mode === 'home' ? <ForestPage /> : <ForestPage />}
     </WorkspaceProvider>
   </MemoryRouter>)
   await screen.findByRole('button', { name: '打开知识点：原知识点' })

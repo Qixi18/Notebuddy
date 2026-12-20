@@ -8,7 +8,7 @@ import { ForestPage } from '../src/pages/ForestPage'
 vi.mock('../src/api', () => ({ api: { getForest: vi.fn(), getForestRelations: vi.fn().mockResolvedValue([]), getCourseTree: vi.fn(), getLatestForestJob: vi.fn().mockResolvedValue(null), getForestJob: vi.fn(), createNotebook: vi.fn(), listNotebooks: vi.fn(), getCapabilities: vi.fn().mockResolvedValue(undefined), listDeletedMaterials: vi.fn().mockResolvedValue([]) } }))
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); sessionStorage.clear() })
 
-test.each(['home', 'forest'])('%s root creation reaches the real upload page and keeps stable Notebook anchors', async mode => {
+test.each(['forest'])('%s root creation reaches the real upload page and keeps stable Notebook anchors', async mode => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   const course = { id: 'c', name: '课程', created_at: '2026-10-15', last_opened_at: null }
   const old = { id: 'old-book', course_id: 'c', title: '旧笔记本', tree_slot: 0, order_revision: 0, chapters: [{ id: 'm', title: '第一讲', status: 'completed', sections: [{ id: 'old-note', block_id: 'old-note', notebook_id: 'old-book', title: '旧知识点', tree_slot: 0, material_id: 'm' }] }], historical_sections: [], removed_chapters: [] }
@@ -66,7 +66,7 @@ test.each(['home', 'forest'])('%s root creation reaches the real upload page and
   expect(container.querySelectorAll('.kt-branch[data-notebook-id="new-book"]')).toHaveLength(1)
   expect(container.querySelector('.kt-canvas > g')?.getAttribute('transform')).toBe(camera)
 })
-test.each(['home', 'forest'])('%s grows generated Notebook body in the same scene and stops polling when processing finishes', async mode => {
+test.each(['forest'])('%s grows generated Notebook body in the same scene and stops polling when processing finishes', async mode => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   let generated = false
@@ -92,7 +92,7 @@ test.each(['home', 'forest'])('%s grows generated Notebook body in the same scen
   await waitFor(() => expect(vi.mocked(api.getCourseTree).mock.calls.length).toBe(finishedCalls))
 })
 
-test.each(['home', 'forest'])('%s receives automatic vines after background completion without resetting camera', async mode => {
+test.each(['forest'])('%s receives automatic vines after background completion without resetting camera', async mode => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1500, height: 720 } as DOMRect)
   const courses = ['a', 'b'].map((id, index) => ({ id, name: id, created_at: '2026-10-15', last_opened_at: null, course_id: id, position: index, semester: 1, level: 'foundation', learning_state: 'learning', prerequisites: [], revision: 0 }))

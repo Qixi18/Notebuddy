@@ -1,3 +1,4 @@
+import { MistakeBook } from '../features/assistant/MistakeBook'
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
@@ -14,7 +15,7 @@ import { NotebookBridgeProvider } from '../features/notebook-editor/NotebookBrid
 import { ConfirmDialog } from './ConfirmDialog'
 import { NotebookNavigationGuard } from '../features/notebook-workspace/NotebookNavigationGuard'
 import { useAssistantDockController } from '../features/assistant/useAssistantDockController'
-import { readStorage } from '../utils/safeStorage'
+import { readStorage, writeStorage } from '../utils/safeStorage'
 import type { SidebarNavId } from '../features/navigation/sidebarNav'
 import { AppSidebar } from './AppSidebar'
 import { AccountPage } from '../features/auth/AuthPages'
@@ -106,6 +107,22 @@ export function AppLayout() {
   const isAssistantPage = location.pathname.endsWith('/assistant')
   const isRecyclePage = location.pathname === '/recycle'
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readStorage('notebuddy.sidebar-collapsed') === 'true')
+  const readingRoute = /^\/(courses\/[^/]+\/notebooks\/[^/]+|notebooks\/unbound\/[^/]+)\/?$/.test(location.pathname)
+  const [readingOverride, setReadingOverride] = useState<{ path: string; collapsed: boolean }>()
+  const collapsed = readingRoute ? (readingOverride?.path === location.pathname ? readingOverride.collapsed : true) : sidebarCollapsed
+  function changeSidebar(value: boolean) {
+    if (readingRoute) setReadingOverride({ path: location.pathname, collapsed: value })
+    else { setSidebarCollapsed(value); writeStorage('notebuddy.sidebar-collapsed', String(value)) }
+  }
+  useEffect(() => { setReadingOverride(undefined) }, [location.pathname])
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  useEffect(() => { setMobileNavOpen(false) }, [location.pathname])
+  useEffect(() => {
+    if (!mobileNavOpen) return
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileNavOpen(false) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [mobileNavOpen])
   const [accountOpen, setAccountOpen] = useState(false)
   const [accountInitialSection, setAccountInitialSection] = useState<'menu' | 'settings'>('menu')
   const accountDraft = useRef({ dirty: false, saving: false })
@@ -129,8 +146,24 @@ export function AppLayout() {
     setAccountOpen(false)
     if (accountRoute) navigate('/', { replace: true })
   }
+  const [reviewCourse, setReviewCourse] = useState<string>()
+  const [reviewOpen, setReviewOpen] = useState(false)
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail || conversationCourseId || courses[0]?.id
+      if (courses.some(c => c.id === id)) { setReviewCourse(id); setReviewOpen(true) }
+      else navigate('/courses')
+    }
+    window.addEventListener('notebuddy:open-review', open)
+    return () => window.removeEventListener('notebuddy:open-review', open)
+  }, [conversationCourseId, courses, navigate])
   const [assistantNoCourseConfirm, setAssistantNoCourseConfirm] = useState(false)
   const dock = useAssistantDockController()
+  useEffect(() => {
+    const open = () => dock.setOpen(true)
+    window.addEventListener('notebuddy:open-assistant', open)
+    return () => window.removeEventListener('notebuddy:open-assistant', open)
+  }, [dock.setOpen])
   const wakeButton = useRef<HTMLButtonElement>(null)
   /* 答疑页本身就是完整助手，此处再挂一个紧凑抽屉纯属重复；回收站只做恢复/彻底删除，
      桌宠拿不到该页的课程或笔记上下文，故这两页不提供悬浮球与抽屉。
@@ -149,6 +182,7 @@ export function AppLayout() {
 
   function handleNav(id: SidebarNavId) {
     switch (id) {
+      case 'review': window.dispatchEvent(new CustomEvent('notebuddy:open-review')); return
       case 'home': navigateToPage('/'); return
       // 新建是命令而不是页面：跳课程页并让页面打开新建课程弹窗，不留在侧边栏高亮。
       case 'create': navigate('/courses', { state: { openCreateCourse: true } }); return
@@ -171,12 +205,14 @@ export function AppLayout() {
   return (
     <NotebookBridgeProvider>
     <div
-      className={`app-shell app-shell-garden${isHome ? ' app-shell-home' : isForest ? ' app-shell-forest' : ''}${showAssistantDock ? ' app-shell-with-assistant' : ''}${sidebarCollapsed ? ' app-shell-sidebar-collapsed' : ''}${dock.resizing ? ' app-shell-dock-resizing' : ''}`}
+      className={`app-shell ${mobileNavOpen ? ' mobile-nav-open' : ''} ${readingRoute ? ' reading-shell' : ''} app-shell-garden${isHome ? ' app-shell-home' : isForest ? ' app-shell-forest' : ''}${showAssistantDock ? ' app-shell-with-assistant' : ''}${collapsed ? ' app-shell-sidebar-collapsed' : ''}${dock.resizing ? ' app-shell-dock-resizing' : ''}`}
       /* 抽屉宽度只在这一处写进 CSS 变量，网格第三列引用它，拖拽即改一格变量 */
       style={{ '--dock-w': `${dock.width}px` } as CSSProperties}
     >
-      <AppSidebar collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed}
-        onNavigate={handleNav}
+      <button className="mobile-nav-trigger" type="button" aria-label={mobileNavOpen ? '关闭导航' : '打开导航'} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(v => !v)}>☰</button>
+      {mobileNavOpen && <button className="mobile-nav-backdrop" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)} />}
+      <AppSidebar collapsed={collapsed} onCollapsedChange={changeSidebar}
+        onNavigate={id => { setMobileNavOpen(false); handleNav(id) }}
         onPrefetch={preloadForSidebarNav}
         onCreateCourse={() => navigate('/courses', { state: { openCreateCourse: true } })}
         onCreateNote={() => navigate('/courses', { state: { openCreateNote: true } })} />
@@ -199,7 +235,7 @@ export function AppLayout() {
         notebookAction={dock.notebookAction}
         onNotebookActionConsumed={dock.clearNotebookAction}
       /></Suspense>}
-      {dockSupported && !dock.open && <button
+      {dockSupported && !readingRoute && !dock.open && <button
         ref={wakeButton}
         className="assistant-fab"
         type="button"
@@ -209,6 +245,14 @@ export function AppLayout() {
         <img className="assistant-fab-icon" src="/assets/pet/wake-portrait.png" alt="" width="54" height="54" draggable={false} />
         <span className="assistant-fab-label" aria-hidden="true">唤醒桌宠</span>
       </button>}
+      {reviewOpen && <div className="workspace-review-host">
+
+        <MistakeBook key={reviewCourse} open courseId={reviewCourse} courseName={courses.find(c => c.id === reviewCourse)?.name}
+          coursePicker={<label className="workspace-review-course">课程 <select value={reviewCourse} onChange={e => setReviewCourse(e.target.value)}>{courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+          onClose={() => setReviewOpen(false)}
+          onExplain={prompt => { setReviewOpen(false); if (reviewCourse) navigate(featurePath(reviewCourse, 'assistant'), { state: { initialDraft: prompt } }) }}
+          onRetry={prompt => { setReviewOpen(false); if (reviewCourse) navigate(featurePath(reviewCourse, 'assistant'), { state: { initialDraft: prompt } }) }} />
+      </div>}
       {accountVisible && <div className={`account-popup-backdrop${accountRoute ? ' is-route' : ''}`} onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : accountInitialSection} onClose={closeAccount} onDraftStateChange={updateAccountDraft} /></div>}
       {assistantNoCourseConfirm && <ConfirmDialog
         eyebrow="AI 答疑"

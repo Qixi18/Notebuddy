@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api } from '../src/api'
 import { WorkspaceProvider, type WorkspaceContextValue } from '../src/components/AppLayout'
-import { HomePage } from '../src/pages/HomePage'
+import { NotebookRootMenu } from '../src/features/notebook/NotebookRootMenu'
 
 vi.mock('../src/api', () => ({ api: {
   getNotebook: vi.fn(), getNotebookById: vi.fn(), getReadingPosition: vi.fn(), saveReadingPosition: vi.fn(),
@@ -35,8 +35,7 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 test('home root creates a named book then navigates to upload that book', async () => {
-  mount('/', <HomePage />)
-  fireEvent.click(await screen.findByRole('button', { name: '课程菜单：课程' }))
+  mount('/', <NotebookRootMenu courseId="c" courseName="课程" onClose={() => {}} />)
   const create = screen.getByRole('button', { name: '新建笔记本' }) as HTMLButtonElement
   await waitFor(() => expect(create.disabled).toBe(false))
   fireEvent.click(create)
@@ -45,8 +44,7 @@ test('home root creates a named book then navigates to upload that book', async 
   await waitFor(() => expect(screen.getByLabelText('位置').textContent).toBe('/courses/c/notebooks/new-book?upload=1'))
 })
 test('home root expands the chosen book rather than the default book', async () => {
-  mount('/', <HomePage />)
-  fireEvent.click(await screen.findByRole('button', { name: '课程菜单：课程' }))
+  mount('/', <NotebookRootMenu courseId="c" courseName="课程" onClose={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '扩充现有笔记本' }))
   fireEvent.change(await screen.findByLabelText('选择笔记本'), { target: { value: 'b2' } })
   fireEvent.click(screen.getByRole('button', { name: '上传到此本' }))

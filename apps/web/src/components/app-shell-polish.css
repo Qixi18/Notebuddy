@@ -84,3 +84,57 @@
     background: #20382f;
   }
 }
+
+.app-shell-sidebar-collapsed .app-sidebar .sidebar-footer .sidebar-link > span:last-child { display:none }
+.app-sidebar .sidebar-footer { margin-top:auto }
+.workspace-review-course { position:fixed; z-index:1001; top:15vh; left:50%; transform:translateX(-50%); background:#fffdf6; padding:8px; border-radius:8px }
+.notebook-document-top-actions .notebook-document-top-pill { white-space:nowrap }
+
+.app-shell-garden.app-shell-sidebar-collapsed .sidebar-footer { flex-direction:column; align-items:center; gap:6px; }
+.app-shell-garden.app-shell-sidebar-collapsed .sidebar-account-button { width:44px; height:44px; padding:3px; justify-content:center; }
+.app-shell-garden.app-shell-sidebar-collapsed .sidebar-account-label { display:none; }
+.app-shell-garden.app-shell-sidebar-collapsed .sidebar-account-avatar { flex:0 0 32px; width:32px; height:32px; }
+
+.app-shell-garden .sidebar-footer { display:flex; flex-direction:column; align-items:stretch; gap:6px; }
+.app-shell-garden .sidebar-footer .sidebar-link { width:100%; }
+
+.mobile-nav-trigger,.mobile-nav-backdrop { display:none }
+@media(max-width:760px) {
+  .app-shell-garden { display:block; }
+  .app-shell-garden .app-sidebar { display:none; }
+  .app-shell-garden.mobile-nav-open .app-sidebar { display:flex; position:fixed; inset:0 auto 0 0; width:min(260px, 80vw); height:100dvh; z-index:100; flex-direction:column; padding:14px; overflow:auto; }
+  .app-shell-garden.mobile-nav-open .sidebar-nav { display:flex; flex-direction:column; overflow:auto; }
+  .app-shell-garden.mobile-nav-open .sidebar-link { justify-content:flex-start; width:100%; }
+  .app-shell-garden.mobile-nav-open .sidebar-footer { display:flex; flex-direction:column; }
+  .mobile-nav-trigger { display:block; position:fixed; top:8px; left:8px; z-index:101; width:38px; height:38px; border:1px solid #b9cbb8; border-radius:8px; background:#f6f5eb; color:#254c38; }
+  .mobile-nav-backdrop { display:block; position:fixed; inset:0; background:#142a2080; border:0; z-index:99; }
+  .app-shell-garden .app-main { padding-top:52px; min-width:0; }
+}
+
+.app-shell-garden.reading-shell.app-shell-with-assistant { grid-template-columns:64px minmax(0,1fr); }
+.reading-shell.app-shell-with-assistant .assistant-dock { position:fixed; right:0; top:0; bottom:0; width:min(var(--dock-w,340px),92vw); z-index:110; box-shadow:-10px 0 28px #203c3020; }
+.reading-shell.app-shell-with-assistant .has-source-split > .document-source-dialog { visibility:hidden; pointer-events:none; }
+.reading-shell.app-shell-with-assistant .has-source-split > .source-split-handle { visibility:hidden; }
+.reading-shell.app-shell-with-assistant .has-source-split { grid-template-columns:minmax(0,1fr) !important; }
+
+.reading-shell.app-shell-with-assistant .has-source-split > .document-source-split-dock { visibility:hidden; pointer-events:none; }
+@media(max-width:760px) {
+  .app-shell.app-shell-garden .app-sidebar { display:none !important; }
+  .app-shell.app-shell-garden.mobile-nav-open .app-sidebar { display:flex !important; position:fixed !important; inset:0 auto 0 0 !important; width:min(260px,80vw) !important; height:100dvh !important; z-index:100 !important; flex-direction:column !important; overflow:auto; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-nav { display:flex !important; flex-direction:column !important; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-footer { display:flex !important; flex-direction:column !important; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-link { width:100%; justify-content:flex-start; }
+}
+
+@media(max-width:760px) {
+  .app-shell.app-shell-garden.mobile-nav-open .app-sidebar { padding:16px !important; align-items:stretch !important; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-header { display:flex !important; min-height:44px; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-nav { align-items:stretch; gap:4px; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-link { display:flex !important; flex-direction:row !important; align-items:center; justify-content:flex-start !important; padding:8px 12px !important; gap:12px !important; min-height:42px; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-link > span:last-child { display:inline !important; }
+  .app-shell.app-shell-garden.mobile-nav-open .sidebar-account-label { display:block !important; }
+  .mobile-nav-open .mobile-nav-trigger { left:min(212px, 65vw); }
+  .notebook-document-topbar { padding-left:52px !important; }
+}
+.reading-shell.app-shell-with-assistant .has-source-split > .document-source-split-dock,
+.reading-shell.app-shell-with-assistant .has-source-split > .source-split-handle { display:none; }

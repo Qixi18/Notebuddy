@@ -5,7 +5,7 @@ import { useAccountAvatar } from '../features/auth/avatarStore'
 
 import { readSidebarQuote } from '../features/navigation/sidebarQuote'
 import { footerNavItems, primaryNavItems, resolveActiveNav, type SidebarNavId } from '../features/navigation/sidebarNav'
-import { readStorage, writeStorage } from '../utils/safeStorage'
+
 import './app-shell-polish.css'
 
 function SidebarIcon({ id, fallback }: { id: SidebarNavId; fallback: string }) {
@@ -32,6 +32,7 @@ export function AppSidebar({
   const location = useLocation()
   const activeNav = resolveActiveNav(location.pathname)
   const [session, setSession] = useState<AuthSession | null>(null)
+  const [failedAvatar, setFailedAvatar] = useState<string | null>(null)
   const accountAvatar = useAccountAvatar(session?.user.isAnonymous ? null : session?.user.id)
   useEffect(() => {
     let active = true
@@ -44,7 +45,7 @@ export function AppSidebar({
   const [createOpen, setCreateOpen] = useState(false)
   const createAreaRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => { writeStorage('notebuddy.sidebar-collapsed', String(collapsed)) }, [collapsed])
+
   useEffect(() => {
     const refreshQuote = () => setQuote(readSidebarQuote())
     window.addEventListener('notebuddy-settings-changed', refreshQuote)
@@ -92,7 +93,7 @@ export function AppSidebar({
       <nav className="sidebar-nav" aria-label="主导航">
         {primaryNavItems.map((item) => (
           <button className={`sidebar-link ${activeNav === item.id ? 'sidebar-link-active' : ''}`} key={item.id}
-            type="button" aria-current={activeNav === item.id ? 'page' : undefined}
+            type="button" aria-label={item.label} aria-current={activeNav === item.id ? 'page' : undefined}
             title={collapsed ? item.label : undefined}
             onPointerEnter={() => onPrefetch?.(item.id)}
             onFocus={() => onPrefetch?.(item.id)}
@@ -104,9 +105,10 @@ export function AppSidebar({
       </nav>
       {!collapsed && <p className="home-sidebar-quote">{quote}</p>}
       <div className="sidebar-footer">
-        {footerNavItems.map((item) => (
+        {footerNavItems.filter(item => item.id !== 'account').map(item => <button key={item.id} className="sidebar-link" type="button" title={item.label} aria-current={activeNav === item.id ? 'page' : undefined} onClick={() => onNavigate(item.id)}><span className="sidebar-link-icon"><SidebarIcon id={item.id} fallback={item.icon} /></span><span>{item.label}</span></button>)}
+        {footerNavItems.filter(item => item.id === 'account').map((item) => (
           <button className="sidebar-settings-button sidebar-account-button" key={item.id} type="button" onClick={() => onNavigate(item.id)} aria-label={`打开${item.label}`}>
-            <span className="sidebar-account-avatar" aria-hidden="true">{accountAvatar && <img src={accountAvatar} alt="" />}{!accountAvatar && (session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()}</span><span className="sidebar-settings-label sidebar-account-label"><strong>{session?.user.name || '账户'}</strong><small>{session?.user.isAnonymous ? '访客账户' : '个人账户'}</small></span>
+            <span className="sidebar-account-avatar" aria-hidden="true">{accountAvatar && failedAvatar !== accountAvatar && <img src={accountAvatar} alt="" onError={() => setFailedAvatar(accountAvatar)} />}{(!accountAvatar || failedAvatar === accountAvatar) && (session?.user.name?.trim() || '访').slice(0, 1).toUpperCase()}</span><span className="sidebar-settings-label sidebar-account-label"><strong>{session?.user.name || '账户'}</strong><small>{session?.user.isAnonymous ? '访客账户' : '个人账户'}</small></span>
           </button>
         ))}
       </div>

@@ -22,7 +22,8 @@ const TAB_LABELS: Record<ReviewTab, string> = {
   contrast: `易混概念`,
 }
 
-export function MistakeBook({ open, courseId, courseName, onClose, onExplain, onRetry }: {
+export function MistakeBook({ open, courseId, courseName, onClose, onExplain, onRetry, coursePicker }: {
+  coursePicker?: React.ReactNode
   open: boolean
   courseId?: string
   courseName?: string
@@ -216,7 +217,7 @@ export function MistakeBook({ open, courseId, courseName, onClose, onExplain, on
         <header className="mistake-head">
           <div>
             <h3>复习</h3>
-            <p className="mistake-sub">{courseName ?? '本课程'}</p>
+            <div className="mistake-sub">{coursePicker ?? courseName ?? '本课程'}</div>
           </div>
           <button type="button" className="ghost-button" onClick={onClose}>关闭</button>
         </header>

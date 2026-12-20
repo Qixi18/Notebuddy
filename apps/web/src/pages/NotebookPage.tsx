@@ -1,3 +1,5 @@
+import { SourceSplitHandle } from '../features/notebook-workspace/SourceSplitHandle'
+import { recordRecentNotebook } from '../features/workspace/recentNotebooks'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
@@ -100,7 +102,7 @@ function NotebookPageBody() {
   const resourcesToggle = useRef<HTMLButtonElement>(null)
   const [directoryOpen, setDirectoryOpen] = useState(true)
   const [sidebarFocus, setSidebarFocus] = useState<'all' | 'directory' | 'materials'>('directory')
-  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(() => window.matchMedia?.('(max-width: 760px)').matches ?? false)
+  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(() => Boolean(searchParams.get('asset')) || (window.matchMedia?.('(max-width: 760px)').matches ?? false))
   const [activeBlockId, setActiveBlockId] = useState<string>()
   const [sourceBlockId, setSourceBlockId] = useState<string>()
   const [sourcePreviewMode, setSourcePreviewMode] = useState<'split' | 'modal'>('split')
@@ -482,6 +484,20 @@ function NotebookPageBody() {
   const hasReadySources = bookMaterials.some((item) => item.status === 'completed' && Boolean(item.asset_id))
     || assetResources.some((item) => item.role === 'source_material' && item.state === 'ready')
 
+  useEffect(() => {
+    if (loaded && editorReady && notebookId) recordRecentNotebook(notebookId, courseId)
+  }, [loaded, editorReady, notebookId, courseId])
+  const [sourceTab, setSourceTab] = useState<'source' | 'note'>('source')
+  const previousDirectory = useRef<boolean | undefined>(undefined)
+  useEffect(() => {
+    if (showSplitSourcePreview) {
+      if (previousDirectory.current === undefined) previousDirectory.current = leftPanelCollapsed
+      setLeftPanelCollapsed(true)
+    } else if (previousDirectory.current !== undefined) {
+      setLeftPanelCollapsed(previousDirectory.current)
+      previousDirectory.current = undefined
+    }
+  }, [showSplitSourcePreview])
   return <div className="notebook-document-page">
     <header className="notebook-document-topbar">
       <Link className="notebook-document-back" to={back.path} aria-label={`返回${back.title}`}>← <span>{back.title}</span></Link>
@@ -496,6 +512,9 @@ function NotebookPageBody() {
       <strong className="notebook-document-top-title" title={outline?.title}>{outline?.title ?? '正在读取笔记…'}</strong>
 
       <div className="notebook-document-top-actions">
+        <button type="button" className="notebook-document-top-pill" aria-expanded={!leftPanelCollapsed} onClick={() => setLeftPanelCollapsed(v => !v)}>目录</button>
+        {showSplitSourcePreview && <button type="button" className="notebook-document-top-pill source-mobile-toggle" onClick={() => setSourceTab(v => v === 'source' ? 'note' : 'source')}>{sourceTab === 'source' ? '查看笔记' : '查看原文'}</button>}
+        <button type="button" className="notebook-document-top-pill" onClick={() => window.dispatchEvent(new CustomEvent('notebuddy:open-assistant'))}>问助教</button>
         <span className={`notebook-document-save-status notebook-document-save-${displaySaveState}`} role="status" aria-live="polite">
           <span aria-hidden="true" />{saveLabel}
         </span>
@@ -566,7 +585,7 @@ function NotebookPageBody() {
       </div>
     )}
 
-    <div className={`notebook-document-workspace${leftPanelCollapsed ? ' is-left-panel-collapsed' : ''}${showSplitSourcePreview ? ' has-source-split' : ''}`}>
+    <div className={`notebook-document-workspace${leftPanelCollapsed ? ' is-left-panel-collapsed' : ''}${showSplitSourcePreview ? ' has-source-split' : ''}${sourceTab === 'note' ? ' source-show-note' : ''}`}>
       <aside className="notebook-document-sidebar" aria-label="资料与目录">
         <div className="notebook-document-sidebar-heading">
           <span>资料与目录</span>
@@ -859,6 +878,7 @@ function NotebookPageBody() {
         </article>}
       </main>
 
+      {showSplitSourcePreview && <SourceSplitHandle />}
       {showSplitSourcePreview && activeLinkedAsset && (
         <DocumentSourcePreview
           key={`${activeLinkedAsset.id}:${linkedRunId ?? ''}:${linkedAssetPage}`}

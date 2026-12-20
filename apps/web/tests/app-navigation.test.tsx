@@ -102,7 +102,7 @@ test('侧栏「答疑桌宠」落到最近会话课程，与悬浮坞课程落�
     conversationCourseId: 'c-visited',
   })
 
-  fireEvent.click(screen.getByRole('button', { name: '答疑桌宠' }))
+  fireEvent.click(screen.getByRole('button', { name: 'AI 助教' }))
   expect(await screen.findByText('答疑页面')).toBeTruthy()
   await waitFor(() => expect(router.state.location.pathname).toBe('/courses/c-visited/assistant'))
 })
@@ -110,7 +110,7 @@ test('侧栏「答疑桌宠」落到最近会话课程，与悬浮坞课程落�
 test('无课程时点侧栏「答疑桌宠」先确认，确认后才跳课程页', async () => {
   const { router } = renderWorkspace('/forest', false, { courses: [] })
 
-  fireEvent.click(screen.getByRole('button', { name: '答疑桌宠' }))
+  fireEvent.click(screen.getByRole('button', { name: 'AI 助教' }))
   expect(await screen.findByRole('heading', { name: '暂无课程' })).toBeTruthy()
   expect(router.state.location.pathname).toBe('/forest')
 

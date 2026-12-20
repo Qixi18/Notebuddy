@@ -155,6 +155,13 @@ export function AssistantPage() {
 
   useEffect(() => { void api.getWebSearchStatus().then(setWebStatus).catch(() => setWebStatus({ configured: false, status: 'unavailable' })) }, [])
 
+  useEffect(() => {
+    const state = location.state as { initialDraft?: unknown } | null
+    if (typeof state?.initialDraft !== 'string') return
+    setDraft(current => current || state.initialDraft as string)
+    navigate(location.pathname + location.search, { replace: true, state: null })
+  }, [location.key, location.pathname, location.search, location.state, navigate])
+
   /* 首页「问 AI」带来的问题：等会话就绪后走同一条落库链路 */
   useEffect(() => {
     const state = location.state as { initialQuestion?: unknown } | null

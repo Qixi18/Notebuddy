@@ -676,3 +676,14 @@
   .course-notes-toolbar { grid-template-columns: minmax(0,1fr); }
   .course-notes-view,.course-notes-create { grid-column: auto; }
 }
+
+.course-notes-groups.is-list-view { width:100%; max-width:1100px; }
+.course-notes-groups.is-list-view .course-note-card-unbound.course-note-card-menuable { border-radius:8px; border-color:#dce2d8; padding:8px 16px; min-height:54px; background:#fffdf6; }
+.course-notes-groups.is-list-view .course-note-card-footer { flex:0 0 175px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.course-notes-groups.is-list-view .course-note-card strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.course-notes-create button[hidden] { display:none }
+@media(max-width:600px) { .course-notes-groups.is-list-view .course-note-card-footer { flex:0 0 auto; } }
+
+.course-create-options { position:absolute; right:0; top:100%; z-index:15; display:flex; flex-direction:column; gap:4px; padding:8px; background:#fffdf6; border:1px solid #d7ded2; border-radius:10px; box-shadow:0 8px 24px #203c3020; min-width:160px }
+.course-create-options button { text-align:left; white-space:nowrap }
+.course-capacity[hidden] { display:none }

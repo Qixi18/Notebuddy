@@ -3134,3 +3134,43 @@
   .notebook-document-workspace.is-left-panel-collapsed .notebook-document-sidebar-heading > span { display: inline; }
   .notebook-document-workspace.is-left-panel-collapsed .notebook-document-sidebar-heading button { width: 44px; height: 36px; }
 }
+
+/* Reading space is shared by the note and its source. */
+.notebook-document-workspace.has-source-split.is-left-panel-collapsed {
+  grid-template-columns: minmax(0, var(--note-split, 50%)) 8px minmax(0, 1fr);
+}
+.notebook-document-workspace.has-source-split.is-left-panel-collapsed > .notebook-document-sidebar { display:none }
+.source-split-handle { cursor:col-resize; touch-action:none; background:#e0e5d9; position:relative; }
+.source-split-handle::after { content:''; position:absolute; inset:calc(50% - 18px) 3px; background:#78917d; border-radius:4px; }
+.source-split-handle:focus-visible { outline:2px solid #35664a; outline-offset:-2px; }
+@container note-page (max-width: 880px) {
+  .notebook-document-workspace.has-source-split.is-left-panel-collapsed { grid-template-columns:minmax(0, 1fr); }
+  .notebook-document-workspace.has-source-split > .source-split-handle { display:none; }
+  .notebook-document-workspace.has-source-split > main { display:none; }
+  .notebook-document-workspace.has-source-split .document-source-dialog { min-width:0; width:100%; }
+}
+
+.source-mobile-toggle { display:none }
+@container note-page (max-width: 880px) {
+  .source-mobile-toggle { display:inline-flex }
+  .notebook-document-workspace.has-source-split.source-show-note > main { display:block }
+  .notebook-document-workspace.has-source-split.source-show-note > .document-source-dialog { display:none }
+}
+
+.notebook-document-workspace.has-source-split { position:relative; display:grid; grid-template-columns:minmax(0,var(--note-split,50%)) 8px minmax(0,1fr); }
+.notebook-document-workspace.has-source-split > main { grid-column:1; min-width:0; }
+.notebook-document-workspace.has-source-split > .source-split-handle { grid-column:2; grid-row:1; }
+.notebook-document-workspace.has-source-split > .document-source-dialog { grid-column:3; grid-row:1; min-width:0; }
+.notebook-document-workspace.has-source-split:not(.is-left-panel-collapsed) > .notebook-document-sidebar { position:absolute; top:0; left:0; width:min(280px,80%); z-index:5; max-height:75vh; overflow:auto; box-shadow:0 8px 24px #203c3020; }
+@container note-page (max-width: 880px) {
+  .notebook-document-workspace.has-source-split { grid-template-columns:minmax(0,1fr); }
+  .notebook-document-workspace.has-source-split > .document-source-dialog { grid-column:1; grid-row:1; }
+}
+
+.notebook-document-workspace.has-source-split > .document-source-split-dock { grid-column:3; grid-row:1; min-width:0; min-height:0; overflow:hidden; }
+@container note-page (max-width: 880px) {
+  .notebook-document-workspace.has-source-split > .document-source-split-dock { grid-column:1; grid-row:1; }
+  .notebook-document-workspace.has-source-split.source-show-note > .document-source-split-dock { display:none; }
+}
+
+.notebook-document-page { container-type:inline-size; container-name:note-page; }

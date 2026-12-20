@@ -55,10 +55,10 @@ test('知识森林路由高亮森林而不是首页', () => {
 test('课程内页面归属课程，答疑页归属答疑桌宠', () => {
   renderSidebar('/courses/c1/notebook')
   expect(screen.getByRole('button', { name: '课程' }).getAttribute('aria-current')).toBe('page')
-  expect(screen.getByRole('button', { name: '答疑桌宠' }).getAttribute('aria-current')).toBeNull()
+  expect(screen.getByRole('button', { name: 'AI 助教' }).getAttribute('aria-current')).toBeNull()
   cleanup()
   renderSidebar('/courses/c1/assistant')
-  expect(screen.getByRole('button', { name: '答疑桌宠' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('button', { name: 'AI 助教' }).getAttribute('aria-current')).toBe('page')
   expect(screen.getByRole('button', { name: '课程' }).getAttribute('aria-current')).toBeNull()
 })
 
@@ -94,7 +94,7 @@ test('页面切换保留同一侧栏和布局，森林菜单仍能返回全景',
 
 test('答疑桌宠进入当前课程的答疑页', () => {
   const router = renderSidebar('/')
-  fireEvent.click(screen.getByRole('button', { name: '答疑桌宠' }))
+  fireEvent.click(screen.getByRole('button', { name: 'AI 助教' }))
   expect(router.state.location.pathname).toBe('/courses/c1/assistant')
 })
 
@@ -116,12 +116,12 @@ test('新建笔记快捷入口传递正确操作', () => {
   expect(router.state.location.state).toEqual({ openCreateNote: true })
 })
 
-test('侧边栏页脚仅显示账户，本地状态说明已移除', () => {
+test('侧边栏页脚显示回收站与账户', () => {
   renderSidebar('/')
   const footer = document.querySelector('.sidebar-footer')
   expect(footer).toBeTruthy()
   expect(footer?.querySelector('.local-status-dot')).toBeNull()
-  expect(footer?.querySelectorAll('button').length).toBe(1)
+  expect(footer?.querySelectorAll('button').length).toBe(2)
   expect(footer?.textContent).toContain('账户')
   expect(footer?.textContent).not.toContain('⚙设置')
   expect(document.body.textContent).not.toContain('本地学习空间')

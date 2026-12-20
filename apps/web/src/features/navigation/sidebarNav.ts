@@ -1,4 +1,5 @@
 export type SidebarNavId =
+  | 'review'
   | 'home'
   | 'create'
   | 'courses'
@@ -18,14 +19,15 @@ export type SidebarNavItem = {
 export const primaryNavItems: SidebarNavItem[] = [
   { id: 'home', label: '首页', icon: '⌂' },
   { id: 'courses', label: '课程', icon: '▦' },
+  { id: 'review', label: '复习', icon: '◷' },
   { id: 'forest', label: '知识森林', icon: 'forest' },
-  { id: 'assistant', label: '答疑桌宠', icon: '✧' },
+  { id: 'assistant', label: 'AI 助教', icon: '✧' },
   { id: 'ai-canvas', label: 'AI 画布', icon: '◇' },
-  { id: 'recycle', label: '回收站', icon: 'recycle' },
 ]
 
 /** 底部固定区：与主导航用分隔线隔开。 */
 export const footerNavItems: SidebarNavItem[] = [
+  { id: 'recycle', label: '回收站', icon: 'recycle' },
   { id: 'account', label: '账户', icon: '◎' },
 ]
 
@@ -40,6 +42,7 @@ export function resolveActiveNav(pathname: string): SidebarNavId | undefined {
   if (pathname === '/ai-canvas') return 'ai-canvas'
   if (pathname === '/account') return 'account'
   if (pathname.endsWith('/assistant')) return 'assistant'
+  if (pathname.startsWith('/notebooks/unbound/')) return 'courses'
   if (pathname === '/courses' || pathname.startsWith('/courses/')) return 'courses'
   return undefined
 }
