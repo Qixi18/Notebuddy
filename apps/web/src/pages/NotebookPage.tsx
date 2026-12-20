@@ -1,4 +1,5 @@
 import { SourceSplitHandle } from '../features/notebook-workspace/SourceSplitHandle'
+import { trackReading } from '../features/workspace/studyTime'
 import { recordRecentNotebook } from '../features/workspace/recentNotebooks'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
@@ -485,7 +486,10 @@ function NotebookPageBody() {
     || assetResources.some((item) => item.role === 'source_material' && item.state === 'ready')
 
   useEffect(() => {
-    if (loaded && editorReady && notebookId) recordRecentNotebook(notebookId, courseId)
+    if (loaded && editorReady && notebookId) {
+      recordRecentNotebook(notebookId, courseId)
+      return trackReading()
+    }
   }, [loaded, editorReady, notebookId, courseId])
   const [sourceTab, setSourceTab] = useState<'source' | 'note'>('source')
   const previousDirectory = useRef<boolean | undefined>(undefined)

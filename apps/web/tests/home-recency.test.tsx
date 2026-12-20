@@ -15,7 +15,7 @@ afterEach(() => { cleanup(); localStorage.clear(); setExpectedUserId(undefined) 
 function mount() { return render(<MemoryRouter><WorkspaceProvider value={{courses:[course],coursesLoading:false} as unknown as WorkspaceContextValue}><HomePage /></WorkspaceProvider></MemoryRouter>) }
 test('首页展示真实最近打开的笔记和课程', async () => {
   setExpectedUserId('u'); recordRecentNotebook('b','c'); mount()
-  expect(await screen.findByText('最近打开')).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: /最近打开的笔记/ })).toBeTruthy()
   expect(screen.getByRole('link',{name:/继续阅读/ }).getAttribute('href')).toBe('/courses/c/notebooks/b')
   expect(await screen.findByText('管理在学课程 →')).toBeTruthy()
 })

@@ -158,9 +158,14 @@ export function AppLayout() {
     return () => window.removeEventListener('notebuddy:open-review', open)
   }, [conversationCourseId, courses, navigate])
   const [assistantNoCourseConfirm, setAssistantNoCourseConfirm] = useState(false)
+  const [question,setQuestion]=useState('')
   const dock = useAssistantDockController()
   useEffect(() => {
-    const open = () => dock.setOpen(true)
+    const open = (event:Event) => {
+      const text=(event as CustomEvent).detail
+      setQuestion(typeof text==='string'?text:'')
+      dock.setOpen(true)
+    }
     window.addEventListener('notebuddy:open-assistant', open)
     return () => window.removeEventListener('notebuddy:open-assistant', open)
   }, [dock.setOpen])
@@ -229,9 +234,9 @@ export function AppLayout() {
       {showAssistantDock && <Suspense fallback={null}><AssistantDock
         width={dock.width}
         onWidthChange={dock.setWidth}
-        onClose={closeAssistantDock}
+        onClose={()=>{setQuestion('');closeAssistantDock()}}
         onResizeStateChange={dock.setResizing}
-        draftCache={dock.drafts}
+        draftCache={dock.drafts} question={question} onQuestionUsed={()=>setQuestion('')}
         notebookAction={dock.notebookAction}
         onNotebookActionConsumed={dock.clearNotebookAction}
       /></Suspense>}

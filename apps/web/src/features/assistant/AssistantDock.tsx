@@ -34,6 +34,8 @@ type AssistantDockProps = {
   onClose: () => void
   /** 拖拽期间通知外壳关掉过渡并禁用选中，避免宽度落后鼠标 */
   onResizeStateChange: (resizing: boolean) => void
+  question?: string
+  onQuestionUsed?: () => void
   draftCache?: Map<string, string>
   /** 笔记页选区工具条请求的快捷动作；消费后由外壳清空 */
   notebookAction?: AIAction | null
@@ -51,7 +53,7 @@ type AssistantDockProps = {
  *   · 检索显性化：回答后附来源清单，可跳回课件；
  *   · Notebook 编辑建议（ADR-0007）：待审建议在本坞展示，采纳经 CAS 写入并回灌编辑器。
  */
-export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChange, draftCache, notebookAction, onNotebookActionConsumed }: AssistantDockProps) {
+export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChange, draftCache, question, onQuestionUsed, notebookAction, onNotebookActionConsumed }: AssistantDockProps) {
   const {
     courseId,
     courses,
@@ -112,6 +114,14 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
     await conversation.setPermissionMode(next)
   }
 
+  const usedQuestion=useRef('')
+  useEffect(()=>{
+    if(!question){usedQuestion.current='';return}
+    if(!canCompose||usedQuestion.current===question)return
+    usedQuestion.current=question
+    setDraft(draft?draft+'\n'+question:question)
+    onQuestionUsed?.()
+  },[question,canCompose,draftKey,draft,onQuestionUsed])
   function setDraft(value: string) {
     if (value) drafts.set(draftKey, value)
     else drafts.delete(draftKey)
