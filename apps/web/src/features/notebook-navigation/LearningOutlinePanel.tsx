@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import katex from 'katex'
+import { notebookKatexOptions, unwrapMathLatex } from '../notebook-editor/legacyMath'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { JSONContent } from '@tiptap/core'
 
 export type IndexTab = 'sections' | 'formulas' | 'examples' | 'highlights'
@@ -10,6 +12,7 @@ export interface LearningIndexItem {
   level: number
   kind: IndexTab
   parentId?: string
+  preview?: JSONContent[]
 }
 
 function plainText(node: JSONContent | undefined): string {
@@ -30,6 +33,7 @@ export function extractLearningIndex(doc: JSONContent | undefined): Record<Index
   const nodes = doc?.content ?? []
   let currentH1Id: string | undefined
   let currentSectionTitle = ''
+  let nearestHeading = ''
 
   for (const node of nodes) {
     const blockId = typeof node.attrs?.blockId === 'string' ? node.attrs.blockId : ''
@@ -38,6 +42,7 @@ export function extractLearningIndex(doc: JSONContent | undefined): Record<Index
     if (node.type === 'heading') {
       const level = Number(node.attrs?.level ?? 1)
       const label = plainText(node).trim() || '未命名标题'
+      nearestHeading = label
       if (level === 1 || !currentSectionTitle) currentSectionTitle = label
       if (level === 1) {
         currentH1Id = blockId
@@ -54,20 +59,24 @@ export function extractLearningIndex(doc: JSONContent | undefined): Record<Index
       if (latex) {
         formulas.push({
           id: blockId,
-          label: latex.length > 64 ? `${latex.slice(0, 64)}…` : latex,
+          label: latex,
           subtitle: currentSectionTitle || undefined,
           level: 1,
           kind: 'formulas',
         })
       }
     } else if (node.type === 'paragraph' && /^例(?:题|\s*\d+)/.test(plainText(node).trim())) {
-      examples.push({id:blockId, label:plainText(node).trim(), subtitle:currentSectionTitle, level:1, kind:'examples'})
+      examples.push({id:blockId, label:plainText(node).trim(), preview:node.content, subtitle:nearestHeading, level:1, kind:'examples'})
     } else if (node.type === 'example') {
-      const title = String(node.attrs?.title ?? '例题').trim()
+      const title = String(node.attrs?.title || '例题').trim()
+      const first = node.content?.[0]
+      const detail = plainText(first).trim()
+      const showDetail = !!detail && /^例(?:题|\s*\d+(?:\.\d+)*)?[：:]?$/.test(title)
       examples.push({
         id: blockId,
-        label: title,
-        subtitle: currentSectionTitle || undefined,
+        label: showDetail ? title + ' ' + detail : title,
+        ...(showDetail ? {preview:[{type:'text',text:title + ' '}, ...(first?.content ?? [])]} : {}),
+        subtitle: nearestHeading || undefined,
         level: 1,
         kind: 'examples',
       })
@@ -83,8 +92,9 @@ export function extractLearningIndex(doc: JSONContent | undefined): Record<Index
       }
       highlights.push({
         id: blockId,
-        label: title,
-        subtitle: [prefixMap[tone] ?? '提示', currentSectionTitle].filter(Boolean).join(' · '),
+        label: plainText(node.content?.[0]).trim() || title,
+        preview: node.content?.[0]?.content,
+        subtitle: [title || prefixMap[tone] || '提示', nearestHeading].filter(Boolean).join(' · '),
         level: 1,
         kind: 'highlights',
       })
@@ -92,6 +102,51 @@ export function extractLearningIndex(doc: JSONContent | undefined): Record<Index
   }
 
   return { sections, formulas, examples, highlights }
+}
+
+
+const MathPreview = memo(function MathPreview({ source, display = false }: { source:string; display?:boolean }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const row = ref.current
+    const box = row?.parentElement
+    if (!display || !row || !box || typeof ResizeObserver === 'undefined') return
+    const fit = () => {
+      row.style.zoom = '1'
+      const ratio = box.clientWidth / Math.max(1, row.scrollWidth)
+      row.style.zoom = String(Math.max(.76, Math.min(1, ratio)))
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [source, display])
+  const latex = unwrapMathLatex(source)
+  // Keep the number in normal flow so it never overlaps the expression.
+  const tag = display ? /\\tag\{([0-9A-Za-z.:-]+)\}\s*$/.exec(latex) : null
+  try {
+    const html = katex.renderToString(tag ? latex.slice(0,tag.index) : latex, {
+      ...notebookKatexOptions, displayMode:display, maxSize:12, maxExpand:1000,
+    })
+    return <span ref={ref} className={display ? 'nb-index-equation' : 'nb-index-inline'}>
+      <span dangerouslySetInnerHTML={{__html:html}} />
+      {tag && <span className="nb-index-tag">({tag[1]})</span>}
+    </span>
+  } catch {
+    return <span className="nb-index-invalid" title={latex}>公式暂无法显示</span>
+  }
+})
+
+function richText(text:string) {
+  return text.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\(.+?\\\)|\\\[.+?\\\]|\\[a-zA-Z]+[^一-龥，。；：、！？\n$]*)/g)
+    .map((part,i) => i%2 ? <MathPreview key={i} source={part}/> : part)
+}
+
+function indexLabel(item: LearningIndexItem) {
+  if (item.kind === 'formulas') return <MathPreview display source={item.label}/>
+  if (!item.preview?.length) return richText(item.label)
+  return item.preview.map((part,i) => part.type === 'inlineMath' || part.type === 'blockMath'
+    ? <MathPreview key={i} source={plainText(part)}/> : richText(plainText(part)))
 }
 
 export function LearningOutlinePanel({
@@ -244,8 +299,8 @@ export function LearningOutlinePanel({
                   onClick={() => handleJump(item.id)}
                   title={item.label}
                 >
-                  <span className="nb-learning-nav-label">{item.label}</span>
-                  {item.subtitle && <small className="nb-learning-nav-sub">{item.subtitle}</small>}
+                  <span className={item.kind === 'formulas' ? 'nb-index-scroll' : 'nb-learning-nav-label'}>{indexLabel(item)}</span>
+                  {item.subtitle && <small className="nb-learning-nav-sub">{richText(item.subtitle)}</small>}
                 </button>
               </li>
             )

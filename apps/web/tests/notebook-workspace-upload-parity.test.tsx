@@ -82,6 +82,7 @@ test('课程 Notebook 的资料上传走课程资料控件，并带上当前 not
 test('未分类 Notebook 使用资料与生成面板，不复用课程资料上传入口', async () => {
   mount('/notebooks/unbound/solo')
   await screen.findByRole('textbox', { name: '笔记名称' })
+  fireEvent.click(screen.getByRole('button', { name: /^资料( \d+)?$/ }))
   // 未分类走独立的 SourceUploadPanel（自己带 AI 生成状态），不出现课程资料上传控件
   expect(screen.queryByLabelText('选择课程资料')).toBeNull()
   expect(screen.getByLabelText('学习资料与生成状态')).toBeTruthy()
@@ -116,6 +117,8 @@ test('两类 Notebook 都能上传图片资料（入口不同、能力一致）'
   mount('/notebooks/unbound/solo')
   await screen.findByRole('textbox', { name: '笔记名称' })
   // 未分类 Notebook：资料与生成面板同一入口，接受 pdf/pptx/docx/png/jpg
+  expect(screen.queryByRole('button', {name:'上传资料'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:/^资料( \d+)?$/}))
   const panel = screen.getByLabelText('学习资料与生成状态')
   expect(panel.textContent).toContain('支持 PDF / PPTX / DOCX / PNG / JPG')
   expect(screen.getByRole('button', { name: '上传资料' })).toBeTruthy()

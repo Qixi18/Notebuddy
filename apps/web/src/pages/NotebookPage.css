@@ -3745,3 +3745,27 @@
   .notebook-document-topbar .notebook-document-top-pill { padding-inline:6px; font-size:12px }
   .notebook-document-topbar .notebook-mode-switch .notebook-document-top-pill { padding-inline:8px }
 }
+
+/* Desktop notebook: the index owns the rail until the user opens materials. */
+.nb-source-tools[hidden],.notebook-document-workspace.is-left-panel-collapsed .nb-source-tools { display:none }
+.nb-learning-nav-list { overflow-x:hidden }
+.nb-learning-nav-item .nb-learning-nav-link { flex:1 1 0; min-width:0; width:100% }
+.nb-index-scroll { width:100%; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; scrollbar-color:#bdcbbf transparent }
+.nb-index-equation { display:flex; align-items:center; gap:12px; width:max-content; min-width:100%; padding:5px 0; font-size:14px; color:#203e30 }
+.nb-index-equation .katex-display { margin:0 }
+.nb-index-equation .katex-display > .katex { text-align:left }
+.nb-index-tag { margin-left:auto; font-size:12px; color:#597361 }
+.nb-index-inline .katex { font-size:1.04em }
+.nb-index-invalid { font-weight:400; font-size:12px; color:#87583b }
+.nb-learning-nav-link:has(.nb-index-scroll) .nb-learning-nav-sub { font-weight:400 }
+.nb-learning-nav-link:has(.nb-index-inline) .nb-learning-nav-label { line-height:1.85 }
+@media (min-width: 1081px) {
+  .notebook-document-topbar .notebook-document-history-actions { height:36px; box-sizing:border-box; background:#edf1ea; border-radius:10px }
+  .notebook-document-history-actions button:disabled { opacity:.42; cursor:default; background:transparent }
+  .notebook-document-topbar .notebook-mode-switch .notebook-document-top-pill { min-width:52px; padding-inline:10px }
+  .notebook-document-topbar .notebook-mode-switch .notebook-document-top-pill:focus-visible { outline-offset:-3px; outline:2px solid currentColor }
+  .notebook-document-topbar .notebook-document-top-actions { flex-shrink:0 }
+  .notebook-document-sidebar-directory.is-expanded-focus { flex:1 1 0; min-height:0 }
+}
+
+.notebook-mode-switch .notebook-document-top-pill { transition:none; justify-content:center }

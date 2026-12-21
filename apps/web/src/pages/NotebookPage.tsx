@@ -580,38 +580,21 @@ function NotebookPageBody() {
           setLeftPanelCollapsed(v => !v)
         }}>目录</button>
         <div className="notebook-mode-switch" role="group" aria-label="阅读与编辑模式">
-          <button
-            type="button"
-            className={`notebook-document-top-pill${viewMode === 'read' ? ' is-active' : ''}`}
-            aria-pressed={viewMode === 'read'}
-            onClick={() => setViewMode('read')}
-          >阅读</button>
-          <button
-            type="button"
-            className={`notebook-document-top-pill${viewMode === 'edit' ? ' is-active' : ''}`}
-            aria-pressed={viewMode === 'edit'}
-            onClick={() => {
-              if (reviewMode) {
-                setReviewMode(false)
-                window.dispatchEvent(new CustomEvent('notebuddy:review-mode', { detail: { active: false } }))
-              }
-              setViewMode('edit')
-            }}
-          >编辑</button>
+          {(['read', 'edit', 'review'] as const).map(mode => {
+            const selected = mode === (reviewMode ? 'review' : viewMode)
+            return <button key={mode} type="button" aria-pressed={selected}
+              className={'notebook-document-top-pill' + (selected ? ' is-active' : '')}
+              title={mode === 'review' ? '折叠证明和解答，点阅读或编辑退出复习' : undefined}
+              onClick={() => {
+                const next = mode === 'review'
+                setViewMode(mode === 'edit' ? 'edit' : 'read')
+                if (reviewMode !== next) {
+                  setReviewMode(next)
+                  window.dispatchEvent(new CustomEvent('notebuddy:review-mode', {detail:{active:next}}))
+                }
+              }}>{mode === 'read' ? '阅读' : mode === 'edit' ? '编辑' : '复习'}</button>
+          })}
         </div>
-        {viewMode === 'read' && (
-          <button
-            type="button"
-            className={`notebook-document-top-pill${reviewMode ? ' is-active' : ''}`}
-            aria-pressed={reviewMode}
-            title="一键折叠证明与解答，便于自测复习"
-            onClick={() => {
-              const next = !reviewMode
-              setReviewMode(next)
-              window.dispatchEvent(new CustomEvent('notebuddy:review-mode', { detail: { active: next } }))
-            }}
-          >{reviewMode ? '退出复习' : '复习模式'}</button>
-        )}
         {showSplitSourcePreview && <button type="button" className="notebook-document-top-pill source-mobile-toggle" onClick={() => setSourceTab(v => v === 'source' ? 'note' : 'source')}>{sourceTab === 'source' ? '查看笔记' : '查看原文'}</button>}
         {!showSplitSourcePreview && (
           <button
@@ -648,10 +631,10 @@ function NotebookPageBody() {
             待审修订 <span className="notebook-document-badge">{pendingRevisionCount}</span>
           </button>
         )}
-        {viewMode === 'edit' && <div className="notebook-document-history-actions" role="group" aria-label="撤销与重做">
-          <button type="button" onClick={() => editorRef.current?.undo()} title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
-          <button type="button" onClick={() => editorRef.current?.redo()} title="重做（Ctrl+Shift+Z）" aria-label="重做">↷</button>
-        </div>}
+        <div className="notebook-document-history-actions" role="group" aria-label="撤销与重做">
+          <button type="button" disabled={viewMode !== 'edit'} onClick={() => editorRef.current?.undo()} title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
+          <button type="button" disabled={viewMode !== 'edit'} onClick={() => editorRef.current?.redo()} title="重做（Ctrl+Shift+Z）" aria-label="重做">↷</button>
+        </div>
         <NotebookActionsMenu key={notebookId} actions={[
           { label: '立即保存', group: '文档', shortcut: 'Ctrl+S', run: () => void save.saveNow() },
           { label: '历史版本', group: '文档', run: () => setHistoryOpen(true) },
@@ -727,7 +710,8 @@ function NotebookPageBody() {
           </nav>}
         </section>
 
-        {isUnbound ? <SourceUploadPanel notebookId={notebookId} onOpenSettings={openSettings ?? undefined}
+        <div className="nb-source-tools" hidden={!isUnbound && sidebarFocus !== 'materials'}>
+        {isUnbound ? <SourceUploadPanel progressOnly={sidebarFocus !== 'materials'} notebookId={notebookId} onOpenSettings={openSettings ?? undefined}
           onDocumentUpdated={() => void refreshNotebookAfterUpload('unbound-upload')} /> : <div className={`notebook-sidebar-upload-card${wordCount > 0 ? ' has-content' : ''}`}>
         <input ref={fileInput} className="notebook-document-file-input" type="file" accept=".pptx,.pdf,.docx" multiple onChange={(event) => void handleUploadMaterial(event)} aria-label="选择课程资料" />
         <input ref={sourceImageInput} className="notebook-document-file-input" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={(event) => void handleUploadSourceImage(event)} aria-label="选择原始图片资料" />
@@ -754,6 +738,7 @@ function NotebookPageBody() {
           </label>
         </details>
         </div>}
+        </div>
 
         {uploadError && <p className="notebook-document-sidebar-error" role="alert">{uploadError}</p>}
         {assetUploadError && <p className="notebook-document-sidebar-error" role="alert">{assetUploadError}</p>}

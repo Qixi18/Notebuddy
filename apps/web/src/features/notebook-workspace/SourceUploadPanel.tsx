@@ -17,10 +17,12 @@ const inputStatusLabels: Record<string, string> = {
 
 /** Upload PDF/images, follow parse + generation, then let the editor refresh. */
 export function SourceUploadPanel({
+  progressOnly = false,
   notebookId,
   onDocumentUpdated,
   onOpenSettings,
 }: {
+  progressOnly?: boolean
   notebookId: string
   onDocumentUpdated: (revision?: number) => void
   onOpenSettings?: () => void
@@ -151,6 +153,10 @@ export function SourceUploadPanel({
     }
   }
 
+  const progress = progressPhase && <NotebookProcessingProgress phase={progressPhase}
+    batch={progressPhase === 'generating' && batch?.status !== 'generating' ? undefined : batch} generationJob={job} />
+  if (progressOnly) return progress || null
+
   return (
     <section className="notebook-source-panel" aria-label="学习资料与生成状态">
       <div className="notebook-source-head">
@@ -171,8 +177,7 @@ export function SourceUploadPanel({
         {busy ? '正在上传…' : '上传资料'}
       </button>
       <SourceUploadNotice status={readiness.status} onOpenSettings={onOpenSettings} />
-      {progressPhase && <NotebookProcessingProgress phase={progressPhase}
-        batch={progressPhase === 'generating' && batch?.status !== 'generating' ? undefined : batch} generationJob={job} />}
+      {progress}
       {lastFiles.length > 0 && <p className="notebook-source-files">本次上传：{lastFiles.join('、')}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {batch && (

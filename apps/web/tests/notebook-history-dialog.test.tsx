@@ -78,6 +78,8 @@ test('笔记操作默认折叠，可用方向键打开、切换选项和关闭',
 })
 test('an assistant busy state does not change the idle upload label', async () => {
   await mountNotebook(false, true)
+  expect(screen.queryByRole('button', {name:'上传资料'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:/^资料( \d+)?$/}))
   expect(screen.getByRole('button', { name: '上传资料', exact: true })).toHaveProperty('disabled', true)
   expect(screen.queryByText('上传中…')).toBeNull()
 })

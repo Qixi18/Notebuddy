@@ -234,6 +234,8 @@ test('可从本篇已有资料手动触发生成，并支持顶栏待审修订�
   fireEvent.click(screen.getByRole('button', { name: '关闭资料预览' }))
 
   // 从本篇资料手动生成
+  expect(screen.queryByRole('button', {name:'上传资料'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:/^资料( \d+)?$/}))
   fireEvent.click(screen.getByRole('button', { name: '生成笔记' }))
   const dialog = screen.getByRole('dialog', { name: '生成学习笔记' })
   fireEvent.click(within(dialog).getByText('例题强化'))
