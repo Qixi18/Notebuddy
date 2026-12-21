@@ -35,8 +35,6 @@ export function HomeCourseGarden({ courses, trees, relations = [], relationRecor
   courses: ForestCourse[]; trees: CourseTree[]; onVisibleCourseIdsChange?: (ids: string[]) => void
   relations?: TreeRelation[]; relationRecords?: NotebookRelation[]; selectedRelationId?: string; onRelation?: (relation: TreeRelation) => void
 }) {
-  const [focusedCourse, setFocusedCourse] = useState<string>()
-  const current = courses.find(course => course.course_id === focusedCourse) ?? courses[0]
   const selectedStorageKey = pickerKey(getExpectedUserId())
   const grove = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { for (const tree of trees) growthLedger.observeDirectory(tree) }, [trees])
@@ -53,20 +51,16 @@ export function HomeCourseGarden({ courses, trees, relations = [], relationRecor
   const visibleKey = courses.map(course => course.course_id).join('|')
   useEffect(() => { onVisibleCourseIdsChange?.(visibleKey ? visibleKey.split('|') : []) }, [visibleKey, onVisibleCourseIdsChange])
   return <LeafPreviewProvider relations={relationRecords}><div className="home-course-garden">
-    {courses.length > 1 && <div className="home-course-switch" role="group" aria-label="切换在学课程">
-      {courses.map(course => <button type="button" key={course.course_id} title={course.name}
-        aria-pressed={course === current} onClick={() => setFocusedCourse(course.course_id)}>{course.name}</button>)}
-    </div>}
     <div className="home-course-grove" ref={grove} data-vine-breeze-surface>
     <div className={`home-course-grid${courses.length === 3 ? ' home-course-grid-triangle' : ''}`} style={{ '--home-columns': Math.max(1, courses.length) } as CSSProperties}>
-      {courses.map(course => <HomeCourseCard key={course.course_id} course={course} current={course === current} directory={trees.find(tree => tree.course_id === course.course_id)} selected={selectedBooks[course.course_id]} onSelect={id => selectBook(course.course_id, id)} growth={growth} {...actions} />)}
+      {courses.map(course => <HomeCourseCard key={course.course_id} course={course} directory={trees.find(tree => tree.course_id === course.course_id)} selected={selectedBooks[course.course_id]} onSelect={id => selectBook(course.course_id, id)} growth={growth} {...actions} />)}
     </div>
     <HomeCourseVines host={grove} courses={courses} trees={trees} selectedBooks={selectedBooks} relations={relations} selectedRelationId={selectedRelationId} onRelation={onRelation} />
     </div>
   </div></LeafPreviewProvider>
 }
 
-function HomeCourseCard({ course, current, directory, selected, onSelect, growth, onRoot, onNotebook, onNote }: Actions & { course: ForestCourse; current: boolean; directory?: CourseTree; selected?: string; onSelect: (id: string) => void; growth: GrowthAnimations }) {
+function HomeCourseCard({ course, directory, selected, onSelect, growth, onRoot, onNotebook, onNote }: Actions & { course: ForestCourse; directory?: CourseTree; selected?: string; onSelect: (id: string) => void; growth: GrowthAnimations }) {
   const books = useMemo(() => [...(directory?.notebooks ?? [])].filter(book => book.course_id === course.course_id).sort((a, b) => a.tree_slot - b.tree_slot), [directory, course.course_id])
   const [preview, setPreview] = useState<HomeLeafPreview>()
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -86,7 +80,7 @@ function HomeCourseCard({ course, current, directory, selected, onSelect, growth
   const openBook = (book: NotebookRead) => onNotebook(course.course_id, book.id)
   const previewId = `home-preview-${course.course_id}`
   const stoneVariant = hashId(course.course_id) % 2
-  return <article className={`home-course-card kt-tree-${course.learning_state}`} data-current={current} data-course-id={course.course_id} data-stone-variant={stoneVariant} aria-labelledby={`home-course-${course.course_id}`}>
+  return <article className={`home-course-card kt-tree-${course.learning_state}`} data-course-id={course.course_id} data-stone-variant={stoneVariant} aria-labelledby={`home-course-${course.course_id}`}>
     <HomeCourseTree courseId={course.course_id} books={books} selectedBookId={activeBook?.id} previewId={previewId} previewNoteId={preview?.leaf.section.id} growth={growth} onPreview={showPreview} onLeave={leavePreview} onNotebook={openBook} onNote={(book, section) => onNote(course.course_id, book.id, section)} />
     <div className="home-course-details">
     <header className="home-course-card-header">
@@ -96,16 +90,14 @@ function HomeCourseCard({ course, current, directory, selected, onSelect, growth
           <StoneCourseTitle name={course.name} />
         </button>
       </h2>
-      <p><span className={`home-course-state home-course-state-${course.learning_state}`}><i />{stateLabels[course.learning_state]}</span><span>·</span>{directory ? books.length : course.notebook_count ?? '…'} 本笔记<span>·</span>{course.note_count} 个知识点</p>
+      <p><span className={`home-course-state home-course-state-${course.learning_state}`}><i />{stateLabels[course.learning_state]}</span><span>·</span>{books.length} 本笔记<span>·</span>{course.note_count} 个知识点</p>
     </header>
     <section className="home-course-controls" aria-label={`${course.name}的笔记本入口`}>
       {activeBook ? <>
         <NotebookPicker courseName={course.name} books={books} currentId={activeBook.id}
           onSelect={id => { onSelect(id); dismissPreview() }} />
         <button className="home-directory-more" aria-label={`打开${activeBook.title}的全部${leaves.length}个知识点`} onClick={() => openBook(activeBook)}>继续阅读 ↗</button>
-      </> : directory
-        ? <button type="button" className="home-course-empty" onClick={() => onRoot(course.course_id)}>上传资料，让第一片知识叶子生长</button>
-        : <p className="home-course-empty" role="status">正在读取课程目录…</p>}
+      </> : <p className="home-course-empty" role={directory ? undefined : 'status'}>{directory ? '上传资料，让第一片知识叶子生长' : '正在读取课程目录…'}</p>}
     </section>
     </div>
     {preview && <HomeNotePreview id={previewId} preview={preview} courseId={course.course_id} onEnter={keepPreview} onLeave={leavePreview} onDismiss={dismissPreview} />}
