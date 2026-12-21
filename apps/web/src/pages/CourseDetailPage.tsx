@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { existingSource } from '../features/resource-library/fileIdentity'
+import './CourseResources.css'
 import { api } from '../api'
 import type { Course, CourseOverview, NotebookSummary, Page } from '../types'
 import { NoteCover } from '../features/notebook/NotebookCover'
@@ -46,6 +48,13 @@ export function CourseDetailPage() {
   const [materialsError, setMaterialsError] = useState('')
   const [notebooksError, setNotebooksError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [library, setLibrary] = useState<Awaited<ReturnType<typeof api.listCourseResources>>>()
+  const [folder, setFolder] = useState('')
+  const [tag, setTag] = useState('')
+  const [local, setLocal] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const [target, setTarget] = useState('')
+  const [hits, setHits] = useState<Awaited<ReturnType<typeof api.searchCourseContent>>>()
   const [uploading, setUploading] = useState(false)
   const [failedUploads, setFailedUploads] = useState<File[]>([])
   const [collapsed, setCollapsed] = useState(() => {
@@ -238,11 +247,64 @@ export function CourseDetailPage() {
     finally { setBusy(false) }
   }
 
+  useEffect(() => {
+    let current = true
+    if (api.listCourseResources) void api.listCourseResources(courseId).then(r => {
+      if (!current) return
+      setLibrary(r)
+      setSelected(ids => ids.filter(id => r.items.some(m => m.asset_id === id)))
+    }).catch(e => { if (current) setMaterialActionError(e.message) })
+    const timer = overview?.materials.some(m => ['pending', 'processing'].includes(m.status))
+      ? setTimeout(() => void refresh().catch(e => setMaterialActionError(e.message)), 2600) : undefined
+    return () => { current = false; clearTimeout(timer) }
+  }, [courseId, overview, refresh])
+
+  useEffect(() => {
+    setHits(undefined)
+    if (!query.trim() || !api.searchCourseContent) return
+    let current = true
+    const timer = setTimeout(() => void api.searchCourseContent(courseId, query.trim()).then(r => {
+      if (current) setHits(r)
+    }).catch(e => { if (current) setMaterialActionError(e.message) }), 350)
+    return () => { current = false; clearTimeout(timer) }
+  }, [query, courseId])
+
+  async function change(action: () => Promise<unknown>) {
+    if (busy) return
+    setBusy(true); setMaterialActionError('')
+    try { await action(); await refresh() }
+    catch (e) { setMaterialActionError(e instanceof Error ? e.message : '资料操作失败') }
+    finally { setBusy(false) }
+  }
+
+  async function uploadOne(file: File, parent?: string) {
+    const prior = await existingSource(file)
+    if (prior) {
+      if (parent) throw new Error('已有相同原件，请选择内容不同的新版')
+      await api.linkAssetToCourse(courseId, prior.id, { folder_id: folder || undefined })
+      setNotice({ text: '已复用资料库中的原件：' + file.name })
+      return
+    }
+    const result = await api.uploadMaterial(courseId, file, file.name, undefined, '', false, crypto.randomUUID(), undefined, local)
+    const id = result.material.asset_id ?? result.material.id
+    if (parent) await api.registerVersion(courseId, parent, id)
+    if (folder) await api.updateCourseResourceMeta(courseId, id, { folder_id: folder })
+  }
+
+  async function associate() {
+    const name = target ? '' : window.prompt('新笔记名称', course?.name + ' · 综合笔记')?.trim()
+    if (!target && !name) return
+    const id = target || (await api.createUnboundNotebook(name!, [courseId])).id
+    setTarget(id)
+    await api.linkAssetsToNotebookBatch(id, selected)
+    navigate(`/courses/${courseId}/notebooks/${id}?synth=1`, {state:{ sourceIds: selected }})
+  }
+
   async function uploadMaterials(files: FileList | null) {
     if (!files?.length || uploading) return
     const selectedFiles = Array.from(files)
     setUploading(true); setError('')
-    const results = await Promise.allSettled(selectedFiles.map((file) => api.uploadMaterial(courseId, file, file.name)))
+    const results = await Promise.allSettled(selectedFiles.map(file => uploadOne(file)))
     const failed = results.flatMap((result, index) => result.status === 'rejected' ? [selectedFiles[index]] : [])
     setFailedUploads(failed)
     try { await refresh() } catch { setError('资料已提交，但列表刷新失败') }
@@ -254,7 +316,7 @@ export function CourseDetailPage() {
     if (uploading || !failedUploads.length) return
     const pending = [...failedUploads]
     setUploading(true); setError('')
-    const results = await Promise.allSettled(pending.map((file) => api.uploadMaterial(courseId, file, file.name)))
+    const results = await Promise.allSettled(pending.map(file => uploadOne(file)))
     const stillFailed = results.flatMap((result, index) => result.status === 'rejected' ? [pending[index]] : [])
     setFailedUploads(stillFailed)
     if (stillFailed.length) setError(`${stillFailed.length} 份资料重试失败`)
@@ -318,9 +380,15 @@ export function CourseDetailPage() {
   }
 
   const needle = query.trim().toLocaleLowerCase()
-  const visibleNotebooks = notebooks.filter((note) => !needle || note.title.toLocaleLowerCase().includes(needle))
+  const visibleNotebooks = notebooks.filter((note) => !needle || hits?.notebook_hits.some(h => h.notebook_id === note.id) || note.title.toLocaleLowerCase().includes(needle))
   const materials = overview?.materials ?? []
-  const visibleMaterials = materials.filter((item) => !needle || `${item.title} ${item.filename}`.toLocaleLowerCase().includes(needle))
+  const info = new Map(library?.items.map(i => [i.id, i]))
+  const visibleMaterials = materials.filter(item => {
+    const meta = info.get(item.id)
+    return (!folder || meta?.folder_id === folder) && (!tag || meta?.tags.some(t => t.id === tag))
+      && (!needle || [item.title,item.filename,meta?.title].join(' ').toLocaleLowerCase().includes(needle)
+        || hits?.material_hits.some(h => h.material_id === item.id))
+  })
   const visibleCandidates = useMemo(() => {
     const q = noteQuery.trim().toLocaleLowerCase()
     return candidates.filter((note) => {
@@ -362,10 +430,45 @@ export function CourseDetailPage() {
     <div className={`course-detail-columns${collapsed ? ' materials-collapsed' : ''} mobile-${mobileTab}`}>
       <section className="course-detail-materials" aria-label="课件与资料">
         <div className="course-detail-section-heading"><h2>课件与资料 <span>({materialsError ? '暂不可用' : overview?.counts.materials ?? 0})</span></h2><button type="button" onClick={() => setCollapsed(true)}>收起</button></div>
+        <div className="nb-res-tools">
+          <label><input type="checkbox" checked={local} onChange={e => setLocal(e.target.checked)} /> 本地解析课件</label>
+          <small>Markdown、TXT 自动本地解析。相同原件复用已有解析结果。</small>
+          <div>
+            <select aria-label="文件夹" value={folder} onChange={e=>setFolder(e.target.value)}><option value="">全部文件夹</option>
+              {library?.folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select>
+            <button onClick={()=>{const name=prompt('文件夹名称')?.trim(); if(name) void change(()=>api.createResourceFolder(courseId,name))}}>＋ 文件夹</button>
+            {folder && <button onClick={()=>void change(async()=>{await api.deleteResourceFolder(courseId,folder);setFolder('')})}>解散文件夹</button>}
+            <select aria-label="筛选标签" value={tag} onChange={e=>setTag(e.target.value)}><option value="">全部标签</option>
+              {library?.tags.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            <button onClick={()=>{const name=prompt('标签名称')?.trim(); if(name) void change(()=>api.createResourceTag(courseId,name))}}>＋ 标签</button>
+          </div>
+          {selected.length>0 && <div>
+            <select aria-label="目标笔记" value={target} onChange={e=>setTarget(e.target.value)}><option value="">新建笔记</option>
+              {notebooks.map(n=><option key={n.id} value={n.id}>{n.title}</option>)}</select>
+            <button disabled={busy} onClick={()=>void change(associate)}>关联并综合整理（{selected.length}）</button>
+            <button onClick={()=>setSelected([])}>取消选择</button>
+          </div>}
+        </div>
         {materialsError ? <div className="course-detail-empty"><p role="alert">资料读取失败：{materialsError}</p><button type="button" onClick={() => void refresh()}>重试</button></div> : <>
           {materialActionError && <p role="alert" className="course-notes-error">{materialActionError}</p>}
           {visibleMaterials.length ? <ul>{visibleMaterials.map((item) => <li key={item.id}>
-            <button className="course-detail-material-open" type="button" onClick={() => void openMaterialPreview(item)}>{item.title || item.filename}</button>
+            {info.has(item.id) && (() => {
+              const m=info.get(item.id)!
+              return <div className="nb-res-row">
+                <input type="checkbox" aria-label={'选择 '+m.title} checked={selected.includes(m.asset_id)} onChange={e=>setSelected(e.target.checked?[...selected,m.asset_id]:selected.filter(id=>id!==m.asset_id))}/>
+                <small>{m.version_count>1 ? '版本 '+m.version_number+' · ':''}{m.tags.map(t=>t.name).join(' · ')}</small>
+                <details><summary>管理</summary>
+                  <button onClick={()=>{const name=prompt('资料名称',m.title)?.trim();if(name)void change(()=>api.updateCourseResourceMeta(courseId,m.asset_id,{display_name:name}))}}>重命名</button>
+                  <select aria-label="移动到文件夹" value={m.folder_id??''} onChange={e=>void change(()=>api.updateCourseResourceMeta(courseId,m.asset_id,{folder_id:e.target.value||undefined,clear_folder:!e.target.value}))}>
+                    <option value="">未分类</option>{library?.folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                  {library?.tags.map(t=><label key={t.id}><input type="checkbox" checked={m.tags.some(v=>v.id===t.id)} onChange={e=>void change(()=>api.setAssetTags(courseId,m.asset_id,e.target.checked?[...m.tags.map(v=>v.id),t.id]:m.tags.filter(v=>v.id!==t.id).map(v=>v.id)))}/>{t.name}</label>)}
+                  <label>上传新版（保留旧引用）<input type="file" onChange={e=>{const f=e.target.files?.[0];if(f)void change(()=>uploadOne(f,m.asset_id));e.target.value=''}}/></label>
+                  {library?.items.filter(v=>v.family===m.family && v.id!==m.id).map(v=><a key={v.id} href={v.download_url} download={v.filename}>版本 {v.version_number} · {v.filename}</a>)}
+                </details>
+              </div>
+            })()}
+            <button className="course-detail-material-open" type="button" onClick={() => void openMaterialPreview(item)}>{info.get(item.id)?.title || item.title || item.filename}</button>
             <small>
               {formatBytes(item.size_bytes) ? `${formatBytes(item.size_bytes)} · ` : ''}
               {item.status === 'failed' ? '解析失败' : item.status === 'completed' ? '可用' : item.status === 'queued' ? '等待处理' : item.status === 'processing' ? '处理中' : item.status}

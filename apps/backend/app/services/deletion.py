@@ -183,20 +183,9 @@ def remove_material_from_course(
                 link.detached_at = now
                 unlinked_notebook_ids.append(link.notebook_id)
 
-    # Clear legacy direct course placement if it pointed to this course.
-    if material.course_id == course_id and material.notebook_id is None:
-        other_nb_refs = db.scalar(select(func.count(NotebookAsset.id)).where(
-            NotebookAsset.asset_id == asset_id,
-            NotebookAsset.detached_at.is_(None),
-        )) or 0
-        other_course_refs = db.scalar(select(func.count(CourseAsset.id)).where(
-            CourseAsset.asset_id == asset_id,
-            CourseAsset.course_id != course_id,
-            CourseAsset.detached_at.is_(None),
-        )) or 0
-        material.course_id = None
-        if other_nb_refs == 0 and other_course_refs == 0:
-            material.deleted_at = now
+    # Keep the original ownership path for retained references and audit.
+    if not course_links:
+        db.add(CourseAsset(course_id=course_id, asset_id=asset_id, created_at=now, detached_at=now))
 
     bump_order_revision(db, course_id, material.notebook_id)
     db.commit()

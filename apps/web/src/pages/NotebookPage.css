@@ -14,9 +14,7 @@
   font-family: var(--nb-sans);
 }
 
-.notebook-document-page button,
-.notebook-document-page input,
-.notebook-document-page textarea {
+:where(.notebook-document-page) :where(button, input, textarea) {
   font: inherit;
 }
 
@@ -441,7 +439,8 @@
   min-height: 0;
   height: calc(100dvh - 64px);
   display: grid;
-  grid-template-columns: clamp(232px, 18vw, 260px) minmax(0, 1fr);
+  grid-template-columns: clamp(260px, 19vw, 292px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
   background: var(--nb-paper);
 }
@@ -3641,4 +3640,108 @@
   font-size: 12px;
   color: #6b7d73;
   line-height: 1.5;
+}
+
+.nb-synth{border:1px solid #d5dfd4;border-radius:12px;padding:14px;min-width:0;font-size:14px;color:#234937}
+.nb-source-prefs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.nb-source-prefs input,.nb-source-prefs select,.nb-synth button{background:#fffefa;color:#214931;font:inherit;border:1px solid #cddacf;padding:7px;border-radius:8px;max-width:100%}
+.nb-source-prefs input{width:148px}
+.nb-synth label,.nb-synth small{display:block;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+.nb-synth button:hover{background:#e8f1e7}
+
+/* Keep both rails in the same viewport row as the page. */
+.notebook-document-workspace { position:relative }
+.notebook-document-workspace.has-margin-notes > .nb-margin-notes-layer {
+  box-sizing:border-box; width:100%; min-width:0; min-height:0;
+  background:#fbfaf4; padding:16px; overscroll-behavior:contain;
+}
+.nb-margin-notes-head strong { font-size:15px }
+.nb-margin-notes-layer .nb-margin-close { min-width:28px; min-height:28px; font-size:20px; color:#486453 }
+.nb-margin-draft :is(select,textarea) { box-sizing:border-box; min-width:0; width:100%; font-size:14px; line-height:1.6 }
+.nb-margin-card { overflow-wrap:anywhere }
+@container note-page (min-width:1080px) {
+  .notebook-document-workspace.has-margin-notes {
+    grid-template-columns: clamp(260px,19vw,292px) minmax(0,1fr) clamp(270px,21vw,330px);
+  }
+  .notebook-document-workspace.has-margin-notes.is-left-panel-collapsed {
+    grid-template-columns: 54px minmax(0,1fr) clamp(270px,21vw,330px);
+  }
+  .has-margin-notes .nb-margin-notes-layer { grid-area:1/3 }
+  .has-margin-notes .notebook-document-canvas { padding-inline:18px }
+  .has-margin-notes .notebook-document-paper { padding-inline:clamp(28px,3vw,60px) }
+}
+@container note-page (width < 1080px) {
+  .notebook-document-workspace.has-margin-notes > .nb-margin-notes-layer {
+    position:absolute; inset:0 0 0 auto; z-index:12; width:min(340px,94%);
+    box-shadow:-8px 0 28px #203c3015;
+  }
+}
+.notebook-document-topbar .notebook-document-top-actions { gap:8px; align-items:center }
+.notebook-mode-switch { background:#edf1ea; padding:3px; border-radius:10px; gap:0 }
+.notebook-document-topbar .notebook-mode-switch .notebook-document-top-pill {
+  border:0; background:transparent; color:#46614d; height:30px; min-height:30px;
+  padding:0 13px; border-radius:8px; box-shadow:none;
+}
+.notebook-document-topbar .notebook-document-top-pill.is-active { color:white; background:#246747; border-color:#246747 }
+.notebook-document-topbar .notebook-mode-switch .notebook-document-top-pill.is-active { color:white; background:#246747 }
+.notebook-document-topbar .notebook-document-top-pill { white-space:nowrap; font-size:14px; height:36px }
+.notebook-document-topbar .notebook-document-top-pill:focus-visible { outline-offset:0; outline-width:2px }
+.notebook-document-topbar .notebook-document-top-pill:focus:not(:focus-visible) { outline:none }
+.notebook-document-sidebar-directory .notebook-document-section-body { padding-right:0; scrollbar-width:thin }
+.nb-learning-nav { gap:9px; min-width:0 }
+.nb-learning-nav-search input { height:34px; min-height:34px; padding:0 10px; font-size:13px }
+.nb-learning-nav-tabs { grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; padding:3px; border-radius:9px; background:#eef1e9 }
+.nb-learning-nav-tabs .nb-learning-nav-tab { min-width:0; white-space:nowrap; padding:0; height:32px; gap:3px; font-size:12px; line-height:1; background:transparent; border:0; font-weight:500 }
+.nb-learning-nav-tabs .nb-learning-nav-tab.is-active { background:#fffefa; color:#175939; font-weight:650; box-shadow:0 1px 3px #18342120 }
+.nb-learning-nav-tab small { font-size:10px; font-variant-numeric:tabular-nums }
+.nb-learning-nav-tabs .nb-learning-nav-tab:hover:not(.is-active),.nb-learning-nav-item:hover { background:#e9eee4 }
+.nb-learning-nav-controls { font-size:12px; padding-inline:2px }
+.nb-learning-nav-controls button { font-size:12px; min-height:24px; padding:2px 6px }
+.nb-learning-nav-item { align-items:baseline; gap:1px; min-width:0 }
+.nb-learning-nav-item.is-level-1 .nb-learning-nav-link { font-weight:600 }
+.nb-learning-nav-item.is-level-2 { padding-left:19px }
+.nb-learning-nav-item.is-level-3 { padding-left:32px }
+.nb-learning-nav-caret { width:18px; padding-inline:0 }
+.nb-learning-nav-link { min-width:0; padding:6px 5px; font-size:13px; line-height:1.55; overflow-wrap:anywhere; color:#496052 }
+.nb-learning-nav-item.is-active .nb-learning-nav-link { color:#175939 }
+.nb-learning-nav-label { width:100%; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.nb-learning-nav-sub { max-width:100%; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+@media (min-width:761px) {
+  .notebook-document-page { height:calc(100dvh - var(--app-header-height,0px)); min-height:0 }
+  .notebook-document-workspace { height:auto }
+  .notebook-document-sidebar-directory:not(.is-hidden-by-filter) { display:flex; flex-direction:column; min-height:200px; flex:1 1 auto }
+  .notebook-document-sidebar-directory:not(.is-expanded-focus) { flex:0 1 43% }
+  .notebook-document-sidebar-directory:has(>button[aria-expanded=false]) { flex:none; min-height:0 }
+  .notebook-document-sidebar-directory .notebook-document-section-body { display:flex; flex-direction:column; min-height:0; max-height:none; overflow:hidden }
+  .notebook-document-sidebar-directory.is-expanded-focus .notebook-document-section-body { max-height:none }
+  .nb-learning-nav { min-height:0; flex:1 }
+  .nb-learning-nav-list { min-height:60px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin }
+  .nb-learning-nav-list > li { flex-shrink:0 }
+}
+@container note-page (max-width:1080px) {
+  .notebook-document-topbar { flex-wrap:wrap; height:auto; gap:5px; padding:7px 12px }
+  .notebook-document-topbar .notebook-document-top-actions { width:100%; gap:5px; justify-content:flex-start; flex-wrap:wrap }
+  .notebook-document-topbar .notebook-document-top-pill { font-size:13px; padding-inline:8px; min-height:30px; height:32px }
+}
+@media (max-width:760px) {
+  .notebook-document-workspace.has-margin-notes > .nb-margin-notes-layer { position:fixed; inset:auto 0 0; width:100%; max-height:58dvh; border-radius:16px 16px 0 0; z-index:151; box-shadow:0 -8px 28px #203c3020 }
+  .notebook-document-workspace.is-left-panel-collapsed > .notebook-document-sidebar { display:none }
+}
+
+@container note-page (min-width:830px) and (width < 1080px) {
+  .notebook-document-workspace.has-margin-notes.is-left-panel-collapsed { grid-template-columns:0 minmax(0,1fr) 276px }
+  .has-margin-notes.is-left-panel-collapsed > .notebook-document-sidebar { display:none }
+  .has-margin-notes.is-left-panel-collapsed > .notebook-document-canvas { grid-area:1/2; padding-inline:12px }
+  .has-margin-notes.is-left-panel-collapsed .notebook-document-paper { padding-inline:30px }
+  .notebook-document-workspace.has-margin-notes.is-left-panel-collapsed > .nb-margin-notes-layer { grid-area:1/3; position:static; width:100%; box-shadow:none }
+}
+.notebook-sidebar-upload-card:has(.notebook-sidebar-mini-btn.is-full) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.notebook-sidebar-upload-card > :not(button) { grid-column:1/-1 }
+.notebook-sidebar-upload-card > button { min-height:36px; border-radius:8px; padding-inline:5px; font-size:13px; white-space:nowrap; gap:4px }
+.notebook-upload-advanced summary { text-align:center; font-size:12px; color:#577362 }
+.notebook-document-sidebar-directory:not(.is-expanded-focus) .nb-learning-nav-controls { padding-bottom:1px }
+@media (max-width:760px) {
+  .notebook-document-topbar .notebook-document-top-actions { margin-left:0; justify-content:flex-start; gap:4px }
+  .notebook-document-topbar .notebook-document-top-pill { padding-inline:6px; font-size:12px }
+  .notebook-document-topbar .notebook-mode-switch .notebook-document-top-pill { padding-inline:8px }
 }

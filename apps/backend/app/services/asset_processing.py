@@ -88,7 +88,7 @@ def _use_direct_reading(asset: Asset) -> None:
 
 def _queue_parse(db: Session, material: Material, kind: str) -> ProcessingJob:
     asset = db.get(Asset, material.asset_id or material.id)
-    if asset is not None:
+    if asset is not None and json.loads(asset.processing_config_json or "{}").get("parser_strategy") != "local":
         _use_direct_reading(asset)
         material.processing_route = SOURCE_ROUTE
     material.status = "pending"

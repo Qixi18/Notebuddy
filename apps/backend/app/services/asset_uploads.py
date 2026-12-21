@@ -54,6 +54,7 @@ def _upload_document(
     topic_title: str,
     media_type: str | None,
     batch_id: str,
+    local_parse: bool = False,
     allow_duplicate: bool = False,
     idempotency_key: str | None = None,
 ) -> tuple[Material, ProcessingJob]:
@@ -67,7 +68,7 @@ def _upload_document(
             lecture_title=lecture_title,
             topic_title=topic_title,
             media_type=media_type,
-            allow_duplicate=allow_duplicate,
+            allow_duplicate=allow_duplicate, local_parse=local_parse,
             idempotency_key=idempotency_key,
             upload_batch_id=batch_id,
         )
@@ -100,6 +101,7 @@ def upload_course_material(
     topic_title: str,
     media_type: str | None,
     notebook_id: str | None,
+    local_parse: bool = False,
     allow_duplicate: bool,
     idempotency_key: str | None,
     upload_batch_id: str | None,
@@ -122,7 +124,7 @@ def upload_course_material(
             material, job = ingest_document(
                 db, course_id=course.id, source=source, filename=filename,
                 lecture_title=lecture_title, topic_title=topic_title,
-                media_type=media_type, allow_duplicate=allow_duplicate,
+                media_type=media_type, allow_duplicate=allow_duplicate, local_parse=local_parse,
                 idempotency_key=idempotency_key, notebook_id=None,
                 upload_batch_id=None, direct_course=True,
             )
@@ -131,7 +133,7 @@ def upload_course_material(
                 db, notebook=notebook, source=source, filename=filename,
                 lecture_title=lecture_title, topic_title=topic_title,
                 media_type=media_type, batch_id=batch_id,
-                allow_duplicate=allow_duplicate, idempotency_key=idempotency_key,
+                allow_duplicate=allow_duplicate, local_parse=local_parse, idempotency_key=idempotency_key,
             )
     except UploadRejected as exc:
         db.rollback()
@@ -148,6 +150,7 @@ def upload_notebook_file(
     lecture_title: str,
     topic_title: str,
     media_type: str | None,
+    local_parse: bool = False,
     allow_duplicate: bool,
     idempotency_key: str | None,
     upload_batch_id: str | None,
@@ -161,7 +164,7 @@ def upload_notebook_file(
         db, notebook=notebook, source=source, filename=filename,
         lecture_title=lecture_title, topic_title=topic_title,
         media_type=media_type, batch_id=batch.id,
-        allow_duplicate=allow_duplicate, idempotency_key=idempotency_key,
+        allow_duplicate=allow_duplicate, local_parse=local_parse, idempotency_key=idempotency_key,
     )
     return MaterialUploadResult(material, job, batch.id)
 

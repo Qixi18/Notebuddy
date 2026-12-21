@@ -287,6 +287,14 @@ function NotebookPageBody() {
     return () => window.clearTimeout(timeout)
   }, [actionFeedback])
 
+  useEffect(() => {
+    if (!loaded || !assetResourcesLoaded || searchParams.get('synth') !== '1') return
+    setGenerationModal({ mode: 'existing' })
+    const next = new URLSearchParams(searchParams)
+    next.delete('synth')
+    setSearchParams(next, {replace:true, state:navigationState})
+  }, [loaded,assetResourcesLoaded,searchParams,setSearchParams,navigationState])
+
   /* 从课程页「创建并上传」或「上传课程资料」进入时，自动打开上传与生成工作台。 */
   useEffect(() => {
     if (!uploadRequested || !loaded) return
@@ -397,6 +405,7 @@ function NotebookPageBody() {
     files: File[],
     options: NotebookGenerationOptions & { allowDuplicate: boolean },
   ) {
+    if (!files.length) { await resources.refreshAssetResources(); setResourcesOpen(true); return true }
     const ok = await uploadFilesWithOptions(files, options)
     if (ok) setResourcesOpen(true)
     return ok
@@ -404,7 +413,7 @@ function NotebookPageBody() {
 
   async function handleModalSubmitExisting(
     assetIds: string[],
-    options: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'>,
+    options: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction' | 'source_configs' | 'organization_mode' | 'include_blocks'>,
     fileNames: string[],
   ) {
     return startManualGeneration(assetIds, options, fileNames)
@@ -493,6 +502,7 @@ function NotebookPageBody() {
   const [sourceTab, setSourceTab] = useState<'source' | 'note'>('source')
   const [viewMode, setViewMode] = useState<'edit' | 'read'>('edit')
   const [reviewMode, setReviewMode] = useState(false)
+  const [annotationBlock, setAnnotationBlock] = useState<string>()
   const [marginNotesOpen, setMarginNotesOpen] = useState(false)
   const previousDirectory = useRef<boolean | undefined>(undefined)
   const activeLinkedAsset = linkedAssetId && assetResourcesLoaded && notebookId
@@ -565,7 +575,10 @@ function NotebookPageBody() {
       <strong className="notebook-document-top-title" title={outline?.title}>{outline?.title ?? '正在读取笔记…'}</strong>
 
       <div className="notebook-document-top-actions">
-        <button type="button" className="notebook-document-top-pill" aria-expanded={!leftPanelCollapsed} onClick={() => setLeftPanelCollapsed(v => !v)}>目录</button>
+        <button type="button" className="notebook-document-top-pill" aria-expanded={!leftPanelCollapsed} onClick={() => {
+          if (leftPanelCollapsed && (canvasRef.current?.parentElement?.clientWidth ?? window.innerWidth) < 1080) setMarginNotesOpen(false)
+          setLeftPanelCollapsed(v => !v)
+        }}>目录</button>
         <div className="notebook-mode-switch" role="group" aria-label="阅读与编辑模式">
           <button
             type="button"
@@ -577,7 +590,13 @@ function NotebookPageBody() {
             type="button"
             className={`notebook-document-top-pill${viewMode === 'edit' ? ' is-active' : ''}`}
             aria-pressed={viewMode === 'edit'}
-            onClick={() => setViewMode('edit')}
+            onClick={() => {
+              if (reviewMode) {
+                setReviewMode(false)
+                window.dispatchEvent(new CustomEvent('notebuddy:review-mode', { detail: { active: false } }))
+              }
+              setViewMode('edit')
+            }}
           >编辑</button>
         </div>
         {viewMode === 'read' && (
@@ -599,7 +618,10 @@ function NotebookPageBody() {
             type="button"
             className={`notebook-document-top-pill${marginNotesOpen ? ' is-active' : ''}`}
             aria-pressed={marginNotesOpen}
-            onClick={() => setMarginNotesOpen((v) => !v)}
+            onClick={() => {
+              if (!marginNotesOpen && (canvasRef.current?.parentElement?.clientWidth ?? window.innerWidth) < 1080) setLeftPanelCollapsed(true)
+              setMarginNotesOpen(v => !v)
+            }}
           >旁注</button>
         )}
         <button type="button" className="notebook-document-top-pill" onClick={() => window.dispatchEvent(new CustomEvent('notebuddy:open-assistant'))}>问助教</button>
@@ -626,10 +648,10 @@ function NotebookPageBody() {
             待审修订 <span className="notebook-document-badge">{pendingRevisionCount}</span>
           </button>
         )}
-        <div className="notebook-document-history-actions" role="group" aria-label="撤销与重做">
+        {viewMode === 'edit' && <div className="notebook-document-history-actions" role="group" aria-label="撤销与重做">
           <button type="button" onClick={() => editorRef.current?.undo()} title="撤销（Ctrl+Z）" aria-label="撤销">↶</button>
           <button type="button" onClick={() => editorRef.current?.redo()} title="重做（Ctrl+Shift+Z）" aria-label="重做">↷</button>
-        </div>
+        </div>}
         <NotebookActionsMenu key={notebookId} actions={[
           { label: '立即保存', group: '文档', shortcut: 'Ctrl+S', run: () => void save.saveNow() },
           { label: '历史版本', group: '文档', run: () => setHistoryOpen(true) },
@@ -673,7 +695,7 @@ function NotebookPageBody() {
       </div>
     )}
 
-    <div className={`notebook-document-workspace${leftPanelCollapsed ? ' is-left-panel-collapsed' : ''}${showSplitSourcePreview ? ' has-source-split' : ''}${sourceTab === 'note' ? ' source-show-note' : ''}`}>
+    <div className={`notebook-document-workspace${marginNotesOpen && !showSplitSourcePreview ? ' has-margin-notes' : ''}${leftPanelCollapsed ? ' is-left-panel-collapsed' : ''}${showSplitSourcePreview ? ' has-source-split' : ''}${sourceTab === 'note' ? ' source-show-note' : ''}`}>
       <aside className="notebook-document-sidebar" aria-label="资料与目录">
         <div className="notebook-document-sidebar-heading">
           <span>资料与目录</span>
@@ -698,6 +720,8 @@ function NotebookPageBody() {
               onJump={(blockId) => {
                 editorRef.current?.focusBlock(blockId, 'top')
                 setActiveBlockId(blockId)
+                setAnnotationBlock(blockId)
+                if (window.innerWidth <= 760) setLeftPanelCollapsed(true)
               }}
             />
           </nav>}
@@ -832,6 +856,10 @@ function NotebookPageBody() {
 
       <main
         ref={canvasRef}
+        onClickCapture={event => {
+          const block = (event.target as Element).closest<HTMLElement>('.nb-prosemirror > [data-block-id]')
+          if (block?.dataset.blockId) setAnnotationBlock(block.dataset.blockId)
+        }}
         className={`notebook-document-canvas${canvasDragOver ? ' is-dragover' : ''}`}
         aria-label="笔记正文"
         onDragOver={(event) => {
@@ -933,7 +961,7 @@ function NotebookPageBody() {
         </aside>}
 
         {!loaded ? <div className="notebook-document-loading" role="status">正在读取笔记正文…</div> : <article className="notebook-document-paper">
-          <input className="notebook-document-title" value={title} onChange={(event) => { setTitle(event.target.value); setTitleError(undefined) }} onBlur={() => void renameTitle()} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} aria-label="笔记名称" maxLength={200} />
+          <input className="notebook-document-title" readOnly={viewMode === 'read'} value={title} onChange={(event) => { setTitle(event.target.value); setTitleError(undefined) }} onBlur={() => void renameTitle()} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} aria-label="笔记名称" maxLength={200} />
           <div className="notebook-document-meta">
             <span>{isDirect ? '全部笔记' : isUnbound ? '未分类' : course?.name ?? '课程'} · {sourceMaterialCount} 份资料 · 约 {wordCount.toLocaleString('zh-CN')} 字</span>
             {lastEditedAt && <span title={serverDate(lastEditedAt).toLocaleString('zh-CN')}>最后编辑 {clock(lastEditedAt)}</span>}
@@ -983,8 +1011,11 @@ function NotebookPageBody() {
         <SmartMarginNotesLayer
           notebookId={notebookId}
           visible={marginNotesOpen}
-          activeBlockId={activeBlockId ?? editorRef.current?.getCurrentBlockId() ?? undefined}
+          key={notebookId}
+          onClose={() => setMarginNotesOpen(false)}
+          activeBlockId={annotationBlock ?? editorRef.current?.getCurrentBlockId() ?? activeBlockId}
           onJumpToBlock={(blockId) => {
+            if (canvasRef.current?.parentElement && canvasRef.current.parentElement.clientWidth < 1080) setMarginNotesOpen(false)
             editorRef.current?.focusBlock(blockId, 'top')
             setActiveBlockId(blockId)
           }}
@@ -1011,6 +1042,10 @@ function NotebookPageBody() {
 
       {generationModal && (
         <NotebookGenerationModal
+          notebookId={notebookId}
+          initialSelection={navigationState?.sourceIds}
+          canApply={() => !draftFound && !save.isDirty()}
+          onApplied={result => { if (!save.isDirty()) adoptDocument(result.content,result.revision,result.updated_at,editVersion) }}
           initialMode={generationModal.mode}
           initialFiles={generationModal.files}
           materials={bookMaterials}

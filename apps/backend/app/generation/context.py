@@ -40,6 +40,8 @@ def build_snapshot(
         for cfg in (source_configs or [])
         if isinstance(cfg, dict) and cfg.get("asset_id")
     }
+    if len(config_by_asset) != len(source_configs or []) or set(config_by_asset) - set(asset_ids):
+        raise GenerationInputError("资料配置重复或与所选文件不符")
     sources: list[dict[str, Any]] = []
     failures: list[dict] = []
     for asset_id in asset_ids:
@@ -80,8 +82,10 @@ def build_snapshot(
 
 
 def _page_in_ranges(page_number: int | None, ranges: list[list[int]] | None) -> bool:
-    if not ranges or page_number is None:
+    if not ranges:
         return True
+    if page_number is None:
+        return False
     return any(len(r) == 2 and r[0] <= page_number <= r[1] for r in ranges)
 
 
@@ -109,13 +113,18 @@ def _source_snapshot(
     page_ranges = (source_config or {}).get("page_ranges")
     role = (source_config or {}).get("role") or "reference"
     sections = []
+    selected_sections = (source_config or {}).get("section_ids") or []
+    if page_ranges and any(end > document.page_count for _, end in page_ranges):
+        raise GenerationInputError(f"{asset.original_name} 页码超出范围，共 {document.page_count} 页")
     for section in document.sections:
+        if selected_sections and section.section_id not in selected_sections:
+            continue
         blocks = []
         for block in document.section_blocks(section):
             if not _page_in_ranges(block.page_number, page_ranges):
                 continue
             blocks.append(_block_payload(block, full=asset.processing_route == 'llm'))
-        if page_ranges and not blocks:
+        if (selected_sections or page_ranges) and not blocks:
             continue
         sections.append({
             "section_id": section.section_id,
@@ -125,9 +134,13 @@ def _source_snapshot(
             "page_end": section.page_end,
             "blocks": blocks,
         })
+    if not sections and (selected_sections or (page_ranges and document.sections)):
+        raise GenerationInputError(f"{asset.original_name} 所选范围没有可用内容")
     if not sections:
         # A document without sections still needs a stable grouping.
-        blocks = [_block_payload(block, full=asset.processing_route == 'llm') for block in document.all_blocks() if block.searchable_text()]
+        blocks = [_block_payload(block, full=asset.processing_route == 'llm') for block in document.all_blocks() if block.searchable_text() and _page_in_ranges(block.page_number, page_ranges)]
+        if page_ranges and not blocks:
+            raise GenerationInputError("所选页码没有可用内容")
         sections = [{
             "section_id": "sec-1", "title": asset.original_name, "level": 0,
             "page_start": 1, "page_end": max(1, document.page_count), "blocks": blocks,

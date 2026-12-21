@@ -120,10 +120,14 @@ def materials_for_course(
     )).all()
     from app.core.ownership import material_owner_id
 
+    excluded = set(db.scalars(select(CourseAsset.asset_id).where(
+        CourseAsset.course_id == course_id, CourseAsset.detached_at.is_not(None),
+        CourseAsset.asset_id.not_in(course_asset_ids),
+    )))
     seen: set[str] = set()
     result: list[Material] = []
     for row in rows:
-        if row.id in seen:
+        if row.id in seen or (row.asset_id or row.id) in excluded:
             continue
         if material_owner_id(db, row) == course.owner_id:
             seen.add(row.id)

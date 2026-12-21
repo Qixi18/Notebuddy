@@ -700,8 +700,7 @@ def _validate_snapshot_sources(db, notebook_id: str, snapshot: dict[str, Any], *
         link = select(NotebookAsset.id).where(
             NotebookAsset.notebook_id == notebook_id,
             NotebookAsset.asset_id == source.get("asset_id"),
-            NotebookAsset.is_owner.is_(True), NotebookAsset.detached_at.is_(None),
-            NotebookAsset.role == "source_material",
+            NotebookAsset.role == "source_material", NotebookAsset.detached_at.is_(None),
         )
         owner = db.scalar(link.with_for_update() if lock else link)
         if (run is None or run.status != "completed" or run.asset_id != source.get("asset_id")

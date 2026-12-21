@@ -97,6 +97,6 @@ settings = Settings(
     llm_max_upload_bytes=int(os.getenv("NOTEBOOK_LLM_MAX_UPLOAD_MB", "200")) * 1024 * 1024,
     llm_max_pages=max(1, int(os.getenv("NOTEBOOK_LLM_MAX_PAGES", "2000"))),
     allowed_extensions=tuple(
-        item.strip().lower() for item in os.getenv("NOTEBOOK_ALLOWED_EXTENSIONS", ".pptx,.pdf,.docx").split(",") if item.strip()
+        item.strip().lower() for item in os.getenv("NOTEBOOK_ALLOWED_EXTENSIONS", ".pptx,.pdf,.docx,.md,.txt").split(",") if item.strip()
     ) or (".pptx",),
 )

@@ -92,6 +92,9 @@ def create_generation_job(
     asset_ids: list[str] | None,
     idempotency_key: str | None = None,
     *,
+    source_configs: list[dict] | None = None,
+    organization_mode: str | None = None,
+    include_blocks: list[str] | None = None,
     execution_principal: tuple[str, int] | None = None,
     style: str | None = None,
     custom_instruction: str | None = None,
@@ -117,12 +120,13 @@ def create_generation_job(
         asset_ids = list(db.scalars(select(NotebookAsset.asset_id).where(
             NotebookAsset.notebook_id == notebook_id,
             NotebookAsset.role == "source_material",
-            NotebookAsset.is_owner.is_(True),
             NotebookAsset.detached_at.is_(None),
         ).order_by(NotebookAsset.created_at, NotebookAsset.id)).all())
     if not asset_ids:
         raise ApplicationError(409, "没有可用于生成的资料")
 
+    selection = {"source_configs": source_configs or [], "organization_mode": organization_mode,
+                 "include_blocks": include_blocks or []}
     existing = db.scalar(select(NotebookGenerationJob).where(
         NotebookGenerationJob.notebook_id == notebook_id,
         NotebookGenerationJob.idempotency_key == key,
@@ -130,6 +134,9 @@ def create_generation_job(
     if existing is not None:
         if not _same_generation_request(existing, notebook_id=notebook_id, asset_ids=asset_ids):
             raise ApplicationError(409, "幂等键已用于不同的资料")
+        previous = json.loads(existing.input_snapshot_json or "{}").get("selection")
+        if (previous or any(selection.values())) and previous != selection:
+            raise ApplicationError(409, "幂等键已用于不同的生成配置")
         result = _job_read(db, existing)
         # A replay finishes the request transaction just like a new enqueue.
         # Release the principal and Notebook locks before a worker can run.
@@ -141,14 +148,15 @@ def create_generation_job(
             NotebookAsset.notebook_id == notebook_id,
             NotebookAsset.asset_id == asset_id,
             NotebookAsset.role == "source_material",
-            NotebookAsset.is_owner.is_(True),
             NotebookAsset.detached_at.is_(None),
         ))
         if owner is None:
             raise ApplicationError(422, f"输入资源不可用或不属于当前笔记：{asset_id}")
 
     try:
-        snapshot = build_snapshot(db, notebook, asset_ids)
+        snapshot = build_snapshot(db, notebook, asset_ids, source_configs=source_configs)
+        if any(selection.values()):
+            snapshot["selection"] = selection
     except GenerationInputError as exc:
         raise ApplicationError(409, {
             "code": exc.code,
@@ -176,6 +184,8 @@ def create_generation_job(
     }
     if preferences is not None:
         fingerprint_payload["generation_preferences"] = preferences
+    if any(selection.values()):
+        fingerprint_payload["selection"] = selection
     request_fingerprint = hashlib.sha256(json.dumps(
         fingerprint_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")).hexdigest()

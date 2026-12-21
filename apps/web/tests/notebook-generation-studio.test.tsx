@@ -190,6 +190,8 @@ test('生成工作台支持选择风格、补充要求或仅上传不自动生�
 
   const file = new File(['pdf-bytes'], '特征值讲义.pdf', { type: 'application/pdf' })
   fireEvent.change(within(dialog).getByLabelText('工作台选择资料'), { target: { files: [file] } })
+  expect((within(dialog).getByRole('radio', { name: /仅上传并解析/ }) as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(within(dialog).getByText('上传并自动生成笔记'))
   fireEvent.click(within(dialog).getByText('考前速览'))
   fireEvent.change(within(dialog).getByPlaceholderText(/重点展开推导步骤/), { target: { value: '重点总结性质与判别法' } })
   fireEvent.click(within(dialog).getByRole('button', { name: '上传并生成（1 份）' }))

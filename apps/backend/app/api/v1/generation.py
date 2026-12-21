@@ -50,6 +50,9 @@ def create_generation_job(
         notebook_id,
         payload.asset_ids,
         idempotency_key,
+        source_configs=[item.model_dump() for item in payload.source_configs],
+        organization_mode=payload.organization_mode,
+        include_blocks=payload.include_blocks,
         style=payload.style,
         custom_instruction=payload.custom_instruction,
     )
@@ -104,6 +107,7 @@ class IncrementalPlanRequest(BaseModel):
 
 
 class StageProposalsRequest(BaseModel):
+    expected_revision: int = Field(ge=0)
     proposals: list[dict] = Field(min_length=1, max_length=20)
 
 
@@ -148,4 +152,4 @@ def api_stage_incremental_proposals(
     db: Session = Depends(get_db),
 ) -> dict:
     owned_notebook(db, notebook_id, current_owner_id())
-    return stage_incremental_proposals(db, notebook_id, proposals=payload.proposals)
+    return stage_incremental_proposals(db, notebook_id, proposals=payload.proposals, expected_revision=payload.expected_revision)

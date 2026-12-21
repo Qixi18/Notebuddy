@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useParams } from 'react-router-dom'
+import { useMatch, useParams } from 'react-router-dom'
 import { notebookApiAdapter } from '../adapters/notebookApiAdapter'
 
 /**
@@ -11,14 +11,16 @@ import { notebookApiAdapter } from '../adapters/notebookApiAdapter'
  */
 export function useNotebookIdentity() {
   const { courseId: routeCourseId, notebookId } = useParams<{ courseId?: string; notebookId?: string }>()
-  const direct = Boolean(notebookId && !routeCourseId)
+  const legacyUnbound = useMatch('/notebooks/unbound/:notebookId')
+  const direct = Boolean(notebookId && !routeCourseId && !legacyUnbound)
   const isUnbound = !routeCourseId
   const courseId: string | null = routeCourseId ?? null
   const identity = useMemo(
     () => (courseId
       ? { kind: 'course' as const, courseId, notebookId: notebookId ?? '' }
-      : { kind: 'direct' as const, notebookId: notebookId ?? '' }),
-    [courseId, notebookId],
+      : direct ? { kind: 'direct' as const, notebookId: notebookId ?? '' }
+        : { kind: 'unbound' as const, notebookId: notebookId ?? '' }),
+    [courseId, notebookId, direct],
   )
   const api = useMemo(() => notebookApiAdapter(identity), [identity])
   return { identity, isUnbound, isDirect: direct, courseId, notebookId, api }

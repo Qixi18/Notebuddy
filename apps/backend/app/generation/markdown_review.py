@@ -56,6 +56,12 @@ def teaching_context(snapshot: dict) -> dict:
             for item in (snapshot.get('current_outline') or [])[-MAX_OUTLINE_ITEMS:]
         ],
     }
+    if snapshot.get("selection"):
+        context["资料分工"] = [{"文件": s["name"], "用途": s["role"], "页码": s["page_ranges"]}
+                              for s in snapshot["sources"]]
+        context["组织要求"] = "按主线资料组织，同一知识点合并，教材补充条件，习题标出题目和解答，冲突处分别标明出处。"
+        context["主线角色"] = snapshot["selection"].get("organization_mode")
+        context["学习块"] = snapshot["selection"].get("include_blocks")
     preferences = snapshot.get('generation_preferences')
     if isinstance(preferences, dict):
         style = preferences.get('style')

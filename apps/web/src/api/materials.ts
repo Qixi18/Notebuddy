@@ -22,8 +22,9 @@ export const materialApi = {
   previewMaterialDeletion: (id: string) => request<DeletionPreview>(`/api/v1/materials/${id}/deletion-preview`),
   deleteMaterial: (id: string) => request<DeletionPreview>(`/api/v1/materials/${id}`, { method: 'DELETE' }),
   restoreMaterial: (id: string) => request<Material>(`/api/v1/materials/${id}/restore`, { method: 'POST' }),
-  uploadMaterial: (courseId: string, file: File, lectureTitle: string, notebookId?: string, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string) => {
+  uploadMaterial: (courseId: string, file: File, lectureTitle: string, notebookId?: string, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string, localParse = false) => {
     const form = new FormData()
+    if (localParse) form.append('local_parse', 'true')
     form.append('file', file)
     form.append('lecture_title', lectureTitle)
     form.append('topic_title', topicTitle)
@@ -33,8 +34,9 @@ export const materialApi = {
       method: 'POST', headers: { 'Idempotency-Key': idempotencyKey, ...(batchId ? { 'X-Upload-Batch-ID': batchId } : {}) }, body: form,
     })
   },
-  uploadNotebookFile: (notebookId: string, file: File, lectureTitle = file.name, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string) => {
+  uploadNotebookFile: (notebookId: string, file: File, lectureTitle = file.name, topicTitle = '', allowDuplicate = false, idempotencyKey = crypto.randomUUID(), batchId?: string, localParse = false) => {
     const form = new FormData()
+    if (localParse) form.append('local_parse', 'true')
     form.append('file', file)
     form.append('lecture_title', lectureTitle)
     form.append('topic_title', topicTitle)
@@ -104,7 +106,7 @@ export const materialApi = {
         id: string; asset_id: string; title: string; filename: string; media_type: string; status: string
         size_bytes: number; page_count: number | null; folder_id: string | null
         tags: Array<{ id: string; name: string; color_key: string }>
-        version_count: number; linked_notebooks: Array<{ id: string; title: string }>
+        version_count: number; version_number: number; family: string; linked_notebooks: Array<{ id: string; title: string }>
         parse_run_id: string | null; quality_status: string | null; generation_allowed: boolean
         quality_issues: Array<{ code: string; severity: string; message: string; page_numbers: number[]; retry_hint?: string | null }>
         download_url: string; created_at: string
@@ -121,6 +123,8 @@ export const materialApi = {
       `/api/v1/courses/${encodeURIComponent(courseId)}/assets/${encodeURIComponent(assetId)}`,
       { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
     ),
+  registerVersion: (course: string, parent: string, asset: string) =>
+    request<{version: number}>(`/api/v1/courses/${course}/assets/${parent}/versions/${asset}`, {method: 'POST'}),
   createResourceFolder: (courseId: string, name: string, parentId?: string) =>
     request<{ id: string; course_id: string; name: string; parent_id: string | null }>(
       `/api/v1/courses/${encodeURIComponent(courseId)}/folders`,

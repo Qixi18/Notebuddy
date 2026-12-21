@@ -18,6 +18,12 @@ class GenerationSourceConfig(BaseModel):
     asset_id: str
     role: SourceRole = "reference"
     page_ranges: list[list[int]] = Field(default_factory=list, max_length=20)
+    @model_validator(mode="after")
+    def validate_ranges(self):
+        if any(len(r) != 2 or r[0] < 1 or r[1] < r[0] for r in self.page_ranges):
+            raise ValueError("页码必须是从 1 开始的递增区间")
+        return self
+
     section_ids: list[str] = Field(default_factory=list, max_length=100)
 
 

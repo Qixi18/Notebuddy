@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from '@tiptap/react'
 
 const KIND_LABELS: Record<string, string> = {
@@ -16,17 +16,22 @@ export function ToggleView({ node, updateAttributes, editor }: NodeViewProps) {
   const locked = Boolean(node.attrs.locked)
   const [open, setOpen] = useState(defaultOpen)
 
+  const beforeReview = useRef<boolean | undefined>(undefined)
   useEffect(() => {
     const onReviewToggle = (event: Event) => {
       const detail = (event as CustomEvent<{ active: boolean }>).detail
       if (!detail) return
       if (detail.active && (kind === 'proof' || kind === 'solution' || kind === 'quiz')) {
+        beforeReview.current = open
         setOpen(false)
+      } else if (!detail.active && beforeReview.current !== undefined) {
+        setOpen(beforeReview.current)
+        beforeReview.current = undefined
       }
     }
     window.addEventListener('notebuddy:review-mode', onReviewToggle)
     return () => window.removeEventListener('notebuddy:review-mode', onReviewToggle)
-  }, [kind])
+  }, [kind, open])
 
   return (
     <NodeViewWrapper

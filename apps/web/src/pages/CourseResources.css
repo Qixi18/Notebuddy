@@ -1,0 +1,9 @@
+.nb-res-tools,.nb-res-row details[open]{display:grid;gap:10px;padding:12px 0;color:#315b45;font-size:14px}
+.nb-res-tools>div,.nb-res-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nb-res-row{width:100%;font-size:13px;color:#44664e}
+.nb-res-row details{margin-left:auto;max-width:100%}
+.nb-res-row details[open]{width:100%;padding:12px;background:#f4f7ef;border-radius:10px}
+.nb-res-row summary{cursor:pointer}
+.nb-res-row input,.nb-res-tools input{accent-color:#305e44;max-width:100%}
+.nb-res-tools select,.nb-res-tools button,.nb-res-row select,.nb-res-row button{font:inherit;color:inherit;background:#fffefa;border:1px solid #d6e0d4;border-radius:8px;padding:6px;max-width:100%}
+.nb-res-tools button:hover,.nb-res-row button:hover{background:#e5efdf}

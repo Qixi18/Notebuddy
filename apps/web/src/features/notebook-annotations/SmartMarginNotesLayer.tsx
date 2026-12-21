@@ -15,14 +15,16 @@ export function SmartMarginNotesLayer({
   notebookId,
   visible,
   activeBlockId,
-  onJumpToBlock,
+  onJumpToBlock, onClose,
 }: {
   notebookId: string
+  onClose: () => void
   visible: boolean
   activeBlockId?: string
   onJumpToBlock: (blockId: string) => void
 }) {
   const [items, setItems] = useState<NotebookAnnotation[]>([])
+  const [draftBlock, setDraftBlock] = useState<string>()
   const [draftOpen, setDraftOpen] = useState(false)
   const [draftBody, setDraftBody] = useState('')
   const [draftType, setDraftType] = useState<AnnotationType>('user_note')
@@ -34,7 +36,7 @@ export function SmartMarginNotesLayer({
       const rows = await annotationApi.listAnnotations(notebookId)
       setItems(rows)
     } catch {
-      // Non-blocking margin layer fetch
+      setError("旁注读取失败，请重新打开面板。")
     }
   }, [notebookId])
 
@@ -46,12 +48,12 @@ export function SmartMarginNotesLayer({
   if (!visible) return null
 
   async function handleCreate() {
-    if (!draftBody.trim() || !activeBlockId || saving) return
+    if (!draftBody.trim() || !draftBlock || saving) return
     setSaving(true)
     setError(undefined)
     try {
       const created = await annotationApi.createAnnotation(notebookId, {
-        block_id: activeBlockId,
+        block_id: draftBlock!,
         body_markdown: draftBody.trim(),
         annotation_type: draftType,
         author_type: 'user',
@@ -86,12 +88,14 @@ export function SmartMarginNotesLayer({
           className="nb-margin-add-btn"
           disabled={!activeBlockId}
           title={activeBlockId ? '为当前段落添加批注' : '请先点选正文段落'}
-          onClick={() => setDraftOpen((v) => !v)}
+          onClick={() => { setDraftBlock(activeBlockId); setDraftOpen(v => !v) }}
         >
-          ＋ 批注
+          {draftOpen ? '收起' : '＋ 批注'}
         </button>
+        <button type="button" className="nb-margin-close" aria-label="关闭旁注" onClick={onClose}>×</button>
       </div>
 
+      {error && !draftOpen && <p role="alert">{error}</p>}
       {draftOpen && (
         <div className="nb-margin-draft">
           <select
@@ -120,8 +124,8 @@ export function SmartMarginNotesLayer({
         </div>
       )}
 
-      {items.length === 0 ? (
-        <p className="nb-margin-empty">暂无旁注。点选正文段落后可添加个人批注，或通过 AI 解释保存为旁注。</p>
+      {items.length === 0 && !draftOpen ? (
+        <p className="nb-margin-empty">在正文中点选一段文字，再点「＋ 批注」记录你的理解。</p>
       ) : (
         <ul className="nb-margin-list">
           {items.map((item) => (

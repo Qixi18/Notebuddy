@@ -144,9 +144,12 @@ export const notebookApi = {
   createNotebookGenerationJob: async (
     notebookId: string,
     assetIds: string[] = [],
-    options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'> & { idempotencyNonce?: string },
+    options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction' | 'source_configs' | 'organization_mode' | 'include_blocks'> & { idempotencyNonce?: string },
   ) => {
     const body: Record<string, unknown> = { asset_ids: assetIds }
+    if (options?.source_configs) body.source_configs = options.source_configs
+    if (options?.organization_mode) body.organization_mode = options.organization_mode
+    if (options?.include_blocks) body.include_blocks = options.include_blocks
     if (options?.style) body.style = options.style
     if (options?.custom_instruction?.trim()) body.custom_instruction = options.custom_instruction.trim()
     return request<NotebookGenerationJob>(`/api/v1/notebooks/${notebookId}/generation-jobs`, {
@@ -188,7 +191,7 @@ export const notebookApi = {
 async function generationKey(
   notebookId: string,
   assetIds: string[],
-  options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'> & { idempotencyNonce?: string },
+  options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction' | 'source_configs' | 'organization_mode' | 'include_blocks'> & { idempotencyNonce?: string },
 ): Promise<string> {
   const base = `${notebookId}:${[...new Set(assetIds)].sort().join(',')}`
   const extra = options?.style || options?.custom_instruction || options?.idempotencyNonce

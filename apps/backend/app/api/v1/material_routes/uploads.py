@@ -108,6 +108,7 @@ def upload_material_route(
     file: UploadFile = File(...),
     lecture_title: str = Form(...),
     topic_title: str = Form(default=""),
+    local_parse: bool = Form(default=False),
     allow_duplicate: bool = Form(default=False),
     notebook_id: str | None = Form(default=None),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -122,7 +123,7 @@ def upload_material_route(
             db, course_id=course_id, source=file.file,
             filename=file.filename or "upload", lecture_title=lecture_title,
             topic_title=topic_title, media_type=file.content_type,
-            notebook_id=notebook_id, allow_duplicate=allow_duplicate,
+            notebook_id=notebook_id, allow_duplicate=allow_duplicate, local_parse=local_parse,
             idempotency_key=idempotency_key, upload_batch_id=upload_batch_id,
         )
     return UploadMaterialResponse(
@@ -142,6 +143,7 @@ def upload_notebook_file_route(
     file: UploadFile = File(...),
     lecture_title: str = Form(default=""),
     topic_title: str = Form(default=""),
+    local_parse: bool = Form(default=False),
     allow_duplicate: bool = Form(default=False),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     upload_batch_id: str | None = Header(default=None, alias="X-Upload-Batch-ID"),
@@ -152,7 +154,7 @@ def upload_notebook_file_route(
     result = upload_notebook_file(
             db, notebook_id=notebook_id, source=file.file, filename=filename,
             lecture_title=lecture_title or filename or "资料", topic_title=topic_title,
-            media_type=file.content_type, allow_duplicate=allow_duplicate,
+            media_type=file.content_type, allow_duplicate=allow_duplicate, local_parse=local_parse,
             idempotency_key=idempotency_key, upload_batch_id=upload_batch_id,
         )
     return UploadMaterialResponse(

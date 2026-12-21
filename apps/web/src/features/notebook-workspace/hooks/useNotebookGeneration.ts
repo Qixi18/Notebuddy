@@ -333,7 +333,9 @@ export function useNotebookGeneration({
         const isImage = /\.(png|jpe?g)$/i.test(file.name) || /^image\/(png|jpeg)$/i.test(file.type)
         const lectureTitle = file.name.replace(/\.[^.]+$/, '').trim() || '新资料'
         try {
-          const value = isUnbound || isImage
+          const value = !isImage && (options?.local_parse || /\.(md|txt)$/i.test(file.name))
+            ? await api.uploadNotebookFile(notebookId, file, lectureTitle, '', duplicateAllowed, crypto.randomUUID(), batchId, true)
+            : isUnbound || isImage
             ? await api.uploadNotebookAsset(notebookId, file, batchId)
             : await uploadMaterial(file, lectureTitle, notebookId, '', duplicateAllowed, batchId)
           results.push({ status: 'fulfilled', value })
@@ -396,7 +398,7 @@ export function useNotebookGeneration({
 
   async function startManualGeneration(
     assetIds: string[],
-    options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'>,
+    options?: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction' | 'source_configs' | 'organization_mode' | 'include_blocks'>,
     fileNames: string[] = [],
   ) {
     if (!notebookId || generationBusy) return false

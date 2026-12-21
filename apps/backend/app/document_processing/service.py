@@ -77,6 +77,8 @@ def create_parse_run(
     route = asset.processing_route or 'standard'
     provider = asset_config(asset) if route == 'llm' else {}
     expected_config = {'processing_route': route, 'provider': provider}
+    if json.loads(asset.processing_config_json or '{}').get('parser_strategy') == 'local':
+        expected_config['parser_strategy'] = 'local'
     current = db.scalar(select(DocumentParseRun).where(
         DocumentParseRun.asset_id == asset.id,
         DocumentParseRun.is_current.is_(True),
@@ -84,6 +86,7 @@ def create_parse_run(
     def compatible(candidate):
         old = json.loads(candidate.config_json or '{}')
         return (old.get('processing_route', 'standard') == route
+                and old.get('parser_strategy') == expected_config.get('parser_strategy')
                 and (route != 'llm' or old.get('provider') == provider))
     if current is not None and not reparse and current.status == "completed" and compatible(current):
         # Idempotent: a successful current parse is reused unless a reparse is

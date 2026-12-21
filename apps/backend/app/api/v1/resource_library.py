@@ -11,6 +11,7 @@ from app.services.resource_library import (
     check_duplicate_asset,
     create_folder,
     create_tag,
+    register_version,
     delete_folder,
     link_asset_to_course,
     link_assets_to_notebook_batch,
@@ -159,3 +160,8 @@ def api_search_course_content(
     db: Session = Depends(get_db),
 ) -> dict:
     return search_course_content(db, course_id, query=q, limit=limit)
+
+
+@router.post("/courses/{course_id}/assets/{parent_id}/versions/{asset_id}")
+def api_register_version(course_id: str, parent_id: str, asset_id: str, db: Session = Depends(get_db)):
+    return register_version(db, course_id, parent_id, asset_id)

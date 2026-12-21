@@ -9,7 +9,18 @@ from sqlalchemy.orm import Session
 from app.core.ownership import current_owner_id, owned_notebook
 from app.db.models import Notebook, NotebookEditSuggestion, utc_now
 from app.generation.context import build_snapshot
-from app.notes.document import load_document
+from app.notes.document import dump_document, load_document
+from app.notes.edits import apply_edits, EditRejected
+from app.services.errors import ApplicationError
+from app.generation.context import GenerationInputError
+
+
+def _snapshot(db, notebook, asset_ids, source_configs):
+    try:
+        return build_snapshot(db, notebook, asset_ids, source_configs=source_configs)
+    except GenerationInputError as exc:
+        raise ApplicationError(422, str(exc)) from exc
+
 
 ROLE_LABELS: dict[str, str] = {
     "primary_slides": "主线课件",
@@ -34,7 +45,7 @@ def preview_synthesis_outline(
     owned_notebook(db, notebook_id, current_owner_id())
     notebook = db.get(Notebook, notebook_id)
     assert notebook is not None
-    snapshot = build_snapshot(db, notebook, asset_ids, source_configs=source_configs)
+    snapshot = _snapshot(db, notebook, asset_ids, source_configs)
 
     sources = snapshot["sources"]
     primary_sources = [s for s in sources if s.get("role") == organization_mode] or sources[:1]
@@ -84,7 +95,7 @@ def build_incremental_supplement_plan(
     owned_notebook(db, notebook_id, current_owner_id())
     notebook = db.get(Notebook, notebook_id)
     assert notebook is not None
-    snapshot = build_snapshot(db, notebook, asset_ids, source_configs=source_configs)
+    snapshot = _snapshot(db, notebook, asset_ids, source_configs)
     current = load_document(notebook.document_json)
     doc_nodes = current.content.get("content") or []
 
@@ -134,6 +145,7 @@ def build_incremental_supplement_plan(
     return {
         "notebook_id": notebook_id,
         "base_document_revision": notebook.document_revision,
+        "revision": notebook.document_revision,
         "proposal_count": len(proposals),
         "proposals": proposals,
     }
@@ -144,13 +156,16 @@ def stage_incremental_proposals(
     notebook_id: str,
     *,
     proposals: list[dict[str, Any]],
+    expected_revision: int,
 ) -> dict[str, Any]:
     """Persist user-selected incremental proposals as a reviewable NotebookEditSuggestion."""
     owned_notebook(db, notebook_id, current_owner_id())
     notebook = db.get(Notebook, notebook_id)
     assert notebook is not None
     operations: list[dict[str, Any]] = []
-    for item in proposals[:8]:
+    if notebook.document_revision != expected_revision:
+        raise ApplicationError(409, "笔记已更新，请重新预览")
+    for item in proposals:
         op = item.get("operation")
         md = str(item.get("markdown_preview") or "").strip()
         if not md:
@@ -168,12 +183,19 @@ def stage_incremental_proposals(
             })
 
     import json
+    if not operations:
+        raise ApplicationError(422, "没有可补充的内容")
+    try:
+        proposed = apply_edits(load_document(notebook.document_json).content, operations)
+    except (EditRejected, ValueError) as exc:
+        raise ApplicationError(422, str(exc)) from exc
     suggestion = NotebookEditSuggestion(
         notebook_id=notebook.id,
         base_revision=notebook.document_revision,
         status="pending",
-        summary=f"增量补充 {len(operations)} 处学习内容",
-        operations_json=json.dumps(operations, ensure_ascii=False),
+        proposed_document_json=dump_document(proposed),
+        rationale=f"增量补充 {len(operations)} 处学习内容",
+        ops_json=json.dumps(operations, ensure_ascii=False),
         created_at=utc_now(),
     )
     db.add(suggestion)

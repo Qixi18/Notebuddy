@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
 
-import type { AssetResource, Material, NotebookGenerationOptions, NotebookGenerationStyle } from '../../types'
+import { api } from '../../api'
+import { request } from '../../api/http'
+import { existingSource } from '../resource-library/fileIdentity'
+import type { NotebookDocumentResponse, AssetResource, Material, NotebookGenerationOptions, NotebookGenerationStyle } from '../../types'
 import { SourceUploadNotice, useSourceUploadReadiness } from './SourceUploadReadiness'
 import { IconUpload } from './NotebookIcons'
 
-const ACCEPTED_EXTENSIONS = /\.(pdf|pptx|docx|png|jpe?g)$/i
+const ACCEPTED_EXTENSIONS = /\.(pdf|pptx|docx|md|txt|png|jpe?g)$/i
 
 const STYLE_CHOICES: Array<{
   value: NotebookGenerationStyle
@@ -30,6 +33,7 @@ function fileExtensionBadge(name: string): string {
 export type GenerationModalMode = 'upload' | 'existing'
 
 export function NotebookGenerationModal({
+  notebookId, initialSelection, canApply, onApplied,
   initialMode = 'upload',
   initialFiles = [],
   materials,
@@ -41,6 +45,10 @@ export function NotebookGenerationModal({
   onSubmitExisting,
   onClose,
 }: {
+  notebookId?: string
+  initialSelection?: string[]
+  canApply?: () => boolean
+  onApplied?: (result:NotebookDocumentResponse)=>void
   initialMode?: GenerationModalMode
   initialFiles?: File[]
   materials: Material[]
@@ -49,13 +57,22 @@ export function NotebookGenerationModal({
   allowDuplicateDefault?: boolean
   onOpenSettings?: () => void
   onSubmitUpload: (files: File[], options: NotebookGenerationOptions & { allowDuplicate: boolean }) => Promise<boolean>
-  onSubmitExisting: (assetIds: string[], options: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction'>, fileNames: string[]) => Promise<boolean>
+  onSubmitExisting: (assetIds: string[], options: Pick<NotebookGenerationOptions, 'style' | 'custom_instruction' | 'source_configs' | 'organization_mode' | 'include_blocks'>, fileNames: string[]) => Promise<boolean>
   onClose: () => void
 }) {
   const [mode, setMode] = useState<GenerationModalMode>(initialMode)
   const [files, setFiles] = useState<File[]>(initialFiles)
   const [dragActive, setDragActive] = useState(false)
   const [autoGenerate, setAutoGenerate] = useState(false)
+  const [localParse,setLocalParse] = useState(false)
+  const [roles,setRoles] = useState<Record<string,string>>({})
+  const [ranges,setRanges] = useState<Record<string,string>>({})
+  const [outline,setOutline] = useState<string[]>([])
+  type Proposal = {id:string; target_heading:string; markdown_preview:string; default_selected:boolean; source_filename:string}
+  const [plan,setPlan] = useState<{revision:number; proposals:Proposal[]}>()
+  const [chosen,setChosen] = useState<string[]>([])
+  const [organization,setOrganization] = useState('primary_slides')
+  const [study,setStudy] = useState(true)
   const [style, setStyle] = useState<NotebookGenerationStyle>('detailed')
   const [customInstruction, setCustomInstruction] = useState('')
   const [allowDuplicate, setAllowDuplicate] = useState(allowDuplicateDefault)
@@ -88,7 +105,7 @@ export function NotebookGenerationModal({
   })()
 
   const [selectedAssets, setSelectedAssets] = useState<string[]>(() =>
-    selectableSources.filter((item) => item.ready).map((item) => item.assetId),
+    selectableSources.filter((item) => item.ready && (!initialSelection || initialSelection.includes(item.assetId))).map((item) => item.assetId),
   )
 
   useEffect(() => {
@@ -133,7 +150,46 @@ export function NotebookGenerationModal({
     if (event.dataTransfer.files?.length) addFiles(event.dataTransfer.files)
   }
 
+  const roleNames = {primary_slides:'主线课件',textbook:'教材参考',lecture_notes:'课堂补充',exercises:'例题练习',exam:'考试参考',reading:'扩展阅读',reference:'对照来源'}
+  const localOnly = files.length > 0 && files.every(file => /\.(md|txt)$/i.test(file.name) || (localParse && !/\.(png|jpe?g)$/i.test(file.name)))
+  function resetPreview() { setPlan(undefined); setOutline([]); setLocalError(undefined) }
+  function selection() {
+    return {
+      organization_mode:organization,
+      source_configs:selectedAssets.map((id,i)=>({
+        asset_id:id,role:roles[id]??(i===0?organization:'reference'),
+        page_ranges:(ranges[id]||'').trim().split(/[,，]/).filter(Boolean).map(part=>{
+          const m=part.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/)
+          if(!m || Number(m[1])<1 || Number(m[2]??m[1])<Number(m[1])) throw new Error('页码请按 1-3,5 的格式填写')
+          return [Number(m[1]), Number(m[2]??m[1])]
+        }),
+      })),
+      include_blocks:study?['definition','example','proof','pitfall','mermaid','annotations']:[],
+    }
+  }
+  async function prepare(action:'outline'|'plan'|'apply') {
+    if (!notebookId || submitting) return
+    const post = <T,>(path:string,body:unknown) => request<T>(`/api/v1/notebooks/${notebookId}/${path}`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    setSubmitting(true);setLocalError(undefined)
+    try{
+      const payload={asset_ids:selectedAssets,...selection()}
+      if(action==='outline'){
+        const result=await post<{sections:{title:string;primary_filename:string}[]}>('generation-outline-preview',payload)
+        setOutline(result.sections.map(s=>s.title+' · '+s.primary_filename)); setPlan(undefined)
+      }else if(action==='plan'){
+        const result=await post<NonNullable<typeof plan>>('incremental-supplement/plan',payload)
+        setPlan(result);setOutline([]);setChosen(result.proposals.filter(v=>v.default_selected).slice(0,8).map(v=>v.id))
+      }else if(plan){
+        if(!canApply?.()) throw new Error('请先保存当前编辑')
+        const proposals=plan.proposals.filter(v=>chosen.includes(v.id))
+        const staged=await post<{suggestion_id:string}>('incremental-supplement/stage',{expected_revision:plan.revision, proposals})
+        const result=await api.reviewNotebookEditSuggestion(notebookId,staged.suggestion_id,'accept',plan.revision)
+        onApplied?.(result);onClose()
+      }
+    }catch(e){setLocalError(e instanceof Error?e.message:'处理失败，请重试')}finally{setSubmitting(false)}
+  }
   function toggleAsset(assetId: string) {
+    resetPreview()
     setSelectedAssets((current) =>
       current.includes(assetId) ? current.filter((item) => item !== assetId) : [...current, assetId],
     )
@@ -149,14 +205,35 @@ export function NotebookGenerationModal({
         return
       }
       setSubmitting(true)
-      let passedReadiness = false
-      await checkReadiness(() => { passedReadiness = true })
+      let passedReadiness = localOnly
+      if (!localOnly) await checkReadiness(() => { passedReadiness = true })
       if (!passedReadiness) {
         setSubmitting(false)
         return
       }
       try {
-        const ok = await onSubmitUpload(files, {
+        const pending:File[]=[]
+        const reuse:string[]=[]
+        for(const file of files){
+          const prior=!allowDuplicate && notebookId && typeof api.checkDuplicateAsset === "function" && !/\.(png|jpe?g)$/i.test(file.name) ? await existingSource(file) : null
+          if(prior) reuse.push(prior.id)
+          else pending.push(file)
+        }
+        if(reuse.length && notebookId){
+          await api.linkAssetsToNotebookBatch(notebookId,reuse)
+          if(!pending.length){
+            if(autoGenerate) await onSubmitExisting(reuse,{style,custom_instruction:customInstruction},files.map(f=>f.name))
+            else await onSubmitUpload([], {auto_generate:false,allowDuplicate:false})
+            onClose();return
+          }
+          if(autoGenerate){
+            setFiles(pending);setAutoGenerate(false)
+            setLocalError('相同原件已关联。请先上传剩余资料，解析完成后从已有资料一起生成。')
+            return
+          }
+        }
+        const ok = await onSubmitUpload(pending, {
+          ...(localParse ? {local_parse:true}:{}),
           auto_generate: autoGenerate,
           ...(autoGenerate ? {
             style,
@@ -165,7 +242,7 @@ export function NotebookGenerationModal({
           allowDuplicate,
         })
         if (ok) onClose()
-      } finally {
+      } catch(e) { setLocalError(e instanceof Error?e.message:"上传失败") } finally {
         setSubmitting(false)
       }
       return
@@ -181,11 +258,12 @@ export function NotebookGenerationModal({
         .filter((item) => selectedAssets.includes(item.assetId))
         .map((item) => item.name)
       const ok = await onSubmitExisting(selectedAssets, {
+        ...(notebookId ? selection() : {}),
         style,
         ...(customInstruction.trim() ? { custom_instruction: customInstruction.trim() } : {}),
       }, selectedNames)
       if (ok) onClose()
-    } finally {
+    } catch (e) { setLocalError(e instanceof Error?e.message:"操作失败") } finally {
       setSubmitting(false)
     }
   }
@@ -235,7 +313,7 @@ export function NotebookGenerationModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg"
+              accept=".pdf,.pptx,.docx,.md,.txt,.png,.jpg,.jpeg"
               multiple
               hidden
               onChange={(event) => {
@@ -322,12 +400,13 @@ export function NotebookGenerationModal({
               <span>允许重复导入与本篇相同的文件</span>
             </label>
 
-            <SourceUploadNotice
+            <label className="nb-gen-inline-check"><input type="checkbox" checked={localParse} onChange={e=>setLocalParse(e.target.checked)}/>本地解析 PDF、PPTX 和 DOCX（扫描件请使用原文件读取）</label>
+            {localOnly ? <small>文件在本地解析。选择生成时仍使用当前配置的生成服务。</small> : <SourceUploadNotice
               status={readiness}
               onOpenSettings={onOpenSettings}
               description="资料会经 DeepSeek 原文件读取，再根据你的偏好整理成可溯源笔记。"
               retryLabel="开始上传"
-            />
+            />}
           </div>
         ) : (
           <div className="nb-gen-section">
@@ -348,6 +427,12 @@ export function NotebookGenerationModal({
                         <small>{source.status}</small>
                       </span>
                     </label>
+                    {selectedAssets.includes(source.assetId) && <div className="nb-source-prefs">
+                      <select aria-label={'用途 '+source.name} value={roles[source.assetId]??(selectedAssets[0]===source.assetId?organization:'reference')} onChange={e=>{resetPreview();setRoles({...roles,[source.assetId]:e.target.value})}}>
+                        {Object.entries(roleNames).map(([v,n])=><option key={v} value={v}>{n}</option>)}
+                      </select>
+                      <input aria-label={'页码 '+source.name} placeholder="全部页，或 1-3,5" value={ranges[source.assetId]??''} onChange={e=>{resetPreview();setRanges({...ranges,[source.assetId]:e.target.value})}}/>
+                    </div>}
                   </li>
                 ))}
               </ul>
@@ -357,6 +442,22 @@ export function NotebookGenerationModal({
           </div>
         )}
 
+        {mode==='existing' && notebookId && selectedAssets.length>0 && <fieldset className="nb-synth" disabled={submitting}>
+          <div className="nb-source-prefs">组织主线
+            <select aria-label="组织主线" value={organization} onChange={e=>{resetPreview();setOrganization(e.target.value)}}>
+              {Object.entries(roleNames).map(([v,n])=><option key={v} value={v}>{n}</option>)}
+            </select>
+            <button type="button" onClick={()=>void prepare('outline')}>预览大纲</button>
+            <button type="button" onClick={()=>void prepare('plan')}>增量补充</button>
+          </div>
+          <label><input type="checkbox" checked={study} onChange={e=>setStudy(e.target.checked)}/>整理学习块、知识图和旁注</label>
+          {outline.length>0 && <ol>{outline.map((v,i)=><li key={i}>{v}</li>)}</ol>}
+          {plan && <div>
+            <p>勾选补充片段（最多 8 项），保留原正文。</p>
+            {plan.proposals.map(v=><label key={v.id}><input type="checkbox" checked={chosen.includes(v.id)} disabled={!chosen.includes(v.id)&&chosen.length>=8} onChange={e=>setChosen(e.target.checked?[...chosen,v.id]:chosen.filter(id=>id!==v.id))}/>{v.target_heading} · {v.source_filename}<small>{v.markdown_preview}</small></label>)}
+            <button type="button" disabled={!chosen.length} onClick={()=>void prepare('apply')}>应用所选补充</button>
+          </div>}
+        </fieldset>}
         {showStyleConfig && (
           <fieldset className="nb-gen-preferences" disabled={submitting}>
             <legend>笔记生成偏好</legend>

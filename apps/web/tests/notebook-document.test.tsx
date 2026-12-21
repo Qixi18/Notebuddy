@@ -75,7 +75,7 @@ test('shows course ownership, rich document and generated outline', async () => 
   mount()
   expect(await screen.findByRole('textbox', { name: '笔记名称' })).toHaveProperty('value', '一元微积分')
   expect(screen.getAllByText('数学分析（上）').length).toBeGreaterThan(0)
-  expect(screen.getByRole('link', { name: '返回课程' })).toHaveProperty('pathname', '/courses')
+  expect(screen.getByRole('link', { name: '返回课程详情' })).toHaveProperty('pathname', '/courses/course')
   expect(screen.getByRole('button', { name: '数学分析（上）的笔记本目录' }).textContent).toContain('数学分析（上）')
   await waitFor(() => expect(screen.getByRole('navigation', { name: '笔记目录' }).textContent).toContain('极限与连续'))
   const editor = await waitFor(() => {

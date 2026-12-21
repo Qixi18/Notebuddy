@@ -185,6 +185,10 @@ export type NotebookGenerationInputStatus = JobStageProgress & {
 export type NotebookGenerationStyle = 'detailed' | 'concise' | 'exam'
 
 export type NotebookGenerationOptions = {
+  local_parse?: boolean
+  source_configs?: Array<{ asset_id: string; role: string; page_ranges: number[][] }>
+  organization_mode?: string
+  include_blocks?: string[]
   auto_generate?: boolean
   style?: NotebookGenerationStyle
   custom_instruction?: string

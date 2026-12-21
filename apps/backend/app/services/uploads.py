@@ -37,6 +37,7 @@ from app.services.user_usage import assert_storage_quota
 logger = logging.getLogger(__name__)
 
 DOCUMENT_MIME_TYPES = {
+    ".md": "text/markdown", ".txt": "text/plain",
     ".pdf": "application/pdf",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -50,6 +51,15 @@ class UploadRejected(ValueError):
 
 
 def _validate_container(path: Path, extension: str, *, direct_file: bool = False) -> None:
+    if extension in {".md", ".txt"}:
+        if path.stat().st_size > 4 * 1024 * 1024:
+            raise UploadRejected("文本文件不能超过 4 MB", 413)
+        try:
+            if "\x00" in path.read_text(encoding="utf-8-sig"):
+                raise UploadRejected("不能上传二进制文件", 415)
+        except UnicodeDecodeError as exc:
+            raise UploadRejected("文本必须使用 UTF-8 编码", 415) from exc
+        return
     max_pages = settings.max_pages
     if extension == ".pdf":
         with path.open("rb") as source:
@@ -217,13 +227,16 @@ def ingest_document(
     allow_duplicate: bool = False, idempotency_key: str | None = None,
     notebook_id: str | None = None,
     upload_batch_id: str | None = None,
-    direct_course: bool = False,
+    direct_course: bool = False, local_parse: bool = False,
 ) -> tuple[Material, ProcessingJob]:
     route = SOURCE_ROUTE
     max_bytes = source_upload_limit()
     extension = Path(filename).suffix.lower()
-    if extension not in settings.allowed_extensions:
-        raise UploadRejected("当前支持 PPTX、PDF 和 DOCX 文件", 415)
+    local_parse = local_parse or extension in {".md", ".txt"}
+    if local_parse:
+        route = "standard"
+    if extension not in settings.allowed_extensions or extension not in DOCUMENT_MIME_TYPES:
+        raise UploadRejected("请选择支持的 PDF、PPTX、DOCX、Markdown 或 TXT 文件", 415)
     from app.services.course_scope import notebook_in_course
     from app.services.resource_scopes import require_course, require_notebook
 
@@ -272,7 +285,7 @@ def ingest_document(
             os.fsync(output.fileno())
         if size == 0:
             raise UploadRejected("文件为空或无法读取", 415)
-        _validate_container(temporary, extension, direct_file=True)
+        _validate_container(temporary, extension, direct_file=not local_parse)
         content_hash = digest.hexdigest()
         owner_id, principal_version = principal_execution_snapshot(db, lock=True)
         # Recheck after locking the notebook row: concurrent retries may
@@ -309,12 +322,12 @@ def ingest_document(
         created_at = utc_now()
         storage_key = f"originals/{destination.name}"
         asset = Asset(
-            id=material_id, source_type="user_upload", media_type="document",
+            id=material_id, owner_id=owner_id, source_type="user_upload", media_type="document",
             mime_type=DOCUMENT_MIME_TYPES[extension], extension=extension,
             original_name=Path(filename).name[:255], storage_key=storage_key,
             byte_size=size, sha256=content_hash, state="staging",
             created_at=created_at, verified_at=None, upload_batch_id=upload_batch_id,
-            processing_route=route, processing_config_json=json.dumps(provider_snapshot(for_source=True)),
+            processing_route=route, processing_config_json=json.dumps({"parser_strategy": "local"} if local_parse else provider_snapshot(for_source=True)),
         )
         material = Material(
             id=material_id, asset_id=material_id, course_id=None if book else course_id, notebook_id=notebook_id,

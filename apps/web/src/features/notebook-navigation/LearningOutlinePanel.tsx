@@ -38,9 +38,9 @@ export function extractLearningIndex(doc: JSONContent | undefined): Record<Index
     if (node.type === 'heading') {
       const level = Number(node.attrs?.level ?? 1)
       const label = plainText(node).trim() || '未命名标题'
+      if (level === 1 || !currentSectionTitle) currentSectionTitle = label
       if (level === 1) {
         currentH1Id = blockId
-        currentSectionTitle = label
       }
       sections.push({
         id: blockId,
@@ -60,6 +60,8 @@ export function extractLearningIndex(doc: JSONContent | undefined): Record<Index
           kind: 'formulas',
         })
       }
+    } else if (node.type === 'paragraph' && /^例(?:题|\s*\d+)/.test(plainText(node).trim())) {
+      examples.push({id:blockId, label:plainText(node).trim(), subtitle:currentSectionTitle, level:1, kind:'examples'})
     } else if (node.type === 'example') {
       const title = String(node.attrs?.title ?? '例题').trim()
       examples.push({
@@ -114,7 +116,7 @@ export function LearningOutlinePanel({
     const list = index[tab]
     return list.filter((item) => {
       if (tab === 'sections') {
-        if (item.level > maxLevel) return false
+        if (!q && item.level > maxLevel) return false
         if (!q && item.level > 1 && item.parentId && collapsedH1.has(item.parentId)) return false
       }
       if (!q) return true
@@ -162,11 +164,12 @@ export function LearningOutlinePanel({
             type="button"
             role="tab"
             aria-selected={tab === key}
+            title={label + " · " + count}
             className={`nb-learning-nav-tab${tab === key ? ' is-active' : ''}`}
             onClick={() => setTab(key)}
           >
-            {label}
-            {count > 0 && <small>{count}</small>}
+            <span>{label}</span>
+            <small>{count}</small>
           </button>
         ))}
       </div>
@@ -208,7 +211,7 @@ export function LearningOutlinePanel({
 
       <ul className="nb-learning-nav-list">
         {filtered.length === 0 ? (
-          <li className="nb-learning-nav-empty">当前视图暂无匹配条目</li>
+          <li className="nb-learning-nav-empty">{query.trim() ? '没有匹配项，请调整关键词' : '本篇暂无' + ({ sections:'章节', formulas:'独立公式', examples:'例题', highlights:'重点' })[tab]}</li>
         ) : (
           filtered.map((item) => {
             const isH1 = tab === 'sections' && item.level === 1
