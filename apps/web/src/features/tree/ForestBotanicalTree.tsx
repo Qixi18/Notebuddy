@@ -91,7 +91,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
   return (
     <g
       transform={`translate(${tree.x},${tree.y})`}
-      className={`kt-tree kt-forest-botanical kt-tree-${course.learning_state}${activeBookId ? ' has-branch-focus' : ''}`}
+      className={`kt-tree kt-forest-botanical kt-tree-${course.learning_state}`}
       data-course-id={course.course_id}
     >
       <CourseCanopy
@@ -126,14 +126,12 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
         <g className="kt-botanical-callouts" aria-label="知识点标注">
           {callouts.leafCallouts.map(callout => {
             const noteId = callout.leaf.section.id
-            const dimmed = Boolean(activeBookId && activeBookId !== callout.book.id)
             const bookFocused = Boolean(activeBookId && activeBookId === callout.book.id)
             const isHighlighted = highlighted.has(noteId)
-            const hitX = callout.side < 0 ? callout.labelX - 240 : callout.statusDotX - 6
             return (
               <g
                 key={noteId}
-                className={`kt-leaf-callout${dimmed ? ' is-dimmed' : ''}${bookFocused ? ' is-book-focused' : ''}${isHighlighted ? ' is-highlighted' : ''}`}
+                className={`kt-leaf-callout${bookFocused ? ' is-book-focused' : ''}${isHighlighted ? ' is-highlighted' : ''}`}
                 data-callout-note-id={noteId}
                 data-callout-book-id={callout.book.id}
                 onMouseEnter={() => {
@@ -157,7 +155,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
                   }}
                 >
                   <title>{`${callout.leaf.section.title} · 所属笔记：${callout.book.title}`}</title>
-                  <rect x={hitX} y={callout.labelY - 15} width="252" height="30" rx="4" fill="transparent" />
+                  <rect {...callout.hitRect} rx="4" fill="transparent" />
                   <circle className={statusDotClass} cx={callout.statusDotX} cy={callout.labelY} r="2.7" />
                   <text
                     className="kt-leaf-callout-text"
@@ -179,7 +177,6 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
       {callouts.branchLabels.length > 0 && (
         <g className="kt-botanical-branches" aria-label="笔记主枝干标题">
           {callouts.branchLabels.map(label => {
-            const dimmed = Boolean(activeBookId && activeBookId !== label.book.id)
             const focused = Boolean(activeBookId && activeBookId === label.book.id)
             const plateX = label.side < 0 ? label.x - label.width - 8 : label.x - 8
             const underlineX1 = label.side < 0 ? label.x - Math.min(label.width - 6, 96) : label.x
@@ -187,7 +184,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
             return (
               <g
                 key={label.book.id}
-                className={`kt-branch-callout${dimmed ? ' is-dimmed' : ''}${focused ? ' is-focused' : ''}`}
+                className={`kt-branch-callout${focused ? ' is-focused' : ''}`}
                 data-branch-label-book-id={label.book.id}
                 onMouseEnter={() => setHoveredBookId(label.book.id)}
                 onMouseLeave={() => setHoveredBookId(undefined)}

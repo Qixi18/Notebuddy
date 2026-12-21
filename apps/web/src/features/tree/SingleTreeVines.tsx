@@ -17,6 +17,7 @@ type ShortVineItem = {
   targetCourseId: string
   targetCourseName: string
   targetLabel: string
+  displayLabel: string
   targetBlockId?: string | null
   direction: 'out' | 'in'
   pillX: number
@@ -113,7 +114,7 @@ export const SingleTreeVines = memo(function SingleTreeVines({
       const clearanceY = lowestBranchBottom(side)
       const startY = Math.max(origin.y + 16, clearanceY - 6) + slot * 12
       const start = { x: side * 24, y: Math.min(-34, startY) }
-      const endY = Math.min(-6, Math.max(clearanceY + 26, start.y + 26) + slot * 36)
+      const endY = Math.min(-68, Math.max(clearanceY + 32, start.y + 32)) + slot * 44
       const end = { x: start.x + side * (78 + slot * 10), y: endY }
       const ctrl1 = { x: start.x + side * 26, y: start.y + 12 }
       const ctrl2 = { x: end.x - side * 26, y: end.y - 4 }
@@ -125,8 +126,10 @@ export const SingleTreeVines = memo(function SingleTreeVines({
         return { x: pt.x, y: pt.y, angle }
       })
 
-      const labelText = `关联${truncateText(targetCourseName, 6)} · ${truncateText(targetNodeTitle, 8)}`
-      const pillWidth = Math.max(138, Math.min(224, Array.from(labelText).length * 11 + 32))
+      const courseLabel = truncateText(targetCourseName, 5)
+      const topic = truncateText(targetNodeTitle, 12 - Array.from(courseLabel).length)
+      const labelText = `${courseLabel} · ${topic}`
+      const pillWidth = Math.max(150, (Array.from(courseLabel).length + Array.from(topic).length) * 15 + 56)
       const pillX = side < 0 ? end.x - pillWidth - 4 : end.x + 4
 
       items.push({
@@ -138,11 +141,12 @@ export const SingleTreeVines = memo(function SingleTreeVines({
         leaves,
         targetCourseId,
         targetCourseName,
-        targetLabel: labelText,
+        targetLabel: targetNodeTitle || labelText,
+        displayLabel: labelText,
         targetBlockId,
         direction: isSource ? 'out' : 'in',
         pillX,
-        pillY: end.y - 14,
+        pillY: end.y - 17,
         pillWidth,
       })
     }
@@ -189,16 +193,16 @@ export const SingleTreeVines = memo(function SingleTreeVines({
                 x={vine.pillX}
                 y={vine.pillY}
                 width={vine.pillWidth}
-                height="28"
-                rx="14"
+                height="34"
+                rx="10"
               />
               <text
                 className="kt-short-vine-text"
                 x={vine.pillX + 12}
-                y={vine.pillY + 14}
+                y={vine.pillY + 17}
                 dominantBaseline="central"
               >
-                {`${arrow} ${vine.targetLabel}`}
+                {`${arrow} ${vine.displayLabel}`}
               </text>
             </TreeAction>
           </g>

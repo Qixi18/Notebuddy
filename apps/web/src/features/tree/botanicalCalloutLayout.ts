@@ -29,6 +29,7 @@ export type LeafCalloutLayout = {
   labelX: number
   labelY: number
   statusDotX: number
+  hitRect: Rect
   leaderPath: string
   displayTitle: string
 }
@@ -154,7 +155,7 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
     const shortTitle = truncateLabel(group.book.title, 12)
     const fullDisplay = `${prefixLabel} · ${shortTitle}`
     const subtitle = `${group.leaves.length} 个知识点`
-    const textWidth = Math.max(estimateTextWidth(fullDisplay, 18) + 16, 118)
+    const textWidth = Math.max(estimateTextWidth(fullDisplay, 21) + 16, 118)
     const boxHeight = 42
 
     const baseCandidates: Array<{ x: number; y: number; side: -1 | 1 }> = [
@@ -232,8 +233,8 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
   for (const entry of orderedLeaves) {
     const { book, leaf, center, id } = entry
     const displayTitle = truncateLabel(leaf.section.title, 14)
-    const textWidth = estimateTextWidth(displayTitle, 18) + 18
-    const textHeight = 28
+    const textWidth = estimateTextWidth(displayTitle, 20) + 18
+    const textHeight = 30
 
     // Natural outward radial angle from crown center through leaf center.
     let baseAngle = Math.atan2(center.y - canopyCenter.y, center.x - canopyCenter.x)
@@ -267,9 +268,9 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
         const labelX = tip.x + side * 18
         const labelY = tip.y
         const rect: Rect = {
-          x: side < 0 ? labelX - textWidth : statusDotX - 5,
+          x: side < 0 ? labelX - textWidth : statusDotX - 6,
           y: labelY - textHeight / 2,
-          width: textWidth + 10,
+          width: textWidth + 16,
           height: textHeight,
         }
 
@@ -325,6 +326,7 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
       labelX: bestCandidate.labelX,
       labelY: bestCandidate.labelY,
       statusDotX: bestCandidate.statusDotX,
+      hitRect: bestCandidate.rect,
       leaderPath,
       displayTitle,
     })

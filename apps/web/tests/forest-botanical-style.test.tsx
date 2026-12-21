@@ -14,6 +14,25 @@ const section: SectionRead = { id: 'real-note', notebook_id: 'b', tree_slot: 37,
 const book: NotebookRead = { id: 'b', course_id: 'c', tree_slot: 0, title: '数学笔记', order_revision: 0, chapters: [{ id: 'm', title: '第一讲', chapter_order: 0, status: 'completed', deleted_at: null, sections: [section] }], historical_sections: [], removed_chapters: [] }
 const props = { courses: [course], trees: [{ course_id: 'c', notebooks: [book] }], onRoot: vi.fn(), onNotebook: vi.fn(), onNote: vi.fn(), onRelation: vi.fn() }
 
+it('keeps sibling branches visible during leaf preview and label focus', () => {
+  const other = { ...book, id: 'other', tree_slot: 1, chapters: [
+    { ...book.chapters[0], sections: [{ ...section, id: 'second', notebook_id: 'other' }] },
+  ] }
+  const { container } = render(<KnowledgeTreeScene {...props} trees={[{ course_id: 'c', notebooks: [book, other] }]} />)
+  const leaf = container.querySelector('[data-note-id="real-note"]')!
+  const label = container.querySelector('[data-callout-note-id="real-note"] [role="button"]')!
+  const check = () => {
+    expect(container.querySelector('[data-branch-label-book-id="b"].is-focused')).toBeTruthy()
+    expect(container.querySelector('[data-note-id="second"]')).toBeTruthy()
+    expect(container.querySelector('.is-dimmed')).toBeNull()
+  }
+  fireEvent.mouseEnter(leaf)
+  check()
+  fireEvent.mouseLeave(leaf)
+  fireEvent.focus(label)
+  check()
+})
+
 it('uses the home natural forked crown and only prints the course name on the canvas', () => {
   const { container } = render(<KnowledgeTreeScene {...props} />)
   expect(container.querySelector('.home-natural-limb-2')).toBeTruthy()
