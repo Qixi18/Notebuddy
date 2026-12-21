@@ -40,7 +40,7 @@ export function resolveActiveNav(pathname: string): SidebarNavId | undefined {
   if (pathname === '/ai-canvas') return 'ai-canvas'
   if (pathname === '/account') return 'account'
   if (pathname.endsWith('/assistant')) return 'assistant'
-  if (pathname.startsWith('/notebooks/unbound/')) return 'courses'
+  if (pathname.startsWith('/notebooks/')) return 'courses'
   if (pathname === '/courses' || pathname.startsWith('/courses/')) return 'courses'
   return undefined
 }

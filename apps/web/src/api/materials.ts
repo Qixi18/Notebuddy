@@ -66,4 +66,8 @@ export const materialApi = {
   assetPageRenderUrl: (assetId: string, notebookId: string, pageNumber: number, runId?: string) =>
     `/api/v1/assets/${assetId}/document/pages/${pageNumber}/render?notebook_id=${encodeURIComponent(notebookId)}${runId ? `&run_id=${encodeURIComponent(runId)}` : ''}`,
   reparseMaterial: (materialId: string) => request<Job>(`/api/v1/materials/${materialId}/reparse`, { method: 'POST' }),
+  linkMaterialToNotebook: (notebookId: string, materialId: string) => request<{ notebook_id: string; material_id: string; asset_id: string; linked: boolean }>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/materials/${encodeURIComponent(materialId)}/link`,
+    { method: 'POST' },
+  ),
 }

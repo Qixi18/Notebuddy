@@ -50,3 +50,6 @@ class DeletionPreview(BaseModel):
     original_bytes: int
     active_jobs: int
     action: str
+    total_notebooks: int = 0
+    notebooks_becoming_unbound: int = 0
+    exclusive_materials: int = 0

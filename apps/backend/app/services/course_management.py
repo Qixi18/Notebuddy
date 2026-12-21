@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.ownership import require_owner_id
-from app.db.models import Asset, Course, NotebookGenerationJob, NotebookSection, utc_now
+from app.db.models import Asset, Course, Notebook, NotebookAsset, NotebookGenerationJob, NotebookSection, utc_now
 from app.document_processing.ir import QualityReport
 from app.document_processing.service import current_run, latest_run
 from app.forest.service import ensure_profile, prepare_course_restore
@@ -83,9 +83,23 @@ def course_overview(db: Session, course_id: str) -> dict:
         quality = QualityReport.from_dict(json.loads(run.quality_json or "{}")) if run else None
         if material.status == "failed" or (quality is not None and not quality.generation_allowed):
             needs_attention += 1
+        ref_asset_id = asset.id if asset else material.id
+        linked_rows = db.execute(
+            select(Notebook.id, Notebook.title)
+            .join(NotebookAsset, NotebookAsset.notebook_id == Notebook.id)
+            .where(
+                NotebookAsset.asset_id == ref_asset_id,
+                NotebookAsset.detached_at.is_(None),
+                Notebook.deleted_at.is_(None),
+            )
+            .order_by(Notebook.updated_at.desc())
+        ).all()
         material_rows.append({
             "id": material.id, "title": material.lecture_title,
             "filename": material.original_filename, "status": material.status,
+            "size_bytes": material.size_bytes, "created_at": material.created_at,
+            "download_url": f"/api/v1/materials/{material.id}/download",
+            "linked_notebooks": [{"id": row.id, "title": row.title} for row in linked_rows],
             "page_count": material.page_count, "asset_id": asset.id if asset else None,
             "parse_run_id": run.id if run else (latest.id if latest else None),
             "quality_status": run.quality_status if run else None,

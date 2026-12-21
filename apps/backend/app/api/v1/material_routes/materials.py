@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.v1.shared import ensure_material
+from app.core.config import settings
 from app.core.ownership import (
     current_owner_id,
     owned_course,
@@ -15,7 +17,7 @@ from app.core.ownership import (
     owned_notebook,
 )
 from app.db.database import get_db
-from app.db.models import Material, WebSource
+from app.db.models import Material, NotebookAsset, WebSource, utc_now
 from app.schemas.api import (
     CoverageRead,
     DeletionPreview,
@@ -166,3 +168,41 @@ def list_course_web_sources(course_id: str, db: Session = Depends(get_db)) -> li
 def list_material_web_sources(material_id: str, db: Session = Depends(get_db)) -> list[WebSource]:
     _guard_material(db, material_id)
     return list_material_web_sources_service(db, material_id)
+
+
+@router.get("/materials/{material_id}/download")
+def download_material(material_id: str, db: Session = Depends(get_db)) -> FileResponse:
+    _guard_material(db, material_id)
+    material = ensure_material(db, material_id)
+    file_path = settings.originals_dir / material.stored_filename
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="原始文件不存在")
+    return FileResponse(
+        path=file_path,
+        filename=material.original_filename,
+        media_type=material.media_type or "application/octet-stream",
+    )
+
+
+@router.post("/notebooks/{notebook_id}/materials/{material_id}/link")
+def link_material_to_notebook(
+    notebook_id: str, material_id: str, db: Session = Depends(get_db),
+) -> dict:
+    _guard_notebook(db, notebook_id)
+    _guard_material(db, material_id)
+    material = ensure_material(db, material_id)
+    asset_id = material.asset_id or material.id
+    existing = db.get(NotebookAsset, (notebook_id, asset_id))
+    if existing is None:
+        db.add(NotebookAsset(
+            notebook_id=notebook_id,
+            asset_id=asset_id,
+            role="source_material",
+            is_owner=False,
+            created_at=utc_now(),
+        ))
+        db.commit()
+    elif existing.detached_at is not None:
+        existing.detached_at = None
+        db.commit()
+    return {"notebook_id": notebook_id, "material_id": material_id, "asset_id": asset_id, "linked": True}

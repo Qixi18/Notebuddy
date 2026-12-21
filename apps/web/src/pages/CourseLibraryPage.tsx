@@ -124,6 +124,9 @@ export function CourseLibraryPage() {
   const [selectedNotebookIds, setSelectedNotebookIds] = useState<Set<string>>(() => new Set())
   const [bulkTargetCourseId, setBulkTargetCourseId] = useState('')
   const [bulkCoursePickerOpen, setBulkCoursePickerOpen] = useState(false)
+  const [bulkReplaceOpen, setBulkReplaceOpen] = useState(false)
+  const [bulkReplaceCourseIds, setBulkReplaceCourseIds] = useState<string[]>([])
+  const [expandedTagNoteId, setExpandedTagNoteId] = useState<string>()
   const [bulkBusy, setBulkBusy] = useState(false)
   const [activeMenu, setActiveMenu] = useState<string>()
   const [activeCourseMenu, setActiveCourseMenu] = useState<string>()
@@ -527,9 +530,16 @@ export function CourseLibraryPage() {
     })
   }
 
-  async function runBulkAction(action: 'associate' | 'remove' | 'delete') {
-    if (!selectedNotebookIds.size || actionBusy || bulkBusy || (action !== 'delete' && !bulkTargetCourseId)) return
+  async function runBulkAction(action: 'associate' | 'remove' | 'replace' | 'clear' | 'delete', explicitCourseIds?: string[]) {
+    if (!selectedNotebookIds.size || actionBusy || bulkBusy) return
+    if ((action === 'associate' || action === 'remove') && !bulkTargetCourseId) return
+    if (action === 'replace' && (!explicitCourseIds || !explicitCourseIds.length)) return
     if (action === 'delete' && !window.confirm(`将选中的 ${selectedNotebookIds.size} 篇笔记移入回收站？将从所有关联课程中移除。`)) return
+    if (action === 'clear' && !window.confirm(`清空所选 ${selectedNotebookIds.size} 篇笔记的全部课程标签？这些笔记将进入未分类。`)) return
+    if (action === 'replace') {
+      const targetNames = (explicitCourseIds ?? []).map(id => courses.find(c => c.id === id)?.name ?? id).join('、')
+      if (!window.confirm(`将所选 ${selectedNotebookIds.size} 篇笔记的课程标签全部替换为「${targetNames}」？原有其他课程关联将被移除。`)) return
+    }
     if (action === 'remove') {
       const becomesUnbound = [...selectedNotebookIds].filter(id => groups.filter(group => group.notes.some(note => note.id === id)).length === 1 && groups.some(group => group.course.id === bulkTargetCourseId && group.notes.some(note => note.id === id))).length
       if (!window.confirm(`从“${courses.find(course => course.id === bulkTargetCourseId)?.name ?? '课程'}”移除所选笔记？${becomesUnbound} 篇将变成未分类。`)) return
@@ -540,15 +550,25 @@ export function CourseLibraryPage() {
     try {
       const result = await api.bulkManageNotebooks(
         [...notebooks], action,
-        action !== 'delete' ? bulkTargetCourseId : null,
+        action === 'associate' || action === 'remove' ? bulkTargetCourseId : null,
+        action === 'replace' ? explicitCourseIds : undefined,
       )
       setSelectedNotebookIds(new Set())
       setSelectionMode(false)
+      setBulkReplaceOpen(false)
+      setBulkReplaceCourseIds([])
       if (action === 'delete') {
         removeDeletedNotebooks(notebooks)
         setLibraryNotice({ text: `已将 ${result.affected} 篇笔记移入回收站。`, showRecycle: true })
       } else {
-        setLibraryNotice({ text: action === 'associate' ? (result.affected ? `已为 ${result.affected} 篇笔记添加课程关联。` : '所选笔记已关联到该课程。') : (result.affected ? `已从课程移除 ${result.affected} 篇笔记。` : '所选笔记均未关联到该课程。') })
+        const noticeText = action === 'associate'
+          ? (result.affected ? `已为 ${result.affected} 篇笔记添加课程关联。` : '所选笔记已关联到该课程。')
+          : action === 'remove'
+            ? (result.affected ? `已从课程移除 ${result.affected} 篇笔记。` : '所选笔记均未关联到该课程。')
+            : action === 'replace'
+              ? (result.affected ? `已替换 ${result.affected} 篇笔记的全部课程标签。` : '所选笔记的课程标签未发生变化。')
+              : (result.affected ? `已清空 ${result.affected} 篇笔记的课程标签，已进入未分类。` : '所选笔记均已是未分类。')
+        setLibraryNotice({ text: noticeText })
         try {
           const [unbound, refreshedGroups] = await Promise.all([
             api.listUnboundNotebooks(),
@@ -559,7 +579,7 @@ export function CourseLibraryPage() {
         } catch { setLibraryError('笔记列表刷新失败，重新打开课程库可查看移动结果。') }
       }
     } catch (cause) {
-      setLibraryError(cause instanceof Error ? cause.message : action === 'associate' ? '批量添加课程关联失败' : action === 'remove' ? '批量移除课程关联失败' : '批量删除失败')
+      setLibraryError(cause instanceof Error ? cause.message : action === 'associate' ? '批量添加课程关联失败' : action === 'remove' ? '批量移除课程关联失败' : action === 'replace' ? '批量替换课程失败' : action === 'clear' ? '批量清空课程失败' : '批量删除失败')
     } finally { setBulkBusy(false) }
   }
 
@@ -663,6 +683,7 @@ export function CourseLibraryPage() {
               setSelectedNotebookIds(new Set())
             }} />{course.name}</label>)}</div></details>
         {courses.filter(course => courseFilter.split(',').includes(course.id)).map(course => <button key={course.id} type="button" onClick={() => { updateLibraryParam('course', courseFilter.split(',').filter(id => id !== course.id).join(',')); setSelectedNotebookIds(new Set()) }}>{course.name} ×</button>)}
+        {courseFilter && <button type="button" className="course-filter-clear" onClick={() => { updateLibraryParam('course', ''); setSelectedNotebookIds(new Set()) }}>清除筛选</button>}
         <select aria-label="笔记排序" value={noteSort} onChange={event => { updateLibraryParam('sort', event.target.value); setSelectedNotebookIds(new Set()) }}><option value="updated">最近编辑</option><option value="created">创建时间</option></select>
       </div>}
 
@@ -677,7 +698,7 @@ export function CourseLibraryPage() {
           setSelectedNotebookIds(new Set(ids))
         }}>全选当前结果</button>
         <div className="course-bulk-target">
-          <span>添加到课程</span>
+          <span>目标课程</span>
           <div className="course-bulk-picker" ref={bulkCoursePickerRef}>
             <button ref={bulkCoursePickerTriggerRef} type="button" className="course-bulk-picker-trigger" aria-haspopup="listbox" aria-expanded={bulkCoursePickerOpen} aria-controls="course-bulk-course-options" onClick={() => setBulkCoursePickerOpen(open => !open)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setBulkCoursePickerOpen(true) } }}>
               <span className={bulkTargetCourseId ? '' : 'is-placeholder'}>{bulkTargetCourseId === '__unbound__' ? '未分类' : courses.find(course => course.id === bulkTargetCourseId)?.name ?? '选择课程'}</span>
@@ -690,6 +711,8 @@ export function CourseLibraryPage() {
         </div>
         <button type="button" className="course-bulk-move" disabled={!selectedNotebookIds.size || !bulkTargetCourseId || bulkBusy || actionBusy} onClick={() => void runBulkAction('associate')}>{bulkBusy ? '处理中…' : '添加到课程'}</button>
         <button type="button" className="course-bulk-move" disabled={!selectedNotebookIds.size || !bulkTargetCourseId || bulkBusy || actionBusy} onClick={() => void runBulkAction('remove')}>{bulkBusy ? '处理中…' : '从课程移除'}</button>
+        <button type="button" className="course-bulk-move" disabled={!selectedNotebookIds.size || !courses.length || bulkBusy || actionBusy} onClick={() => { setBulkReplaceCourseIds(bulkTargetCourseId ? [bulkTargetCourseId] : []); setBulkReplaceOpen(true) }}>替换课程</button>
+        <button type="button" className="course-bulk-move" disabled={!selectedNotebookIds.size || bulkBusy || actionBusy} onClick={() => void runBulkAction('clear')}>清空课程</button>
         <button type="button" className="course-bulk-delete" disabled={!selectedNotebookIds.size || bulkBusy || actionBusy} onClick={() => void runBulkAction('delete')}>{bulkBusy ? '处理中…' : '批量删除'}</button>
       </div>}
 
@@ -714,7 +737,18 @@ export function CourseLibraryPage() {
           return <article className={`course-note-card-unbound${selectedNotebookIds.has(note.id) ? ' is-selected' : ''}`} key={note.id}>
           {selectionMode && <button type="button" role="checkbox" aria-checked={selectedNotebookIds.has(note.id)} aria-label={`选择笔记：${note.title}`} className="course-note-select" onClick={() => toggleNotebookSelection(note.id)}><span /></button>}
           <NoteLink to={`/notebooks/${note.id}`} title={note.title} onClick={event => { if (selectionMode) { event.preventDefault(); toggleNotebookSelection(note.id) } }}><NoteCover note={note} /><strong title={note.title}>{note.title}</strong></NoteLink>
-          <div className="course-note-memberships">{memberships.length ? <>{memberships.slice(0, 1).map(name => <span key={name}>{name}</span>)}{memberships.length > 1 && <button type="button" title={memberships.slice(1).join('、')} onClick={() => { setActionNote(note); setActionKind('manage'); setActionCourseIds(membershipGroups.map(group => group.course.id)); setActionError(undefined) }}>+{memberships.length - 1}</button>}<button type="button" onClick={() => { setActionNote(note); setActionKind('manage'); setActionCourseIds(membershipGroups.map(group => group.course.id)); setActionError(undefined) }}>管理</button></> : <span>未分类</span>}</div>
+          <div className="course-note-memberships">
+            {memberships.length ? <>
+              {memberships.slice(0, 1).map(name => <span key={name}>{name}</span>)}
+              {memberships.length > 1 && <button type="button" aria-expanded={expandedTagNoteId === note.id} title={memberships.join('、')} onClick={() => setExpandedTagNoteId(current => current === note.id ? undefined : note.id)}>+{memberships.length - 1}</button>}
+              <button type="button" onClick={() => { setExpandedTagNoteId(undefined); setActionNote(note); setActionKind('manage'); setActionCourseIds(membershipGroups.map(group => group.course.id)); setActionError(undefined) }}>管理</button>
+              {expandedTagNoteId === note.id && <div className="course-note-tag-popover" role="region" aria-label={`《${note.title}》关联课程`}>
+                {membershipGroups.map(group => <Link key={group.course.id} to={`/courses/${group.course.id}`} onClick={() => setExpandedTagNoteId(undefined)}>{group.course.name}</Link>)}
+                <button type="button" onClick={() => { setExpandedTagNoteId(undefined); setActionNote(note); setActionKind('manage'); setActionCourseIds(membershipGroups.map(group => group.course.id)); setActionError(undefined) }}>管理课程标签</button>
+              </div>}
+            </> : <span>未分类</span>}
+            {viewMode === 'list' && <span className="course-note-source-count" title="关联来源资料数">{note.source_count ?? 0} 份资料</span>}
+          </div>
           <div className="course-note-card-footer"><time className="course-note-card-date" dateTime={note.updated_at}>{noteUpdatedLabel(note.updated_at)}</time>{!selectionMode && <button className="course-note-menu-trigger" type="button" aria-label={`“${note.title}”的更多操作`} aria-expanded={activeMenu === note.id} onClick={event => toggleCardMenu(event, note.id)}><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg></button>}</div>
           {activeMenu === note.id && createPortal(<div className="course-note-menu" role="menu" ref={menuRef}>
             <button type="button" role="menuitem" onClick={() => { setActionNote(note); setActionKind('rename'); setActionValue(note.title); setActionError(undefined); setActiveMenu(undefined) }}>重命名</button>
@@ -774,13 +808,33 @@ export function CourseLibraryPage() {
           </section>
         </div>, document.body,
       )}
+      {bulkReplaceOpen && createPortal(
+        <div className="course-notes-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !bulkBusy) setBulkReplaceOpen(false) }}>
+          <section className="course-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="course-bulk-replace-title">
+            <button className="course-notes-dialog-close" type="button" onClick={() => setBulkReplaceOpen(false)} disabled={bulkBusy} aria-label="关闭">×</button>
+            <h2 id="course-bulk-replace-title">替换 {selectedNotebookIds.size} 篇笔记的全部课程</h2>
+            <p>所选笔记原有的其他课程关联将被替换为以下选中的课程集合。</p>
+            <form onSubmit={event => { event.preventDefault(); void runBulkAction('replace', bulkReplaceCourseIds) }}>
+              <fieldset className="course-note-tag-options"><legend>选择目标课程（至少一门）</legend>{courses.map(course => <label key={course.id}><input type="checkbox" checked={bulkReplaceCourseIds.includes(course.id)} onChange={event => setBulkReplaceCourseIds(ids => event.target.checked ? [...ids, course.id] : ids.filter(id => id !== course.id))} />{course.name}</label>)}</fieldset>
+              <div className="course-note-delete-actions">
+                <button type="button" disabled={bulkBusy} onClick={() => setBulkReplaceOpen(false)}>取消</button>
+                <button className="course-notes-dialog-submit" type="submit" disabled={!bulkReplaceCourseIds.length || bulkBusy}>{bulkBusy ? '处理中…' : '确认替换'}</button>
+              </div>
+            </form>
+          </section>
+        </div>, document.body,
+      )}
       {courseAction?.kind === 'delete' && createPortal(
         <div className="course-notes-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !courseActionBusy) setCourseAction(undefined) }}>
           <section className="course-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="course-delete-title">
             <button className="course-notes-dialog-close" type="button" onClick={() => setCourseAction(undefined)} disabled={courseActionBusy} aria-label="关闭">×</button>
             <h2 id="course-delete-title">删除课程“{courseAction.course.name}”？</h2>
-            <p>课程将移入回收站。{courseAction.notebookCount} 篇笔记仍可恢复或在其他课程中使用。</p>
-            {courseAction.impact && <ul className="course-delete-impact"><li>{courseAction.impact.materials} 份资料</li><li>{courseAction.impact.pages} 个资料页面</li><li>{courseAction.impact.user_notes_protected} 篇用户笔记受到保护</li>{courseAction.impact.active_jobs > 0 && <li>有 {courseAction.impact.active_jobs} 个任务运行中，需完成或取消后再删除</li>}</ul>}
+            <p>{courseAction.impact?.total_notebooks ?? courseAction.notebookCount} 篇笔记全部保留{courseAction.impact?.notebooks_becoming_unbound ? `，其中 ${courseAction.impact.notebooks_becoming_unbound} 篇将进入未分类` : ''}。</p>
+            {courseAction.impact && <ul className="course-delete-impact">
+              <li>{courseAction.impact.materials} 份直接资料{courseAction.impact.exclusive_materials ? `（其中 ${courseAction.impact.exclusive_materials} 份仅在本课程收录，恢复课程后可重新访问）` : ''}</li>
+              <li>{courseAction.impact.pages} 个资料页面</li>
+              {courseAction.impact.active_jobs > 0 && <li>有 {courseAction.impact.active_jobs} 个任务运行中，需完成或取消后再删除</li>}
+            </ul>}
             {courseActionError && <p className="course-notes-error" role="alert">{courseActionError}</p>}
             <div className="course-note-delete-actions"><button type="button" disabled={courseActionBusy} onClick={() => setCourseAction(undefined)}>取消</button><button className="course-note-delete-confirm" type="button" disabled={courseActionBusy || Boolean(courseAction.impact?.active_jobs)} onClick={() => void submitCourseAction()}>{courseActionBusy ? '正在删除…' : '移入回收站'}</button></div>
           </section>

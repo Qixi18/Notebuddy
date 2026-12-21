@@ -1,0 +1,119 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, expect, test, vi } from 'vitest'
+import { resolveActiveNav } from '../src/features/navigation/sidebarNav'
+
+const {
+  listCourses, getCourseOverview, listNotebooks, listUnboundNotebooks,
+  bulkManageNotebooks, createUnboundNotebook, removeNotebookAssociation,
+  linkMaterialToNotebook, listPages, visitCourse,
+} = vi.hoisted(() => ({
+  listCourses: vi.fn(),
+  getCourseOverview: vi.fn(),
+  listNotebooks: vi.fn(),
+  listUnboundNotebooks: vi.fn(),
+  bulkManageNotebooks: vi.fn(),
+  createUnboundNotebook: vi.fn(),
+  removeNotebookAssociation: vi.fn(),
+  linkMaterialToNotebook: vi.fn(),
+  listPages: vi.fn(),
+  visitCourse: vi.fn().mockResolvedValue({ last_opened_at: '2026-12-21T10:00:00Z' }),
+}))
+
+vi.mock('../src/api', () => ({
+  api: {
+    listCourses, getCourseOverview, listNotebooks, listUnboundNotebooks,
+    bulkManageNotebooks, createUnboundNotebook, removeNotebookAssociation,
+    linkMaterialToNotebook, listPages, visitCourse,
+    setNotebookAssociations: vi.fn(),
+    deleteNotebook: vi.fn(),
+    deleteMaterial: vi.fn(),
+    uploadMaterial: vi.fn(),
+    retryMaterial: vi.fn(),
+  },
+}))
+
+import { CourseDetailPage } from '../src/pages/CourseDetailPage'
+
+afterEach(() => {
+  cleanup()
+  sessionStorage.clear()
+  vi.clearAllMocks()
+})
+
+function setupCourseMocks() {
+  listCourses.mockResolvedValue([
+    { id: 'c1', name: '数据结构与算法', description: null, created_at: '2026-01-01' },
+    { id: 'c2', name: '离散数学', description: null, created_at: '2026-01-01' },
+  ])
+  getCourseOverview.mockResolvedValue({
+    course_id: 'c1',
+    name: '数据结构与算法',
+    counts: { notebooks: 1, sections: 2, materials: 1, materials_needing_attention: 0, generation_running: 0, generation_failed: 0 },
+    notebooks: [],
+    materials: [{
+      id: 'm1', title: '01 线性表', filename: '01-linear.pdf', status: 'completed',
+      size_bytes: 2048, download_url: '/api/v1/materials/m1/download',
+      linked_notebooks: [], page_count: 1, asset_id: 'm1', parse_run_id: null,
+      quality_status: null, generation_allowed: true, quality_reason: null, deleted_at: null,
+    }],
+    generation_jobs: [],
+  })
+  listNotebooks.mockImplementation(async (cid: string) => cid === 'c1'
+    ? [{ id: 'n1', course_id: 'c1', title: '线性表', updated_at: '2026-12-21', created_at: '2026-12-20' }]
+    : [{ id: 'n2', course_id: 'c2', title: '图的遍历', updated_at: '2026-12-21', created_at: '2026-12-20' }])
+  listUnboundNotebooks.mockResolvedValue([
+    { id: 'n3', title: '排序实验', updated_at: '2026-12-21', created_at: '2026-12-20' },
+  ])
+}
+
+function renderDetail() {
+  render(<MemoryRouter initialEntries={['/courses/c1']}>
+    <Routes>
+      <Route path="/courses/:courseId" element={<CourseDetailPage />} />
+      <Route path="/courses/:courseId/notebooks/:notebookId" element={<div>编辑器页面</div>} />
+    </Routes>
+  </MemoryRouter>)
+}
+
+test('侧边栏导航对直达单篇笔记 /notebooks/:id 保持高亮', () => {
+  expect(resolveActiveNav('/notebooks/nb-123')).toBe('courses')
+  expect(resolveActiveNav('/notebooks/unbound/nb-123')).toBe('courses')
+  expect(resolveActiveNav('/courses/c1')).toBe('courses')
+})
+
+test('课程详情添加已有笔记弹窗灰显已在课程内笔记，并支持按课程筛选与添加', async () => {
+  setupCourseMocks()
+  bulkManageNotebooks.mockResolvedValue({ action: 'associate', affected: 1 })
+  renderDetail()
+
+  await screen.findByRole('heading', { name: '数据结构与算法' })
+  fireEvent.click(screen.getByRole('button', { name: '添加已有笔记' }))
+  const dialog = await screen.findByRole('dialog', { name: '添加笔记到「数据结构与算法」' })
+
+  const existingCheckbox = within(dialog).getByLabelText(/线性表/) as HTMLInputElement
+  expect(existingCheckbox.disabled).toBe(true)
+
+  const targetCheckbox = within(dialog).getByLabelText(/排序实验/) as HTMLInputElement
+  expect(targetCheckbox.disabled).toBe(false)
+  fireEvent.click(targetCheckbox)
+  fireEvent.click(within(dialog).getByRole('button', { name: '添加 1 篇' }))
+
+  await waitFor(() => expect(bulkManageNotebooks).toHaveBeenCalledWith(['n3'], 'associate', 'c1'))
+})
+
+test('课程详情资料预览支持下载、关联已有笔记且不改课程标签', async () => {
+  setupCourseMocks()
+  listPages.mockResolvedValue([{ id: 'p1', material_id: 'm1', page_number: 1, title: '第 1 页', raw_text: '线性表定义' }])
+  linkMaterialToNotebook.mockResolvedValue({ notebook_id: 'n1', material_id: 'm1', asset_id: 'm1', linked: true })
+  renderDetail()
+
+  fireEvent.click(await screen.findByRole('button', { name: '01 线性表' }))
+  const dialog = await screen.findByRole('dialog', { name: /资料预览/ })
+  expect(within(dialog).getByRole('link', { name: '下载' }).getAttribute('href')).toBe('/api/v1/materials/m1/download')
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '关联已有笔记' }))
+  fireEvent.change(within(dialog).getByLabelText('选择要关联的笔记'), { target: { value: 'n1' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认关联' }))
+  await waitFor(() => expect(linkMaterialToNotebook).toHaveBeenCalledWith('n1', 'm1'))
+})

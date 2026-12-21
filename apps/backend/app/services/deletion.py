@@ -108,16 +108,47 @@ def impact_preview(db: Session, *, course_id: str | None, material_id: str | Non
             ForestJob.status == "processing",
         ),
     )) or 0
+    total_notebooks = 0
+    notebooks_becoming_unbound = 0
+    exclusive_materials = 0
+    if course_id is not None and material_id is None:
+        course_notebook_ids = notebook_ids_for_course(db, course_id, include_deleted=False)
+        total_notebooks = len(course_notebook_ids)
+        for nb_id in course_notebook_ids:
+            other_active = db.scalar(
+                select(func.count(NotebookCourse.course_id))
+                .join(Course, Course.id == NotebookCourse.course_id)
+                .where(
+                    NotebookCourse.notebook_id == nb_id,
+                    NotebookCourse.course_id != course_id,
+                    Course.deleted_at.is_(None),
+                )
+            ) or 0
+            if other_active == 0:
+                notebooks_becoming_unbound += 1
+        for item in materials:
+            ref_asset_id = item.asset_id or item.id
+            nb_refs = db.scalar(
+                select(func.count(NotebookAsset.notebook_id)).where(
+                    NotebookAsset.asset_id == ref_asset_id,
+                    NotebookAsset.detached_at.is_(None),
+                )
+            ) or 0
+            if nb_refs == 0:
+                exclusive_materials += 1
     return {
         "course_id": course_id, "material_id": material_id,
         "materials": len(materials), "pages": pages or 0,
         "source_refs": citations or 0,
         "document_blocks": blocks or 0,
         "knowledge_nodes_touched": 0,
-        "user_notes_protected": 0,
+        "user_notes_protected": total_notebooks,
         "original_bytes": sum(item.size_bytes for item in materials),
         "active_jobs": (active or 0) + (image_active or 0) + (generation_active or 0) + forest_active,
         "action": "soft_delete",
+        "total_notebooks": total_notebooks,
+        "notebooks_becoming_unbound": notebooks_becoming_unbound,
+        "exclusive_materials": exclusive_materials,
     }
 
 

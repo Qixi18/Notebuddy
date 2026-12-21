@@ -97,13 +97,15 @@ router = APIRouter()
 @router.post("/notebooks/bulk-manage")
 def bulk_manage_notebooks(payload: NotebookBulkManageRequest, db: Session = Depends(get_db)):
     owner_id = current_owner_id()
-    if payload.action in {"move", "associate", "remove"} and payload.course_id is not None:
-        owned_course(db, payload.course_id, owner_id)
+    target_course_ids = payload.course_ids or ([payload.course_id] if payload.course_id else [])
+    if payload.action in {"move", "associate", "remove", "replace"}:
+        for cid in target_course_ids:
+            owned_course(db, cid, owner_id)
     for notebook_id in payload.notebook_ids:
         owned_notebook(db, notebook_id, owner_id)
-    notebook_ids = payload.notebook_ids
     return bulk_manage_notebooks_service(
-        db, notebook_ids, action=payload.action, course_id=payload.course_id,
+        db, payload.notebook_ids, action=payload.action,
+        course_id=payload.course_id, course_ids=target_course_ids,
     )
 
 @router.get("/notebooks/unbound", response_model=list[UnboundNotebookSummary])

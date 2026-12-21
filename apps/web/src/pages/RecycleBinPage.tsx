@@ -136,7 +136,13 @@ export function RecycleBinPage() {
                   <span className="recycle-item-icon" aria-hidden="true">▤</span>
                   <div className="recycle-item-copy">
                     <div className="recycle-item-title"><h3>{book.title}</h3><span className="recycle-kind">笔记</span></div>
-                    <p>原归属：{book.course_id ? (courseNames[book.course_id] ? `课程「${courseNames[book.course_id]}」` : '课程笔记（课程名称暂不可用）') : '未分类笔记'}<span aria-hidden="true"> · </span>删除于 <time dateTime={book.deleted_at ?? undefined}>{date(book.deleted_at)}</time></p>
+                    <p>原归属：{(() => {
+                      const ids = book.course_ids?.length ? book.course_ids : (book.course_id ? [book.course_id] : [])
+                      if (!ids.length) return '未分类笔记'
+                      const activeNames = ids.map(id => courseNames[id]).filter(Boolean)
+                      if (activeNames.length) return `课程「${activeNames.join('」「')}」${activeNames.length < ids.length ? '（部分原课程已删除）' : ''}`
+                      return '原课程已删除（恢复后将进入未分类）'
+                    })()}<span aria-hidden="true"> · </span>删除于 <time dateTime={book.deleted_at ?? undefined}>{date(book.deleted_at)}</time></p>
                   </div>
                   {actions({ kind: 'notebook', id: book.id, name: book.title }, book.course_id)}
                 </article>

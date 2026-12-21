@@ -8,6 +8,7 @@ import { request } from './http'
 
 export type UnboundNotebookSummary = {
   id: string; title: string; created_at: string; updated_at: string; cover_url?: string | null
+  course_ids?: string[]; source_count?: number
 }
 
 export const notebookApi = {
@@ -74,9 +75,19 @@ export const notebookApi = {
   moveNotebook: (notebookId: string, courseId: string) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}/move`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId }),
   }),
-  bulkManageNotebooks: (notebookIds: string[], action: 'move' | 'associate' | 'remove' | 'delete', courseId?: string | null) => request<{ action: 'move' | 'associate' | 'remove' | 'delete'; affected: number }>('/api/v1/notebooks/bulk-manage', {
+  bulkManageNotebooks: (
+    notebookIds: string[],
+    action: 'move' | 'associate' | 'remove' | 'replace' | 'clear' | 'delete',
+    courseId?: string | null,
+    courseIds?: string[],
+  ) => request<{ action: 'move' | 'associate' | 'remove' | 'replace' | 'clear' | 'delete'; affected: number }>('/api/v1/notebooks/bulk-manage', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ notebook_ids: notebookIds, action, course_id: courseId ?? null }),
+    body: JSON.stringify({
+      notebook_ids: notebookIds,
+      action,
+      course_id: courseId ?? null,
+      ...(courseIds?.length ? { course_ids: courseIds } : {}),
+    }),
   }),
   uploadNotebookCover: (notebookId: string, file: File) => {
     const body = new FormData(); body.append('file', file)

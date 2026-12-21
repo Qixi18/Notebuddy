@@ -34,6 +34,10 @@ export type CourseOverviewMaterial = {
   title: string
   filename: string
   status: string
+  size_bytes?: number
+  created_at?: string
+  download_url?: string
+  linked_notebooks?: Array<{ id: string; title: string }>
   page_count: number
   asset_id: string | null
   parse_run_id: string | null
@@ -87,6 +91,9 @@ export type DeletionPreview = {
   original_bytes: number
   active_jobs: number
   action: string
+  total_notebooks?: number
+  notebooks_becoming_unbound?: number
+  exclusive_materials?: number
 }
 
 export type Page = {
@@ -389,7 +396,7 @@ export type NotebookRead = Omit<Notebook, 'chapters' | 'historical_sections' | '
   historical_sections: SectionRead[]; removed_chapters: ChapterRead[]
 }
   export type NotebookSummary = {
-    id: string; course_id: string; title: string; tree_slot: number
+    id: string; course_id: string; course_ids?: string[]; source_count?: number; title: string; tree_slot: number
   display_order: number; order_revision: number; is_default: boolean
     created_at: string; updated_at: string; cover_url?: string | null
 }

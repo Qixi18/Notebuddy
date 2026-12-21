@@ -788,3 +788,24 @@
 .course-notes-all-grid.is-list-view .course-note-card-footer { width:auto; flex:0 0 auto; gap:8px; padding:0; margin:0 }
 .course-notes-all-grid.is-list-view .course-note-menu-trigger { position:static }
 @media(max-width:760px) { .course-detail-breadcrumb { padding-left:42px; flex-wrap:wrap } }
+.course-note-memberships { position:relative; flex-wrap:wrap; align-items:center }
+.course-note-tag-popover { position:absolute; left:0; top:100%; z-index:20; min-width:170px; display:flex; flex-direction:column; gap:4px; margin-top:4px; padding:8px; border:1px solid #d7ded2; border-radius:10px; background:#fffefa; box-shadow:0 10px 24px #203c3024 }
+.course-note-tag-popover a { padding:5px 8px; border-radius:6px; color:#2b4736; font-size:12px; text-decoration:none }
+.course-note-tag-popover a:hover { background:#eef3e8 }
+.course-note-tag-popover button { margin-top:4px; padding-top:6px; border-top:1px solid #eceae0; text-align:left; font-size:12px; color:#315b41 }
+.course-note-source-count { margin-left:auto; color:#6b766c; background:transparent !important; font-size:11px !important }
+.course-filter-clear { border-style:dashed !important; color:#4f6956 !important }
+.course-detail-add-filters { display:flex; align-items:center; gap:8px; margin:12px 0 }
+.course-detail-add-filters input,.course-detail-add-filters select { flex:1; height:36px; min-height:36px; border:1px solid #dad8cd; border-radius:9px; padding:0 10px; background:#fffefa; font:inherit; font-size:13px; line-height:1.2; box-sizing:border-box }
+.course-note-filters select { height:34px; line-height:1.2; box-sizing:border-box }
+.course-note-delete-actions button { white-space:nowrap; flex:0 0 auto; width:auto }
+.course-note-delete-actions .course-notes-dialog-submit { width:auto; margin-top:0; padding:0 18px }
+.course-detail-add-options label.is-disabled { opacity:.58; cursor:not-allowed }
+.course-detail-add-hint { margin:10px 0 14px; color:#627064; font-size:12px }
+.course-detail-note-actions { gap:10px; flex-wrap:wrap }
+.course-material-preview-links { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0; font-size:12px; color:#5a685c }
+.course-material-preview-links a { padding:3px 8px; border-radius:6px; background:#edf1e9; color:#2f533d; text-decoration:none }
+.course-material-preview-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 }
+.course-material-preview-actions button,.course-material-action-link { min-height:34px; padding:0 12px; border:1px solid #d9d8cd; border-radius:9px; background:#fffefa; color:#2d4a38; font:inherit; font-size:12px; text-decoration:none; display:inline-flex; align-items:center; cursor:pointer }
+.course-material-link-box { margin:10px 0; padding:10px; border:1px solid #e4e2d7; border-radius:10px; background:#faf9f3 }
+.course-material-link-box small { color:#6a766b; font-size:11px }

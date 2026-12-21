@@ -94,7 +94,20 @@ function NotebookPageBody() {
   const linkedAssetPage = Number(searchParams.get('page') || 1)
   const openSettings = useOutletContext<(() => void) | null>()
   const { status: uploadReadiness, check: checkUploadReadiness } = useSourceUploadReadiness()
-  const { course, materials, busy, documentDirty, uploadMaterial, refreshCurrentMaterials, setDocumentDirty } = useWorkspace()
+  const { course, courses, materials, busy, documentDirty, uploadMaterial, refreshCurrentMaterials, setDocumentDirty } = useWorkspace()
+  const [noteCourseIds, setNoteCourseIds] = useState<string[]>([])
+  useEffect(() => {
+    if (!notebookId || typeof api.getNotebookSummaryById !== 'function') return
+    let active = true
+    void api.getNotebookSummaryById(notebookId)
+      .then((summary) => { if (active) setNoteCourseIds(summary.course_ids ?? (summary.course_id ? [summary.course_id] : [])) })
+      .catch(() => undefined)
+    return () => { active = false }
+  }, [notebookId])
+  const linkedCourses = useMemo(
+    () => noteCourseIds.map((id) => courses.find((item) => item.id === id)).filter((item): item is NonNullable<typeof item> => Boolean(item)),
+    [courses, noteCourseIds],
+  )
 
   /* 仅属于页面外壳的 UI 状态（面板开合、提示条、弹窗） */
   const [notice, setNotice] = useState<string>()
@@ -459,6 +472,32 @@ function NotebookPageBody() {
     }))
   }
 
+  const [sourceTab, setSourceTab] = useState<'source' | 'note'>('source')
+  const previousDirectory = useRef<boolean | undefined>(undefined)
+  const activeLinkedAsset = linkedAssetId && assetResourcesLoaded && notebookId
+    ? assetResources.find((item) => item.id === linkedAssetId && item.role === 'source_material')
+    : undefined
+  const showSplitSourcePreview = Boolean(linkedAssetId && assetResourcesLoaded && notebookId && activeLinkedAsset && sourcePreviewMode === 'split')
+  const showModalSourcePreview = Boolean(linkedAssetId && assetResourcesLoaded && notebookId && (!activeLinkedAsset || sourcePreviewMode === 'modal'))
+
+  useEffect(() => {
+    if (loaded && editorReady && notebookId) {
+      recordRecentNotebook(notebookId, courseId)
+      if (courseId) void api.visitCourse(courseId).catch(() => undefined)
+      return trackReading()
+    }
+  }, [loaded, editorReady, notebookId, courseId])
+
+  useEffect(() => {
+    if (showSplitSourcePreview) {
+      if (previousDirectory.current === undefined) previousDirectory.current = leftPanelCollapsed
+      setLeftPanelCollapsed(true)
+    } else if (previousDirectory.current !== undefined) {
+      setLeftPanelCollapsed(previousDirectory.current)
+      previousDirectory.current = undefined
+    }
+  }, [showSplitSourcePreview])
+
   if (!notebookId) return <section className="route-state-card" role="alert">笔记地址无效。</section>
   if (loadError) return <section className="route-state-card" role="alert"><h1>无法打开笔记</h1><p>{loadError}</p><Link className="primary-button link-button" to={back.path}>返回{back.title}</Link></section>
 
@@ -478,32 +517,9 @@ function NotebookPageBody() {
 
   const sourceMaterialCount = bookMaterials.length || assetResources.filter((item) => item.role === 'source_material').length
   const showEmptyLaunchpad = loaded && !emptyDismissed && isDocumentEmpty(content) && !uploadProgress && !['pending', 'processing'].includes(generationJob?.status ?? '')
-  const activeLinkedAsset = linkedAssetId && assetResourcesLoaded && notebookId
-    ? assetResources.find((item) => item.id === linkedAssetId && item.role === 'source_material')
-    : undefined
-  const showSplitSourcePreview = Boolean(linkedAssetId && assetResourcesLoaded && notebookId && activeLinkedAsset && sourcePreviewMode === 'split')
-  const showModalSourcePreview = Boolean(linkedAssetId && assetResourcesLoaded && notebookId && (!activeLinkedAsset || sourcePreviewMode === 'modal'))
   const hasReadySources = bookMaterials.some((item) => item.status === 'completed' && Boolean(item.asset_id))
     || assetResources.some((item) => item.role === 'source_material' && item.state === 'ready')
 
-  useEffect(() => {
-    if (loaded && editorReady && notebookId) {
-      recordRecentNotebook(notebookId, courseId)
-      if (courseId) void api.visitCourse(courseId).catch(() => undefined)
-      return trackReading()
-    }
-  }, [loaded, editorReady, notebookId, courseId])
-  const [sourceTab, setSourceTab] = useState<'source' | 'note'>('source')
-  const previousDirectory = useRef<boolean | undefined>(undefined)
-  useEffect(() => {
-    if (showSplitSourcePreview) {
-      if (previousDirectory.current === undefined) previousDirectory.current = leftPanelCollapsed
-      setLeftPanelCollapsed(true)
-    } else if (previousDirectory.current !== undefined) {
-      setLeftPanelCollapsed(previousDirectory.current)
-      previousDirectory.current = undefined
-    }
-  }, [showSplitSourcePreview])
   return <div className="notebook-document-page">
     <header className="notebook-document-topbar">
       <Link className="notebook-document-back" to={back.path} aria-label={`返回${back.title}`}>← <span>{back.title}</span></Link>
@@ -513,6 +529,16 @@ function NotebookPageBody() {
           onSelect={id => navigate(`/courses/${encodeURIComponent(courseId)}/notebooks/${encodeURIComponent(id)}`, {
             state: navigationState,
           })} />
+      ) : linkedCourses.length > 0 ? (
+        <span className="notebook-document-top-course" title={linkedCourses.map((item) => item.name).join('、')}>
+          {linkedCourses.slice(0, 2).map((item, idx) => (
+            <span key={item.id}>
+              {idx > 0 && ' · '}
+              <Link to={`/courses/${encodeURIComponent(item.id)}`} style={{ color: 'inherit', textDecoration: 'none' }}>{item.name}</Link>
+            </span>
+          ))}
+          {linkedCourses.length > 2 && ` +${linkedCourses.length - 2}`}
+        </span>
       ) : <span className="notebook-document-top-course">未分类</span>}
       <span className="notebook-document-top-chevron" aria-hidden="true">›</span>
       <strong className="notebook-document-top-title" title={outline?.title}>{outline?.title ?? '正在读取笔记…'}</strong>
