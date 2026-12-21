@@ -1,7 +1,7 @@
 import { TREE_SPACING, type TreePosition } from './layout'
 
 export const FOREST_SPACING = 680
-export const FOREST_LAYOUT_VERSION = 'single-radial-v6'
+export const FOREST_LAYOUT_VERSION = 'single-radial-v7-readable'
 export const FOREST_CAPTION_BOTTOM = 72
 export const FOREST_ROOT_CAPTION_Y = 30
 export type GroveTreePosition = TreePosition & { grove: number; captionY: number }
@@ -29,3 +29,5 @@ export function forestTreeFrame(tree: TreePosition, bounds: { x: number; y: numb
     { x: tree.x + Math.max(350, bounds.x + bounds.width), y: (tree.captionY ?? tree.y + FOREST_ROOT_CAPTION_Y) + FOREST_CAPTION_BOTTOM },
   ]
 }
+
+

@@ -51,7 +51,7 @@ describe('computeBotanicalCalloutLayout (Scheme B radial leaf-proximity)', () =>
       expect(callout.leaderPath).toContain(' Q ')
       const dist = Math.hypot(callout.tip.x - callout.dot.x, callout.tip.y - callout.dot.y)
       expect(dist).toBeGreaterThanOrEqual(20)
-      expect(dist).toBeLessThanOrEqual(92)
+      expect(dist).toBeLessThanOrEqual(122)
     }
 
     expect(layout.bounds.width).toBeGreaterThan(canopy.bounds.width)
@@ -65,3 +65,4 @@ describe('computeBotanicalCalloutLayout (Scheme B radial leaf-proximity)', () =>
     expect(layout.bounds.width).toBeGreaterThan(0)
   })
 })
+

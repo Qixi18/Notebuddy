@@ -22,8 +22,9 @@ export function RootstockSprite({ variant }: { variant: number }) {
 }
 export function LeafSprite({ variant, angle = 0 }: { variant: number; angle?: number }) {
   return <g transform={`rotate(${angle})`} aria-hidden="true" pointerEvents="none">
-    <svg x="-23" y="-65" width="46" height="69" viewBox={`${(variant % 3) * 418} ${Math.floor(variant / 3) * 627} 418 627`} preserveAspectRatio="none" overflow="hidden">
+    <svg x="-27.6" y="-78" width="55.2" height="82.8" viewBox={`${(variant % 3) * 418} ${Math.floor(variant / 3) * 627} 418 627`} preserveAspectRatio="none" overflow="hidden">
       <image href="/assets/forest/leaves-atlas.webp" width="1254" height="1254" />
     </svg>
   </g>
 }
+

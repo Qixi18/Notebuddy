@@ -99,7 +99,7 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
       allLeaves.push({ book: item.book, leaf, center, id: leaf.section.id })
       leafObstacles.push({
         id: leaf.section.id,
-        rect: { x: center.x - 24, y: center.y - 24, width: 48, height: 48 },
+        rect: { x: center.x - 32, y: center.y - 32, width: 64, height: 64 },
       })
     }
   }
@@ -154,8 +154,8 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
     const shortTitle = truncateLabel(group.book.title, 12)
     const fullDisplay = `${prefixLabel} · ${shortTitle}`
     const subtitle = `${group.leaves.length} 个知识点`
-    const textWidth = Math.max(estimateTextWidth(fullDisplay, 15.5) + 12, 118)
-    const boxHeight = 36
+    const textWidth = Math.max(estimateTextWidth(fullDisplay, 18) + 16, 118)
+    const boxHeight = 42
 
     const baseCandidates: Array<{ x: number; y: number; side: -1 | 1 }> = [
       { x: group.basePoint.x + group.side * 34, y: group.basePoint.y + 8, side: group.side },
@@ -225,15 +225,15 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
   // Place outer leaves first (farther from trunk) so inner leaves adapt cleanly around them.
   const orderedLeaves = [...allLeaves].sort((a, b) => Math.abs(b.center.x) - Math.abs(a.center.x))
 
-  const radii = [22, 30, 40, 54, 70, 88]
+  const radii = [30, 40, 52, 66, 82, 92, 110]
   const angleStepsDeg = [0, -14, 14, -28, 28, -44, 44, -62, 62, -82, 82]
   const leafCallouts: LeafCalloutLayout[] = []
 
   for (const entry of orderedLeaves) {
     const { book, leaf, center, id } = entry
     const displayTitle = truncateLabel(leaf.section.title, 14)
-    const textWidth = estimateTextWidth(displayTitle, 13) + 16
-    const textHeight = 22
+    const textWidth = estimateTextWidth(displayTitle, 18) + 18
+    const textHeight = 28
 
     // Natural outward radial angle from crown center through leaf center.
     let baseAngle = Math.atan2(center.y - canopyCenter.y, center.x - canopyCenter.x)
@@ -260,11 +260,11 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
         const theta = baseAngle + (deg * Math.PI) / 180
         const cos = Math.cos(theta)
         const sin = Math.sin(theta)
-        const dot = { x: center.x + cos * 15, y: center.y + sin * 15 }
+        const dot = { x: center.x + cos * 20, y: center.y + sin * 20 }
         const tip = { x: dot.x + cos * r, y: dot.y + sin * r }
         const side: -1 | 1 = cos < -0.08 ? -1 : cos > 0.08 ? 1 : center.x < 0 ? -1 : 1
-        const statusDotX = tip.x + side * 7
-        const labelX = tip.x + side * 14
+        const statusDotX = tip.x + side * 9
+        const labelX = tip.x + side * 18
         const labelY = tip.y
         const rect: Rect = {
           x: side < 0 ? labelX - textWidth : statusDotX - 5,
@@ -306,7 +306,7 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
     const dx = bestCandidate.tip.x - bestCandidate.dot.x
     const dy = bestCandidate.tip.y - bestCandidate.dot.y
     const dist = Math.hypot(dx, dy) || 1
-    const arch = Math.min(7, Math.max(3, dist * 0.18))
+    const arch = Math.min(9, Math.max(4, dist * 0.18))
     // Gentle upward curve normal
     const nx = -dy / dist
     const ny = dx / dist
@@ -355,3 +355,5 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
     rightColumnX: maxX,
   }
 }
+
+

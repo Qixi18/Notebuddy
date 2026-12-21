@@ -101,13 +101,13 @@ export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPrevie
           <g data-leaf-paint="true" transform={`translate(${leaf.x},${leaf.y})`}>
             <g data-growth-book={book.id} data-growth-leaf={growthKey} data-growth-origin={petiole}>
               <g data-canopy-breeze={canBreeze || undefined} data-canopy-growing={Boolean(growing || growingBooks?.has(book.id)) || undefined} style={{ transformOrigin: petiole }}>
-                {[-62, 60].map((angle, index) => <g key={angle} transform={`rotate(${leaf.angle}) translate(0,3) rotate(${angle}) scale(.61) translate(0,-3)`}><LeafSprite variant={(leaf.variant + index + 1) % 4} /></g>)}
+                {[-62, 60].map((angle, index) => <g key={angle} transform={`rotate(${leaf.angle}) translate(0,3) rotate(${angle}) scale(.68) translate(0,-3)`}><LeafSprite variant={(leaf.variant + index + 1) % 4} /></g>)}
                 <LeafSprite variant={previewNoteId === id || highlighted?.has(id) ? 4 : leaf.variant} angle={leaf.angle} />
               </g>
             </g>
           </g>
           <g clipPath={forest ? `url(#${clipIds.get(id)})` : undefined}>
-            {[-62, 60].map(angle => <ellipse key={angle} transform={`translate(${leaf.x},${leaf.y}) rotate(${leaf.angle}) translate(0,3) rotate(${angle}) scale(.61) translate(0,-3)`} cx="0" cy="-30" rx="22" ry="33" fill="transparent" />)}
+            {[-62, 60].map(angle => <ellipse key={angle} transform={`translate(${leaf.x},${leaf.y}) rotate(${leaf.angle}) translate(0,3) rotate(${angle}) scale(.68) translate(0,-3)`} cx="0" cy="-30" rx="22" ry="33" fill="transparent" />)}
             <ellipse ref={element => { if (element) targets.current.set(id, element); else targets.current.delete(id) }} data-home-leaf-id={id} data-leaf-hit-note-id={forest ? id : undefined} transform={`translate(${leaf.x},${leaf.y}) rotate(${leaf.angle})`} cx="0" cy="-30" rx={Math.max(22, hitHalf)} ry={Math.max(33, hitHalf)} fill="transparent" />
           </g>
         </TreeAction>
@@ -115,3 +115,4 @@ export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPrevie
     }))}
   </>
 }
+

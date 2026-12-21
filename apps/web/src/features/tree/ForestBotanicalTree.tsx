@@ -129,7 +129,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
             const dimmed = Boolean(activeBookId && activeBookId !== callout.book.id)
             const bookFocused = Boolean(activeBookId && activeBookId === callout.book.id)
             const isHighlighted = highlighted.has(noteId)
-            const hitX = callout.side < 0 ? callout.labelX - 165 : callout.statusDotX - 6
+            const hitX = callout.side < 0 ? callout.labelX - 240 : callout.statusDotX - 6
             return (
               <g
                 key={noteId}
@@ -157,7 +157,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
                   }}
                 >
                   <title>{`${callout.leaf.section.title} · 所属笔记：${callout.book.title}`}</title>
-                  <rect x={hitX} y={callout.labelY - 12} width="176" height="24" rx="4" fill="transparent" />
+                  <rect x={hitX} y={callout.labelY - 15} width="252" height="30" rx="4" fill="transparent" />
                   <circle className={statusDotClass} cx={callout.statusDotX} cy={callout.labelY} r="2.7" />
                   <text
                     className="kt-leaf-callout-text"
@@ -324,3 +324,4 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
     </g>
   )
 })
+
