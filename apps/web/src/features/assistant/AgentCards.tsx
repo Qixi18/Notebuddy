@@ -270,7 +270,7 @@ export function QuizCards({ quizzes, courseId, onAsk }: {
               <p className="agent-card-body">
                 📄 {displayTitle(quiz.title, quiz.item_count)}
                 {!courseId || state === 'loading' ? ' · 正在加载题目…' : ''}
-                {state === 'missing' && ' · 这份卷子已完成或已归档，可在复习面板回看作答记录'}
+                {state === 'missing' && ' · 这份卷子已完成或已归档'}
                 {state === 'failed' && ' · 题目读取失败，请稍后刷新重试'}
               </p>
             </article>
@@ -287,7 +287,7 @@ function QuizCard({ quiz, onAsk }: { quiz: QuizDto; onAsk?: (prompt: string) => 
   const [graded, setGraded] = useState<Record<string, { correct: boolean; answer: string; explanation: string; comment: string; points?: Array<{ point: string; hit: boolean }> }>>({})
   const [busyId, setBusyId] = useState<string>()
   const [error, setError] = useState<string>()
-  /* 题目级用户状态（§7）：初值取库（随卷子下发），判分后可收藏/标记，与复习面板同源 */
+  /* 题目级用户状态（§7）：初值取库（随卷子下发），判分后可收藏/标记 */
   const [flagOverrides, setFlagOverrides] = useState<Record<string, { favorite?: boolean; marked?: boolean }>>({})
   const [flagBusy, setFlagBusy] = useState<string>()
 
@@ -431,7 +431,6 @@ function QuizCard({ quiz, onAsk }: { quiz: QuizDto; onAsk?: (prompt: string) => 
                     onClick={() => onAsk(explainQuizPrompt(item.stem, picked, verdict))}
                   >让 AI 讲讲这道题</button>
                 )}
-                {/* 题目收藏/标记（§7）：与复习面板同源，收藏的题答对也不出册 */}
                 <div className="quiz-item-flags">
                   <button
                     type="button"
@@ -453,7 +452,7 @@ function QuizCard({ quiz, onAsk }: { quiz: QuizDto; onAsk?: (prompt: string) => 
       })}
       {allGraded && (
         <footer className="quiz-paper-foot">
-          {correctCount === quiz.items.length ? '全对，漂亮！' : `错题已记录，之后可在复习里回看（${correctCount}/${quiz.items.length} 正确）。`}
+          {correctCount === quiz.items.length ? '全对，漂亮！' : `已完成测验（${correctCount}/${quiz.items.length} 正确）。`}
         </footer>
       )}
       {error && <p className="workspace-agent-notice">{error}</p>}
@@ -488,132 +487,12 @@ const PRIORITY_LABELS: Record<OutlineSuggestion['modules'][number]['priority'], 
  * OutlineCards（技能卡）：复习提纲——模块清单可勾选进度（localStorage 记账），
  * 每条要点挂来源、可一键追问；优先级用徽章标注。
  */
-/** 复习产物卡上的收藏/移出动作：产出已落库（artifact_id），跨会话在复习面板同样可见。
-    「移出复习」是软移除：只从复习面板消失，本会话卡片保留，可随时恢复。
-    挂载时从 review_artifacts 回读一次收藏/移出真源——消息快照是生成时刻旧值，不回读会状态回退。 */
-function useArtifactActions(artifactIds: string[]) {
-  const [favOverrides, setFavOverrides] = useState<Record<string, boolean>>({})
-  const [dismissedOverrides, setDismissedOverrides] = useState<Record<string, boolean>>({})
-  const [busy, setBusy] = useState<string>()
-  const idsKey = artifactIds.join('|')
-
-  useEffect(() => {
-    if (!idsKey) return
-    let alive = true
-    void api.listArtifactStates(idsKey.split('|').filter(Boolean))
-      .catch(() => [])
-      .then((items) => {
-        if (!alive || !Array.isArray(items)) return
-        setFavOverrides((current) => {
-          const next = { ...current }
-          for (const item of items) {
-            if (item.id in current) continue
-            next[item.id] = Boolean(item.favorite)
-          }
-          return next
-        })
-        setDismissedOverrides((current) => {
-          const next = { ...current }
-          for (const item of items) {
-            if (item.id in current) continue
-            next[item.id] = Boolean(item.dismissed)
-          }
-          return next
-        })
-      })
-    return () => { alive = false }
-  }, [idsKey])
-
-  const favoriteOf = (suggestion: { artifact_id?: string; favorite?: boolean }): boolean | undefined => {
-    if (!suggestion.artifact_id) return undefined
-    return favOverrides[suggestion.artifact_id] ?? Boolean(suggestion.favorite)
-  }
-  const dismissedOf = (suggestion: { artifact_id?: string }): boolean => {
-    if (!suggestion.artifact_id) return false
-    return dismissedOverrides[suggestion.artifact_id] ?? false
-  }
-
-  async function toggleFavorite(artifactId: string, next: boolean) {
-    setBusy(artifactId)
-    try {
-      const updated = await api.updateArtifact(artifactId, { favorite: next })
-      setFavOverrides((current) => ({ ...current, [artifactId]: updated.favorite }))
-    } finally {
-      setBusy(undefined)
-    }
-  }
-
-  async function setDismissed(artifactId: string, next: boolean) {
-    setBusy(artifactId)
-    try {
-      const updated = await api.updateArtifact(artifactId, { dismissed: next })
-      setDismissedOverrides((current) => ({ ...current, [artifactId]: updated.dismissed }))
-    } finally {
-      setBusy(undefined)
-    }
-  }
-
-  return { favoriteOf, toggleFavorite, dismissedOf, setDismissed, busy }
-}
-
-function ArtifactActions({ artifactId, favorite, dismissed, busy, onFavorite, onDismissed }: {
-  artifactId?: string
-  favorite?: boolean
-  dismissed?: boolean
-  busy?: string
-  onFavorite: (artifactId: string, next: boolean) => void
-  onDismissed: (artifactId: string, next: boolean) => void
-}) {
-  /* 移出复习需二次确认：第一下变「确认移出」，3 秒内再点才生效，超时自动复位；恢复是立即的 */
-  const [confirming, setConfirming] = useState(false)
-  useEffect(() => {
-    if (!confirming) return
-    const timer = window.setTimeout(() => setConfirming(false), 3000)
-    return () => window.clearTimeout(timer)
-  }, [confirming])
-
-  if (!artifactId) return null
-  return (
-    <span className="artifact-actions">
-      <button
-        type="button"
-        className={`artifact-action cursor-interaction${favorite ? ' is-active' : ''}`}
-        disabled={busy === artifactId}
-        title={favorite ? '取消收藏' : '收藏到复习'}
-        onClick={() => onFavorite(artifactId, !favorite)}
-      >{favorite ? '★ 已收藏' : '☆ 收藏'}</button>
-      {dismissed ? (
-        <button
-          type="button"
-          className="artifact-action cursor-interaction"
-          disabled={busy === artifactId}
-          title="恢复到复习面板"
-          onClick={() => onDismissed(artifactId, false)}
-        >↩ 恢复复习</button>
-      ) : (
-        <button
-          type="button"
-          className={`artifact-action cursor-interaction${confirming ? ' is-danger' : ''}`}
-          disabled={busy === artifactId}
-          title="从复习面板移出（会话卡片保留）"
-          onClick={() => (confirming ? onDismissed(artifactId, true) : setConfirming(true))}
-          onBlur={() => setConfirming(false)}
-        >{confirming ? '确认移出？' : '✕ 移出复习'}</button>
-      )}
-    </span>
-  )
-}
-
 export function OutlineCards({ outlines, onAsk }: {
   outlines: OutlineSuggestion[]
   onAsk?: (text: string) => void
 }) {
   const checksStorageKey = outlineChecksKey(getExpectedUserId())
   const [checks, setChecks] = useState<Record<string, boolean>>(() => loadOutlineChecks(checksStorageKey))
-  const { favoriteOf, toggleFavorite, dismissedOf, setDismissed, busy } = useArtifactActions(
-    outlines.map((outline) => outline.artifact_id).filter((id): id is string => Boolean(id)),
-  )
-  /* 移出复习后卡片仍保留在会话里（软移除），只标记状态 */
   const visible = outlines
 
   const total = visible.reduce(
@@ -651,16 +530,6 @@ export function OutlineCards({ outlines, onAsk }: {
               </span>
             </span>
           </header>
-          <div className="outline-artifact-bar">
-            <ArtifactActions
-              artifactId={outline.artifact_id}
-              favorite={favoriteOf(outline)}
-              dismissed={dismissedOf(outline)}
-              busy={busy}
-              onFavorite={toggleFavorite}
-              onDismissed={setDismissed}
-            />
-          </div>
           {outline.modules.map((module, mi) => (
             <section key={`${outline.id}-${mi}`} className="outline-module">
               <h4 className="outline-module-title">
@@ -708,9 +577,6 @@ export function ContrastCards({ contrasts, onAsk }: {
   contrasts: ContrastSuggestion[]
   onAsk?: (text: string) => void
 }) {
-  const { favoriteOf, toggleFavorite, dismissedOf, setDismissed, busy } = useArtifactActions(
-    contrasts.map((contrast) => contrast.artifact_id).filter((id): id is string => Boolean(id)),
-  )
   const visible = contrasts
   if (visible.length === 0) return null
   return (
@@ -718,16 +584,6 @@ export function ContrastCards({ contrasts, onAsk }: {
       <small className="agent-cards-title">易混概念 · 左右对比 + 一键针对出题</small>
       {visible.map((contrast) => (
         <article key={contrast.id} className="agent-card agent-card-contrast" role="listitem">
-          <div className="outline-artifact-bar">
-            <ArtifactActions
-              artifactId={contrast.artifact_id}
-              favorite={favoriteOf(contrast)}
-              dismissed={dismissedOf(contrast)}
-              busy={busy}
-              onFavorite={toggleFavorite}
-              onDismissed={setDismissed}
-            />
-          </div>
           {contrast.pairs.map((pair, index) => (
             <section key={`${contrast.id}-${index}`} className="contrast-pair">
               <header className="contrast-pair-head">

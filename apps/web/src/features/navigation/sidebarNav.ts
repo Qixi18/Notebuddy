@@ -1,5 +1,4 @@
 export type SidebarNavId =
-  | 'review'
   | 'home'
   | 'create'
   | 'courses'
@@ -19,7 +18,6 @@ export type SidebarNavItem = {
 export const primaryNavItems: SidebarNavItem[] = [
   { id: 'home', label: '首页', icon: '⌂' },
   { id: 'courses', label: '课程', icon: '▦' },
-  { id: 'review', label: '复习', icon: '◷' },
   { id: 'forest', label: '知识森林', icon: 'forest' },
   { id: 'assistant', label: 'AI 助教', icon: '✧' },
   { id: 'ai-canvas', label: 'AI 画布', icon: '◇' },

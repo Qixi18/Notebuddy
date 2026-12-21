@@ -397,15 +397,14 @@ test('总范围选择器：一级全局+课程，悬浮课程展开该课程笔�
   expect(await screen.findByRole('menuitemradio', { name: '组合数学笔记' }, { timeout: 2000 })).toBeTruthy()
 })
 
-test('复习入口在输入框工具条（非顶栏），点击打开错题本', async () => {
+test('悬浮坞和侧栏不再显示复习入口', async () => {
   localStorage.setItem(DOCK_STORAGE.open, 'true')
   await renderShell('/courses/c1', {
     conversation: { ...idleConversation, hasMessages: true },
     courses: [course, { ...course, id: 'c2', name: '高等数学' }],
   })
 
-  const review = screen.getByRole('button', { name: '打开错题本' })
-  expect(review.closest('.workspace-quick-actions')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /打开错题本|^复习$/ })).toBeNull()
   expect(document.querySelector('.assistant-dock-topbar')?.textContent).not.toContain('复习')
 })
 
@@ -425,7 +424,7 @@ test('空会话在悬浮坞显示欢迎页：桌宠、引导卡与历史会话',
   expect(screen.getByRole('button', { name: /这门课最重要的三个概念/ })).toBeTruthy()
   expect(screen.getByRole('button', { name: '历史对话' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '选择范围' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: '打开错题本' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '打开错题本' })).toBeNull()
   /* 历史默认折叠：未点「历史」时会话项不可见 */
   expect(screen.queryByRole('button', { name: /^设计模式对话/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '历史对话' }))

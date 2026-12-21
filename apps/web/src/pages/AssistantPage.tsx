@@ -13,7 +13,6 @@ import { NotebookEditSuggestionCards } from '../features/assistant/AgentCards'
 import { useNotebookEditSuggestions } from '../features/assistant/useNotebookEditSuggestions'
 import { AssistantThread } from '../features/assistant/AssistantThread'
 import { ConversationList, ConversationSearch } from '../features/assistant/ConversationList'
-import { MistakeBook } from '../features/assistant/MistakeBook'
 import { ConversationTitle } from '../features/assistant/ConversationTitle'
 import { TermDialog } from '../features/assistant/TermDialog'
 import { teacherPersonaMeta } from '../features/persona/personas'
@@ -80,7 +79,6 @@ export function AssistantPage() {
   const scopeLockTimer = useRef<number | undefined>(undefined)
   const [webStatus, setWebStatus] = useState<{ configured: boolean; status: string }>({ configured: false, status: 'unconfigured' })
   const [errorHint, setErrorHint] = useState<string>()
-  const [mistakesOpen, setMistakesOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [termOpen, setTermOpen] = useState(false)
   const [railDrawerOpen, setRailDrawerOpen] = useState(false)
@@ -215,15 +213,6 @@ export function AssistantPage() {
     void askAgent(text, options).then((sent) => { if (!sent) setDraft(text) })
   }, [askAgent, busy, agentOptions])
 
-  /* 错题本两个动作（v6 §7 第一批）：意图明确，直接走发送通道；
-     send 在忙碌时返回 false，此时退化为填草稿并聚焦输入框，不丢用户操作。 */
-  const askFromMistake = useCallback((prompt: string) => {
-    setMistakesOpen(false)
-    if (!send(prompt)) {
-      setDraft(prompt)
-      composerRef.current?.focus()
-    }
-  }, [send])
 
   useEffect(() => {
     if (!pendingInitialQuestion || !ready || initialQuestionSent.current) return
@@ -524,13 +513,6 @@ export function AssistantPage() {
               aria-label="打开会话列表"
             >会话</button>
             <CourseSwitch courses={courses} currentId={courseId} onSelect={switchCourse} disabled={!courses.length} />
-            <button
-              type="button"
-              className="workspace-topbar-mistakes"
-              onClick={() => setMistakesOpen(true)}
-              title="错题本 · 本课程答错的题"
-              aria-label="打开错题本"
-            >复习</button>
           </div>
         </header>
 
@@ -686,15 +668,6 @@ export function AssistantPage() {
           </>
         )}
       </section>
-
-      <MistakeBook
-        open={mistakesOpen}
-        courseId={courseId}
-        courseName={course?.name}
-        onClose={() => setMistakesOpen(false)}
-        onExplain={askFromMistake}
-        onRetry={askFromMistake}
-      />
 
       {paletteOpen && (
         <ConversationSearch

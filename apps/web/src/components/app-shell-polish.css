@@ -87,7 +87,6 @@
 
 .app-shell-sidebar-collapsed .app-sidebar .sidebar-footer .sidebar-link > span:last-child { display:none }
 .app-sidebar .sidebar-footer { margin-top:auto }
-.workspace-review-course { position:fixed; z-index:1001; top:15vh; left:50%; transform:translateX(-50%); background:#fffdf6; padding:8px; border-radius:8px }
 .notebook-document-top-actions .notebook-document-top-pill { white-space:nowrap }
 
 .app-shell-garden.app-shell-sidebar-collapsed .sidebar-footer { flex-direction:column; align-items:center; gap:6px; }

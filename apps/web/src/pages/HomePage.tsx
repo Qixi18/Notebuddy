@@ -132,7 +132,7 @@ export function HomePage() {
         />
         <ImportLink />
       </header>
-      <HomeActions courseId={books[0]?.note.course_id ?? courses[0]?.id} />
+      <HomeActions />
       {loading ? (
         <p role="status">正在读取学习空间…</p>
       ) : (

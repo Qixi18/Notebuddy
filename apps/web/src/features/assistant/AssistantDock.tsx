@@ -17,7 +17,6 @@ import { useNotebookEditSuggestions } from './useNotebookEditSuggestions'
 import { AssistantWelcome, defaultWelcomeCards } from './AssistantWelcome'
 import { AssistantComposer } from './AssistantComposer'
 import { ConversationList } from './ConversationList'
-import { MistakeBook } from './MistakeBook'
 import { ScopePicker, type ScopePick } from './ScopePicker'
 
 import {
@@ -70,7 +69,6 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
   const navigate = useNavigate()
   const location = useLocation()
   const [scopeSelection, setScopeSelection] = useState<{ key: string; value: string }>()
-  const [mistakesOpen, setMistakesOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [ownMaterials, setOwnMaterials] = useState<{ courseId: string; items: Material[] }>()
   const [notebookList, setNotebookList] = useState<{ courseId: string; items: NotebookSummary[] | null }>()
@@ -353,10 +351,6 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
      注意用 hasMessages 而非 messages 长度：messages 恒含 local-greeting，不能代表真实问答。 */
   const showWelcome = hasContext && transcriptReady && !conversation.hasMessages && messages.length === 0 && !agentRun
   const welcomeCourseName = conversationCourse?.name ?? notebookTitle ?? '当前课程'
-  const reviewQuickAction = (
-    <button type="button" className="workspace-quick-chip is-mode" onClick={() => setMistakesOpen(true)}
-      title="错题本 · 本课程答错的题" aria-label="打开错题本">复习</button>
-  )
   /* 顶栏总范围选择器：显示当前范围（全局 / 课程 / 笔记），选中后进入对应范围。 */
   const currentScope: ScopePick = assistantNotebookId && conversationCourseId
     ? { kind: 'notebook', courseId: conversationCourseId, notebookId: assistantNotebookId }
@@ -461,7 +455,6 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
           onMaterialChange={(id) => setScopeSelection({ key: draftKey, value: id ?? '' })}
           permissionMode={permissionMode}
           onPermissionModeChange={changePermissionMode}
-          quickActionsAfter={reviewQuickAction}
           mascot={<TeacherCharacter status={conversation.busy ? 'thinking' : 'idle'} />}
         >
           {conversation.error && <p className="assistant-dock-status assistant-dock-status-error" role="status">{conversation.error}</p>}
@@ -555,7 +548,6 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
                 onMaterialChange={(id) => setScopeSelection({ key: draftKey, value: id ?? '' })}
                 permissionMode={permissionMode}
                 onPermissionModeChange={changePermissionMode}
-                quickActionsAfter={reviewQuickAction}
                 compact
                 dense
                 countLabel={`${draft.length} / 10,000`}
@@ -582,14 +574,6 @@ export function AssistantDock({ width, onWidthChange, onClose, onResizeStateChan
           {!coursesLoading && <Link className="text-button" to="/courses">前往课程</Link>}
         </div>
       )}
-      <MistakeBook
-        open={mistakesOpen}
-        courseId={conversationCourseId ?? courseId ?? undefined}
-        courseName={conversationCourse?.name}
-        onClose={() => setMistakesOpen(false)}
-        onExplain={(prompt) => { setMistakesOpen(false); setDraft(prompt); inputRef.current?.focus() }}
-        onRetry={(prompt) => { setMistakesOpen(false); setDraft(prompt); inputRef.current?.focus() }}
-      />
     </aside>
   )
 }

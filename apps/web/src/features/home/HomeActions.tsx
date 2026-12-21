@@ -12,7 +12,7 @@ export function ImportLink({ compact = false }: { compact?: boolean }) {
     </Link>
   )
 }
-export function HomeActions({ courseId }: { courseId?: string }) {
+export function HomeActions() {
   return (
     <nav className="nb-actions" aria-label="快捷操作">
       <ImportLink compact />
@@ -20,12 +20,6 @@ export function HomeActions({ courseId }: { courseId?: string }) {
         <Icon name="pen" />
         新建笔记
       </Link>
-      <button
-        onClick={() => window.dispatchEvent(new CustomEvent('notebuddy:open-review', { detail: courseId }))}
-      >
-        <Icon name="review" />
-        错题本
-      </button>
       <Link to="/forest">
         <Icon name="forest" />
         知识森林

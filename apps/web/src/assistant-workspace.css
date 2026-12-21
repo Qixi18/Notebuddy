@@ -947,132 +947,6 @@
   font-size: 12px;
 }
 
-/* ---- 错题本（v6 §7 第一批）：顶栏复习入口 + 按课件分组的错题弹窗 ---- */
-.workspace-topbar-actions .workspace-topbar-mistakes {
-  font-size: 13px;
-  padding: 3px 9px;
-  border-color: var(--nb-line);
-}
-.mistake-book {
-  width: min(100%, 720px);
-  max-height: min(86vh, 760px);
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  overflow: hidden;
-}
-.mistake-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 18px 20px 12px;
-  border-bottom: 1px solid var(--nb-line);
-}
-.mistake-head h3 { font-size: 18px; }
-.mistake-sub { margin: 4px 0 0; color: var(--nb-muted); font-size: 12px; }
-.mistake-body {
-  flex: 1;
-  min-height: 200px;
-  overflow-y: auto;
-  padding: 14px 18px 18px;
-  background: var(--nb-mist);
-}
-.mistake-empty {
-  padding: 28px 16px;
-  text-align: center;
-  color: var(--nb-muted);
-  font-size: 13px;
-  line-height: 1.8;
-}
-.mistake-empty p { margin: 0 0 6px; color: var(--nb-ink); font-size: 14px; font-weight: 600; }
-.mistake-group { margin-bottom: 16px; }
-.mistake-group-title {
-  margin: 0 0 6px;
-  color: var(--nb-forest-deep);
-  font-size: 12px;
-  font-weight: 600;
-}
-.mistake-item {
-  margin-bottom: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--nb-line);
-  border-radius: 10px;
-  background: var(--nb-white);
-}
-.mistake-stem {
-  margin: 0;
-  color: var(--nb-ink);
-  font-size: 13px;
-  line-height: 1.7;
-}
-.mistake-seq {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--ws-tint);
-  color: var(--nb-forest-deep);
-  font-size: 11px;
-  font-weight: 700;
-  vertical-align: 1px;
-}
-.mistake-wrong-count {
-  margin-left: 6px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--ws-warn-bg);
-  color: var(--ws-warn);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.mistake-answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin: 7px 0 0;
-  font-size: 12px;
-  line-height: 1.7;
-}
-.mistake-yours { color: var(--ws-warn); }
-.mistake-right { color: var(--ws-ok); }
-.mistake-why {
-  margin: 6px 0 0;
-  color: var(--nb-muted-strong, var(--ws-ink-2));
-  font-size: 12px;
-  line-height: 1.7;
-}
-.mistake-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-  margin-top: 9px;
-}
-.mistake-action-primary {
-  border: 1px solid var(--nb-forest);
-  border-radius: 999px;
-  background: var(--nb-forest);
-  color: #fff;
-  font-size: 12px;
-  padding: 4px 11px;
-  cursor: pointer;
-}
-.mistake-action {
-  border: 1px solid var(--nb-line);
-  border-radius: 999px;
-  background: var(--nb-white);
-  color: var(--nb-muted-strong, var(--ws-ink-2));
-  font-size: 12px;
-  padding: 4px 11px;
-  cursor: pointer;
-}
-.mistake-action:hover { border-color: var(--nb-sage); color: var(--nb-forest); }
-.mistake-source { margin-left: auto; color: var(--nb-muted); font-size: 11px; }
-
 /* B1：简答判分要点命中明细（选择题不渲染） */
 .quiz-points {
   margin: 6px 0 0;
@@ -1097,12 +971,6 @@
   cursor: pointer;
 }
 .quiz-verdict-ask:hover { border-color: var(--ws-warn); }
-
-@media (max-width: 899.98px) {
-  .mistake-book { width: 100%; max-height: 92vh; }
-  .mistake-head { padding: 14px 16px 10px; }
-  .mistake-body { padding: 12px 14px 16px; }
-}
 
 /* ================================================================
    最终版 · 答疑页收口（只作用于 .assistant-page：不改 DOM、不改全局 token）
@@ -1859,32 +1727,10 @@
   font-size: 11px;
 }
 
-/* ===== 复习面板（§7 学习闭环追加）：三 Tab / 工具栏 / 收藏标记动作 ===== */
-.review-tabs { display: flex; gap: 4px; padding: 0 16px 8px; border-bottom: 1px solid var(--nb-line, #e5e2d8); }
-.review-tab { padding: 5px 14px; border: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--ws-faint, #8a9a86); font-size: 12.5px; }
-.review-tab.is-active { color: #fffefa; font-weight: 500; background: var(--nb-forest, #2f5d45); }
-.review-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
-.review-search { flex: 1 1 160px; min-width: 140px; padding: 6px 10px; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 8px; background: var(--nb-white, #fffefa); color: var(--nb-ink, #3d4c3e); font-size: 12.5px; }
-.review-filters { display: inline-flex; gap: 4px; }
-.review-filter { padding: 4px 10px; border: 1px solid var(--nb-line, #ddd8c8); border-radius: 999px; background: transparent; color: var(--ws-faint, #7c8a78); font-size: 11.5px; }
-.review-filter.is-active { color: #fffefa; background: var(--nb-forest, #2f5d45); border-color: var(--nb-forest, #2f5d45); }
-.mistake-item-flags { display: inline-flex; gap: 4px; margin-left: auto; }
-.mistake-flag-tag { margin-left: 6px; color: #b8860b; font-size: 11px; }
-/* 产物卡上的收藏/删除动作 */
-.artifact-actions { display: inline-flex; gap: 6px; }
 .artifact-action { padding: 2px 9px; border: 1px solid var(--border, #d8e0d2); border-radius: 999px; background: transparent; color: var(--muted-foreground, #7c8a78); font-size: 11px; }
 .artifact-action:hover:not(:disabled) { background: var(--muted, #f1f4ec); }
 .artifact-action.is-active { color: #b8860b; border-color: #e3c96b; background: #fdf6e0; }
-.outline-artifact-bar { display: flex; justify-content: flex-end; }
 .quiz-item-flags { display: flex; gap: 6px; margin-top: 6px; }
-.artifact-action.is-danger { color: #fffefa; background: var(--nb-clay-ink, #9a553c); border-color: var(--nb-clay-ink, #9a553c); }
-.dismissed-zone { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--nb-line, #ddd8c8); }
-.dismissed-toggle { padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ws-faint, #8a9a86); font-size: 11px; }
-.dismissed-toggle:hover { background: var(--ws-tint, #f1f4ec); }
-.dismissed-list { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
-.dismissed-list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 8px; border-radius: 6px; background: var(--ws-tint-2, #f6f8f1); }
-.dismissed-title { color: var(--ws-faint, #8a9a86); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 /* ===== 扁平时间分组会话列表 ===== */
 .assistant-page .workspace-conv {
   gap: 12px;

@@ -12,7 +12,6 @@ const paths = {
   upload: 'M12 16V3m-6 6 6-6 6 6M3 14v6h18v-6',
   file: 'M5 2h9l5 5v15H5z M14 2v6h5M12 18v-7l-3 3m3-3 3 3',
   pen: 'm3 17 14-14 4 4L7 21H3zM14 6l4 4M11 21h10',
-  review: 'M9 17q0-2-2-4a7 7 0 1 1 10 0q-2 2-2 4zM10 21h4',
   calendar: 'M3 5h18v16H3zM3 10h18M7 2v5m10-5v5',
   clock: 'M3 10a9 9 0 1 1 0 5M2 5v5h5M12 7v6l4 2',
   tag: 'M3 3h9l10 10-9 9L3 12zM8 8h.2',

@@ -1,4 +1,3 @@
-import { MistakeBook } from '../features/assistant/MistakeBook'
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
@@ -146,17 +145,6 @@ export function AppLayout() {
     setAccountOpen(false)
     if (accountRoute) navigate('/', { replace: true })
   }
-  const [reviewCourse, setReviewCourse] = useState<string>()
-  const [reviewOpen, setReviewOpen] = useState(false)
-  useEffect(() => {
-    const open = (event: Event) => {
-      const id = (event as CustomEvent<string>).detail || conversationCourseId || courses[0]?.id
-      if (courses.some(c => c.id === id)) { setReviewCourse(id); setReviewOpen(true) }
-      else navigate('/courses')
-    }
-    window.addEventListener('notebuddy:open-review', open)
-    return () => window.removeEventListener('notebuddy:open-review', open)
-  }, [conversationCourseId, courses, navigate])
   const [assistantNoCourseConfirm, setAssistantNoCourseConfirm] = useState(false)
   const [question,setQuestion]=useState('')
   const dock = useAssistantDockController()
@@ -187,7 +175,6 @@ export function AppLayout() {
 
   function handleNav(id: SidebarNavId) {
     switch (id) {
-      case 'review': window.dispatchEvent(new CustomEvent('notebuddy:open-review')); return
       case 'home': navigateToPage('/'); return
       // 新建是命令而不是页面：跳课程页并让页面打开新建课程弹窗，不留在侧边栏高亮。
       case 'create': navigate('/courses', { state: { openCreateCourse: true } }); return
@@ -250,14 +237,6 @@ export function AppLayout() {
         <img className="assistant-fab-icon" src="/assets/pet/wake-portrait.png" alt="" width="54" height="54" draggable={false} />
         <span className="assistant-fab-label" aria-hidden="true">唤醒桌宠</span>
       </button>}
-      {reviewOpen && <div className="workspace-review-host">
-
-        <MistakeBook key={reviewCourse} open courseId={reviewCourse} courseName={courses.find(c => c.id === reviewCourse)?.name}
-          coursePicker={<label className="workspace-review-course">课程 <select value={reviewCourse} onChange={e => setReviewCourse(e.target.value)}>{courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
-          onClose={() => setReviewOpen(false)}
-          onExplain={prompt => { setReviewOpen(false); if (reviewCourse) navigate(featurePath(reviewCourse, 'assistant'), { state: { initialDraft: prompt } }) }}
-          onRetry={prompt => { setReviewOpen(false); if (reviewCourse) navigate(featurePath(reviewCourse, 'assistant'), { state: { initialDraft: prompt } }) }} />
-      </div>}
       {accountVisible && <div className={`account-popup-backdrop${accountRoute ? ' is-route' : ''}`} onClick={(event) => { if (event.target === event.currentTarget) closeAccount() }} role="presentation"><AccountPage initialSection={accountRoute ? (new URLSearchParams(location.search).get('section') === 'security' ? 'security' : 'profile') : accountInitialSection} onClose={closeAccount} onDraftStateChange={updateAccountDraft} /></div>}
       {assistantNoCourseConfirm && <ConfirmDialog
         eyebrow="AI 答疑"

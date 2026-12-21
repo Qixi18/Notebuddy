@@ -44,7 +44,6 @@ export function AssistantWelcome({
   scopeBar,
   mascot,
   history,
-  quickActionsAfter,
   variant = 'page',
   children,
 }: {
@@ -75,8 +74,6 @@ export function AssistantWelcome({
   mascot?: ReactNode
   /** 历史会话插槽，位于欢迎页最顶部；悬浮坞传入答疑页同款会话列表 */
   history?: ReactNode
-  /** 工具条尾部插槽，传给 AssistantComposer；悬浮坞放「复习」入口 */
-  quickActionsAfter?: ReactNode
   /** 容器形态，默认 page；dock 下用窄栏布局 */
   variant?: WelcomeVariant
   children?: ReactNode
@@ -123,7 +120,6 @@ export function AssistantWelcome({
           onPermissionModeChange={onPermissionModeChange}
           compact
           countLabel={`${draft.length} / 10,000`}
-          quickActionsAfter={quickActionsAfter}
         />
       </div>
       </div>

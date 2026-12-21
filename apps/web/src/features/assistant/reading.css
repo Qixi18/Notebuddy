@@ -30,10 +30,7 @@
 .assistant-page .workspace-composer:focus-within, .assistant-dock .assistant-dock-composer:focus-within {
   border-color: var(--nb-sage); box-shadow: 0 0 0 3px #28634712;
 }
-.assistant-dock .assistant-dock-history-panel, .mistake-book .review-tabs { overscroll-behavior: contain; }
-.mistake-book .review-tabs { overflow-x: auto; gap: 6px; }
-.mistake-book .review-tabs button { white-space: nowrap; min-height: 36px; }
-.mistake-book .review-tabs [aria-selected=true] { color: var(--nb-forest-deep); background: var(--nb-selected); }
+.assistant-dock .assistant-dock-history-panel { overscroll-behavior: contain; }
 .workspace-petfloat .workspace-pet-bubble { max-width: min(240px,65vw); overflow-wrap: anywhere; line-height: 1.55; }
 .workspace-petfloat:not(.is-dragging) .workspace-petfloat-inner:focus-within { outline: 2px solid var(--nb-focus); border-radius: 50%; }
 .assistant-page .workspace-thread { max-width: 920px; }
