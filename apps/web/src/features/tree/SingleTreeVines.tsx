@@ -2,7 +2,6 @@ import { memo, useMemo } from 'react'
 import type { TreeRelation } from '../forest/types'
 import { relationLabels } from '../forest/types'
 import type { CourseCanopy } from './courseCanopyGeometry'
-import { canopyLeafCenter } from './courseCanopyGeometry'
 import { pointAt } from './naturalBranchGeometry'
 import type { BotanicalCalloutLayout } from './botanicalCalloutLayout'
 import { TreeAction } from './TreeAction'
@@ -14,6 +13,7 @@ type ShortVineItem = {
   start: Point
   end: Point
   path: string
+  leaves: Array<{ x: number; y: number; angle: number }>
   targetCourseId: string
   targetCourseName: string
   targetLabel: string
@@ -30,32 +30,26 @@ function truncateText(text: string | null | undefined, maxChars: number): string
   return `${glyphs.slice(0, Math.max(1, maxChars - 1)).join('')}…`
 }
 
-function findLocalAnchor(
-  canopy: CourseCanopy,
-  notebookId: string,
-  blockId?: string | null,
-): Point | undefined {
-  if (blockId) {
-    for (const item of canopy.items) {
-      if (item.book.id !== notebookId) continue
-      const match = item.leaves.find(
-        leaf => leaf.section.id === blockId || leaf.section.block_id === blockId,
-      )
-      if (match) return canopyLeafCenter(match)
-    }
+function cubicAt(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {
+  const u = 1 - t
+  return {
+    x: u ** 3 * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t ** 3 * p3.x,
+    y: u ** 3 * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t ** 3 * p3.y,
   }
+}
+
+function findBranchVineOrigin(canopy: CourseCanopy, notebookId: string): Point | undefined {
   const branchItem = canopy.items.find(item => item.book.id === notebookId)
   if (!branchItem) return undefined
-  const sample = pointAt(branchItem.branch.primary.curves, 0.72)
+  const sample = pointAt(branchItem.branch.primary.curves, 0.24)
   const pivot = branchItem.branch.primary.curves[0][0].y
   const scaleY = branchItem.scaleY ?? 1
   return { x: sample.x, y: pivot + (sample.y - pivot) * scaleY }
 }
 
 /**
- * Renders delicate short botanical vines extending from the currently focused tree
- * into the clean lower-side margin below the callout column, with lightweight jump pills
- * so vines never slice across knowledge-point labels or leave the viewport.
+ * Renders organic short watercolor vines (~65–85px) sprouting gently from the lower branch
+ * with 2–3 tiny tender green vine leaves and a translucent sage-glow jump pill.
  */
 export const SingleTreeVines = memo(function SingleTreeVines({
   courseId,
@@ -88,28 +82,22 @@ export const SingleTreeVines = memo(function SingleTreeVines({
     )
     if (!relevant.length) return []
 
-    // Find the lowest callout Y on each side so short vines gracefully droop into
-    // the open breathing room below the text columns without crossing labels.
-    const lowestLeftY = Math.max(
-      -96,
-      ...callouts.leafCallouts.filter(c => c.side === -1).map(c => c.labelY),
-      ...callouts.branchLabels.filter(b => b.side === -1).map(b => b.y),
-    )
-    const lowestRightY = Math.max(
-      -96,
-      ...callouts.leafCallouts.filter(c => c.side === 1).map(c => c.labelY),
-      ...callouts.branchLabels.filter(b => b.side === 1).map(b => b.y),
-    )
+    // Find the lowest branch-base card bottom on each side so short vines sprout cleanly below it.
+    const lowestBranchBottom = (side: -1 | 1) => {
+      const sameSide = callouts.branchLabels.filter(b => b.side === side)
+      if (!sameSide.length) return -130
+      return Math.max(...sameSide.map(b => b.y + 28))
+    }
 
+    // Deduplicate to at most 2 distinct compact vines per side to keep the tree calm and uncluttered.
     let leftSlot = 0
     let rightSlot = 0
-    const MAX_PER_SIDE = 3
+    const MAX_PER_SIDE = 2
 
     const items: ShortVineItem[] = []
     for (const relation of relevant) {
       const isSource = relation.source_course_id === courseId
       const localNotebookId = isSource ? relation.source_notebook_id : relation.target_notebook_id
-      const localBlockId = isSource ? relation.source_block_id : relation.target_block_id
       const targetCourseId = isSource ? relation.target_course_id : relation.source_course_id
       const targetCourseName = isSource ? relation.target_course_name : relation.source_course_name
       const targetNodeTitle = isSource
@@ -117,45 +105,49 @@ export const SingleTreeVines = memo(function SingleTreeVines({
         : (relation.source_section_title || relation.source_title)
       const targetBlockId = isSource ? relation.target_block_id : relation.source_block_id
 
-      const anchor = findLocalAnchor(canopy, localNotebookId, localBlockId) ?? {
-        x: items.length % 2 === 0 ? -90 : 90,
-        y: -160,
-      }
-      const side: -1 | 1 = anchor.x < 0 ? -1 : 1
+      const origin = findBranchVineOrigin(canopy, localNotebookId) ?? { x: 24, y: -110 }
+      const side: -1 | 1 = origin.x < -8 ? -1 : 1
       if ((side < 0 ? leftSlot : rightSlot) >= MAX_PER_SIDE) continue
       const slot = side < 0 ? leftSlot++ : rightSlot++
-      const sideBottom = Math.min(-24, (side < 0 ? lowestLeftY : lowestRightY) + 34)
-      const baseY = sideBottom + slot * 36
 
-      const start = { x: anchor.x * 0.72 + side * 12, y: Math.max(anchor.y, -220) }
-      const endX = side < 0 ? callouts.leftColumnX + 20 : callouts.rightColumnX - 20
-      const endY = baseY
-      const ctrl1 = { x: start.x + side * 24, y: start.y + 42 }
-      const ctrl2 = { x: endX - side * 44, y: endY - 8 }
-      const path = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} C ${ctrl1.x.toFixed(1)} ${ctrl1.y.toFixed(1)}, ${ctrl2.x.toFixed(1)} ${ctrl2.y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`
+      const clearanceY = lowestBranchBottom(side)
+      const startY = Math.max(origin.y + 16, clearanceY - 6) + slot * 12
+      const start = { x: side * 24, y: Math.min(-34, startY) }
+      const endY = Math.min(-6, Math.max(clearanceY + 26, start.y + 26) + slot * 36)
+      const end = { x: start.x + side * (78 + slot * 10), y: endY }
+      const ctrl1 = { x: start.x + side * 26, y: start.y + 12 }
+      const ctrl2 = { x: end.x - side * 26, y: end.y - 4 }
+      const path = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} C ${ctrl1.x.toFixed(1)} ${ctrl1.y.toFixed(1)}, ${ctrl2.x.toFixed(1)} ${ctrl2.y.toFixed(1)}, ${end.x.toFixed(1)} ${end.y.toFixed(1)}`
 
-      const labelText = `${truncateText(targetCourseName, 6)} · ${truncateText(targetNodeTitle, 8)}`
-      const pillWidth = Math.max(128, Math.min(210, Array.from(labelText).length * 11.5 + 34))
-      const pillX = side < 0 ? endX - pillWidth - 6 : endX + 6
+      const leaves = [0.34, 0.62, 0.82].map((t, idx) => {
+        const pt = cubicAt(start, ctrl1, ctrl2, end, t)
+        const angle = (side > 0 ? -38 : 218) + (idx % 2 === 0 ? -24 : 34)
+        return { x: pt.x, y: pt.y, angle }
+      })
+
+      const labelText = `关联${truncateText(targetCourseName, 6)} · ${truncateText(targetNodeTitle, 8)}`
+      const pillWidth = Math.max(138, Math.min(224, Array.from(labelText).length * 11 + 32))
+      const pillX = side < 0 ? end.x - pillWidth - 4 : end.x + 4
 
       items.push({
         relation,
         side,
         start,
-        end: { x: endX, y: endY },
+        end,
         path,
+        leaves,
         targetCourseId,
         targetCourseName,
         targetLabel: labelText,
         targetBlockId,
         direction: isSource ? 'out' : 'in',
         pillX,
-        pillY: endY - 14,
+        pillY: end.y - 14,
         pillWidth,
       })
     }
     return items
-  }, [relations, courseId, canopy, callouts])
+  }, [relations, courseId, canopy, callouts.branchLabels])
 
   if (!vines.length) return null
 
@@ -175,7 +167,14 @@ export const SingleTreeVines = memo(function SingleTreeVines({
             data-relation-id={vine.relation.id}
           >
             <path className="kt-short-vine-stem" d={vine.path} fill="none" />
-            <circle className="kt-short-vine-dot" cx={vine.start.x} cy={vine.start.y} r="2.8" />
+            {vine.leaves.map((leaf, idx) => (
+              <path
+                key={idx}
+                className="kt-short-vine-leaf"
+                d="M 0 0 Q 5 -5 10 0 Q 5 5 0 0 Z"
+                transform={`translate(${leaf.x.toFixed(1)},${leaf.y.toFixed(1)}) rotate(${leaf.angle})`}
+              />
+            ))}
             <TreeAction
               className="kt-short-vine-pill-action"
               label={`跳转到关联课程 ${vine.targetCourseName}：${vine.targetLabel}（${relationLabels[vine.relation.relation_type]}）`}

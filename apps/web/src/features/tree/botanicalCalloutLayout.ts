@@ -12,7 +12,11 @@ export type BranchLabelLayout = {
   textAnchor: 'start' | 'end'
   anchorPoint: Point
   displayTitle: string
+  prefixLabel: string
+  subtitle: string
   index: number
+  leafCount: number
+  width: number
 }
 
 export type LeafCalloutLayout = {
@@ -21,8 +25,10 @@ export type LeafCalloutLayout = {
   side: -1 | 1
   textAnchor: 'start' | 'end'
   dot: Point
+  tip: Point
   labelX: number
   labelY: number
+  statusDotX: number
   leaderPath: string
   displayTitle: string
 }
@@ -35,7 +41,13 @@ export type BotanicalCalloutLayout = {
   rightColumnX: number
 }
 
-const MIN_ROW_GAP = 27
+type Rect = { x: number; y: number; width: number; height: number }
+
+const CHINESE_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+
+function notebookOrdinal(index: number): string {
+  return index < CHINESE_NUMERALS.length ? `笔记${CHINESE_NUMERALS[index]}` : `笔记${index + 1}`
+}
 
 function truncateLabel(text: string, maxChars: number): string {
   const glyphs = Array.from(text.trim())
@@ -46,75 +58,67 @@ function truncateLabel(text: string, maxChars: number): string {
 function estimateTextWidth(text: string, charPx: number): number {
   let width = 0
   for (const ch of Array.from(text)) {
-    width += ch.charCodeAt(0) > 127 ? charPx : charPx * 0.58
+    width += ch.charCodeAt(0) > 127 ? charPx : charPx * 0.56
   }
-  return Math.ceil(width) + 14
+  return Math.ceil(width)
 }
 
-function resolveVerticalCollisions<T extends { idealY: number }>(
-  items: T[],
-  minGap: number,
-  topLimit: number,
-  bottomLimit: number,
-): Array<T & { y: number }> {
-  if (!items.length) return []
-  const sorted = [...items].sort((a, b) => a.idealY - b.idealY)
-  const ys = sorted.map(item => Math.max(topLimit, Math.min(bottomLimit, item.idealY)))
+function rectsOverlap(a: Rect, b: Rect, pad = 0): boolean {
+  return (
+    a.x < b.x + b.width + pad &&
+    a.x + a.width + pad > b.x &&
+    a.y < b.y + b.height + pad &&
+    a.y + a.height + pad > b.y
+  )
+}
 
-  for (let i = 1; i < ys.length; i += 1) {
-    if (ys[i] - ys[i - 1] < minGap) {
-      ys[i] = ys[i - 1] + minGap
-    }
-  }
-
-  const overflow = ys[ys.length - 1] - bottomLimit
-  if (overflow > 0) {
-    ys[ys.length - 1] -= overflow
-    for (let i = ys.length - 2; i >= 0; i -= 1) {
-      if (ys[i + 1] - ys[i] < minGap) {
-        ys[i] = ys[i + 1] - minGap
-      }
-    }
-  }
-
-  const idealMean = sorted.reduce((sum, item) => sum + item.idealY, 0) / sorted.length
-  const actualMean = ys.reduce((sum, value) => sum + value, 0) / ys.length
-  const shift = idealMean - actualMean
-  const maxUp = ys[0] - topLimit
-  const maxDown = bottomLimit - ys[ys.length - 1]
-  const applied = shift < 0 ? -Math.min(-shift, Math.max(0, maxUp)) : Math.min(shift, Math.max(0, maxDown))
-
-  return sorted.map((item, index) => ({ ...item, y: ys[index] + applied }))
+function overlapArea(a: Rect, b: Rect): number {
+  const ox = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+  const oy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+  return ox * oy
 }
 
 /**
- * Computes botanical field-guide typography positions for a single focused tree:
- * - Each notebook (branch) is assigned cleanly to the left or right outer margin based on its canopy side
- *   so its leaves never cross the trunk to the opposite side.
- * - Level 2 (Branch = Notebook): frameless forest-green heading placed cleanly above its leaf cluster
- *   in the outer margin with a delicate dotted pointer to the primary limb.
- * - Level 3 (Leaf = Knowledge point): frameless outer-margin callouts with hairline leaders.
+ * Scheme B (Natural leaf-proximity radial layout):
+ * - Level 2 (Branch = Notebook): anchored near each primary branch's lower fork base
+ *   with a serif title ("笔记一 · 矩阵基础") and leaf count subtitle.
+ * - Level 3 (Leaf = Knowledge point): positioned organically around the outer rim of each leaf
+ *   at R = 20–36px via a gentle curved quadratic Bezier leader + 2px micro-dot, forming a
+ *   natural botanical halo around the crown without rigid vertical walls.
  */
 export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCalloutLayout {
   const { items, bounds } = canopy
-  const leftColumnX = Math.min(bounds.x - 28, -248)
-  const rightColumnX = Math.max(bounds.x + bounds.width + 28, 248)
+  const trunkObstacle: Rect = { x: -34, y: -210, width: 68, height: 225 }
 
-  // Group canopy items by notebook so every notebook has a consistent side.
-  const bookGroups = new Map<
+  // Gather all leaf obstacles so text never sits on top of watercolor leaves.
+  const allLeaves: Array<{ book: NotebookRead; leaf: KnowledgeLeaf; center: Point; id: string }> = []
+  const leafObstacles: Array<{ id: string; rect: Rect }> = []
+  for (const item of items) {
+    for (const leaf of item.leaves) {
+      const center = canopyLeafCenter(leaf)
+      allLeaves.push({ book: item.book, leaf, center, id: leaf.section.id })
+      leafObstacles.push({
+        id: leaf.section.id,
+        rect: { x: center.x - 24, y: center.y - 24, width: 48, height: 48 },
+      })
+    }
+  }
+
+  // Group items by notebook and compute primary branch base anchors.
+  const bookMap = new Map<
     string,
     {
       book: NotebookRead
       index: number
-      anchorPoint: Point
+      basePoint: Point
+      midPoint: Point
       leaves: KnowledgeLeaf[]
       side: -1 | 1
     }
   >()
-
   let bookOrder = 0
   for (const item of items) {
-    const existing = bookGroups.get(item.book.id)
+    const existing = bookMap.get(item.book.id)
     if (existing) {
       existing.leaves.push(...item.leaves)
       continue
@@ -122,146 +126,220 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
     const index = bookOrder++
     const pivot = item.branch.primary.curves[0][0].y
     const scaleY = item.scaleY ?? 1
-    const sample = pointAt(item.branch.primary.curves, 0.58)
-    const anchorPoint = {
-      x: sample.x,
-      y: pivot + (sample.y - pivot) * scaleY,
-    }
+    const baseSample = pointAt(item.branch.primary.curves, 0.28)
+    const midSample = pointAt(item.branch.primary.curves, 0.52)
+    const basePoint = { x: baseSample.x, y: pivot + (baseSample.y - pivot) * scaleY }
+    const midPoint = { x: midSample.x, y: pivot + (midSample.y - pivot) * scaleY }
     const leafMeanX = item.leaves.length
       ? item.leaves.reduce((sum, leaf) => sum + canopyLeafCenter(leaf).x, 0) / item.leaves.length
-      : anchorPoint.x
-    const side: -1 | 1 = leafMeanX < -4 ? -1 : leafMeanX > 4 ? 1 : index % 2 === 0 ? -1 : 1
-    bookGroups.set(item.book.id, {
+      : midPoint.x
+    const side: -1 | 1 = leafMeanX < -10 ? -1 : leafMeanX > 10 ? 1 : index % 2 === 0 ? -1 : 1
+    bookMap.set(item.book.id, {
       book: item.book,
       index,
-      anchorPoint,
+      basePoint,
+      midPoint,
       leaves: [...item.leaves],
       side,
     })
   }
 
-  type ColumnRow =
-    | {
-        kind: 'branch'
-        book: NotebookRead
-        index: number
-        anchorPoint: Point
-        side: -1 | 1
-        idealY: number
-        displayTitle: string
-      }
-    | {
-        kind: 'leaf'
-        book: NotebookRead
-        leaf: KnowledgeLeaf
-        dot: Point
-        side: -1 | 1
-        idealY: number
-        displayTitle: string
-      }
+  const occupiedRects: Rect[] = []
+  const branchLabels: BranchLabelLayout[] = []
 
-  const leftRows: ColumnRow[] = []
-  const rightRows: ColumnRow[] = []
+  // Place Level-2 notebook titles near each primary branch's fork base,
+  // nudging cleanly outward if needed so they sit comfortably beside the wood.
+  for (const group of bookMap.values()) {
+    const prefixLabel = notebookOrdinal(group.index)
+    const shortTitle = truncateLabel(group.book.title, 12)
+    const fullDisplay = `${prefixLabel} · ${shortTitle}`
+    const subtitle = `${group.leaves.length} 个知识点`
+    const textWidth = Math.max(estimateTextWidth(fullDisplay, 15.5) + 12, 118)
+    const boxHeight = 36
 
-  for (const group of bookGroups.values()) {
-    const target = group.side < 0 ? leftRows : rightRows
-    const leafCenters = group.leaves.map(leaf => ({
-      leaf,
-      center: canopyLeafCenter(leaf),
-    }))
-    const topLeafY = leafCenters.length
-      ? Math.min(...leafCenters.map(entry => entry.center.y))
-      : group.anchorPoint.y
+    const baseCandidates: Array<{ x: number; y: number; side: -1 | 1 }> = [
+      { x: group.basePoint.x + group.side * 34, y: group.basePoint.y + 8, side: group.side },
+      { x: group.basePoint.x + group.side * 58, y: group.basePoint.y + 22, side: group.side },
+      { x: group.midPoint.x + group.side * 42, y: group.midPoint.y + 12, side: group.side },
+      { x: group.basePoint.x + group.side * 78, y: group.basePoint.y + 38, side: group.side },
+      { x: group.side * 126, y: -158 - group.index * 44, side: group.side },
+    ]
 
-    // Place the notebook heading just above its own leaves in the same outer column
-    // so it never overlaps leaves or branches and visually groups its knowledge points.
-    target.push({
-      kind: 'branch',
-      book: group.book,
-      index: group.index,
-      anchorPoint: group.anchorPoint,
-      side: group.side,
-      idealY: topLeafY - 30,
-      displayTitle: truncateLabel(group.book.title, 15),
-    })
-
-    for (const { leaf, center } of leafCenters) {
-      target.push({
-        kind: 'leaf',
-        book: group.book,
-        leaf,
-        dot: {
-          x: center.x + group.side * 14,
-          y: center.y,
-        },
-        side: group.side,
-        idealY: center.y,
-        displayTitle: truncateLabel(leaf.section.title, 15),
-      })
+    let chosen = baseCandidates[0]
+    let chosenRect: Rect = {
+      x: chosen.side < 0 ? chosen.x - textWidth : chosen.x,
+      y: chosen.y - 14,
+      width: textWidth,
+      height: boxHeight,
     }
+    let bestPenalty = Number.POSITIVE_INFINITY
+
+    for (const candidate of baseCandidates) {
+      const rect: Rect = {
+        x: candidate.side < 0 ? candidate.x - textWidth : candidate.x,
+        y: candidate.y - 14,
+        width: textWidth,
+        height: boxHeight,
+      }
+      let penalty = 0
+      if (rectsOverlap(rect, trunkObstacle, 4)) penalty += 5000
+      for (const other of occupiedRects) {
+        if (rectsOverlap(rect, other, 8)) penalty += 4000 + overlapArea(rect, other) * 10
+      }
+      for (const leafObs of leafObstacles) {
+        if (rectsOverlap(rect, leafObs.rect, 2)) penalty += 600 + overlapArea(rect, leafObs.rect) * 2
+      }
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty
+        chosen = candidate
+        chosenRect = rect
+        if (penalty === 0) break
+      }
+    }
+
+    occupiedRects.push(chosenRect)
+    branchLabels.push({
+      book: group.book,
+      x: chosen.x,
+      y: chosen.y,
+      side: chosen.side,
+      textAnchor: chosen.side < 0 ? 'end' : 'start',
+      anchorPoint: group.basePoint,
+      displayTitle: fullDisplay,
+      prefixLabel,
+      subtitle,
+      index: group.index,
+      leafCount: group.leaves.length,
+      width: textWidth,
+    })
   }
 
-  const topLimit = Math.min(bounds.y - 36, -540)
-  const bottomLimit = -48
+  // Compute canopy centroid to guide outward radial angles for every leaf.
+  const canopyCenter: Point = allLeaves.length
+    ? {
+        x: 0,
+        y: allLeaves.reduce((sum, item) => sum + item.center.y, 0) / allLeaves.length + 34,
+      }
+    : { x: 0, y: -300 }
 
-  const placedLeft = resolveVerticalCollisions(leftRows, MIN_ROW_GAP, topLimit, bottomLimit)
-  const placedRight = resolveVerticalCollisions(rightRows, MIN_ROW_GAP, topLimit, bottomLimit)
+  // Place outer leaves first (farther from trunk) so inner leaves adapt cleanly around them.
+  const orderedLeaves = [...allLeaves].sort((a, b) => Math.abs(b.center.x) - Math.abs(a.center.x))
 
-  const branchLabels: BranchLabelLayout[] = []
+  const radii = [22, 30, 40, 54, 70, 88]
+  const angleStepsDeg = [0, -14, 14, -28, 28, -44, 44, -62, 62, -82, 82]
   const leafCallouts: LeafCalloutLayout[] = []
 
-  for (const row of [...placedLeft, ...placedRight]) {
-    const columnX = row.side < 0 ? leftColumnX : rightColumnX
-    if (row.kind === 'branch') {
-      branchLabels.push({
-        book: row.book,
-        x: columnX,
-        y: row.y,
-        side: row.side,
-        textAnchor: row.side < 0 ? 'end' : 'start',
-        anchorPoint: row.anchorPoint,
-        displayTitle: row.displayTitle,
-        index: row.index,
-      })
-    } else {
-      const lineEndX = columnX - row.side * 8
-      const horizontalSpan = Math.abs(lineEndX - row.dot.x)
-      const elbowOffset = Math.min(24, Math.max(10, horizontalSpan * 0.22))
-      const elbowX =
-        row.side < 0
-          ? Math.max(lineEndX + 10, row.dot.x - elbowOffset)
-          : Math.min(lineEndX - 10, row.dot.x + elbowOffset)
-      const leaderPath = `M ${row.dot.x.toFixed(1)} ${row.dot.y.toFixed(1)} L ${elbowX.toFixed(1)} ${row.y.toFixed(1)} L ${lineEndX.toFixed(1)} ${row.y.toFixed(1)}`
-      leafCallouts.push({
-        book: row.book,
-        leaf: row.leaf,
-        side: row.side,
-        textAnchor: row.side < 0 ? 'end' : 'start',
-        dot: row.dot,
-        labelX: columnX,
-        labelY: row.y,
-        leaderPath,
-        displayTitle: row.displayTitle,
-      })
+  for (const entry of orderedLeaves) {
+    const { book, leaf, center, id } = entry
+    const displayTitle = truncateLabel(leaf.section.title, 14)
+    const textWidth = estimateTextWidth(displayTitle, 13) + 16
+    const textHeight = 22
+
+    // Natural outward radial angle from crown center through leaf center.
+    let baseAngle = Math.atan2(center.y - canopyCenter.y, center.x - canopyCenter.x)
+    // Gently bias side leaves toward horizontal-outward readability while keeping upper leaves radial.
+    if (center.x < -30 && Math.abs(center.y - canopyCenter.y) < 160) {
+      baseAngle = Math.PI + (center.y - canopyCenter.y) * 0.0022
+    } else if (center.x > 30 && Math.abs(center.y - canopyCenter.y) < 160) {
+      baseAngle = (center.y - canopyCenter.y) * 0.0022
     }
+
+    let bestCandidate: {
+      side: -1 | 1
+      dot: Point
+      tip: Point
+      labelX: number
+      labelY: number
+      statusDotX: number
+      rect: Rect
+      penalty: number
+    } | null = null
+
+    for (const r of radii) {
+      for (const deg of angleStepsDeg) {
+        const theta = baseAngle + (deg * Math.PI) / 180
+        const cos = Math.cos(theta)
+        const sin = Math.sin(theta)
+        const dot = { x: center.x + cos * 15, y: center.y + sin * 15 }
+        const tip = { x: dot.x + cos * r, y: dot.y + sin * r }
+        const side: -1 | 1 = cos < -0.08 ? -1 : cos > 0.08 ? 1 : center.x < 0 ? -1 : 1
+        const statusDotX = tip.x + side * 7
+        const labelX = tip.x + side * 14
+        const labelY = tip.y
+        const rect: Rect = {
+          x: side < 0 ? labelX - textWidth : statusDotX - 5,
+          y: labelY - textHeight / 2,
+          width: textWidth + 10,
+          height: textHeight,
+        }
+
+        let penalty = (r - 22) * 0.8 + Math.abs(deg) * 0.45
+        if (rectsOverlap(rect, trunkObstacle, 6)) penalty += 6000
+        // Keep labels above the root ground line.
+        if (rect.y + rect.height > -36) penalty += 5000
+        for (const other of occupiedRects) {
+          if (rectsOverlap(rect, other, 5)) {
+            penalty += 3500 + overlapArea(rect, other) * 12
+          }
+        }
+        for (const leafObs of leafObstacles) {
+          if (leafObs.id === id) continue
+          if (rectsOverlap(rect, leafObs.rect, 2)) {
+            penalty += 1400 + overlapArea(rect, leafObs.rect) * 6
+          }
+        }
+
+        if (!bestCandidate || penalty < bestCandidate.penalty) {
+          bestCandidate = { side, dot, tip, labelX, labelY, statusDotX, rect, penalty }
+        }
+        if (penalty < 10) break
+      }
+      if (bestCandidate && bestCandidate.penalty < 10) break
+    }
+
+    if (!bestCandidate) continue
+    occupiedRects.push(bestCandidate.rect)
+
+    // Smooth gentle upward-arching quadratic Bezier curve from leaf tip to label start.
+    const midX = (bestCandidate.dot.x + bestCandidate.tip.x) / 2
+    const midY = (bestCandidate.dot.y + bestCandidate.tip.y) / 2
+    const dx = bestCandidate.tip.x - bestCandidate.dot.x
+    const dy = bestCandidate.tip.y - bestCandidate.dot.y
+    const dist = Math.hypot(dx, dy) || 1
+    const arch = Math.min(7, Math.max(3, dist * 0.18))
+    // Gentle upward curve normal
+    const nx = -dy / dist
+    const ny = dx / dist
+    const sign = ny <= 0 ? 1 : -1
+    const ctrlX = midX + nx * arch * sign
+    const ctrlY = midY + ny * arch * sign
+    const leaderPath = `M ${bestCandidate.dot.x.toFixed(1)} ${bestCandidate.dot.y.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${bestCandidate.tip.x.toFixed(1)} ${bestCandidate.tip.y.toFixed(1)}`
+
+    leafCallouts.push({
+      book,
+      leaf,
+      side: bestCandidate.side,
+      textAnchor: bestCandidate.side < 0 ? 'end' : 'start',
+      dot: bestCandidate.dot,
+      tip: bestCandidate.tip,
+      labelX: bestCandidate.labelX,
+      labelY: bestCandidate.labelY,
+      statusDotX: bestCandidate.statusDotX,
+      leaderPath,
+      displayTitle,
+    })
   }
 
   let minX = bounds.x
   let maxX = bounds.x + bounds.width
-  let minY = bounds.y - 26
+  let minY = bounds.y - 24
   let maxY = bounds.y + bounds.height
 
-  for (const row of placedLeft) {
-    const w = estimateTextWidth(row.displayTitle, row.kind === 'branch' ? 15.5 : 14)
-    minX = Math.min(minX, leftColumnX - w)
-    minY = Math.min(minY, row.y - 24)
-    maxY = Math.max(maxY, row.y + 24)
-  }
-  for (const row of placedRight) {
-    const w = estimateTextWidth(row.displayTitle, row.kind === 'branch' ? 15.5 : 14)
-    maxX = Math.max(maxX, rightColumnX + w)
-    minY = Math.min(minY, row.y - 24)
-    maxY = Math.max(maxY, row.y + 24)
+  for (const rect of occupiedRects) {
+    minX = Math.min(minX, rect.x - 10)
+    maxX = Math.max(maxX, rect.x + rect.width + 10)
+    minY = Math.min(minY, rect.y - 14)
+    maxY = Math.max(maxY, rect.y + rect.height + 10)
   }
 
   return {
@@ -273,7 +351,7 @@ export function computeBotanicalCalloutLayout(canopy: CourseCanopy): BotanicalCa
       width: maxX - minX,
       height: maxY - minY,
     },
-    leftColumnX,
-    rightColumnX,
+    leftColumnX: minX,
+    rightColumnX: maxX,
   }
 }

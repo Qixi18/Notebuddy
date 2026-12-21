@@ -72,9 +72,9 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
   const size = operationSize(Math.max(0.75, zoom))
   const captionOffsetY = (tree.captionY ?? tree.y + FOREST_ROOT_CAPTION_Y) - tree.y
   const titleGlyphs = Array.from(course.name)
-  const displayName = titleGlyphs.length > 18 ? `${titleGlyphs.slice(0, 17).join('')}…` : course.name
-  const titleWidth = Math.min(420, Math.max(180, displayName.length * 26 + 44))
-  const actionsY = 54
+  const displayName = titleGlyphs.length > 16 ? `${titleGlyphs.slice(0, 15).join('')}…` : course.name
+  const badgeWidth = Math.min(340, Math.max(154, displayName.length * 22 + 64))
+  const sideActionOffset = badgeWidth / 2 + 24
   const searchTerm = search.trim().toLocaleLowerCase()
   const highlighted = useMemo(() => {
     const matched = canopy.items.flatMap(item =>
@@ -86,6 +86,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
   }, [canopy.items, pins, searchTerm, hoveredLeafId])
 
   const activeBookId = hoveredBookId
+  const statusDotClass = `kt-status-dot kt-status-dot-${course.learning_state}`
 
   return (
     <g
@@ -100,6 +101,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
         zoom={Math.max(0.8, zoom)}
         learningState={course.learning_state}
         hoveredBookId={activeBookId}
+        hoveredLeafId={hoveredLeafId}
         onHoverBook={setHoveredBookId}
         growingBooks={growingBooks}
         growingNotes={growingNotes}
@@ -119,18 +121,19 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
         onNote={onNote}
       />
 
-      {/* Level 3: Outer-margin frameless knowledge-point callouts with hairline leaders */}
+      {/* Level 3: Radial leaf-proximity knowledge points with short curved Bezier leaders & status dots */}
       {callouts.leafCallouts.length > 0 && (
         <g className="kt-botanical-callouts" aria-label="知识点标注">
           {callouts.leafCallouts.map(callout => {
             const noteId = callout.leaf.section.id
             const dimmed = Boolean(activeBookId && activeBookId !== callout.book.id)
+            const bookFocused = Boolean(activeBookId && activeBookId === callout.book.id)
             const isHighlighted = highlighted.has(noteId)
-            const hitX = callout.side < 0 ? callout.labelX - 180 : callout.labelX - 6
+            const hitX = callout.side < 0 ? callout.labelX - 165 : callout.statusDotX - 6
             return (
               <g
                 key={noteId}
-                className={`kt-leaf-callout${dimmed ? ' is-dimmed' : ''}${isHighlighted ? ' is-highlighted' : ''}`}
+                className={`kt-leaf-callout${dimmed ? ' is-dimmed' : ''}${bookFocused ? ' is-book-focused' : ''}${isHighlighted ? ' is-highlighted' : ''}`}
                 data-callout-note-id={noteId}
                 data-callout-book-id={callout.book.id}
                 onMouseEnter={() => {
@@ -143,7 +146,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
                 }}
               >
                 <path className="kt-leaf-leader" d={callout.leaderPath} fill="none" />
-                <circle className="kt-leaf-leader-dot" cx={callout.dot.x} cy={callout.dot.y} r="2.6" />
+                <circle className="kt-leaf-leader-dot" cx={callout.dot.x} cy={callout.dot.y} r="2.1" />
                 <TreeAction
                   className="kt-leaf-callout-action"
                   label={`打开知识点：${callout.leaf.section.title}（${callout.book.title}）`}
@@ -154,7 +157,8 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
                   }}
                 >
                   <title>{`${callout.leaf.section.title} · 所属笔记：${callout.book.title}`}</title>
-                  <rect x={hitX} y={callout.labelY - 13} width="186" height="26" rx="4" fill="transparent" />
+                  <rect x={hitX} y={callout.labelY - 12} width="176" height="24" rx="4" fill="transparent" />
+                  <circle className={statusDotClass} cx={callout.statusDotX} cy={callout.labelY} r="2.7" />
                   <text
                     className="kt-leaf-callout-text"
                     x={callout.labelX}
@@ -171,13 +175,15 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
         </g>
       )}
 
-      {/* Level 2: Frameless forest-green notebook titles alongside primary branches */}
+      {/* Level 2: Primary branch base notebook anchors (serif bold + count subtitle + soft paper wash) */}
       {callouts.branchLabels.length > 0 && (
         <g className="kt-botanical-branches" aria-label="笔记主枝干标题">
           {callouts.branchLabels.map(label => {
             const dimmed = Boolean(activeBookId && activeBookId !== label.book.id)
             const focused = Boolean(activeBookId && activeBookId === label.book.id)
-            const hitX = label.side < 0 ? label.x - 170 : label.x - 8
+            const plateX = label.side < 0 ? label.x - label.width - 8 : label.x - 8
+            const underlineX1 = label.side < 0 ? label.x - Math.min(label.width - 6, 96) : label.x
+            const underlineX2 = label.side < 0 ? label.x : label.x + Math.min(label.width - 6, 96)
             return (
               <g
                 key={label.book.id}
@@ -186,30 +192,45 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
                 onMouseEnter={() => setHoveredBookId(label.book.id)}
                 onMouseLeave={() => setHoveredBookId(undefined)}
               >
-                <line
-                  className="kt-branch-label-tick"
-                  x1={label.anchorPoint.x}
-                  y1={label.anchorPoint.y}
-                  x2={label.x - label.side * 6}
-                  y2={label.y}
-                />
-                <circle className="kt-branch-label-dot" cx={label.anchorPoint.x} cy={label.anchorPoint.y} r="3.2" />
                 <TreeAction
                   className="kt-branch-callout-action"
                   label={`继续阅读笔记：${label.book.title}`}
                   onActivate={() => onNotebook(label.book)}
                   onFocus={() => setHoveredBookId(label.book.id)}
                 >
-                  <title>{`${label.book.title} · 点击继续阅读`}</title>
-                  <rect x={hitX} y={label.y - 16} width="178" height="32" rx="6" fill="transparent" />
+                  <title>{`${label.book.title}（${label.subtitle}）· 点击继续阅读`}</title>
+                  <rect
+                    className="kt-branch-base-wash"
+                    x={plateX}
+                    y={label.y - 14}
+                    width={label.width + 16}
+                    height="40"
+                    rx="10"
+                  />
+                  <line
+                    className="kt-branch-underline"
+                    x1={underlineX1}
+                    y1={label.y + 9}
+                    x2={underlineX2}
+                    y2={label.y + 9}
+                  />
                   <text
                     className="kt-branch-callout-text"
                     x={label.x}
-                    y={label.y}
+                    y={label.y - 2}
                     textAnchor={label.textAnchor}
                     dominantBaseline="central"
                   >
                     {label.displayTitle}
+                  </text>
+                  <text
+                    className="kt-branch-callout-sub"
+                    x={label.x}
+                    y={label.y + 18}
+                    textAnchor={label.textAnchor}
+                    dominantBaseline="central"
+                  >
+                    {label.subtitle}
                   </text>
                 </TreeAction>
               </g>
@@ -218,7 +239,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
         </g>
       )}
 
-      {/* Level 1: Frameless botanical course title beneath roots */}
+      {/* Level 1: Deep forest-green rounded course root badge */}
       <g className="kt-forest-course-info" transform={`translate(0,${captionOffsetY})`}>
         <TreeAction
           label={`课程菜单：${course.name}`}
@@ -227,13 +248,21 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
           className="kt-root"
         >
           <title>{`${course.name} · 点击新建或扩充笔记`}</title>
-          <rect x={-titleWidth / 2} y={-24} width={titleWidth} height={58} rx="12" fill="transparent" />
-          <line className="kt-course-ornament" x1={-Math.min(120, titleWidth * 0.34)} y1={-16} x2={Math.min(120, titleWidth * 0.34)} y2={-16} />
-          <circle className="kt-course-ornament-dot" cx="0" cy="-16" r="2.2" />
-          <text y="8" textAnchor="middle" dominantBaseline="central" className="kt-course-title kt-botanical-course-title">
+          <rect
+            className="kt-course-root-badge"
+            x={-badgeWidth / 2}
+            y={-18}
+            width={badgeWidth}
+            height={38}
+            rx={19}
+          />
+          <g transform={`translate(${-badgeWidth / 2 + 20},1)`} aria-hidden="true" className="kt-course-root-icon">
+            <path d="M-5-5.5h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 3 5.5h-8v-11Zm2 0v11" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+          <text x="8" y="1" textAnchor="middle" dominantBaseline="central" className="kt-course-title kt-botanical-course-title">
             {displayName}
           </text>
-          <text y="31" textAnchor="middle" dominantBaseline="central" className="kt-course-root-hint">
+          <text y="33" textAnchor="middle" dominantBaseline="central" className="kt-course-root-hint">
             {branches.length ? `${branches.length} 篇笔记 · 点击树根新建或扩充` : '点击树根开始第一篇笔记'}
           </text>
         </TreeAction>
@@ -242,7 +271,7 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
             disabled={homeBusy}
             label={`${course.learning_state === 'learning' ? '移出首页' : '放到首页'}：${course.name}`}
             onActivate={onToggleHome}
-            transform={`translate(-44,${actionsY})`}
+            transform={`translate(${-sideActionOffset},1)`}
             className="kt-home-course-action"
           >
             <title>
@@ -250,12 +279,12 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
                 ? '移出首页并设为未开始，保留笔记和阅读进度'
                 : '放到首页并设为正在学，最多三棵树'}
             </title>
-            <circle r="15" fill={course.learning_state === 'learning' ? '#365a40' : '#faf9f0'} stroke="#9bad88" />
+            <circle r="14" fill={course.learning_state === 'learning' ? '#365a40' : '#faf9f0'} stroke="#9bad88" />
             <path
-              d="M-8-1 0-7 8-1M-6-1.5V7H6V-1.5M-2.2 7V1.8H2.2V7"
+              d="M-7-1 0-6.5 7-1M-5.5-1.5V6.5H5.5V-1.5M-2 6.5V1.8H2V6.5"
               fill="none"
               stroke={course.learning_state === 'learning' ? '#f7f5ea' : '#526a46'}
-              strokeWidth="1.5"
+              strokeWidth="1.45"
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -267,15 +296,15 @@ export const ForestBotanicalTree = memo(function ForestBotanicalTree({
             label={`查看${course.name}的完整目录`}
             onActivate={onExpandBooks}
             className="kt-course-directory"
-            transform={`translate(44,${actionsY})`}
+            transform={`translate(${sideActionOffset},1)`}
           >
             <title>查看全部笔记和知识点目录</title>
-            <circle r="15" fill="#faf9f0" stroke="#b8bda0" />
+            <circle r="14" fill="#faf9f0" stroke="#b8bda0" />
             <path
-              d="M-7-4.5Q-3.5-7 0-4.5Q3.5-7 7-4.5V5.5Q3 3 0 5.5Q-3.5 3-7 5.5ZM0-4.5V5.5"
+              d="M-6.5-4Q-3.2-6.5 0-4Q3.2-6.5 6.5-4V5Q2.8 2.8 0 5Q-3.2 2.8-6.5 5ZM0-4V5"
               fill="none"
               stroke="#526a46"
-              strokeWidth="1.4"
+              strokeWidth="1.35"
             />
             <rect x={-size / 2} y={-size / 2} width={size} height={size} fill="transparent" />
           </TreeAction>

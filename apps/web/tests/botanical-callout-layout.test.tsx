@@ -31,31 +31,30 @@ function makeNotebook(id: string, title: string, slot: number, sectionTitles: st
   } as unknown as NotebookRead
 }
 
-describe('computeBotanicalCalloutLayout', () => {
-  it('places branch titles and non-overlapping outer leaf callouts on both sides', () => {
+describe('computeBotanicalCalloutLayout (Scheme B radial leaf-proximity)', () => {
+  it('places branch base anchors and short curved radial callouts around leaves', () => {
     const books = [
-      makeNotebook('nb-1', '笔记一 · 随机事件与概率', 0, ['古典概型', '条件概率', '全概率公式', '贝叶斯公式']),
-      makeNotebook('nb-2', '笔记二 · 随机变量与分布', 1, ['离散型分布', '正态分布', '期望与方差', '大数定律']),
-      makeNotebook('nb-3', '笔记三 · 极限定理', 2, ['中心极限定理', '切比雪夫不等式']),
+      makeNotebook('nb-1', '随机事件与概率', 0, ['古典概型', '条件概率', '全概率公式', '贝叶斯公式']),
+      makeNotebook('nb-2', '随机变量与分布', 1, ['离散型分布', '正态分布', '期望与方差', '大数定律']),
+      makeNotebook('nb-3', '极限定理', 2, ['中心极限定理', '切比雪夫不等式']),
     ]
     const branches = books.map(notebookGeometry)
     const canopy = forestCanopyGeometry('course-1', branches, new Set(), '')
     const layout = computeBotanicalCalloutLayout(canopy)
 
     expect(layout.branchLabels).toHaveLength(3)
+    expect(layout.branchLabels[0].displayTitle).toContain('笔记一')
+    expect(layout.branchLabels[0].subtitle).toBe('4 个知识点')
     expect(layout.leafCallouts).toHaveLength(10)
 
-    const left = layout.leafCallouts.filter(item => item.side === -1).sort((a, b) => a.labelY - b.labelY)
-    const right = layout.leafCallouts.filter(item => item.side === 1).sort((a, b) => a.labelY - b.labelY)
-
-    for (const column of [left, right]) {
-      for (let i = 1; i < column.length; i += 1) {
-        expect(column[i].labelY - column[i - 1].labelY).toBeGreaterThanOrEqual(26)
-      }
+    for (const callout of layout.leafCallouts) {
+      expect(callout.leaderPath).toContain(' Q ')
+      const dist = Math.hypot(callout.tip.x - callout.dot.x, callout.tip.y - callout.dot.y)
+      expect(dist).toBeGreaterThanOrEqual(20)
+      expect(dist).toBeLessThanOrEqual(92)
     }
 
-    expect(layout.bounds.x).toBeLessThan(canopy.bounds.x)
-    expect(layout.bounds.x + layout.bounds.width).toBeGreaterThan(canopy.bounds.x + canopy.bounds.width)
+    expect(layout.bounds.width).toBeGreaterThan(canopy.bounds.width)
   })
 
   it('handles an empty course without branches cleanly', () => {

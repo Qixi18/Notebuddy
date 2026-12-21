@@ -56,41 +56,57 @@
 .kt-leaf-state-planned [data-leaf-paint] { filter: saturate(0.45) brightness(1.08); }
 .kt-leaf-state-learning [data-leaf-paint] { filter: saturate(1.02); }
 .kt-leaf-state-completed [data-leaf-paint] { filter: saturate(1.18) brightness(0.88) contrast(1.06); }
+[data-note-id].is-leaf-hovered [data-leaf-paint] {
+  filter: drop-shadow(0 0 8px rgba(114, 174, 102, 0.55)) brightness(1.05);
+}
+[data-note-id] [data-canopy-breeze] { transition: transform 180ms ease; }
+[data-note-id].is-leaf-hovered [data-canopy-breeze] { transform: scale(1.08); }
 
-.kt-course-ornament { stroke: #b8c5ab; stroke-width: 1; stroke-linecap: round; opacity: 0.8; }
-.kt-course-ornament-dot { fill: #8ea580; }
-.kt-botanical-course-title { font-size: 26px; font-weight: 700; fill: #213d2b; letter-spacing: 0.06em; }
-.kt-course-root-hint { font: 12px var(--nb-sans); fill: #75846c; opacity: 0.86; transition: opacity 140ms ease, fill 140ms ease; }
-.kt-root:is(:hover, :focus-visible) .kt-botanical-course-title { fill: #143220; }
-.kt-root:is(:hover, :focus-visible) .kt-course-root-hint { fill: #365a40; opacity: 1; }
+/* Level 1: Deep forest-green rounded course badge */
+.kt-course-root-badge { fill: #264d37; stroke: #3a654b; stroke-width: 1; filter: drop-shadow(0 4px 12px rgba(32, 62, 44, 0.18)); transition: fill 150ms ease, filter 150ms ease; }
+.kt-course-root-icon { color: #dce8d4; opacity: 0.9; pointer-events: none; }
+.kt-botanical-course-title { font-family: 'STSong', 'SimSun', 'Songti SC', Georgia, serif; font-size: 20px; font-weight: 600; fill: #f9f8ef; letter-spacing: 0.08em; }
+.kt-course-root-hint { font: 11.5px var(--nb-sans); fill: #6c7c66; opacity: 0.88; transition: opacity 140ms ease, fill 140ms ease; }
+.kt-root:is(:hover, :focus-visible) .kt-course-root-badge { fill: #1c3f2b; filter: drop-shadow(0 6px 16px rgba(28, 63, 43, 0.24)); }
+.kt-root:is(:hover, :focus-visible) .kt-course-root-hint { fill: #2c523a; opacity: 1; }
 
-.kt-branch-label-tick { stroke: #9fb293; stroke-width: 1.1; stroke-dasharray: 2 2.5; opacity: 0.78; pointer-events: none; }
-.kt-branch-label-dot { fill: #4a6f52; stroke: #f7f5ec; stroke-width: 1.4; pointer-events: none; }
-.kt-branch-callout-text { font: 600 15px var(--nb-sans); fill: #264d37; paint-order: stroke; stroke: #f7f5ec; stroke-width: 4px; stroke-linejoin: round; transition: fill 140ms ease; }
+/* Level 2: Primary branch base notebook anchors */
+.kt-branch-base-wash { fill: rgba(247, 245, 236, 0.82); stroke: rgba(190, 204, 178, 0.45); stroke-width: 0.8; transition: fill 150ms ease, stroke 150ms ease; }
+.kt-branch-underline { stroke: #b8c9ae; stroke-width: 1; stroke-linecap: round; opacity: 0.8; pointer-events: none; transition: stroke 140ms ease; }
+.kt-branch-callout-text { font: 700 15.5px 'STSong', 'SimSun', 'Songti SC', Georgia, var(--nb-sans); fill: #1f4430; letter-spacing: 0.02em; transition: fill 140ms ease; }
+.kt-branch-callout-sub { font: 400 11px var(--nb-sans); fill: #6e8068; pointer-events: none; }
+.kt-branch-callout.is-focused .kt-branch-base-wash,
+.kt-branch-callout-action:is(:hover, :focus-visible) .kt-branch-base-wash { fill: rgba(236, 243, 229, 0.94); stroke: #8fb085; }
 .kt-branch-callout.is-focused .kt-branch-callout-text,
-.kt-branch-callout-action:is(:hover, :focus-visible) .kt-branch-callout-text { fill: #143824; }
-.kt-branch-callout.is-focused .kt-branch-label-dot { fill: #264d37; }
+.kt-branch-callout-action:is(:hover, :focus-visible) .kt-branch-callout-text { fill: #123321; }
+.kt-branch-callout.is-focused .kt-branch-underline { stroke: #4b7454; }
 
-.kt-leaf-leader { stroke: #9db095; stroke-width: 1.05; stroke-linecap: round; stroke-linejoin: round; opacity: 0.85; pointer-events: none; transition: stroke 140ms ease, stroke-width 140ms ease; }
-.kt-leaf-leader-dot { fill: #7c9674; stroke: #f7f5ec; stroke-width: 1.2; pointer-events: none; transition: fill 140ms ease; }
-.kt-leaf-callout-text { font: 500 13.5px var(--nb-sans); fill: #354c3b; paint-order: stroke; stroke: #f7f5ec; stroke-width: 3.5px; stroke-linejoin: round; transition: fill 140ms ease; }
+/* Level 3: Radial short curved Bezier leaders + micro status dots */
+.kt-leaf-leader { stroke: #a6b79f; stroke-width: 1; stroke-linecap: round; opacity: 0.65; pointer-events: none; transition: stroke 160ms ease, stroke-width 160ms ease, opacity 160ms ease; }
+.kt-leaf-leader-dot { fill: #8ca584; stroke: #f7f5ec; stroke-width: 0.9; opacity: 0.8; pointer-events: none; transition: fill 160ms ease, transform 160ms ease; }
+.kt-status-dot { pointer-events: none; }
+.kt-status-dot-planned { fill: #c6cec3; stroke: #8f9b8c; stroke-width: 0.8; }
+.kt-status-dot-learning { fill: #6e9d5b; }
+.kt-status-dot-completed { fill: #264d37; }
+.kt-leaf-callout-text { font: 400 12.5px var(--nb-sans); fill: #3a453f; paint-order: stroke; stroke: #f7f5ec; stroke-width: 3.5px; stroke-linejoin: round; transition: fill 140ms ease; }
+.kt-leaf-callout.is-book-focused .kt-leaf-leader { stroke: #769c6d; stroke-width: 1.2; opacity: 0.88; }
+.kt-leaf-callout.is-book-focused .kt-leaf-callout-text { fill: #203c2c; }
 .kt-leaf-callout.is-highlighted .kt-leaf-leader,
-.kt-leaf-callout:hover .kt-leaf-leader { stroke: #4b7454; stroke-width: 1.5; opacity: 1; }
+.kt-leaf-callout:hover .kt-leaf-leader { stroke: #5aa14a; stroke-width: 1.6; opacity: 1; }
 .kt-leaf-callout.is-highlighted .kt-leaf-leader-dot,
-.kt-leaf-callout:hover .kt-leaf-leader-dot { fill: #2e5d3e; }
+.kt-leaf-callout:hover .kt-leaf-leader-dot { fill: #4d963e; }
 .kt-leaf-callout.is-highlighted .kt-leaf-callout-text,
-.kt-leaf-callout:hover .kt-leaf-callout-text { fill: #1b3f29; font-weight: 600; }
+.kt-leaf-callout:hover .kt-leaf-callout-text { fill: #163a25; font-weight: 600; }
 
-/* Single-tree short cross-course vines */
-.kt-short-vine-stem { stroke: #8aa27d; stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 4 3; opacity: 0.85; transition: stroke 150ms ease, stroke-width 150ms ease; }
-.kt-short-vine-dot { fill: #6b875f; stroke: #f7f5ec; stroke-width: 1.2; }
-.kt-short-vine-tendril { stroke: #98b08a; stroke-width: 1.2; stroke-linecap: round; opacity: 0.75; }
-.kt-short-vine-pill { fill: rgba(255, 254, 248, 0.94); stroke: #c5d3ba; stroke-width: 1.1; transition: fill 150ms ease, stroke 150ms ease; }
-.kt-short-vine-text { font: 500 12px var(--nb-sans); fill: #2b5039; }
+/* Level 4: Organic short watercolor vines with tender leaves */
+.kt-short-vine-stem { stroke: #769a67; stroke-width: 1.75; stroke-linecap: round; opacity: 0.86; transition: stroke 150ms ease, stroke-width 150ms ease; }
+.kt-short-vine-leaf { fill: #88b373; stroke: #5a824a; stroke-width: 0.6; opacity: 0.88; pointer-events: none; }
+.kt-short-vine-pill { fill: rgba(235, 244, 228, 0.92); stroke: #b8ceb0; stroke-width: 1; filter: drop-shadow(0 2px 8px rgba(48, 84, 56, 0.08)); transition: fill 150ms ease, stroke 150ms ease; }
+.kt-short-vine-text { font: 500 11.5px var(--nb-sans); fill: #264d37; }
 .kt-short-vine:hover .kt-short-vine-stem,
-.kt-short-vine.is-active .kt-short-vine-stem { stroke: #4a6f4c; stroke-width: 2.3; stroke-dasharray: none; opacity: 1; }
+.kt-short-vine.is-active .kt-short-vine-stem { stroke: #3f6e3a; stroke-width: 2.2; opacity: 1; }
 .kt-short-vine:hover .kt-short-vine-pill,
-.kt-short-vine.is-active .kt-short-vine-pill { fill: #e7efe0; stroke: #7b9a72; }
+.kt-short-vine.is-active .kt-short-vine-pill { fill: #dcebd2; stroke: #6a9460; }
 .kt-empty { position: absolute; inset: 42% 0 auto; text-align: center; font-family: var(--nb-sans); }
 .kt-contents { position: absolute; z-index: 3; top: 80px; right: 18px; bottom: 52px; width: min(360px, calc(100% - 36px)); display: flex; flex-direction: column; padding: 20px; box-sizing: border-box; background: #fcfbf3fa; border: 1px solid #b5b99c; box-shadow: 0 9px 32px #34452f1a; border-radius: 8px; }
 .kt-contents-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

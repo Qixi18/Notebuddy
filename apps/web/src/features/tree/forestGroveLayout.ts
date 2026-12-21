@@ -1,9 +1,9 @@
 import { TREE_SPACING, type TreePosition } from './layout'
 
 export const FOREST_SPACING = 680
-export const FOREST_LAYOUT_VERSION = 'single-focus-v4'
-export const FOREST_CAPTION_BOTTOM = 128
-export const FOREST_ROOT_CAPTION_Y = 36
+export const FOREST_LAYOUT_VERSION = 'single-radial-v6'
+export const FOREST_CAPTION_BOTTOM = 72
+export const FOREST_ROOT_CAPTION_Y = 30
 export type GroveTreePosition = TreePosition & { grove: number; captionY: number }
 
 /** Stable physical slots form loose groves; metadata refreshes never shuffle trees. */

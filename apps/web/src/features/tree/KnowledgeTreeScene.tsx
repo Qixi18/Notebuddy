@@ -22,8 +22,8 @@ import './knowledge-tree.css'
 export type { KnowledgeTreeSceneProps, KnowledgeTreeView } from './sceneTypes'
 
 function frameScene(points: Point[], viewport: { width: number; height: number }, mode: string, padding: number) {
-  const top = mode === 'forest-single' ? 32 : mode === 'forest' ? 88 : 0
-  const bottom = mode === 'forest-single' ? 132 : mode === 'toolbar' && points.length > 4 ? 54 : top ? 16 : 0
+  const top = mode === 'forest-single' ? 34 : mode === 'forest' ? 88 : 0
+  const bottom = mode === 'forest-single' ? 148 : mode === 'toolbar' && points.length > 4 ? 54 : top ? 16 : 0
   const frame = fitPoints(points, viewport.width, Math.max(240, viewport.height - top - bottom), padding)
   return { ...frame, y: frame.y + top }
 }
@@ -260,14 +260,20 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
     camera.move(framed.k >= .5 ? framed : { k: .75, x: viewport.width / 2 - tree.x * .75, y: viewport.height * .82 - tree.y * .75 })
   }, [branchMap, camera.move, viewport.width, viewport.height, mode, canopies, calloutMap, framingMode])
   const previousFocus = useRef(initialView?.focusedCourseId ?? activeForestCourse?.course_id)
+  const pendingFocusDir = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (mode === 'forest') {
       const tree = positions[0]
       if (!tree || !viewport.ready) return
       const id = tree.course.course_id
+      const hasDirectory = treeMap.has(id)
       if (previousFocus.current !== id) {
         focusTree(tree)
         previousFocus.current = id
+        pendingFocusDir.current = hasDirectory ? undefined : id
+      } else if (pendingFocusDir.current === id && hasDirectory) {
+        focusTree(tree)
+        pendingFocusDir.current = undefined
       }
       return
     }
@@ -276,7 +282,7 @@ export function KnowledgeTreeScene({ courses, trees, mode = 'forest', initialVie
       const tree = positions.find(tree => tree.course.course_id === focusCourseId)
       if (tree && viewport.ready) { focusTree(tree); previousFocus.current = focusCourseId }
     }
-  }, [mode, focusCourseId, positions, viewport.ready, focusTree])
+  }, [mode, focusCourseId, positions, viewport.ready, focusTree, treeMap])
   const lastRevealed = useRef(compatibleView?.revealedNoteId)
   useEffect(() => {
     if (!revealed) { lastRevealed.current = undefined; return }

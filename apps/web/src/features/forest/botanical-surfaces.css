@@ -294,6 +294,7 @@
 .app-shell-home button.home-course-empty:hover { text-decoration: underline; }
 .app-shell-home .home-course-empty { border: 0; padding: 7px 10px; background: #fcfaf1d9; border-radius: 7px; }
 .app-shell-forest .kt-course-title { font-family: 'KaiTi', 'STKaiti', var(--botanical-serif); fill: #1f3d2b; }
+.app-shell-forest .kt-botanical-course-title { font-family: var(--botanical-serif); fill: #f9f8ef; }
 .app-shell-forest .kt-root:hover .kt-course-stone { filter: brightness(1.04); }
 .app-shell-forest .kt-root:focus-visible .kt-course-stone { filter: drop-shadow(0 0 5px #56753f); }
 .app-shell-home .home-garden-footer { border-color: #dedecf; color: #66705d; }

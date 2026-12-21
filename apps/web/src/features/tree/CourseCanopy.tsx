@@ -13,9 +13,9 @@ import { sectionGrowthKey, treeGrowthEnabled } from './growth/ledger'
 
 export type LeafPreview = { book: NotebookRead; leaf: KnowledgeLeaf; target: SVGEllipseElement }
 
-export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPreview, onLeave, onNotebook, onNote, zoom = 1, forest = false, selectedBookId, hoveredBookId, onHoverBook, learningState, growingBooks, growingNotes, highlighted, interactivePins }: {
+export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPreview, onLeave, onNotebook, onNote, zoom = 1, forest = false, selectedBookId, hoveredBookId, hoveredLeafId, onHoverBook, learningState, growingBooks, growingNotes, highlighted, interactivePins }: {
   canopy: CanopyGeometry; empty: boolean; previewId: string; previewNoteId?: string; zoom?: number; forest?: boolean; selectedBookId?: string
-  hoveredBookId?: string; onHoverBook?: (bookId?: string) => void; learningState?: 'planned' | 'learning' | 'completed'
+  hoveredBookId?: string; hoveredLeafId?: string; onHoverBook?: (bookId?: string) => void; learningState?: 'planned' | 'learning' | 'completed'
   onPreview: (preview: LeafPreview) => void; onLeave: () => void
   onNotebook: (book: NotebookRead) => void; onNote: (book: NotebookRead, section: SectionRead) => void
   growingBooks?: Set<string>; growingNotes?: Set<string>
@@ -94,8 +94,9 @@ export function CourseCanopy({ canopy, empty, previewId, previewNoteId, onPrevie
       const growing = growthKey && growingNotes?.has(growthKey)
       const petiole = `${leaf.stem.x - leaf.x}px ${leaf.stem.y - leaf.y}px`
       const dimmed = Boolean(hoveredBookId && hoveredBookId !== book.id)
+      const leafHovered = hoveredLeafId === id
       const stateClass = forest && learningState ? ` kt-leaf-state-${learningState}` : ''
-      return <g key={id} data-note-id={id} data-notebook-id={book.id} data-vine-endpoint={pinned || undefined} className={`${growing ? 'kt-leaf-growth' : ''}${dimmed ? ' is-dimmed' : ''}${stateClass}`.trim() || undefined} onMouseEnter={() => { onHoverBook?.(book.id); if (enabled) show(book, leaf) }} onMouseLeave={() => { onHoverBook?.(undefined); onLeave() }} onBlur={() => { onHoverBook?.(undefined); onLeave() }}>
+      return <g key={id} data-note-id={id} data-notebook-id={book.id} data-vine-endpoint={pinned || undefined} className={`${growing ? 'kt-leaf-growth' : ''}${dimmed ? ' is-dimmed' : ''}${leafHovered ? ' is-leaf-hovered' : ''}${stateClass}`.trim() || undefined} onMouseEnter={() => { onHoverBook?.(book.id); if (enabled) show(book, leaf) }} onMouseLeave={() => { onHoverBook?.(undefined); onLeave() }} onBlur={() => { onHoverBook?.(undefined); onLeave() }}>
         <TreeAction disabled={!enabled} label={`打开知识点：${leaf.section.title}`} describedBy={previewNoteId === id ? previewId : undefined} className={`home-tree-leaf${forest ? ' kt-note' : ''}`} onActivate={() => onNote(book, leaf.section)} onFocus={() => show(book, leaf)}>
           <g data-leaf-paint="true" transform={`translate(${leaf.x},${leaf.y})`}>
             <g data-growth-book={book.id} data-growth-leaf={growthKey} data-growth-origin={petiole}>
