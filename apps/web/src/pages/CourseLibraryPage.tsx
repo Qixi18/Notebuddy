@@ -11,14 +11,55 @@ import './CourseLibraryPage.css'
 type CourseNotes = { course: Course; notes: NotebookSummary[]; materialCount?: number | null; error?: string }
 type LibraryNote = (NotebookSummary | (UnboundNotebookSummary & { course_id: null })) & { course_ids?: string[] }
 const COURSE_ICONS = [
-  { key: 'book', label: '书本', glyph: '▤' }, { key: 'tree', label: '树形', glyph: '♧' },
-  { key: 'network', label: '网络', glyph: '⌘' }, { key: 'curve', label: '曲线', glyph: '∿' },
-  { key: 'chip', label: '芯片', glyph: '▦' }, { key: 'graph', label: '图论', glyph: '◇' },
+  { key: 'book', label: '书本' }, { key: 'tree', label: '树形' },
+  { key: 'network', label: '网络' }, { key: 'curve', label: '曲线' },
+  { key: 'chip', label: '芯片' }, { key: 'graph', label: '图论' },
 ] as const
 const COURSE_COLORS = [
   { key: 'sage', label: '浅绿' }, { key: 'sand', label: '浅黄' },
   { key: 'sky', label: '浅蓝' }, { key: 'lavender', label: '浅紫' },
 ] as const
+
+type CourseIconKey = (typeof COURSE_ICONS)[number]['key']
+type CourseColorKey = (typeof COURSE_COLORS)[number]['key']
+
+function CourseIconSvg({ icon }: { icon: CourseIconKey }) {
+  switch (icon) {
+    case 'tree':
+      return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.2" /><circle cx="6.5" cy="18" r="2.2" /><circle cx="17.5" cy="18" r="2.2" /><path d="M12 7.2v4.3M12 11.5 7.5 16M12 11.5l4.5 4.5" /></svg>
+    case 'network':
+      return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4" /><circle cx="5.5" cy="6.5" r="1.8" /><circle cx="18.5" cy="6.5" r="1.8" /><circle cx="6" cy="18" r="1.8" /><circle cx="18" cy="18" r="1.8" /><path d="M7.1 7.8 10.2 10.4M16.9 7.8 13.8 10.4M7.5 16.7 10.3 13.8M16.5 16.7 13.7 13.8" /></svg>
+    case 'curve':
+      return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 18.5h17M4.5 5.5v13" /><path d="M5.5 15.5c2.2-7.5 4.3-7.5 6.5 0s4.3 0 6.5-7.5" /></svg>
+    case 'chip':
+      return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" /><path d="M10 4v3M14 4v3M10 17v3M14 17v3M4 10h3M4 14h3M17 10h3M17 14h3" /></svg>
+    case 'graph':
+      return <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 19.5,9.5 16.5,18.5 7.5,18.5 4.5,9.5" /><path d="M12 4v14.5M4.5 9.5l15 0" /></svg>
+    default:
+      return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.2A2.2 2.2 0 0 1 7.2 4H19v15.2H7.2A2.2 2.2 0 0 0 5 21.4V6.2Z" /><path d="M5 17.5h14M9 8.5h6M9 12h4.5" /></svg>
+  }
+}
+
+function resolveCourseVisual(course: Course): { icon: CourseIconKey; color: CourseColorKey } {
+  const rawIcon = course.icon_key ?? 'book'
+  const rawColor = course.color_key ?? 'sage'
+  if (rawIcon !== 'book' || rawColor !== 'sage') {
+    return { icon: rawIcon, color: rawColor }
+  }
+  const name = course.name
+  if (/数据|算法|树|编程|软件/.test(name)) return { icon: 'tree', color: 'sage' }
+  if (/物理|光学|力学|电磁/.test(name)) return { icon: 'curve', color: 'sky' }
+  if (/概率|统计|随机|矩阵|线性/.test(name)) return { icon: 'graph', color: 'lavender' }
+  if (/数学|微积分|分析|函数/.test(name)) return { icon: 'book', color: 'sand' }
+  if (/网络|通信|系统/.test(name)) return { icon: 'network', color: 'sky' }
+  if (/机器|芯片|电路|人工智能|AI/i.test(name)) return { icon: 'chip', color: 'lavender' }
+  let hash = 0
+  for (let i = 0; i < course.id.length; i += 1) hash = (hash * 31 + course.id.charCodeAt(i)) >>> 0
+  return {
+    icon: COURSE_ICONS[hash % COURSE_ICONS.length].key,
+    color: COURSE_COLORS[hash % COURSE_COLORS.length].key,
+  }
+}
 
 function positionActionMenu(trigger: HTMLButtonElement | null, menu: HTMLDivElement | null) {
   if (!trigger || !menu) return
@@ -641,10 +682,6 @@ export function CourseLibraryPage() {
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>}
         </div>
-        {libraryView === 'notes' && <div className="course-notes-view" role="group" aria-label="笔记显示方式">
-          <button type="button" className={viewMode === 'cover' ? 'is-active' : ''} aria-pressed={viewMode === 'cover'} onClick={() => setViewMode('cover')}>封面</button>
-          <button type="button" className={viewMode === 'list' ? 'is-active' : ''} aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}>列表</button>
-        </div>}
         <div className="course-notes-create" ref={createAreaRef}>
           {libraryView === 'notes' && <button className={`course-notes-create-trigger course-notes-create-secondary${selectionMode ? ' is-active' : ''}`} type="button" aria-pressed={selectionMode} onClick={() => { setSelectionMode(value => !value); setSelectedNotebookIds(new Set()) }}>{selectionMode ? '退出批量管理' : '批量管理'}</button>}
           {!selectionMode && <button type="button" className="course-notes-create-trigger" aria-expanded={createMenuOpen} onClick={() => setCreateMenuOpen(v => !v)}>＋ 新建 ▾</button>}
@@ -655,7 +692,7 @@ export function CourseLibraryPage() {
           {coursePopoverOpen && <form id="course-notes-course-popover" className="course-notes-create-popover" onSubmit={(event) => void handleCreateCourse(event)}>
             <label htmlFor="course-notes-create-name">课程名称</label>
             <input id="course-notes-create-name" autoFocus value={courseName} onChange={(event) => setCourseName(event.target.value)} placeholder="例如：数学分析" maxLength={120} />
-            <fieldset className="course-visual-options"><legend>课程图标</legend>{COURSE_ICONS.map(item => <button type="button" key={item.key} aria-label={item.label} aria-pressed={courseIconKey === item.key} className={courseIconKey === item.key ? 'is-selected' : ''} onClick={() => setCourseIconKey(item.key)}>{item.glyph}</button>)}</fieldset>
+            <fieldset className="course-visual-options"><legend>课程图标</legend>{COURSE_ICONS.map(item => <button type="button" key={item.key} aria-label={item.label} aria-pressed={courseIconKey === item.key} className={courseIconKey === item.key ? 'is-selected' : ''} onClick={() => setCourseIconKey(item.key)}><CourseIconSvg icon={item.key} /></button>)}</fieldset>
             <fieldset className="course-color-options"><legend>底色</legend>{COURSE_COLORS.map(item => <button type="button" key={item.key} aria-label={item.label} aria-pressed={courseColorKey === item.key} data-color={item.key} className={courseColorKey === item.key ? 'is-selected' : ''} onClick={() => setCourseColorKey(item.key)} />)}</fieldset>
             {createError && <p className="course-notes-error" role="alert">{createError}</p>}
             <button className="course-notes-dialog-submit" type="submit" disabled={!courseName.trim() || creatingCourse}>{creatingCourse ? '正在创建…' : '确认新建'}</button>
@@ -684,7 +721,13 @@ export function CourseLibraryPage() {
             }} />{course.name}</label>)}</div></details>
         {courses.filter(course => courseFilter.split(',').includes(course.id)).map(course => <button key={course.id} type="button" onClick={() => { updateLibraryParam('course', courseFilter.split(',').filter(id => id !== course.id).join(',')); setSelectedNotebookIds(new Set()) }}>{course.name} ×</button>)}
         {courseFilter && <button type="button" className="course-filter-clear" onClick={() => { updateLibraryParam('course', ''); setSelectedNotebookIds(new Set()) }}>清除筛选</button>}
-        <select aria-label="笔记排序" value={noteSort} onChange={event => { updateLibraryParam('sort', event.target.value); setSelectedNotebookIds(new Set()) }}><option value="updated">最近编辑</option><option value="created">创建时间</option></select>
+        <div className="course-note-filter-controls">
+          <select aria-label="笔记排序" value={noteSort} onChange={event => { updateLibraryParam('sort', event.target.value); setSelectedNotebookIds(new Set()) }}><option value="updated">最近编辑</option><option value="created">创建时间</option></select>
+          <div className="course-notes-view course-notes-view-compact" role="group" aria-label="笔记显示方式">
+            <button type="button" className={viewMode === 'cover' ? 'is-active' : ''} aria-pressed={viewMode === 'cover'} onClick={() => setViewMode('cover')}>封面</button>
+            <button type="button" className={viewMode === 'list' ? 'is-active' : ''} aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}>列表</button>
+          </div>
+        </div>
       </div>}
 
       {selectionMode && <div className="course-bulk-toolbar" role="region" aria-label="批量管理笔记">
@@ -723,12 +766,20 @@ export function CourseLibraryPage() {
       ) : visibleCourseGroups.length === 0 ? (
         <div className="course-notes-empty"><h2>还没有课程</h2><p>{unboundNotes.length ? `已有 ${unboundNotes.length} 篇笔记，可以稍后归类。` : '新建课程后即可整理学习内容。'}</p><button type="button" onClick={openCreateCourse}>新建课程</button></div>
       ) : (
-        <div className="course-cards-grid">{visibleCourseGroups.map(({ course, notes, error, materialCount }) => <article className="course-overview-card" key={course.id}>
-          <Link className="course-overview-card-main" data-color={course.color_key ?? 'sage'} to={`/courses/${course.id}`} aria-label={`进入课程：${course.name}`}><span className="course-overview-icon" aria-hidden="true">{COURSE_ICONS.find(item => item.key === (course.icon_key ?? 'book'))?.glyph ?? '▤'}</span><strong>{course.name}</strong><span className="course-overview-meta">{error ? '笔记数暂不可用' : `${notes.length} 篇笔记`} · {materialCount == null ? '资料数暂不可用' : `${materialCount} 份资料`}</span><span className="course-overview-meta">{course.last_opened_at ? `上次学习 ${noteUpdatedLabel(course.last_opened_at)}` : '尚未学习'}</span><span className="course-overview-enter">进入课程 →</span></Link>
+        <div className="course-cards-grid">{visibleCourseGroups.map(({ course, notes, error, materialCount }) => {
+          const visual = resolveCourseVisual(course)
+          return <article className="course-overview-card" data-color={visual.color} key={course.id}>
+          <Link className="course-overview-card-main" data-color={visual.color} to={`/courses/${course.id}`} aria-label={`进入课程：${course.name}`}>
+            <span className="course-overview-icon" aria-hidden="true"><CourseIconSvg icon={visual.icon} /></span>
+            <strong>{course.name}</strong>
+            <span className="course-overview-meta">{error ? '笔记数暂不可用' : `${notes.length} 篇笔记`} · {materialCount == null ? '资料数暂不可用' : `${materialCount} 份资料`}</span>
+            <span className="course-overview-meta course-overview-last">{course.last_opened_at ? `上次学习 ${noteUpdatedLabel(course.last_opened_at)}` : '尚未学习'}</span>
+            <span className="course-overview-enter">进入课程 <span aria-hidden="true">→</span></span>
+          </Link>
           <button className="course-group-menu-trigger course-overview-menu" type="button" aria-label={`课程“${course.name}”的更多操作`} aria-expanded={activeCourseMenu === course.id} onClick={event => toggleCourseMenu(event, course.id)}><span aria-hidden="true"><i /><i /><i /></span></button>
-          {activeCourseMenu === course.id && createPortal(<div id="course-group-menu" className="course-note-menu course-group-menu" role="menu" ref={courseMenuRef}><button type="button" role="menuitem" onClick={() => { setCourseAction({ course, kind: 'rename' }); setCourseActionValue(course.name); setCourseActionIconKey(course.icon_key ?? 'book'); setCourseActionColorKey(course.color_key ?? 'sage'); setCourseActionError(undefined); setActiveCourseMenu(undefined) }}>编辑课程</button><button type="button" role="menuitem" className="course-note-menu-danger" disabled={Boolean(courseDeletionPreviewingId)} onClick={() => void previewCourseDeletion(course)}>{courseDeletionPreviewingId === course.id ? '正在读取影响…' : '删除课程'}</button></div>, document.body)}
+          {activeCourseMenu === course.id && createPortal(<div id="course-group-menu" className="course-note-menu course-group-menu" role="menu" ref={courseMenuRef}><button type="button" role="menuitem" onClick={() => { setCourseAction({ course, kind: 'rename' }); setCourseActionValue(course.name); setCourseActionIconKey(visual.icon); setCourseActionColorKey(visual.color); setCourseActionError(undefined); setActiveCourseMenu(undefined) }}>编辑课程</button><button type="button" role="menuitem" className="course-note-menu-danger" disabled={Boolean(courseDeletionPreviewingId)} onClick={() => void previewCourseDeletion(course)}>{courseDeletionPreviewingId === course.id ? '正在读取影响…' : '删除课程'}</button></div>, document.body)}
           {error && <p className="course-notes-error">{error}</p>}
-        </article>)}</div>
+        </article>})}</div>
       )) : (notesLoading ? <div className="course-notes-loading" role="status">正在读取笔记…</div> : filteredLibraryNotes.length === 0 ? <div className="course-notes-empty"><h2>没有匹配的笔记</h2><p>试试清除课程筛选或更换搜索词。</p></div> : <div className={`course-notes-all-grid${viewMode === 'list' ? ' is-list-view' : ''}`}>
         {filteredLibraryNotes.map(note => {
           const membershipGroups = groups.filter(group => group.notes.some(item => item.id === note.id))
@@ -740,13 +791,12 @@ export function CourseLibraryPage() {
           <div className="course-note-memberships">
             {memberships.length ? <>
               {memberships.slice(0, 1).map(name => <span key={name}>{name}</span>)}
-              {memberships.length > 1 && <button type="button" aria-expanded={expandedTagNoteId === note.id} title={memberships.join('、')} onClick={() => setExpandedTagNoteId(current => current === note.id ? undefined : note.id)}>+{memberships.length - 1}</button>}
-              <button type="button" onClick={() => { setExpandedTagNoteId(undefined); setActionNote(note); setActionKind('manage'); setActionCourseIds(membershipGroups.map(group => group.course.id)); setActionError(undefined) }}>管理</button>
+              {memberships.length > 1 && <button type="button" className="course-note-more-tags" aria-expanded={expandedTagNoteId === note.id} title={memberships.join('、')} onClick={() => setExpandedTagNoteId(current => current === note.id ? undefined : note.id)}>+{memberships.length - 1}</button>}
               {expandedTagNoteId === note.id && <div className="course-note-tag-popover" role="region" aria-label={`《${note.title}》关联课程`}>
                 {membershipGroups.map(group => <Link key={group.course.id} to={`/courses/${group.course.id}`} onClick={() => setExpandedTagNoteId(undefined)}>{group.course.name}</Link>)}
                 <button type="button" onClick={() => { setExpandedTagNoteId(undefined); setActionNote(note); setActionKind('manage'); setActionCourseIds(membershipGroups.map(group => group.course.id)); setActionError(undefined) }}>管理课程标签</button>
               </div>}
-            </> : <span>未分类</span>}
+            </> : <span className="is-unbound">未分类</span>}
             {viewMode === 'list' && <span className="course-note-source-count" title="关联来源资料数">{note.source_count ?? 0} 份资料</span>}
           </div>
           <div className="course-note-card-footer"><time className="course-note-card-date" dateTime={note.updated_at}>{noteUpdatedLabel(note.updated_at)}</time>{!selectionMode && <button className="course-note-menu-trigger" type="button" aria-label={`“${note.title}”的更多操作`} aria-expanded={activeMenu === note.id} onClick={event => toggleCardMenu(event, note.id)}><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg></button>}</div>
@@ -800,7 +850,7 @@ export function CourseLibraryPage() {
             <form onSubmit={event => void submitCourseAction(event)}>
               <label htmlFor="course-action-name">课程名称</label>
               <input id="course-action-name" autoFocus maxLength={200} value={courseActionValue} onChange={event => setCourseActionValue(event.target.value)} />
-              <fieldset className="course-visual-options"><legend>课程图标</legend>{COURSE_ICONS.map(item => <button type="button" key={item.key} aria-label={item.label} aria-pressed={courseActionIconKey === item.key} className={courseActionIconKey === item.key ? 'is-selected' : ''} onClick={() => setCourseActionIconKey(item.key)}>{item.glyph}</button>)}</fieldset>
+              <fieldset className="course-visual-options"><legend>课程图标</legend>{COURSE_ICONS.map(item => <button type="button" key={item.key} aria-label={item.label} aria-pressed={courseActionIconKey === item.key} className={courseActionIconKey === item.key ? 'is-selected' : ''} onClick={() => setCourseActionIconKey(item.key)}><CourseIconSvg icon={item.key} /></button>)}</fieldset>
               <fieldset className="course-color-options"><legend>底色</legend>{COURSE_COLORS.map(item => <button type="button" key={item.key} aria-label={item.label} aria-pressed={courseActionColorKey === item.key} data-color={item.key} className={courseActionColorKey === item.key ? 'is-selected' : ''} onClick={() => setCourseActionColorKey(item.key)} />)}</fieldset>
               {courseActionError && <p className="course-notes-error" role="alert">{courseActionError}</p>}
               <button className="course-notes-dialog-submit" type="submit" disabled={!courseActionValue.trim() || courseActionBusy}>{courseActionBusy ? '正在保存…' : '保存'}</button>
