@@ -465,10 +465,14 @@ export function AiCanvasPage() {
     }
   }, [])
 
-  // ---- 全局键盘快捷键（输入框与中文输入法合成期间自动放行） ----
+  const hasOpenModal = Boolean(
+    deepParent || editId || importOpen || suggestRootId || previewOpen || summaryOpen || confirmDelete || mindmapOpen || noteOpen || helpOpen,
+  )
+
+  // ---- 全局键盘快捷键（输入框、弹窗打开与中文输入法合成期间自动放行） ----
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return
+      if (e.isComposing || hasOpenModal) return
       if (e.code === 'Space' && !isTypingTarget(e.target)) {
         setSpacePressed(true)
       }
@@ -547,6 +551,7 @@ export function AiCanvasPage() {
     visibleIds,
     confirmDelete,
     subtreeStats,
+    hasOpenModal,
   ])
 
   // ---- 拖拽（单节点 / 多选群拖 + 磁吸对齐）、平移与矩形框选 ----
@@ -875,9 +880,13 @@ export function AiCanvasPage() {
 
   const nodeCount = Object.keys(canvas.nodes).length
   const syncIsWarning = /失败|未同步|云端不可用|冲突|不足/.test(syncStatus)
+  const dockRightInset = (chatOpen && drawerDocked ? drawerWidth + 16 : 0) + (sourcePanelOpen ? 372 : 0)
 
   return (
-    <div className={`ac-page${selectMode && !spacePressed ? ' is-select-mode' : ''}${spacePressed ? ' is-pan-mode' : ''}`}>
+    <div
+      className={`ac-page${selectMode && !spacePressed ? ' is-select-mode' : ''}${spacePressed ? ' is-pan-mode' : ''}${chatOpen && drawerDocked ? ' has-docked-drawer' : ''}`}
+      style={{ ['--ac-right-inset' as string]: `${dockRightInset}px` }}
+    >
       {/* 顶栏：左侧极简定位胶囊 + 右侧低频全局入口 */}
       <div className="ac-topbar">
         <div className="ac-crumb">

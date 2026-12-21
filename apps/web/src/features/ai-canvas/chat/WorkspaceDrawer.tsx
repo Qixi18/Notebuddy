@@ -68,10 +68,36 @@ export function WorkspaceDrawer({
   const [chatMaximized, setChatMaximized] = useState(false)
   const [chatPos, setChatPos] = useState<{ x: number; y: number } | null>(null)
   const [chatSize, setChatSize] = useState<{ w: number; h: number }>({ w: 420, h: 540 })
-  const [draft, setDraft] = useState('')
+  /** 按节点 ID 隔离草稿与待发附件，切换节点绝不串稿 */
+  const [draftByNode, setDraftByNode] = useState<Record<string, string>>({})
+  const [imagesByNode, setImagesByNode] = useState<Record<string, string[]>>({})
+  const [filesByNode, setFilesByNode] = useState<Record<string, Array<{ name: string; size: number }>>>({})
   const [attachOpen, setAttachOpen] = useState(false)
-  const [pendingImages, setPendingImages] = useState<string[]>([])
-  const [pendingFiles, setPendingFiles] = useState<Array<{ name: string; size: number }>>([])
+
+  const activeNodeId = node?.id ?? ''
+  const draft = activeNodeId ? (draftByNode[activeNodeId] ?? '') : ''
+  const pendingImages = activeNodeId ? (imagesByNode[activeNodeId] ?? []) : []
+  const pendingFiles = activeNodeId ? (filesByNode[activeNodeId] ?? []) : []
+  const setDraft = (val: string) => {
+    if (!activeNodeId) return
+    setDraftByNode((prev) => ({ ...prev, [activeNodeId]: val }))
+  }
+  const setPendingImages = (updater: string[] | ((prev: string[]) => string[])) => {
+    if (!activeNodeId) return
+    setImagesByNode((prev) => {
+      const cur = prev[activeNodeId] ?? []
+      return { ...prev, [activeNodeId]: typeof updater === 'function' ? updater(cur) : updater }
+    })
+  }
+  const setPendingFiles = (
+    updater: Array<{ name: string; size: number }> | ((prev: Array<{ name: string; size: number }>) => Array<{ name: string; size: number }>),
+  ) => {
+    if (!activeNodeId) return
+    setFilesByNode((prev) => {
+      const cur = prev[activeNodeId] ?? []
+      return { ...prev, [activeNodeId]: typeof updater === 'function' ? updater(cur) : updater }
+    })
+  }
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const docInputRef = useRef<HTMLInputElement>(null)

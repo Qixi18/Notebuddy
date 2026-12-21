@@ -693,7 +693,7 @@
 .ac-ask-float:hover { filter: brightness(1.12); }
 
 .ac-page .ac-sync-status { flex: none; color: var(--nb-muted); font-size: 12px; border-inline-end: 1px solid var(--nb-line); padding-inline-end: 10px; }
-.ac-page .ac-stage { background-color: var(--nb-paper); }
+.ac-page .ac-stage { background-color: transparent; }
 .ac-page .ac-node { border-radius: 13px; box-shadow: var(--nb-float-shadow); }
 .ac-page .ac-node.is-selected { border-color: var(--nb-forest); box-shadow: 0 0 0 3px #28634724, 0 6px 20px #233f3412; }
 .ac-page .ac-node-title { font-weight: 600; color: var(--nb-ink); }
@@ -732,34 +732,46 @@
 
 .ac-page {
   user-select: none;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 .ac-page.is-select-mode .ac-stage { cursor: crosshair; }
 .ac-page.is-pan-mode .ac-stage { cursor: grab; }
 .ac-page.is-pan-mode .ac-stage:active { cursor: grabbing; }
 
 /* ---- 1. 顶栏磨砂胶囊与画布内联重命名 ---- */
+.ac-page .ac-topbar {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+}
 .ac-page .ac-crumb {
-  gap: 7px;
-  padding: 6px 12px;
-  max-width: 58%;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 6px;
+  padding: 5px 10px;
+  max-width: calc(100% - 390px);
+  overflow: hidden;
 }
 .ac-crumb-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  border: 0; border-radius: 8px; padding: 5px 9px;
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  border: 0; border-radius: 8px; padding: 5px 8px;
   background: transparent; color: var(--nb-ink);
-  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
 .ac-crumb-btn:hover, .ac-crumb-btn.is-active { background: var(--nb-mist); color: var(--nb-forest); }
 .ac-canvas-title-btn {
-  border: 0; border-radius: 7px; padding: 4px 8px;
+  border: 0; border-radius: 7px; padding: 4px 7px;
   background: transparent; color: var(--nb-ink);
   font: inherit; font-size: 13px; font-weight: 650;
-  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 190px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   cursor: text;
 }
 .ac-canvas-title-btn:hover { background: var(--nb-mist); }
 .ac-canvas-title-input {
-  width: 180px; border: 1px solid var(--nb-forest); border-radius: 7px;
+  width: 170px; border: 1px solid var(--nb-forest); border-radius: 7px;
   padding: 3px 8px; background: var(--nb-white); color: var(--nb-ink);
   font: inherit; font-size: 13px; font-weight: 600; outline: none;
 }
@@ -768,18 +780,18 @@
 .ac-crumb-item {
   border: 0; background: transparent; padding: 2px 5px; border-radius: 6px;
   font: inherit; font-size: 12px; color: var(--nb-forest); cursor: pointer;
-  max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ac-crumb-item:hover { background: var(--nb-mist); }
 
 .ac-sync-pill {
   display: inline-flex; align-items: center; gap: 5px;
-  margin-left: 4px; padding: 3px 8px; border-radius: 999px;
+  margin-left: 2px; padding: 3px 8px; border-radius: 999px;
   background: var(--nb-paper); color: var(--nb-muted);
-  font-size: 11px; flex: none;
+  font-size: 11px; flex: none; white-space: nowrap;
 }
 .ac-sync-dot {
-  width: 6px; height: 6px; border-radius: 50%;
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
   background: var(--nb-success, #2d8a5e);
 }
 .ac-sync-pill.is-warn { background: #fdf3e7; color: #b45309; }
@@ -789,10 +801,15 @@
   font-size: 11px; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 0 2px;
 }
 
-.ac-page .ac-toolbar { gap: 4px; padding: 5px 6px; }
+.ac-page .ac-toolbar {
+  flex: none;
+  gap: 3px;
+  padding: 5px 6px;
+  white-space: nowrap;
+}
 .ac-page .ac-toolbar button {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 6px 10px; border-radius: 9px; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  padding: 6px 9px; border-radius: 9px; font-weight: 500; white-space: nowrap;
   transition: background .15s, color .15s;
 }
 .ac-page .ac-toolbar button.is-active { background: var(--nb-mist); color: var(--nb-forest); font-weight: 600; }
@@ -959,13 +976,17 @@
   font-size: 17px; font-weight: 700; line-height: 1.35;
 }
 
-/* ---- 4. 底部居中浮动胶囊控制条（Canvas Dock） ---- */
+/* ---- 4. 底部居中浮动胶囊控制条（Canvas Dock，自动避让右侧停靠抽屉） ---- */
 .ac-dock {
-  position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+  position: absolute; bottom: 20px;
+  left: calc((100% - var(--ac-right-inset, 0px)) / 2);
+  transform: translateX(-50%);
   z-index: 13; display: inline-flex; align-items: center; gap: 4px;
+  max-width: calc(100% - var(--ac-right-inset, 0px) - 24px);
   padding: 6px 8px; border: 1px solid #e5e2d7; border-radius: 16px;
   background: rgba(255, 254, 250, .94); backdrop-filter: blur(12px);
   box-shadow: 0 12px 32px rgba(38, 59, 42, .12);
+  transition: left .2s cubic-bezier(.22, 1, .36, 1), max-width .2s cubic-bezier(.22, 1, .36, 1);
 }
 .ac-dock-group { display: inline-flex; align-items: center; gap: 2px; }
 .ac-dock-sep { width: 1px; height: 18px; background: #e5e2d7; margin: 0 4px; }
@@ -1183,9 +1204,63 @@
 
 .ac-toast { bottom: 72px; border-radius: 999px; padding: 8px 18px; }
 
+@media (max-width: 1320px) {
+  .ac-sync-pill:not(.is-warn) .ac-sync-text { display: none; }
+  .ac-crumb-chain { display: none; }
+}
+
 @media (max-width: 900px) {
   .ac-minimap { display: none; }
-  .ac-dock { max-width: calc(100vw - 20px); overflow-x: auto; bottom: 12px; }
-  .ac-chat-panel.is-docked { top: auto; left: 10px; right: 10px; bottom: 10px; width: auto !important; height: 58vh !important; }
-  .ac-source-panel.is-open { top: 68px; left: 10px; right: 10px; width: auto; }
+  .ac-page.has-docked-drawer .ac-dock { display: none; }
+  .ac-dock {
+    left: 50%;
+    max-width: calc(100vw - 16px);
+    padding: 4px 6px;
+    gap: 2px;
+    bottom: 12px;
+  }
+  .ac-dock-sep { margin: 0 2px; }
+  .ac-dock-btn { min-width: 28px; height: 28px; padding: 0 5px; }
+  .ac-dock-btn--text span { display: none; }
+  .ac-dock-zoom { min-width: 40px; height: 28px; font-size: 11px; }
+  .ac-chat-panel.is-docked {
+    top: auto; left: 10px; right: 10px; bottom: 10px;
+    width: auto !important; max-width: calc(100vw - 20px);
+    height: 60vh !important; overflow-x: hidden;
+  }
+  .ac-source-panel.is-open { top: 108px; left: 10px; right: 10px; width: auto; }
+}
+
+@media (max-width: 760px) {
+  .ac-page {
+    height: calc(100dvh - 76px);
+    min-height: calc(100dvh - 76px);
+    max-height: calc(100dvh - 76px);
+  }
+  .ac-page .ac-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px 10px 0;
+  }
+  .ac-page .ac-crumb { max-width: 100%; padding: 5px 8px; }
+  .ac-page .ac-toolbar {
+    width: 100%;
+    overflow-x: auto;
+    justify-content: flex-start;
+    padding: 4px 6px;
+  }
+  .ac-page .ac-toolbar button { padding: 5px 8px; font-size: 11.5px; }
+  .ac-dock {
+    max-width: calc(100% - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 1px;
+    padding: 4px 5px;
+  }
+  .ac-dock::-webkit-scrollbar { display: none; }
+  .ac-dock-sep { display: none; }
+  .ac-dock-desktop-only { display: none !important; }
+  .ac-dock-btn { min-width: 28px; height: 28px; padding: 0 5px; }
+  .ac-dock-zoom { min-width: 40px; font-size: 11px; }
 }

@@ -23,7 +23,7 @@ export type CanvasCommand =
   | { type: 'MoveNodes'; patches: NodePositionPatch[] }
   | { type: 'RenameCanvas'; title: string }
   | { type: 'EditNode'; id: string; title: string; label: NodeLabel; summary?: string }
-  | { type: 'SetDisplay'; ids: string[]; display: CanvasNodeDisplay }
+  | { type: 'SetDisplay'; ids: string[]; display: CanvasNodeDisplay; perNodeDisplay?: Record<string, CanvasNodeDisplay> }
   | { type: 'SetCollapsed'; id: string; collapsed: boolean }
   | { type: 'Reparent'; id: string; newParentId: string | null }
   | {
@@ -111,26 +111,27 @@ export function applyCommand(canvas: Canvas, cmd: CanvasCommand): ApplyCommandRe
 
     case 'SetDisplay': {
       const nextNodes = { ...canvas.nodes }
-      const prevMap: Array<{ id: string; display: CanvasNodeDisplay }> = []
+      const prevDisplayMap: Record<string, CanvasNodeDisplay> = {}
       const affectedIds: string[] = []
       for (const id of cmd.ids) {
         const cur = canvas.nodes[id]
         if (!cur) continue
         const curDisplay: CanvasNodeDisplay = cur.display ?? 'summary'
-        if (curDisplay === cmd.display) continue
-        prevMap.push({ id, display: curDisplay })
-        nextNodes[id] = { ...cur, display: cmd.display }
+        const targetDisplay = cmd.perNodeDisplay?.[id] ?? cmd.display
+        if (curDisplay === targetDisplay) continue
+        prevDisplayMap[id] = curDisplay
+        nextNodes[id] = { ...cur, display: targetDisplay }
         affectedIds.push(id)
       }
       if (!affectedIds.length) return { next: canvas, inverse: null, changed: false, affectedIds: [] }
-      // 若原状态全一致，直接用单条 SetDisplay 逆命令；否则回滚成各自原值（简化：按首个原值或拆成多条时优先常见批量切换场景）
-      const allSamePrev = prevMap.every((x) => x.display === prevMap[0].display)
-      const inverse: CanvasCommand = allSamePrev
-        ? { type: 'SetDisplay', ids: prevMap.map((x) => x.id), display: prevMap[0].display }
-        : { type: 'SetDisplay', ids: prevMap.map((x) => x.id), display: cmd.display === 'compact' ? 'summary' : 'compact' }
       return {
         next: { ...canvas, nodes: nextNodes, updatedAt: Date.now() },
-        inverse,
+        inverse: {
+          type: 'SetDisplay',
+          ids: affectedIds,
+          display: cmd.display === 'compact' ? 'summary' : 'compact',
+          perNodeDisplay: prevDisplayMap,
+        },
         changed: true,
         affectedIds,
       }

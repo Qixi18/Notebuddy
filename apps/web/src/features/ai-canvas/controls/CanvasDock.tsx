@@ -71,9 +71,9 @@ export const CanvasDock = memo(function CanvasDock({
         </button>
       </div>
 
-      <span className="ac-dock-sep" />
+      <span className="ac-dock-sep ac-dock-desktop-only" />
 
-      <div className="ac-dock-group">
+      <div className="ac-dock-group ac-dock-desktop-only">
         <button
           type="button"
           className={`ac-dock-btn${!selectMode ? ' is-active' : ''}`}
@@ -134,7 +134,7 @@ export const CanvasDock = memo(function CanvasDock({
         </button>
         <button
           type="button"
-          className={`ac-dock-btn${minimapOpen ? ' is-active' : ''}`}
+          className={`ac-dock-btn ac-dock-desktop-only${minimapOpen ? ' is-active' : ''}`}
           onClick={onToggleMinimap}
           title={minimapOpen ? '收起小地图' : '显示小地图'}
         >
