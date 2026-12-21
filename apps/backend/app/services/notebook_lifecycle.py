@@ -23,8 +23,6 @@ from app.services.notebook_order import reorder_notebook as reorder_notebook_ser
 from app.services.principal_registry import principal_execution_snapshot
 from app.services.resource_scopes import require_notebook
 
-COURSE_NOTEBOOK_LIMIT = 3
-
 
 def list_unbound_notebooks(db: Session) -> list[Notebook]:
     return list(db.scalars(select(Notebook).where(
@@ -130,8 +128,8 @@ def _require_same_owner(db: Session, book: Notebook, target: Course | None) -> N
         raise ApplicationError(404, NOT_FOUND_DETAIL)
 
 
-def _reserve_course_notebook_slots(db: Session, course_id: str, incoming: int = 1) -> tuple[int, int]:
-    """Serialize admission and keep historical tree slots out of the active quota."""
+def _reserve_course_notebook_slots(db: Session, course_id: str) -> tuple[int, int]:
+    """Lock the course and allocate after historical slots, counting only active books for defaults."""
     locked = db.execute(update(Course).where(
         Course.id == course_id, Course.deleted_at.is_(None),
     ).values(notebook_order_revision=Course.notebook_order_revision))
@@ -141,11 +139,6 @@ def _reserve_course_notebook_slots(db: Session, course_id: str, incoming: int = 
         func.count(Notebook.id).filter(Notebook.deleted_at.is_(None)),
         func.max(Notebook.tree_slot),
     ).where(Notebook.course_id == course_id)).one()
-    if active_count + incoming > COURSE_NOTEBOOK_LIMIT:
-        raise ApplicationError(409, {
-            "code": "course_notebook_limit",
-            "message": f"每门课程最多容纳 {COURSE_NOTEBOOK_LIMIT} 本笔记。请先腾出名额，或选择其他课程。",
-        })
     return (0 if last_slot is None else last_slot + 1), active_count
 
 
@@ -379,7 +372,7 @@ def bulk_manage_notebooks(
     if not moving:
         return {"action": "move", "affected": 0}
 
-    first_slot, target_count = _reserve_course_notebook_slots(db, target_id, len(moving)) if target_id else (0, 0)
+    first_slot, target_count = _reserve_course_notebook_slots(db, target_id) if target_id else (0, 0)
     source_courses = {book.course_id for book in moving if book.course_id}
     defaults_leaving = {book.course_id for book in moving if book.course_id and book.is_default}
     for changed_course_id in source_courses | ({target_id} if target_id else set()):

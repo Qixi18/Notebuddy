@@ -256,35 +256,6 @@
 .course-notes-group-title { display: flex; min-width: 0; align-items: baseline; gap: 16px; }
 .course-notes-group-actions { display: flex; flex: none; align-items: center; gap: 8px; }
 
-.course-capacity {
-  position: relative;
-  display: inline-flex;
-  min-width: 54px;
-  height: 24px;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  border: 1px solid var(--nb-line);
-  border-radius: 7px;
-  padding: 0 8px;
-  color: var(--nb-muted-strong);
-  background: var(--nb-white);
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.course-capacity i {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  display: block;
-  height: 2px;
-  background: var(--nb-forest);
-  opacity: .55;
-}
-
 .course-group-add {
   display: inline-flex;
   min-height: 36px;
@@ -686,4 +657,3 @@
 
 .course-create-options { position:absolute; right:0; top:100%; z-index:15; display:flex; flex-direction:column; gap:4px; padding:8px; background:#fffdf6; border:1px solid #d7ded2; border-radius:10px; box-shadow:0 8px 24px #203c3020; min-width:160px }
 .course-create-options button { text-align:left; white-space:nowrap }
-.course-capacity[hidden] { display:none }

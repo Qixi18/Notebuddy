@@ -33,7 +33,7 @@ pwsh -NoProfile -File .\scripts\test.ps1
 | 契约 | 对应自动化测试文件 |
 | --- | --- |
 | 正文读写、版本与冲突 | `apps/backend/tests/test_notebook_document_v2.py`、`apps/web/tests/notebook-workspace-save-conflict.test.tsx` |
-| Notebook 生命周期与容量 | `apps/backend/tests/test_notebook_lifecycle.py` |
+| Notebook 生命周期与并发创建 | `apps/backend/tests/test_notebook_lifecycle.py` |
 | 资料上传与解析 | `apps/backend/tests/test_asset_upload_service.py` |
 | PostgreSQL 迁移与归属 | `apps/backend/tests/test_pg_migrations.py`、`apps/backend/tests/test_resource_ownership.py` |
 | 主体生命周期和用户管理 | `apps/backend/tests/test_principal_lifecycle.py`、`apps/backend/tests/test_user_admin_permissions.py` |

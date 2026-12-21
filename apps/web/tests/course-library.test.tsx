@@ -2,13 +2,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 
-const { createCourse, refreshCourses, listNotebooks, listUnboundNotebooks, moveNotebook, deleteNotebook, bulkManageNotebooks } = vi.hoisted(() => ({
-  createCourse: vi.fn(), refreshCourses: vi.fn().mockResolvedValue(undefined),
+const { createNotebook, createCourse, refreshCourses, listNotebooks, listUnboundNotebooks, moveNotebook, deleteNotebook, bulkManageNotebooks } = vi.hoisted(() => ({
+  createNotebook: vi.fn(), createCourse: vi.fn(), refreshCourses: vi.fn().mockResolvedValue(undefined),
   listNotebooks: vi.fn(), listUnboundNotebooks: vi.fn().mockResolvedValue([]),
   moveNotebook: vi.fn(), deleteNotebook: vi.fn(), bulkManageNotebooks: vi.fn(),
 }))
 
-vi.mock('../src/api', () => ({ api: { listNotebooks, listUnboundNotebooks, moveNotebook, deleteNotebook, bulkManageNotebooks } }))
+vi.mock('../src/api', () => ({ api: { createNotebook, listNotebooks, listUnboundNotebooks, moveNotebook, deleteNotebook, bulkManageNotebooks } }))
 vi.mock('../src/components/AppLayout', () => {
   const courses = [
     { id: 'math', name: '数学分析', description: null, created_at: '2026-10-07T07:07:57' },
@@ -26,7 +26,7 @@ import { CourseLibraryPage } from '../src/pages/CourseLibraryPage'
 
 afterEach(() => {
   cleanup()
-  createCourse.mockReset(); refreshCourses.mockClear(); listNotebooks.mockReset()
+  createNotebook.mockReset(); createCourse.mockReset(); refreshCourses.mockClear(); listNotebooks.mockReset()
   listUnboundNotebooks.mockReset().mockResolvedValue([])
   moveNotebook.mockReset(); deleteNotebook.mockReset(); bulkManageNotebooks.mockReset()
   vi.restoreAllMocks(); vi.unstubAllGlobals()
@@ -48,7 +48,7 @@ function mockNotes() {
     : [{ id: 'n3', course_id: 'physics', title: '波动光学' }])
 }
 
-test('满额课程的创建入口不会因搜索隐藏其他笔记而重新出现', async () => {
+test('已有三本时仍能从搜索结果创建第四本笔记', async () => {
   listNotebooks.mockImplementation(async (courseId: string) => courseId === 'math'
     ? ['导数', '积分', '极限'].map((title, index) => ({ id: `n${index}`, course_id: 'math', title }))
     : [])
@@ -56,8 +56,11 @@ test('满额课程的创建入口不会因搜索隐藏其他笔记而重新出�
   await screen.findByRole('link', { name: '打开笔记：导数' })
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索笔记或课程' }), { target: { value: '导数' } })
   const math = screen.getByRole('region', { name: '数学分析' })
-  expect(within(math).getByText('3 本笔记本 · 名额已满')).toBeTruthy()
-  expect(within(math).queryByRole('button', { name: '在数学分析中新建空白笔记' })).toBeNull()
+  expect(within(math).getByText('3 本笔记本')).toBeTruthy()
+  createNotebook.mockResolvedValue({ id: 'fourth' })
+  fireEvent.click(within(math).getByRole('button', { name: '在数学分析中新建空白笔记' }))
+  expect(await screen.findByText('笔记页面')).toBeTruthy()
+  expect(createNotebook).toHaveBeenCalledExactlyOnceWith('math', '未命名笔记')
 })
 
 test('按课程分组显示真实笔记数量，点击整张卡片进入笔记', async () => {

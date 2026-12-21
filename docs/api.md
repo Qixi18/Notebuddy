@@ -6,7 +6,7 @@
 
 正常 Web/Electron 请求先到 Gateway：会话及 Origin 检查后，代理清除客户端伪造的内部身份头，再向 Backend 注入签名主体。Backend shared 模式校验主体和生命周期；生产 Compose 另启用绑定 HTTP 方法与原始编码路径的 HMAC v2 请求签名。除健康检查、OpenAPI 和少数内部生命周期接口外，Backend 开启强制身份时要求主体；这些内部接口另有独立签名或调用方约束，不能当作普通公开 API。所有资源操作还须检查 owner/课程/Notebook 范围。标记 `@ai_endpoint` 的写入或生成入口另拒绝匿名主体，可选的日次数限制单独控制。`GET /api/v1/config/capabilities` 也经 Gateway 会话代理，不能因 Backend 未加额外路由权限而视为匿名公网接口。
 
-`GET` 通常读取，但解析页渲染等读取路径可能写派生缓存；`POST/PUT/PATCH/DELETE` 可能直接写数据库、文件或只创建异步任务，以对应 Service 为准。认证或主体缺失通常为 401，资源越权可能以 404 隐藏存在性，冻结或禁止使用为 403；正文 revision、容量、重复上传或任务状态冲突可能为 409；文件过大为 413，格式无效为 415；功能/Provider 不可用及日次数限制另有 503/429。不要把这些概括当作每个端点的固定返回码。
+`GET` 通常读取，但解析页渲染等读取路径可能写派生缓存；`POST/PUT/PATCH/DELETE` 可能直接写数据库、文件或只创建异步任务，以对应 Service 为准。认证或主体缺失通常为 401，资源越权可能以 404 隐藏存在性，冻结或禁止使用为 403；正文 revision、重复上传或任务状态冲突可能为 409；文件过大为 413，格式无效为 415；功能/Provider 不可用及日次数限制另有 503/429。不要把这些概括当作每个端点的固定返回码。
 
 ## Gateway 入口
 
@@ -25,7 +25,7 @@
 
 | 业务 | 核心方法与路径 | 调用顺序及写入/错误语义 |
 | --- | --- | --- |
-| 课程与 Notebook 生命周期 | `GET/POST /api/v1/courses`；`GET/POST /api/v1/courses/{course_id}/notebooks`；`POST /api/v1/notebooks/unbound`、`POST /api/v1/notebooks/{notebook_id}/bind`、`/unbind`、`/move`、`/restore`；`DELETE /api/v1/courses/{course_id}/notebooks/{notebook_id}` | 创建、绑定、移动、删除和恢复均写库并检查归属；课程有效 Notebook 最多 3 本，超限 409 `course_notebook_limit` |
+| 课程与 Notebook 生命周期 | `GET/POST /api/v1/courses`；`GET/POST /api/v1/courses/{course_id}/notebooks`；`POST /api/v1/notebooks/unbound`、`POST /api/v1/notebooks/{notebook_id}/bind`、`/unbind`、`/move`、`/restore`；`DELETE /api/v1/courses/{course_id}/notebooks/{notebook_id}` | 创建、绑定、移动、删除和恢复均写库并检查归属；单门课程不限制 Notebook 数量 |
 | 正文与历史 | `GET/PUT /api/v1/courses/{course_id}/notebooks/{notebook_id}/document`；`GET/PUT /api/v1/notebooks/unbound/{notebook_id}/document`；`GET /api/v1/notebooks/{notebook_id}/revisions`、`GET /api/v1/notebooks/{notebook_id}/revisions/{revision}`、`POST /api/v1/notebooks/{notebook_id}/revisions/{revision}/restore` | PUT 和恢复携带预期 revision；冲突 409，不得覆盖或自动重放。课程内历史另有 `/courses/{course_id}/notebooks/{notebook_id}/revisions` 同族路径 |
 | 来源与编辑建议 | `GET /api/v1/notebooks/{notebook_id}/blocks/{block_id}/sources`；`POST /api/v1/notebooks/{notebook_id}/edit-suggestions/selection`、`POST /api/v1/notebooks/{notebook_id}/edit-suggestions/{suggestion_id}/review`、`POST /api/v1/courses/{course_id}/notebook-edit-suggestions/apply-all` | 模型建议需审核，再受控应用；写入仍须版本保护 |
 | 资料上传与批次 | `POST /api/v1/notebooks/{notebook_id}/assets`、`POST /api/v1/notebooks/{notebook_id}/files`、`POST /api/v1/courses/{course_id}/materials`；`GET /api/v1/notebooks/{notebook_id}/upload-batches`、`GET /api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}`、`POST /api/v1/notebooks/{notebook_id}/upload-batches/{batch_id}/complete` | 上传写 Asset/Material、批次输入及处理任务；`X-Upload-Batch-ID` 关联批次，资料路径可带 `Idempotency-Key`。同 Notebook 重复哈希默认 409；关闭批次后由协调器等待解析并安排生成 |

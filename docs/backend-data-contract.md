@@ -39,7 +39,7 @@ Asset 标识原件和归属；ParseRun 区分每次解析及当前版本；Docum
 
 ## 当前业务准入与写入边界
 
-- `services/notebook_lifecycle.py` 对同一课程的有效 Notebook 实施最多 3 本的容量准入；创建、移动、恢复时在事务中预留名额，超限返回 HTTP 409、`course_notebook_limit`。软删除不等于清除历史，恢复仍须重新检查归属、目标课程和容量。
+- `services/notebook_lifecycle.py` 在事务中锁定目标课程，按历史最大槽位分配新位置，仅按有效笔记本数判断是否需要默认笔记本。课程不限制笔记本数量，恢复时仍检查归属与目标课程。
 - `NOTEBOOK_ENABLE_USER_ADMIN` 只控制管理能力；`NOTEBOOK_ENABLE_DAILY_AI_LIMIT` 独立控制注册用户 AI 日次数。`core/identity.py` 拒绝匿名主体的 AI 请求，匿名账户准入另由主体策略控制。`services/user_usage.py:assert_storage_quota` 在相关上传写入路径按主体类型检查实际已用量及新增字节，超限返回 413；不因管理页面关闭而停用。四类业务任务的 Worker 并发准入由 `task_scheduler.py` 执行，不能推广为认领、注销等所有后台任务的共同队列策略。
 - `services/worker_leases.py` 校验任务 ID、`attempt_count`、`lease_token`、`owner_id`、`principal_version` 及活动主体状态。任务执行器提交结果时须再次满足对应租约和主体版本条件，防止失去租约或主体已变化的旧 Worker 写入；各类任务的实际提交条件以执行器为准。
 - `services/notebook_generation_inputs.py` 将上传批次、Asset 与生成输入绑定；批次 ID 只能归属同一 Notebook，关闭后不再接收新输入，重复请求不得产生重复输入。生成任务固定输入快照及正文基准 revision，成功检查点可供恢复，质量或 CAS 失败不可部分覆盖正文。

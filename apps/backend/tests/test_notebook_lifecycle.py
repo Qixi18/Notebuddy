@@ -20,10 +20,9 @@ pytest_plugins = ["tests.notebook_fixtures"]
 
 
 @pytest.mark.parametrize("action", ["create", "bind", "move", "bulk", "restore"])
-def test_course_notebook_admission_rejects_a_fourth_active_book(session, action):
+def test_course_notebook_allows_a_fourth_active_book(session, action):
     from datetime import UTC, datetime
 
-    from app.services.errors import ApplicationError
     from app.services.notebook_lifecycle import (
         bind_notebook,
         bulk_manage_notebooks,
@@ -47,33 +46,27 @@ def test_course_notebook_admission_rejects_a_fourth_active_book(session, action)
         "restore": lambda: restore_deleted_notebook(session, other.id, course.id),
     }
 
-    with pytest.raises(ApplicationError) as caught:
-        operations[action]()
-
-    assert caught.value.status_code == 409
-    assert caught.value.detail["code"] == "course_notebook_limit"
-    session.rollback()
-    assert set(session.scalars(select(Notebook.id).where(
+    result = operations[action]()
+    added_id = result.id if action == "create" else other.id
+    books = list(session.scalars(select(Notebook).where(
         Notebook.course_id == course.id, Notebook.deleted_at.is_(None),
-    ))) == set(ids)
-    assert session.get(Notebook, other.id).course_id is None
+    )))
+    assert {book.id for book in books} == {*ids, added_id}
+    assert len({book.tree_slot for book in books}) == 4
+    assert [book.id for book in books if book.is_default] == [ids[0]]
 
 
-def test_create_notebook_route_exposes_the_course_limit(session):
+def test_create_notebook_route_lists_all_books(session):
     course = make_course(session, "容量验收")
     session.commit()
     path = f"/api/v1/courses/{course.id}/notebooks"
     app.dependency_overrides[get_db] = lambda: session
     try:
         client = TestClient(app)
-        for index in range(3):
+        for index in range(12):
             created = client.post(path, json={"title": f"笔记 {index + 1}"})
             assert created.status_code == 201
-        response = client.post(path, json={"title": "第四本"})
-        assert response.status_code == 409
-        assert response.json()["detail"]["code"] == "course_notebook_limit"
-        session.rollback()
-        assert len(client.get(path).json()) == 3
+        assert len(client.get(path).json()) == 12
     finally:
         app.dependency_overrides.pop(get_db, None)
 
@@ -105,7 +98,7 @@ def test_course_notebook_rename_requires_active_course(session):
         app.dependency_overrides.pop(get_db, None)
 
 
-def test_deleted_books_free_a_place_and_historical_slots_remain_unique(session, monkeypatch):
+def test_deleted_books_keep_their_historical_slots(session, monkeypatch):
     from app.services.notebook_lifecycle import (
         bulk_manage_notebooks,
         create_course_notebook,
@@ -128,7 +121,7 @@ def test_deleted_books_free_a_place_and_historical_slots_remain_unique(session, 
     assert other.tree_slot > last_slot
 
 
-def test_concurrent_create_requests_cannot_overbook_the_last_branch():
+def test_concurrent_create_requests_allocate_distinct_slots():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
@@ -136,7 +129,6 @@ def test_concurrent_create_requests_cannot_overbook_the_last_branch():
     from sqlalchemy.orm import Session
 
     from app.db.database import engine as business_engine
-    from app.services.errors import ApplicationError
     from app.services.notebook_lifecycle import create_course_notebook, get_course_notebooks
 
     engine = create_engine(business_engine.url)
@@ -157,16 +149,15 @@ def test_concurrent_create_requests_cannot_overbook_the_last_branch():
                 token = _CURRENT_PRINCIPAL.set(Principal(LOCAL_PRINCIPAL_ID, "user"))
                 try:
                     create_course_notebook(db, course_id, title)
-                    return 201
-                except ApplicationError as exc:
-                    return exc.status_code
                 finally:
                     _CURRENT_PRINCIPAL.reset(token)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            assert sorted(pool.map(compete, ["尝试 A", "尝试 B"])) == [201, 409]
+            list(pool.map(compete, ["尝试 A", "尝试 B"]))
         with Session(engine) as db:
-            assert len(get_course_notebooks(db, course_id)) == 3
+            books = get_course_notebooks(db, course_id)
+            assert len(books) == len({book.tree_slot for book in books}) == 4
+            assert sum(book.is_default for book in books) == 1
     finally:
         engine.dispose()
 

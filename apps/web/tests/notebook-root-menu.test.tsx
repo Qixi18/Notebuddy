@@ -31,16 +31,17 @@ test('a failed notebook-directory request can be retried without reopening the d
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-test('a course at capacity opens the existing-note picker without allowing another book', async () => {
+test('a course with three books can create another or extend an existing one', async () => {
   vi.mocked(api.listNotebooks).mockResolvedValue(['甲', '乙', '丙'].map((title, index) => ({
     id: `book-${index}`, title,
   })) as Awaited<ReturnType<typeof api.listNotebooks>>)
   render(<MemoryRouter><NotebookRootMenu courseId="c" courseName="数学" onClose={vi.fn()} /></MemoryRouter>)
 
+  fireEvent.click(screen.getByRole('button', { name: '扩充现有笔记本' }))
   expect((await screen.findByRole('combobox', { name: '选择笔记本' }) as HTMLSelectElement).options).toHaveLength(3)
-  const create = screen.getByRole('button', { name: '新建笔记本' }) as HTMLButtonElement
-  expect(create.disabled).toBe(true)
-  fireEvent.click(create)
-  expect(screen.queryByRole('textbox', { name: '笔记本名称' })).toBeNull()
-  expect(api.createNotebook).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '新建笔记本' }))
+  vi.mocked(api.createNotebook).mockResolvedValue({ id: 'fourth' } as Awaited<ReturnType<typeof api.createNotebook>>)
+  fireEvent.change(screen.getByLabelText('笔记本名称'), { target: { value: '丁' } })
+  fireEvent.click(screen.getByRole('button', { name: '创建并上传' }))
+  expect(api.createNotebook).toHaveBeenCalledExactlyOnceWith('c', '丁')
 })

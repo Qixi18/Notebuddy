@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
-import { ApiError } from '../api/http'
 import { ConfirmDialog } from '../components/ConfirmDialog'
-import { COURSE_NOTEBOOK_LIMIT_ERROR } from '../features/notebook/capacity'
 import type { Course } from '../types'
 import type { DeletedNotebookSummary } from '../api/courses'
 import './RecycleBinPage.css'
@@ -19,7 +17,6 @@ export function RecycleBinPage() {
   const [error, setError] = useState<string>()
   const [courseNames, setCourseNames] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState<string>()
-  const [restoreWithoutCourseId, setRestoreWithoutCourseId] = useState<string>()
   const [purgeTarget, setPurgeTarget] = useState<Target>()
   const [purgeError, setPurgeError] = useState<string>()
   const purgeInFlight = useRef(false)
@@ -45,16 +42,12 @@ export function RecycleBinPage() {
   async function restore(kind: Target['kind'], id: string, courseId?: string | null) {
     if (busy || purgeTarget) return
     setBusy(id)
-    setRestoreWithoutCourseId(undefined)
     try {
       if (kind === 'course') await api.restoreCourse(id)
       else await api.restoreDeletedNotebook(id, courseId ?? null)
       await load()
     } catch (cause) {
-      if (kind === 'notebook' && courseId && cause instanceof ApiError && cause.code === COURSE_NOTEBOOK_LIMIT_ERROR) {
-        setRestoreWithoutCourseId(id)
-        setError('原课程已满。可以先腾出名额，或把这本笔记恢复到未分类。')
-      } else setError(cause instanceof Error ? cause.message : '恢复失败')
+      setError(cause instanceof Error ? cause.message : '恢复失败')
     }
     finally { setBusy(undefined) }
   }
@@ -86,8 +79,6 @@ export function RecycleBinPage() {
 
   const actions = (item: Target, courseId?: string | null) => <div className="recycle-actions">
     <button type="button" className="recycle-restore" disabled={Boolean(busy)} onClick={() => void restore(item.kind, item.id, courseId)}>{busy === item.id ? '处理中…' : '恢复'}</button>
-    {restoreWithoutCourseId === item.id && <button type="button" className="recycle-restore" disabled={Boolean(busy)}
-      onClick={() => void restore('notebook', item.id, null)}>恢复到未分类</button>}
     <button type="button" className="recycle-purge" disabled={Boolean(busy)} onClick={event => {
       if (purgeTarget) return
       purgeTrigger.current = event.currentTarget

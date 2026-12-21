@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { RecycleBinPage } from '../src/pages/RecycleBinPage'
-import { ApiError } from '../src/api/http'
 
 const { listDeletedCourses, listDeletedNotebooks, permanentlyDeleteCourse, permanentlyDeleteNotebook, restoreDeletedNotebook } = vi.hoisted(() => ({
   listDeletedCourses: vi.fn(), listDeletedNotebooks: vi.fn(),
@@ -24,15 +23,14 @@ function renderRecycleBin(book = notebook) {
   render(<MemoryRouter><RecycleBinPage /></MemoryRouter>)
 }
 
-test('原课程已满时可以选择恢复到未分类', async () => {
+test('恢复笔记时保留原课程', async () => {
   renderRecycleBin({ ...notebook, course_id: 'c2' })
-  restoreDeletedNotebook.mockRejectedValueOnce(new ApiError('课程已满', 409, 'course_notebook_limit'))
   restoreDeletedNotebook.mockResolvedValueOnce(undefined)
 
   const notes = await screen.findByRole('region', { name: '笔记' })
   fireEvent.click(within(notes).getByRole('button', { name: '恢复', exact: true }))
-  fireEvent.click(await screen.findByRole('button', { name: '恢复到未分类' }))
-  expect(restoreDeletedNotebook.mock.calls).toEqual([['n1', 'c2'], ['n1', null]])
+  await screen.findByText('导数笔记')
+  expect(restoreDeletedNotebook.mock.calls).toEqual([['n1', 'c2']])
 })
 
 test('取消彻底删除会保留笔记并将焦点还给原按钮', async () => {
