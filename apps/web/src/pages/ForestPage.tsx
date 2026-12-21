@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useWorkspace } from '../components/AppLayout'
 import { CurriculumImportPanel } from '../features/forest/CurriculumImportPanel'
 import { ForestCoursePanel } from '../features/forest/ForestCoursePanel'
+import { ForestCourseSwitcher } from '../features/forest/ForestCourseSwitcher'
 import { ForestRelationsPanel } from '../features/forest/ForestRelationsPanel'
 import { HomeCoursesDialog } from '../features/forest/HomeCoursesDialog'
 import { LeafPreviewProvider } from '../features/home/LeafPreviewProvider'
@@ -47,6 +48,7 @@ export function ForestPage() {
   const queryRelation = query.get('relation') ?? undefined
   const [selectedRelation, setSelectedRelation] = useState(queryRelation)
   const [relationLocation, setRelationLocation] = useState<{ id: string; request: number }>()
+  const [pinnedNotes, setPinnedNotes] = useState<string[]>([])
   const directories = useTreeDirectories()
   const vines = useNotebookRelations(directories.trees, directories.settledVersion, directories.watchKey, directories.refresh)
   const { relations } = vines
@@ -95,13 +97,33 @@ export function ForestPage() {
     }, 250)
     return () => { active = false; clearTimeout(timer) }
   }, [search, directories.load])
-  const focusCourse = courses.find(course => course.course_id === focusId)
-  const courseTree = directories.trees.find(tree => tree.course_id === focusId)
+  const activeCourseId = courses.some(course => course.course_id === focusId)
+    ? focusId
+    : (courses.find(course => course.learning_state === 'learning')?.course_id ?? courses[0]?.course_id)
+  useEffect(() => {
+    if (activeCourseId) directories.load([activeCourseId])
+  }, [activeCourseId, directories.load])
+  useEffect(() => {
+    if (!activeCourseId || !vines.records.length) return
+    const linked = vines.records
+      .filter(record => record.source_course_id === activeCourseId || record.target_course_id === activeCourseId)
+      .flatMap(record => [record.source_course_id, record.target_course_id])
+    if (linked.length) directories.load([...new Set(linked)])
+  }, [activeCourseId, vines.records, directories.load])
+  const focusCourse = courses.find(course => course.course_id === activeCourseId)
+  const courseTree = directories.trees.find(tree => tree.course_id === activeCourseId)
   const [panelBookId, setPanelBookId] = useState('')
   const panelBook = courseTree?.notebooks.find(book => book.id === panelBookId) ?? courseTree?.notebooks[0]
-  const returnState = { sceneReturn: focusId ? `/forest?course=${encodeURIComponent(focusId)}` : '/forest', sceneEntry: location.key }
+  const returnState = { sceneReturn: activeCourseId ? `/forest?course=${encodeURIComponent(activeCourseId)}` : '/forest', sceneEntry: location.key }
   function openNote(courseId: string, notebookId: string, section: Pick<NotebookSection, 'id' | 'material_id' | 'block_id'>) { navigate(notebookPath(courseId, section, undefined, notebookId), { state: returnState }) }
-  function focus(id: string) { setFocusId(id); directories.load([id]); setQuery({ course: id }, { replace: true }); setSearch('') }
+  function focus(id: string) { setFocusId(id); setPinnedNotes([]); directories.load([id]); setQuery({ course: id }, { replace: true }); setSearch('') }
+  function jumpToRelatedCourse(targetCourseId: string, relation: { id: string }, targetBlockId?: string | null) {
+    setSelectedRelation(relation.id)
+    setFocusId(targetCourseId)
+    directories.load([targetCourseId])
+    setQuery({ course: targetCourseId }, { replace: true })
+    setPinnedNotes(targetBlockId ? [targetBlockId] : [])
+  }
   const rememberView = (view: KnowledgeTreeView) => saveSceneSnapshot('forest', { view, courseIds: courses.map(course => course.course_id) })
   const homeCount = courses.filter(course => course.learning_state === 'learning').length
   async function toggleHome(course: ForestCourse) {
@@ -165,19 +187,40 @@ export function ForestPage() {
     </details>
   )
   return <div className="forest-page">
-    <header className="forest-header"><div className="forest-heading"><h1>知识森林</h1></div>{tools}<div className="forest-header-actions"><button onClick={() => { setSettingsOpen(true); if (!focusId && courses[0]) focus(courses[0].course_id) }}>课程设置</button><button onClick={() => setDialog('relations')}>跨课藤蔓</button><button className="forest-action" onClick={() => setDialog('import')}>导入培养方案</button></div></header>
+    <header className="forest-header"><div className="forest-heading"><h1>知识森林</h1></div>{tools}<div className="forest-header-actions"><button onClick={() => { setSettingsOpen(true); if (activeCourseId) focus(activeCourseId) }}>课程设置</button><button onClick={() => setDialog('relations')}>跨课藤蔓</button><button className="forest-action" onClick={() => setDialog('import')}>导入培养方案</button></div></header>
     <div className="forest-surface">
       <LeafPreviewProvider relations={vines.records}>
-        <KnowledgeTreeScene bottomControls={bottomControls} courses={courses} trees={directories.trees} initialView={restored?.view} onViewChange={rememberView} focusCourseId={focusId} onFocusCourse={setFocusId} search={search} relations={showVines ? relations : []} selectedRelationId={selectedRelation} relationLocation={relationLocation} onVisibleCourseIdsChange={visibleDirectories} homeBusyCourseId={homeBusy} onToggleHome={id => { const course = courses.find(row => row.course_id === id); if (course) void toggleHome(course) }}
-          onRoot={setRoot} onNotebook={(courseId, notebookId) => navigate(notebookPath(courseId, undefined, undefined, notebookId), { state: returnState })} onNote={openNote} onRelation={relation => { setSelectedRelation(relation.id); setDialog('relations') }} />
+        <KnowledgeTreeScene
+          bottomControls={bottomControls}
+          bottomCenter={<ForestCourseSwitcher courses={courses} activeCourseId={activeCourseId} onSelect={focus} />}
+          courses={courses}
+          trees={directories.trees}
+          initialView={restored?.view}
+          onViewChange={rememberView}
+          focusCourseId={activeCourseId}
+          onFocusCourse={focus}
+          search={search}
+          pinnedNoteIds={pinnedNotes}
+          relations={showVines ? relations : []}
+          selectedRelationId={selectedRelation}
+          relationLocation={relationLocation}
+          onVisibleCourseIdsChange={visibleDirectories}
+          homeBusyCourseId={homeBusy}
+          onToggleHome={id => { const course = courses.find(row => row.course_id === id); if (course) void toggleHome(course) }}
+          onRoot={setRoot}
+          onNotebook={(courseId, notebookId) => navigate(notebookPath(courseId, undefined, undefined, notebookId), { state: returnState })}
+          onNote={openNote}
+          onRelation={relation => { setSelectedRelation(relation.id); setDialog('relations') }}
+          onJumpToCourse={jumpToRelatedCourse}
+        />
       </LeafPreviewProvider>
       {loading && <p role="status" className="forest-scene-message">正在打开森林…</p>}
       {(error || vines.error) && <div className="forest-scene-error" role="alert">{error ?? vines.error}<button onClick={() => { setError(undefined); void reload() }}>重新读取</button></div>}
       {Object.keys(directories.errors).length > 0 && <div className="forest-outline-error" role="alert">部分课程目录读取失败<button onClick={() => directories.load(Object.keys(directories.errors))}>重试目录</button></div>}
       {!loading && !courses.length && !error && <div className="forest-scene-empty"><h2>你的森林，从一门课程开始</h2><button className="forest-action" onClick={() => setDialog('import')}>导入培养方案</button><button onClick={() => navigate('/', { state: { openCreateCourse: true } })}>手动创建课程</button></div>}
-      {settingsOpen && focusCourse && <div className="forest-settings-wrap"><label>设置课程<select value={focusId} onChange={event => focus(event.target.value)}>{courses.map(course => <option key={course.course_id} value={course.course_id}>{course.name}</option>)}</select></label>
+      {settingsOpen && focusCourse && <div className="forest-settings-wrap"><label>设置课程<select value={activeCourseId} onChange={event => focus(event.target.value)}>{courses.map(course => <option key={course.course_id} value={course.course_id}>{course.name}</option>)}</select></label>
         {courseTree && <label>笔记本<select value={panelBook?.id ?? ''} onChange={event => setPanelBookId(event.target.value)}>{courseTree.notebooks.map(book => <option key={book.id} value={book.id}>{book.title}</option>)}</select></label>}
-        <ForestCoursePanel key={`${focusId}:${focusCourse.revision}`} course={focusCourse} book={panelBook} expanded={expanded} onExpand={id => setExpanded(current => current.has(id) ? new Set() : new Set([id]))} onClose={() => setSettingsOpen(false)} onUpdated={next => { ++forestRead.current; setCourses(current => { const updated = current.map(course => course.course_id === next.course_id ? next : course); writeCachedForestCourses(updated); return updated }); void refreshCourses() }} onOpen={section => panelBook && openNote(focusCourse.course_id, panelBook.id, section)} onFit={() => { setSettingsOpen(false); setFocusId(undefined); setTimeout(() => setFocusId(focusCourse.course_id), 0) }} onJob={next => vines.track(focusCourse.course_id, next)} />
+        <ForestCoursePanel key={`${activeCourseId}:${focusCourse.revision}`} course={focusCourse} book={panelBook} expanded={expanded} onExpand={id => setExpanded(current => current.has(id) ? new Set() : new Set([id]))} onClose={() => setSettingsOpen(false)} onUpdated={next => { ++forestRead.current; setCourses(current => { const updated = current.map(course => course.course_id === next.course_id ? next : course); writeCachedForestCourses(updated); return updated }); void refreshCourses() }} onOpen={section => panelBook && openNote(focusCourse.course_id, panelBook.id, section)} onFit={() => { setSettingsOpen(false); setFocusId(undefined); setTimeout(() => setFocusId(focusCourse.course_id), 0) }} onJob={next => vines.track(focusCourse.course_id, next)} />
       </div>}
     </div>
     {root && <NotebookRootMenu courseId={root} courseName={courses.find(course => course.course_id === root)?.name ?? '课程'} onClose={() => setRoot(undefined)} returnState={returnState} />}
@@ -186,6 +229,7 @@ export function ForestPage() {
       onRank={vines.rankPair} relationJobs={vines.jobs} onLocate={relation => {
       setSelectedRelation(relation.id)
       setRelationLocation(previous => ({ id: relation.id, request: (previous?.request ?? 0) + 1 }))
+      focus(relation.source_course_id)
       setSettingsOpen(false)
       setDialog(undefined)
     }} onChanged={() => void reload()} onClose={() => setDialog(undefined)} />}

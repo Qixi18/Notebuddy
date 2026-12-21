@@ -447,16 +447,112 @@
 .app-shell-forest .forest-header .forest-explore-tools { gap: 10px; }
 .app-shell-forest .forest-header .forest-search { flex: 1 1 180px; max-width: 320px; }
 .app-shell-forest .forest-header .forest-search input { min-height: 36px; }
-.app-shell-forest .kt-bottom-controls { align-items: center; }
+.app-shell-forest .kt-bottom-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  grid-template-areas:
+    "center center center"
+    "left hint right";
+  align-items: center;
+  gap: 8px 12px;
+}
+.app-shell-forest .kt-bottom-left { grid-area: left; justify-self: start; }
+.app-shell-forest .kt-bottom-right { grid-area: right; justify-self: end; }
+.app-shell-forest .kt-bottom-center {
+  grid-area: center;
+  justify-self: center;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+@media (min-width: 1280px) {
+  .app-shell-forest .kt-bottom-controls {
+    grid-template-rows: auto;
+    grid-template-areas: "left center right";
+    align-items: end;
+  }
+}
+.app-shell-forest .forest-course-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(680px, 100%);
+  padding: 5px 8px 5px 12px;
+  border: 1px solid #dfe4d4;
+  border-radius: 999px;
+  background: rgba(255, 254, 249, 0.95);
+  box-shadow: 0 8px 24px rgba(38, 60, 42, 0.09), 0 1px 3px rgba(38, 60, 42, 0.05);
+  backdrop-filter: blur(10px);
+  box-sizing: border-box;
+}
+.app-shell-forest .forest-course-switcher-label {
+  flex: none;
+  font-size: 12px;
+  color: #6b7a64;
+  white-space: nowrap;
+}
+.app-shell-forest .forest-course-switcher-list {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.app-shell-forest .forest-course-switcher-list::-webkit-scrollbar { display: none; }
+.app-shell-forest .forest-course-switcher-item {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  max-width: 180px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #465b48;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.app-shell-forest .forest-course-switcher-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-shell-forest .forest-course-switcher-item:hover {
+  background: #f1f4e8;
+  color: #264d37;
+}
+.app-shell-forest .forest-course-switcher-item.is-active {
+  background: #e7efe0;
+  border-color: #c7d8bc;
+  color: #264d37;
+  font-weight: 600;
+}
+.app-shell-forest .forest-course-switcher-leaf {
+  flex: none;
+  color: #264d37;
+}
 .app-shell-forest .kt-bottom-controls .kt-camera-controls {
   position: static;
-  order: 2;
   pointer-events: auto;
   gap: 2px;
   padding: 4px;
   border-color: var(--nb-line);
   background: var(--nb-white);
   box-shadow: var(--nb-float-shadow);
+}
+.app-shell-forest .kt-camera-controls button[aria-label="适应当前知识树"] {
+  border-radius: 8px;
+  padding-inline: 10px;
+  font-size: 12px;
+  font-weight: 500;
 }
 .app-shell-forest .kt-camera-controls button:not(:hover) { border-color: transparent; background: transparent; }
 .app-shell-forest .kt-camera-controls output { color: var(--nb-ink); font-variant-numeric: tabular-nums; }
@@ -470,9 +566,16 @@
 }
 @media (max-width: 1120px) {
   .app-shell-forest .forest-header .forest-explore-tools { flex-basis: 100%; order: 3; }
-  .app-shell-forest .kt-hint { display: none; }
+  .app-shell-forest .forest-course-switcher { max-width: 100%; }
 }
 @media (max-width: 760px) {
+  .app-shell-forest .kt-bottom-controls {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "center center"
+      "left right";
+  }
+  .app-shell-forest .forest-course-switcher { max-width: calc(100vw - 24px); }
   .app-shell-forest .forest-header { padding: 12px; gap: 8px; }
   .app-shell-forest .forest-header .forest-search { max-width: none; flex-basis: 100%; }
   .app-shell-forest .forest-header .forest-legend { gap: 8px; }

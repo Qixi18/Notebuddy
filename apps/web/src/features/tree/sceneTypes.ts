@@ -30,9 +30,11 @@ export type KnowledgeTreeSceneProps = {
   onNotebook: (courseId: string, notebookId: string) => void
   onNote: (courseId: string, notebookId: string, section: SectionRead) => void
   onRelation: (relation: TreeRelation) => void
+  onJumpToCourse?: (targetCourseId: string, relation: TreeRelation, targetBlockId?: string | null) => void
   className?: string
   toolbar?: ReactNode
   bottomControls?: ReactNode
+  bottomCenter?: ReactNode
   backdrop?: ReactNode
   onToggleHome?: (courseId: string) => void
   homeBusyCourseId?: string
