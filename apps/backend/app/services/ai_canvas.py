@@ -11,10 +11,27 @@ from app.db.ai_canvas_models import AiCanvas
 from app.db.model_utils import new_id, utc_now
 
 
+class CanvasConflictError(Exception):
+    """乐观锁版本冲突错误。"""
+
+    def __init__(self, message: str, current_revision: int | None = None):
+        super().__init__(message)
+        self.current_revision = current_revision
+
+
 def list_canvases(db: Session, owner_id: str) -> list[dict[str, Any]]:
     rows = db.query(AiCanvas).filter(AiCanvas.owner_id == owner_id).order_by(AiCanvas.updated_at.desc()).all()
-    return [{"id": r.id, "title": r.title, "data": r.data_json,
-             "createdAt": r.created_at.isoformat(), "updatedAt": r.updated_at.isoformat()} for r in rows]
+    return [
+        {
+            "id": r.id,
+            "title": r.title,
+            "data": r.data_json,
+            "revision": r.revision,
+            "createdAt": r.created_at.isoformat(),
+            "updatedAt": r.updated_at.isoformat(),
+        }
+        for r in rows
+    ]
 
 
 def get_canvas(db: Session, owner_id: str, canvas_id: str) -> AiCanvas:
@@ -25,11 +42,30 @@ def get_canvas(db: Session, owner_id: str, canvas_id: str) -> AiCanvas:
 
 
 def create_canvas(db: Session, owner_id: str, payload: dict[str, Any]) -> AiCanvas:
+    client_create_id = payload.get("clientCreateId")
+    if isinstance(client_create_id, str):
+        client_create_id = client_create_id.strip()[:128] or None
+    else:
+        client_create_id = None
+
+    if client_create_id:
+        existing = (
+            db.query(AiCanvas)
+            .filter(AiCanvas.owner_id == owner_id, AiCanvas.client_create_id == client_create_id)
+            .first()
+        )
+        if existing:
+            return existing
+
     row = AiCanvas(
-        id=new_id(), owner_id=owner_id,
+        id=new_id(),
+        owner_id=owner_id,
         title=payload.get("title") or "未命名画布",
+        revision=1,
+        client_create_id=client_create_id,
         data_json=payload.get("data") or {},
-        created_at=utc_now(), updated_at=utc_now(),
+        created_at=utc_now(),
+        updated_at=utc_now(),
     )
     db.add(row)
     db.commit()
@@ -38,20 +74,45 @@ def create_canvas(db: Session, owner_id: str, payload: dict[str, Any]) -> AiCanv
 
 
 def update_canvas(db: Session, owner_id: str, canvas_id: str, payload: dict[str, Any]) -> AiCanvas:
-    row = get_canvas(db, owner_id, canvas_id)
+    expected_revision = payload.get("expectedRevision")
+    values: dict[str, Any] = {
+        AiCanvas.updated_at: utc_now(),
+        AiCanvas.revision: AiCanvas.revision + 1,
+    }
     if "title" in payload:
-        row.title = payload["title"] or "未命名画布"
+        values[AiCanvas.title] = payload["title"] or "未命名画布"
     if "data" in payload:
-        row.data_json = payload["data"]
-    row.updated_at = utc_now()
+        values[AiCanvas.data_json] = payload["data"]
+
+    query = db.query(AiCanvas).filter(AiCanvas.id == canvas_id, AiCanvas.owner_id == owner_id)
+    if expected_revision is not None:
+        query = query.filter(AiCanvas.revision == expected_revision)
+
+    updated = query.update(values, synchronize_session=False)
+    if updated == 0:
+        db.rollback()
+        existing = db.query(AiCanvas).filter(AiCanvas.id == canvas_id, AiCanvas.owner_id == owner_id).first()
+        if not existing:
+            raise LookupError("画布不存在")
+        raise CanvasConflictError("画布已被其他窗口或设备更新，请先处理版本冲突", existing.revision)
+
     db.commit()
-    db.refresh(row)
-    return row
+    return get_canvas(db, owner_id, canvas_id)
 
 
-def delete_canvas(db: Session, owner_id: str, canvas_id: str) -> None:
-    row = get_canvas(db, owner_id, canvas_id)
-    db.delete(row)
+def delete_canvas(db: Session, owner_id: str, canvas_id: str, expected_revision: int | None = None) -> None:
+    query = db.query(AiCanvas).filter(AiCanvas.id == canvas_id, AiCanvas.owner_id == owner_id)
+    if expected_revision is not None:
+        query = query.filter(AiCanvas.revision == expected_revision)
+
+    deleted = query.delete(synchronize_session=False)
+    if deleted == 0:
+        db.rollback()
+        existing = db.query(AiCanvas).filter(AiCanvas.id == canvas_id, AiCanvas.owner_id == owner_id).first()
+        if not existing:
+            raise LookupError("画布不存在")
+        raise CanvasConflictError("画布版本已变化，无法删除", existing.revision)
+
     db.commit()
 
 

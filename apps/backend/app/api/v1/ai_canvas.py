@@ -19,6 +19,8 @@ router = APIRouter()
 class CanvasPayload(BaseModel):
     title: str | None = None
     data: dict[str, Any] | None = None
+    clientCreateId: str | None = None
+    expectedRevision: int | None = None
 
 
 class AncestorPayload(BaseModel):
@@ -88,7 +90,13 @@ def list_canvases(db: Session = Depends(get_db)):
 @router.post("/ai-canvases", status_code=201)
 def create_canvas(payload: CanvasPayload, db: Session = Depends(get_db)):
     row = svc.create_canvas(db, _owner(), payload.model_dump(exclude_none=True))
-    return {"id": row.id, "title": row.title, "data": row.data_json}
+    return {
+        "id": row.id,
+        "title": row.title,
+        "data": row.data_json,
+        "revision": row.revision,
+        "updatedAt": row.updated_at.isoformat(),
+    }
 
 
 @router.put("/ai-canvases/{canvas_id}")
@@ -97,15 +105,31 @@ def update_canvas(canvas_id: str, payload: CanvasPayload, db: Session = Depends(
         row = svc.update_canvas(db, _owner(), canvas_id, payload.model_dump(exclude_none=True))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {"id": row.id, "title": row.title, "data": row.data_json, "updatedAt": row.updated_at.isoformat()}
+    except svc.CanvasConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": str(exc), "currentRevision": exc.current_revision},
+        ) from exc
+    return {
+        "id": row.id,
+        "title": row.title,
+        "data": row.data_json,
+        "revision": row.revision,
+        "updatedAt": row.updated_at.isoformat(),
+    }
 
 
 @router.delete("/ai-canvases/{canvas_id}", status_code=204)
-def delete_canvas(canvas_id: str, db: Session = Depends(get_db)):
+def delete_canvas(canvas_id: str, expectedRevision: int | None = None, db: Session = Depends(get_db)):
     try:
-        svc.delete_canvas(db, _owner(), canvas_id)
+        svc.delete_canvas(db, _owner(), canvas_id, expected_revision=expectedRevision)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except svc.CanvasConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": str(exc), "currentRevision": exc.current_revision},
+        ) from exc
 
 
 # ---- 真实资料库：当前用户的已解析课件 + 已有笔记 ----

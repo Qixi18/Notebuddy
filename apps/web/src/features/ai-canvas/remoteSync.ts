@@ -1,25 +1,45 @@
+/**
+ * 批次 01：远端同步层（统一编解码 + 单画布串行写队列 + 乐观锁 409 冲突保护 + 创建去重）。
+ */
 import { api } from '../../api'
-import { getExpectedUserId } from '../../api/http'
-import { canvasKey, type LibraryItem } from './storage'
+import { ApiError, getExpectedUserId } from '../../api/http'
+import { decodeCanvas, encodeCanvasData } from './domain/codec'
+import { canvasKey, loadLocalView, type LibraryItem } from './storage'
 import type { Canvas, CanvasStore } from './types'
 
-const timers = new Map<string, ReturnType<typeof setTimeout>>()
+export interface PushResult {
+  ok: boolean
+  revision?: number
+  conflict?: boolean
+  currentRevision?: number
+}
+
+interface QueueEntry {
+  owner: string
+  timer: ReturnType<typeof setTimeout> | null
+  inFlight: boolean
+  queuedCanvas: Canvas | null
+  queuedDone: Array<(ok: boolean, meta?: PushResult) => void>
+  pausedConflict: boolean
+}
+
+const queues = new Map<string, QueueEntry>()
 
 /** 未登录时不触后端，避免触发全局登录提示；纯本地模式照常可用 */
 const online = () => Boolean(getExpectedUserId())
 
-/** 把后端画布记录合并成本地 store（后端数据为准） */
-function fromRemote(rows: Array<{ id: string; title: string; data: Record<string, unknown>; updatedAt?: string }>): CanvasStore {
+/** 把后端画布记录合并成本地 store（统一经由 decodeCanvas 解码，保留本机设备视口） */
+function fromRemote(rows: Array<{ id: string; title: string; data: Record<string, unknown>; revision?: number; updatedAt?: string }>): CanvasStore {
   const canvases: Canvas[] = rows.map((r) => {
-    const d = r.data as Partial<Canvas>
-    return {
-      id: r.id, title: r.title,
-      nodes: d.nodes ?? {}, chats: d.chats ?? {},
-      mindmap: d.mindmap, mindmapUpdatedAt: d.mindmapUpdatedAt,
-      note: d.note, noteUpdatedAt: d.noteUpdatedAt,
-      view: d.view ?? { x: 0, y: 0, scale: 1 },
-      updatedAt: r.updatedAt ? new Date(r.updatedAt).getTime() : Date.now(),
-    }
+    const decoded = decodeCanvas(r.data ?? {}, {
+      id: r.id,
+      title: r.title,
+      revision: r.revision,
+      updatedAt: r.updatedAt,
+    })
+    const localView = loadLocalView(decoded.id)
+    if (localView) decoded.view = localView
+    return decoded
   })
   return { currentId: canvases[0]?.id ?? '', canvases }
 }
@@ -39,52 +59,130 @@ export function pending(id: string) {
   catch { return true }
 }
 
-export function pushRemote(canvas: Canvas, done: (ok: boolean) => void): void {
-  const owner = getExpectedUserId()
-  if (!owner) return
-  const key = canvasKey('ac.pending.' + canvas.id)
-  const token = String(canvas.updatedAt) + Math.random()
-  try { localStorage.setItem(key, token) } catch { /* storage unavailable */ }
-  clearTimeout(timers.get(key))
-  timers.set(key, setTimeout(async () => {
-    timers.delete(key)
-    if (getExpectedUserId() !== owner) return
-    try {
-      await api.updateCanvas(canvas.id, {
-        title: canvas.title,
-        data: { nodes: canvas.nodes, chats: canvas.chats, note: canvas.note,
-          noteUpdatedAt: canvas.noteUpdatedAt, view: canvas.view,
-          mindmap: canvas.mindmap, mindmapUpdatedAt: canvas.mindmapUpdatedAt },
-      })
-      if (getExpectedUserId() !== owner) return
-      if (localStorage.getItem(key) === token) localStorage.removeItem(key)
-      done(true)
-    } catch { done(false) }
-  }, 600))
+export function clearPending(id: string): void {
+  try { localStorage.removeItem(canvasKey('ac.pending.' + id)) } catch { /* ignore */ }
 }
 
-/** 新建画布：后端创建后把返回的 id 同步回本地 */
-export async function pushNewCanvas(canvas: Canvas): Promise<string | null> {
+function getQueue(key: string, owner: string): QueueEntry {
+  let entry = queues.get(key)
+  if (!entry || entry.owner !== owner) {
+    if (entry?.timer) clearTimeout(entry.timer)
+    entry = { owner, timer: null, inFlight: false, queuedCanvas: null, queuedDone: [], pausedConflict: false }
+    queues.set(key, entry)
+  }
+  return entry
+}
+
+async function flushQueue(key: string, entry: QueueEntry): Promise<void> {
+  if (entry.inFlight || entry.pausedConflict) return
+  const canvas = entry.queuedCanvas
+  if (!canvas) return
+  if (getExpectedUserId() !== entry.owner) {
+    entry.queuedCanvas = null
+    entry.queuedDone = []
+    return
+  }
+
+  entry.inFlight = true
+  entry.queuedCanvas = null
+  const callbacks = entry.queuedDone
+  entry.queuedDone = []
+
+  const token = String(canvas.updatedAt) + ':' + (canvas.revision ?? 0)
+  try { localStorage.setItem(key, token) } catch { /* storage unavailable */ }
+
+  try {
+    const res = await api.updateCanvas(canvas.id, {
+      title: canvas.title,
+      data: encodeCanvasData(canvas),
+      expectedRevision: canvas.revision,
+    })
+    if (getExpectedUserId() !== entry.owner) return
+    const nextRevision = res?.revision ?? (typeof canvas.revision === 'number' ? canvas.revision + 1 : undefined)
+    // 如果期间没有新的待写快照，清除脏标记
+    const queuedAfter = entry.queuedCanvas as Canvas | null
+    if (!queuedAfter) {
+      try {
+        if (localStorage.getItem(key) === token) localStorage.removeItem(key)
+      } catch { /* ignore */ }
+    } else if (nextRevision !== undefined) {
+      // 把刚拿到的最新 revision 传给排队中的下一份快照
+      entry.queuedCanvas = { ...queuedAfter, revision: nextRevision }
+    }
+    const result: PushResult = { ok: true, revision: nextRevision }
+    callbacks.forEach((fn) => fn(true, result))
+  } catch (err) {
+    if (getExpectedUserId() !== entry.owner) return
+    const isConflict = err instanceof ApiError && err.status === 409
+    if (isConflict) {
+      entry.pausedConflict = true
+      entry.queuedCanvas = null
+    }
+    const result: PushResult = { ok: false, conflict: isConflict }
+    callbacks.forEach((fn) => fn(false, result))
+  } finally {
+    entry.inFlight = false
+    if (entry.queuedCanvas && !entry.pausedConflict && getExpectedUserId() === entry.owner) {
+      void flushQueue(key, entry)
+    }
+  }
+}
+
+export function resumeConflictQueue(canvasId: string): void {
+  const key = canvasKey('ac.pending.' + canvasId)
+  const entry = queues.get(key)
+  if (entry) entry.pausedConflict = false
+}
+
+export function pushRemote(canvas: Canvas, done: (ok: boolean, meta?: PushResult) => void): void {
+  const owner = getExpectedUserId()
+  if (!owner || canvas.readOnlyReason) return
+  const key = canvasKey('ac.pending.' + canvas.id)
+  const entry = getQueue(key, owner)
+  if (entry.pausedConflict) {
+    done(false, { ok: false, conflict: true })
+    return
+  }
+  const token = String(canvas.updatedAt) + ':' + (canvas.revision ?? 0)
+  try { localStorage.setItem(key, token) } catch { /* storage unavailable */ }
+
+  entry.queuedCanvas = canvas
+  entry.queuedDone.push(done)
+  if (entry.timer) clearTimeout(entry.timer)
+  entry.timer = setTimeout(() => {
+    entry.timer = null
+    void flushQueue(key, entry)
+  }, 600)
+}
+
+/** 新建画布：携带 clientCreateId 去重，返回服务端 id 与初始 revision */
+export async function pushNewCanvas(canvas: Canvas): Promise<{ id: string; revision: number } | null> {
   if (!online()) return null
   try {
     const row = await api.createCanvas({
       title: canvas.title,
-      data: { nodes: canvas.nodes, chats: canvas.chats, view: canvas.view,
-        note: canvas.note, noteUpdatedAt: canvas.noteUpdatedAt,
-        mindmap: canvas.mindmap, mindmapUpdatedAt: canvas.mindmapUpdatedAt },
+      data: encodeCanvasData(canvas),
+      clientCreateId: canvas.clientCreateId,
     })
-    return row.id
+    return { id: row.id, revision: row.revision ?? 1 }
   } catch {
     return null
   }
 }
 
-export function deleteRemote(id: string): void {
+export function deleteRemote(id: string, expectedRevision?: number): void {
   if (!online()) return
   const key = canvasKey('ac.pending.' + id)
-  clearTimeout(timers.get(key))
-  timers.delete(key)
-  void api.deleteCanvas(id).catch(() => {})
+  const entry = queues.get(key)
+  if (entry) {
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.timer = null
+    entry.queuedCanvas = null
+    entry.queuedDone = []
+    queues.delete(key)
+  }
+  clearPending(id)
+  void api.deleteCanvas(id, expectedRevision).catch(() => {})
 }
 
 /** 拉取真实资料库；失败返回 null（调用方保留本地 mock 库） */

@@ -27,6 +27,7 @@ export interface RemoteCanvas {
   id: string
   title: string
   data: Record<string, unknown>
+  revision?: number
   createdAt?: string
   updatedAt?: string
 }
@@ -56,16 +57,19 @@ export interface SourcePreview {
 
 export const aiCanvasApi = {
   listCanvases: () => request<RemoteCanvas[]>('/api/v1/ai-canvases'),
-  createCanvas: (payload: { title?: string; data?: Record<string, unknown> }) =>
+  createCanvas: (payload: { title?: string; data?: Record<string, unknown>; clientCreateId?: string }) =>
     request<RemoteCanvas>('/api/v1/ai-canvases', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     }),
-  updateCanvas: (id: string, payload: { title?: string; data?: Record<string, unknown> }) =>
+  updateCanvas: (id: string, payload: { title?: string; data?: Record<string, unknown>; expectedRevision?: number }) =>
     request<RemoteCanvas>(`/api/v1/ai-canvases/${encodeURIComponent(id)}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     }),
-  deleteCanvas: (id: string) =>
-    request<void>(`/api/v1/ai-canvases/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteCanvas: (id: string, expectedRevision?: number) =>
+    request<void>(
+      `/api/v1/ai-canvases/${encodeURIComponent(id)}${expectedRevision !== undefined ? `?expectedRevision=${encodeURIComponent(String(expectedRevision))}` : ''}`,
+      { method: 'DELETE' },
+    ),
   listLibrary: () => request<LibraryEntry[]>('/api/v1/ai-canvas/library'),
   ask: (payload: {
     canvasId: string; nodeId: string; question: string; nodeTitle?: string;
