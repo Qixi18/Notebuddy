@@ -53,6 +53,13 @@ export function CourseLibraryPage() {
   const { courses, coursesLoading, createCourse, refreshCourses } = useWorkspace()
   const navigate = useNavigate()
   const location = useLocation()
+  const libraryView = new URLSearchParams(location.search).get('view') === 'notes' ? 'notes' : 'courses'
+  function changeLibraryView(view: 'courses' | 'notes') {
+    const search = view === 'notes' ? '?view=notes' : ''
+    navigate({ pathname: '/courses', search }, { replace: true, state: null })
+    setSelectionMode(false)
+    setSelectedNotebookIds(new Set())
+  }
   const [groups, setGroups] = useState<CourseNotes[]>([])
   const [notesLoading, setNotesLoading] = useState(true)
   const [query, setQuery] = useState('')
@@ -502,8 +509,8 @@ export function CourseLibraryPage() {
     <section className="course-notes-page page-enter" aria-label="按课程分组的笔记">
       <header className="course-notes-header">
         <div>
-          <h1>课程</h1>
-          <p>按课程整理笔记本，查找、打开和管理学习内容。</p>
+          <h1>课程与笔记</h1>
+          <p>{libraryView === 'courses' ? '按课程整理笔记、资料与学习内容。' : '集中查找和管理全部笔记。'}</p>
         </div>
       </header>
       {libraryError && <p className="course-notes-error" role="alert">{libraryError}</p>}
@@ -512,17 +519,21 @@ export function CourseLibraryPage() {
         {libraryNotice.showRecycle && <Link to="/recycle">前往回收站</Link>}
       </div>}
       <div className="course-notes-toolbar">
+        <div className="course-library-tabs" role="tablist" aria-label="课程与笔记视图">
+          <button type="button" role="tab" aria-selected={libraryView === 'courses'} className={libraryView === 'courses' ? 'is-active' : ''} onClick={() => changeLibraryView('courses')}>全部课程</button>
+          <button type="button" role="tab" aria-selected={libraryView === 'notes'} className={libraryView === 'notes' ? 'is-active' : ''} onClick={() => changeLibraryView('notes')}>全部笔记</button>
+        </div>
         <div className="course-notes-search">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="7.1" /><path d="m16 16 5 5" /></svg>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} type="search" aria-label="搜索笔记或课程" placeholder="搜索笔记或课程…" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} type="search" aria-label="搜索笔记或课程" placeholder={libraryView === 'courses' ? '搜索课程…' : '搜索笔记…'} />
           {query && <button type="button" className="course-notes-search-clear" aria-label="清空搜索" onClick={() => setQuery('')}>
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>}
         </div>
-        <div className="course-notes-view" role="group" aria-label="笔记显示方式">
+        {libraryView === 'notes' && <div className="course-notes-view" role="group" aria-label="笔记显示方式">
           <button type="button" className={viewMode === 'cover' ? 'is-active' : ''} aria-pressed={viewMode === 'cover'} onClick={() => setViewMode('cover')}>封面</button>
           <button type="button" className={viewMode === 'list' ? 'is-active' : ''} aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}>列表</button>
-        </div>
+        </div>}
         <div className="course-notes-create" ref={createAreaRef}>
           <button className={`course-notes-create-trigger course-notes-create-secondary${selectionMode ? ' is-active' : ''}`} type="button" aria-pressed={selectionMode} onClick={() => { setSelectionMode(value => !value); setSelectedNotebookIds(new Set()) }}>{selectionMode ? '退出批量管理' : '批量管理'}</button>
           {!selectionMode && <button type="button" className="course-notes-create-trigger" aria-expanded={createMenuOpen} onClick={() => setCreateMenuOpen(v => !v)}>＋ 新建 ▾</button>}
@@ -572,7 +583,7 @@ export function CourseLibraryPage() {
         <button type="button" className="course-bulk-delete" disabled={!selectedNotebookIds.size || bulkBusy || actionBusy} onClick={() => void runBulkAction('delete')}>{bulkBusy ? '处理中…' : '批量删除'}</button>
       </div>}
 
-      {coursesLoading || notesLoading ? (
+      {libraryView === 'courses' ? (coursesLoading ? (
         <div className="course-notes-loading" role="status" aria-label="正在读取课程笔记">
           <span className="course-notes-loading-title" />
           <div className="course-notes-loading-grid">{[0, 1, 2].map((item) => <span key={item} />)}</div>
@@ -645,7 +656,12 @@ export function CourseLibraryPage() {
             </section>
           ))}
         </div>
-      )}
+      )) : (notesLoading ? <div className="course-notes-loading" role="status">正在读取笔记…</div> : <div className={`course-notes-all-grid${viewMode === 'list' ? ' is-list-view' : ''}`}>
+        {[...visibleUnboundNotes.map(note => ({ ...note, course_id: null as null })), ...visibleGroups.flatMap(group => group.notes.map(note => ({ ...note, course_id: group.course.id })))].filter((note, index, all) => all.findIndex(item => item.id === note.id) === index).map(note => <article className="course-note-card-unbound" key={note.id}>
+          <NoteLink to={note.course_id ? `/courses/${note.course_id}/notebooks/${note.id}` : `/notebooks/unbound/${note.id}`} title={note.title}><NoteCover note={note} /><strong title={note.title}>{note.title}</strong></NoteLink>
+          <div className="course-note-card-footer"><time className="course-note-card-date" dateTime={note.updated_at}>{noteUpdatedLabel(note.updated_at)}</time></div>
+        </article>)}
+      </div>)}
       {bindNote && (
         <div className="course-notes-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !bindingNote) setBindNote(undefined) }}>
           <section className="course-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="course-notes-bind-title">

@@ -17,7 +17,7 @@ export type SidebarNavItem = {
 /** 主导航：数组顺序即侧边栏从上到下的展示顺序。 */
 export const primaryNavItems: SidebarNavItem[] = [
   { id: 'home', label: '首页', icon: '⌂' },
-  { id: 'courses', label: '课程', icon: '▦' },
+  { id: 'courses', label: '课程与笔记', icon: '▦' },
   { id: 'forest', label: '知识森林', icon: 'forest' },
   { id: 'assistant', label: 'AI 助教', icon: '✧' },
   { id: 'ai-canvas', label: 'AI 画布', icon: '◇' },

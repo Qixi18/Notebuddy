@@ -48,6 +48,18 @@ function mockNotes() {
     : [{ id: 'n3', course_id: 'physics', title: '波动光学' }])
 }
 
+test('课程与笔记页通过同一页面切换课程和笔记视图', async () => {
+  mockNotes()
+  renderPage()
+  await screen.findByRole('heading', { name: '数学分析' })
+  expect(screen.getByRole('tab', { name: '全部课程' }).getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(screen.getByRole('tab', { name: '全部笔记' }))
+  await screen.findByRole('link', { name: '打开笔记：导数' })
+  expect(screen.getByRole('tab', { name: '全部笔记' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.queryAllByRole('link', { name: '打开笔记：导数' })).toHaveLength(1)
+  expect(screen.getByRole('searchbox').getAttribute('placeholder')).toBe('搜索笔记…')
+})
+
 test('已有三本时仍能从搜索结果创建第四本笔记', async () => {
   listNotebooks.mockImplementation(async (courseId: string) => courseId === 'math'
     ? ['导数', '积分', '极限'].map((title, index) => ({ id: `n${index}`, course_id: 'math', title }))

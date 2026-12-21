@@ -44,9 +44,10 @@
 }
 .app-shell-home .home-tree-surface::before {
   --home-ground-rise: calc(clamp(40px, 8dvh, 64px) + 36px);
+  --home-scene-extension: clamp(80px, 7dvh, 120px);
   content: '';
   position: absolute;
-  inset: 0;
+  inset: 0 0 calc(-1 * var(--home-scene-extension));
   z-index: -1;
   pointer-events: none;
   background: url('/assets/forest/sage-meadow-background.png') center calc(100% - var(--home-ground-rise)) / cover no-repeat;
@@ -85,7 +86,7 @@
 }
 
 /* Primary actions have the same weight as the reference's "打开笔记" button. */
-.app-shell-home .home-garden-actions button,
+.app-shell-home .home-garden-actions button:where(:not(.home-relations-link)),
 .app-shell-forest .forest-header-actions .forest-action,
 .forest-dialog .forest-action {
   min-height: 38px;
@@ -99,7 +100,7 @@
   font-weight: 500;
   transition: background-color 150ms ease, box-shadow 150ms ease;
 }
-.app-shell-home .home-garden-actions button:hover:not(:disabled),
+.app-shell-home .home-garden-actions button:where(:not(.home-relations-link)):hover:not(:disabled),
 .app-shell-forest .forest-header-actions .forest-action:hover:not(:disabled),
 .forest-dialog .forest-action:hover:not(:disabled) { background: #365941; border-color: #365941; }
 .app-shell-home .home-garden-actions > a {
@@ -205,6 +206,9 @@
 }
 .app-shell-home .home-course-grid-triangle .home-course-details {
   translate: var(--home-tree-x, 0px) calc(var(--home-tree-y, 0px) - var(--home-triangle-depth) - var(--home-tree-clearance));
+}
+.app-shell-home .home-course-tree {
+  translate: var(--home-tree-x, 0px) calc(var(--home-tree-y, 0px) + clamp(8px, .9dvh, 14px));
 }
 .app-shell-home .home-course-card-header h2 {
   margin: -61px auto 0;

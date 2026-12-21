@@ -14,6 +14,12 @@
   gap: 22px;
   margin-bottom: 34px;
 }
+.course-library-tabs { display:flex; align-items:center; gap:4px; padding:4px; border:1px solid #e0dfd4; border-radius:12px; background:#fffefa; }
+.course-library-tabs button { min-height:38px; padding:0 13px; border:0; border-radius:9px; background:transparent; color:#657269; font:inherit; cursor:pointer; white-space:nowrap; }
+.course-library-tabs button.is-active { background:#e9eee2; color:#294b37; font-weight:600; }
+.course-notes-all-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr)); gap:18px; }
+.course-notes-all-grid.is-list-view { grid-template-columns:1fr; max-width:1100px; }
+.course-notes-all-grid .course-note-card-unbound { min-width:0; border:1px solid #e6e3d8; border-radius:15px; padding:9px 9px 6px; background:#fffefa; }
 
 .course-notes-header {
   display: flex;
@@ -634,6 +640,7 @@
 .course-note-create-card { min-height: 230px; border-color: #cbd3c2; border-radius: 15px; color: #4b6848; background: #faf9f2; transition: border-color 160ms ease, background 160ms ease, transform 160ms ease; }
 .course-note-create-card:hover { transform: translateY(-2px); border-color: #8ca184; background: #f3f4e9; }
 @media(max-width: 760px) {
+  .course-library-tabs { grid-column:1/-1; justify-self:start; }
   .course-notes-toolbar { grid-template-columns: minmax(0,1fr) auto; }
   .course-notes-search { grid-column: 1 / -1; }
   .course-notes-create { grid-column: 1 / -1; }

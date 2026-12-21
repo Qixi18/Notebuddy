@@ -74,6 +74,7 @@ class Course(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(nullable=True)
     notebook_order_revision: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
     last_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    notebook_links: Mapped[list[NotebookCourse]] = relationship(back_populates="course", cascade="all, delete-orphan")
     notebooks: Mapped[list[Notebook]] = relationship(passive_deletes=True)
     materials: Mapped[list[Material]] = relationship(back_populates="course", passive_deletes=True)
 
@@ -105,6 +106,26 @@ class Course(Base):
     )
 
 
+class NotebookCourse(Base):
+    """Course-specific placement and tree slot for a shared notebook."""
+
+    __tablename__ = "notebook_courses"
+    __table_args__ = (
+        UniqueConstraint("course_id", "tree_slot", name="uq_notebook_courses_course_slot"),
+        Index("uq_notebook_courses_default", "course_id", unique=True,
+              postgresql_where=text("is_default IS TRUE")),
+    )
+    notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), primary_key=True)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
+    tree_slot: Mapped[int] = mapped_column(nullable=False)
+    display_order: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+    order_revision: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+    is_default: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+    notebook: Mapped[Notebook] = relationship(back_populates="course_links")
+    course: Mapped[Course] = relationship(back_populates="notebook_links")
+
+
 class Notebook(Base):
     __tablename__ = "notebooks"
     __table_args__ = (
@@ -130,6 +151,7 @@ class Notebook(Base):
     next_note_slot: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now)
+    course_links: Mapped[list[NotebookCourse]] = relationship(back_populates="notebook", cascade="all, delete-orphan")
     reading_position: Mapped[NotebookReadingPosition | None] = relationship(cascade="all, delete-orphan")
     materials: Mapped[list[Material]] = relationship(back_populates="notebook", cascade="all, delete-orphan")
     attachments: Mapped[list[NotebookAttachment]] = relationship(back_populates="notebook", cascade="all, delete-orphan")
