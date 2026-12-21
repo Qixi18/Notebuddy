@@ -43,6 +43,21 @@ def put_unbound_document(notebook_id: str, payload: NotebookDocumentUpdate,
         db, notebook_id, payload, refresh_relations=False,
     )
 
+
+@router.get("/notebooks/{notebook_id}/document", response_model=NotebookDocumentRead)
+def get_document_by_id(notebook_id: str, db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id)
+    return get_notebook_document_service(db, notebook_id, allow_associated=True)
+
+
+@router.put("/notebooks/{notebook_id}/document", response_model=NotebookDocumentRead)
+def put_document_by_id(notebook_id: str, payload: NotebookDocumentUpdate,
+                       db: Session = Depends(get_db)):
+    _guard(db, notebook_id=notebook_id)
+    return save_notebook_document_payload(
+        db, notebook_id, payload, refresh_relations=True, allow_associated=True,
+    )
+
 @router.get("/courses/{course_id}/notebooks/{notebook_id}/document", response_model=NotebookDocumentRead)
 def get_notebook_document(course_id: str, notebook_id: str, db: Session = Depends(get_db)):
     _guard(db, notebook_id=notebook_id, course_id=course_id)

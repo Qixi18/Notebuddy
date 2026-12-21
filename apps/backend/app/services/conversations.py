@@ -21,6 +21,7 @@ from app.db.models import (
     MessageEvidence,
     Note,
     Notebook,
+    NotebookCourse,
     PageBlock,
     SourceRef,
     WebSource,
@@ -443,7 +444,7 @@ def resolve_legacy_note_target(db: Session, note_id: str, course_id: str) -> tup
     if len(distinct) != 1:
         return None, "旧笔记 ID 同时指向不同 Notebook，历史会话仅可阅读"
     notebook = next(iter(distinct.values()))
-    if notebook.deleted_at is not None or notebook.course_id != course_id:
+    if notebook.deleted_at is not None or db.get(NotebookCourse, (notebook.id, course_id)) is None:
         return None, "旧笔记目标已删除或不属于原课程，历史会话仅可阅读"
     return notebook, None
 

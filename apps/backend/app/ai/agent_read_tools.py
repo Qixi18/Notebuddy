@@ -16,6 +16,7 @@ from app.db.models import (
     DocumentPage,
     Material,
     Notebook,
+    NotebookCourse,
     NotebookBlockSource,
     NotebookSection,
 )
@@ -41,7 +42,9 @@ def load_notebook(db: Session, course_id: str, notebook_id: str) -> tuple[Notebo
     notebook = db.get(Notebook, notebook_id)
     if notebook is None or notebook.deleted_at is not None:
         return None, "笔记不存在"
-    if notebook.course_id != course_id:
+    if db.scalar(select(NotebookCourse.notebook_id).where(
+        NotebookCourse.notebook_id == notebook_id, NotebookCourse.course_id == course_id,
+    )) is None:
         return None, "该笔记不属于当前课程，已拒绝读取"
     return notebook, ""
 
@@ -78,7 +81,9 @@ def _search_course(
         if material is None or material.deleted_at is not None or material.notebook_id is None:
             return ToolOutcome("资料不属于当前课程", "指定的 material_id 不存在或已移除。")
         notebook = db.get(Notebook, material.notebook_id)
-        if notebook is None or notebook.course_id != course_id:
+        if notebook is None or db.scalar(select(NotebookCourse.notebook_id).where(
+            NotebookCourse.notebook_id == notebook.id, NotebookCourse.course_id == course_id,
+        )) is None:
             return ToolOutcome("资料不属于当前课程", "指定的 material_id 不属于当前课程，已拒绝检索。")
     chunks = rerank(query, retrieve(db, course_id=course_id, question=query,
                                     material_id=material_id, limit=6))
@@ -125,7 +130,8 @@ def _list_course_notebooks(db: Session, *, course_id: str) -> ToolOutcome:
     rows = db.execute(
         select(Notebook, func.count(NotebookSection.id))
         .outerjoin(NotebookSection, NotebookSection.notebook_id == Notebook.id)
-        .where(Notebook.course_id == course_id, Notebook.deleted_at.is_(None))
+        .join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
+        .where(NotebookCourse.course_id == course_id, Notebook.deleted_at.is_(None))
         .group_by(Notebook.id)
         .order_by(Notebook.display_order, Notebook.created_at)
     ).all()
@@ -177,7 +183,9 @@ def _get_source_coverage(db: Session, *, course_id: str, arguments: dict[str, An
     if material is None or material.deleted_at is not None or material.notebook_id is None:
         return ToolOutcome("资料不存在", "指定的 material_id 不存在或已移除。")
     notebook = db.get(Notebook, material.notebook_id)
-    if notebook is None or notebook.course_id != course_id:
+    if notebook is None or db.scalar(select(NotebookCourse.notebook_id).where(
+        NotebookCourse.notebook_id == notebook.id, NotebookCourse.course_id == course_id,
+    )) is None:
         return ToolOutcome("资料不属于当前课程", "指定的 material_id 不属于当前课程。")
     asset = db.get(Asset, material.asset_id) if material.asset_id else None
     run = current_run(db, asset.id) if asset is not None else None
@@ -270,7 +278,8 @@ def _list_course_materials(db: Session, *, course_id: str) -> ToolOutcome:
     rows = db.execute(
         select(Material, Notebook.title)
         .join(Notebook, Notebook.id == Material.notebook_id)
-        .where(Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
+        .join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
+        .where(NotebookCourse.course_id == course_id, Notebook.deleted_at.is_(None),
                Material.deleted_at.is_(None))
         .order_by(Material.chapter_order, Material.created_at)
     ).all()

@@ -16,9 +16,10 @@ const DRAFT_DELAY = 500
  * 用 ``null`` 而不是字符串 ``'unbound'`` 表达这个身份，避免伪课程 ID 继续在
  * 业务 API 里传播；``unbound`` 只作为本地草稿键命名空间使用（见 draftStore）。
  */
-export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
+export function useNotebookSave({ courseId, notebookId, direct = false, onDirtyChange }: {
   courseId: string | null | undefined
   notebookId: string | undefined
+  direct?: boolean
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const [state, setState] = useState<NotebookSaveState>('saved')
@@ -95,9 +96,11 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     setError(undefined)
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
     try {
-      const saved = courseId === null
-        ? await api.saveUnboundNotebookDocument(notebookId, contentRef.current, revisionRef.current)
-        : await api.saveNotebookDocument(courseId, notebookId, contentRef.current, revisionRef.current)
+      const saved = direct
+        ? await api.saveNotebookDocumentById(notebookId, contentRef.current, revisionRef.current)
+        : courseId === null
+          ? await api.saveUnboundNotebookDocument(notebookId, contentRef.current, revisionRef.current)
+          : await api.saveNotebookDocument(courseId, notebookId, contentRef.current, revisionRef.current)
       revisionRef.current = saved.revision
       savedSnapshotRef.current = snapshot
       failedRef.current = false
@@ -140,7 +143,7 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
     } finally {
       inFlightRef.current = false
     }
-  }, [courseId, draftOwnerId, notebookId, persistDraft, queueDraftOperation])
+  }, [courseId, direct, draftOwnerId, notebookId, persistDraft, queueDraftOperation])
   const saveNowRef = useRef(saveNow)
   saveNowRef.current = saveNow
 
@@ -211,14 +214,16 @@ export function useNotebookSave({ courseId, notebookId, onDirtyChange }: {
   const fetchServer = useCallback(async (): Promise<NotebookDocumentResponse | null> => {
     if (courseId === undefined || !notebookId) return null
     try {
-      return courseId === null
-        ? await api.getUnboundNotebookDocument(notebookId)
-        : await api.getNotebookDocument(courseId, notebookId)
+      return direct
+        ? await api.getNotebookDocumentById(notebookId)
+        : courseId === null
+          ? await api.getUnboundNotebookDocument(notebookId)
+          : await api.getNotebookDocument(courseId, notebookId)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '服务器版本读取失败')
       return null
     }
-  }, [courseId, notebookId])
+  }, [courseId, direct, notebookId])
 
   const applyServer = useCallback((document: NotebookDocumentResponse) => {
     reset(document.content, document.revision, document.updated_at)

@@ -11,6 +11,7 @@ from app.db.models import (
     Feedback,
     KnowledgeProposal,
     Notebook,
+    NotebookCourse,
     SourceRef,
 )
 from app.services.course_scope import material_course_id
@@ -22,7 +23,9 @@ def target_belongs_to_course(db: Session, *, course_id: str, target_type: str, t
         return bool(message and message.conversation.course_id == course_id)
     if target_type == "notebook":
         notebook = db.get(Notebook, target_id)
-        return bool(notebook and notebook.course_id == course_id)
+        return bool(notebook and db.scalar(select(NotebookCourse.notebook_id).where(
+            NotebookCourse.notebook_id == target_id, NotebookCourse.course_id == course_id,
+        )) is not None)
     if target_type == "note":
         # Legacy Note feedback is no longer supported as an editable target.
         return False

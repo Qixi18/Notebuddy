@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import KnowledgeChange, KnowledgeProposal, Notebook, NotebookSection
+from app.db.models import KnowledgeChange, KnowledgeProposal, Notebook, NotebookCourse, NotebookSection
 from app.knowledge.proposals import apply_proposal
 from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_course
@@ -14,7 +14,8 @@ def _sections(db: Session, course_id: str):
     require_course(db, course_id)
     return db.execute(select(NotebookSection, Notebook)
         .join(Notebook, Notebook.id == NotebookSection.notebook_id)
-        .where(Notebook.course_id == course_id, Notebook.deleted_at.is_(None))
+        .join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
+        .where(NotebookCourse.course_id == course_id, Notebook.deleted_at.is_(None))
         .order_by(Notebook.display_order, NotebookSection.order)).all()
 
 

@@ -18,6 +18,7 @@ from app.db.models import (
     Material,
     Notebook,
     NotebookAsset,
+    NotebookCourse,
 )
 from app.document_processing.ir import (
     BlockIR,
@@ -85,6 +86,9 @@ def make_notebook(
     )
     db.add(book)
     db.flush()
+    if course:
+        db.add(NotebookCourse(notebook_id=book.id, course_id=course.id, tree_slot=book.tree_slot, is_default=book.is_default))
+        db.flush()
     return book
 
 

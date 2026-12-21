@@ -27,6 +27,7 @@ from app.db.models import (
     Material,
     Notebook,
     NotebookAsset,
+    NotebookCourse,
     NotebookSection,
 )
 from app.retrieval.embedding import EmbeddingClient, EmbeddingError
@@ -182,7 +183,9 @@ def _retrieve_documents(
         )
     )
     if course_id:
-        query = query.where(Notebook.course_id == course_id)
+        query = query.join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id).where(
+            NotebookCourse.course_id == course_id,
+        )
     # 主体存在时先按归属裁剪候选：course_id 为空（global 范围）时**不得**扫全库。
     # 归属必须与 core.ownership.notebook_owner_id 一致：Notebook 自身 owner 优先，
     # 为空时才继承课程 owner。用 OR 会把「Notebook 属于 A、课程属于 B」的笔记同时
@@ -268,11 +271,14 @@ def _retrieve_notebooks(
         .join(Notebook, Notebook.id == NotebookSection.notebook_id)
         .where(
             Notebook.deleted_at.is_(None),
-            *([Notebook.course_id == course_id] if course_id else []),
             *([Notebook.id == notebook_id] if notebook_id else []),
         )
         .limit(NOTEBOOK_SECTION_LIMIT)
     )
+    if course_id:
+        query = query.join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id).where(
+            NotebookCourse.course_id == course_id,
+        )
     owner_id = _owner_id()
     if owner_id is not None:
         # Same effective-owner rule as ``core.ownership.notebook_owner_id``.

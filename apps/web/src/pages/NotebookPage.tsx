@@ -77,12 +77,13 @@ export function NotebookPage() {
  * 深链与选区、以及把三者的结果拼成页面。它不再直接编排模型调用或资料事务。
  */
 function NotebookPageBody() {
-  const { isUnbound, courseId, notebookId, api: notebookApi } = useNotebookIdentity()
+  const { isUnbound, isDirect, courseId, notebookId, api: notebookApi } = useNotebookIdentity()
   const navigate = useNavigate()
   const { pathname, state: navigationState } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const sceneReturn = navigationState?.sceneReturn
-  let back = { path: '/courses', title: '课程' }
+  let back = courseId ? { path: `/courses/${courseId}`, title: '课程详情' } : { path: '/courses?view=notes', title: '全部笔记' }
+  if (typeof sceneReturn === 'string' && /^\/courses\?/.test(sceneReturn)) back = { path: sceneReturn, title: '全部笔记' }
   if (sceneReturn === '/') back = { path: '/', title: '首页' }
   else if (typeof sceneReturn === 'string' && /^\/forest(?:\?|$)/.test(sceneReturn)) back = { path: sceneReturn, title: '森林' }
   const linkedSectionId = searchParams.get('section')
@@ -121,7 +122,7 @@ function NotebookPageBody() {
   const canvasRef = useRef<HTMLElement>(null)
 
   const doc = useNotebookDocument({
-    notebookId, courseId, notebookApi, editorRef, onNotice: setNotice,
+    notebookId, courseId, direct: isDirect, notebookApi, editorRef, onNotice: setNotice,
   })
   const resources = useNotebookResources({
     notebookId, courseId, isUnbound, loaded: doc.loaded, materials,
@@ -488,6 +489,7 @@ function NotebookPageBody() {
   useEffect(() => {
     if (loaded && editorReady && notebookId) {
       recordRecentNotebook(notebookId, courseId)
+      if (courseId) void api.visitCourse(courseId).catch(() => undefined)
       return trackReading()
     }
   }, [loaded, editorReady, notebookId, courseId])
@@ -674,7 +676,7 @@ function NotebookPageBody() {
               <Link className={`notebook-document-material${linkedAssetId && linkedAssetId === material.asset_id ? ' is-active' : ''}`}
                 to={courseId
                   ? `/courses/${courseId}/notebooks/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`
-                  : `/notebooks/unbound/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`} title={material.original_filename}>
+                  : `/notebooks/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`} title={material.original_filename}>
                 <span className="notebook-document-file-icon" aria-hidden="true">{fileTypeBadge(material.original_filename)}</span>
                 <span><strong>{material.original_filename}</strong><small className={`is-${material.status}`}>{material.status === 'completed' ? '已整理' : material.status === 'failed' ? `处理失败${material.document_warning ? ` · ${material.document_warning}` : ''}` : '正在整理'}</small></span>
               </Link>
@@ -702,7 +704,7 @@ function NotebookPageBody() {
                   className={`notebook-document-image-link${linkedAssetId === asset.id ? ' is-active' : ''}`}
                   to={courseId
                     ? `/courses/${courseId}/notebooks/${notebookId}?asset=${encodeURIComponent(asset.id)}`
-                    : `/notebooks/unbound/${notebookId}?asset=${encodeURIComponent(asset.id)}`}
+                    : `/notebooks/${notebookId}?asset=${encodeURIComponent(asset.id)}`}
                   title={`预览 ${asset.original_name}`}
                 >{asset.original_name}</Link>
                 <button type="button" disabled={Boolean(materialBusyId)}
@@ -838,7 +840,7 @@ function NotebookPageBody() {
         {!loaded ? <div className="notebook-document-loading" role="status">正在读取笔记正文…</div> : <article className="notebook-document-paper">
           <input className="notebook-document-title" value={title} onChange={(event) => { setTitle(event.target.value); setTitleError(undefined) }} onBlur={() => void renameTitle()} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} aria-label="笔记名称" maxLength={200} />
           <div className="notebook-document-meta">
-            <span>{isUnbound ? '未分类' : course?.name ?? '课程'} · {sourceMaterialCount} 份资料 · 约 {wordCount.toLocaleString('zh-CN')} 字</span>
+            <span>{isDirect ? '全部笔记' : isUnbound ? '未分类' : course?.name ?? '课程'} · {sourceMaterialCount} 份资料 · 约 {wordCount.toLocaleString('zh-CN')} 字</span>
             {lastEditedAt && <span title={serverDate(lastEditedAt).toLocaleString('zh-CN')}>最后编辑 {clock(lastEditedAt)}</span>}
           </div>
           {titleError && <p className="notebook-document-error" role="alert">{titleError}</p>}

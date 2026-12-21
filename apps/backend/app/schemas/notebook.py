@@ -55,6 +55,29 @@ class NotebookBindRequest(BaseModel):
     course_id: str = Field(min_length=1, max_length=36)
 
 
+class NotebookAssociationsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    course_ids: list[str] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_unique_courses(self):
+        if len(set(self.course_ids)) != len(self.course_ids):
+            raise ValueError("课程列表包含重复项目")
+        return self
+
+
+class NotebookCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+    course_ids: list[str] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_unique_courses(self):
+        if len(set(self.course_ids)) != len(self.course_ids):
+            raise ValueError("课程列表包含重复项目")
+        return self
+
+
 class NotebookTitleUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=200)
@@ -87,13 +110,17 @@ class NotebookMoveRequest(BaseModel):
 class NotebookBulkManageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     notebook_ids: list[str] = Field(min_length=1, max_length=500)
-    action: Literal["move", "delete"]
+    action: Literal["move", "associate", "remove", "delete"]
     course_id: str | None = Field(default=None, min_length=1, max_length=36)
 
     @model_validator(mode="after")
     def validate_target(self):
-        if self.action == "move" and self.course_id == "":
+        if self.action in {"move", "associate", "remove"} and self.course_id == "":
             raise ValueError("目标课程无效")
+        if self.action == "associate" and self.course_id is None:
+            raise ValueError("添加课程关联时必须指定课程")
+        if self.action == "remove" and self.course_id is None:
+            raise ValueError("移除课程关联时必须指定课程")
         if len(set(self.notebook_ids)) != len(self.notebook_ids):
             raise ValueError("笔记列表包含重复项目")
         return self

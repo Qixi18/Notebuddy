@@ -16,11 +16,11 @@ export const courseApi = {
   restoreDeletedNotebook: (notebookId: string, courseId: string | null) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}/restore`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId }),
   }),
-  createCourse: (name: string, description?: string) => request<Course>('/api/v1/courses', {
+  createCourse: (name: string, description?: string, iconKey: Course['icon_key'] = 'book', colorKey: Course['color_key'] = 'sage') => request<Course>('/api/v1/courses', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, description: description || null }),
+    body: JSON.stringify({ name, description: description || null, icon_key: iconKey, color_key: colorKey }),
   }),
-  renameCourse: (id: string, name: string) => request<Course>(`/api/v1/courses/${id}`, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+  renameCourse: (id: string, name: string, iconKey?: Course['icon_key'], colorKey?: Course['color_key']) => request<Course>(`/api/v1/courses/${id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, ...(iconKey ? { icon_key: iconKey } : {}), ...(colorKey ? { color_key: colorKey } : {}) }),
   }),
 }

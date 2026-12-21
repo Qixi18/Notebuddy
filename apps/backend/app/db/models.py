@@ -69,6 +69,8 @@ class Course(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon_key: Mapped[str] = mapped_column(String(40), default="book", server_default="book", nullable=False)
+    color_key: Mapped[str] = mapped_column(String(40), default="sage", server_default="sage", nullable=False)
     owner_id: Mapped[str] = mapped_column(ForeignKey("user_principals.id", ondelete="RESTRICT"), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -1527,19 +1529,35 @@ def default_notebook_id(connection, course_id: str) -> str:
     """Compatibility helper for explicit course UI actions only."""
     connection.execute(Course.__table__.update().where(Course.id == course_id).values(
         notebook_order_revision=Course.notebook_order_revision))
-    book_id = connection.scalar(select(Notebook.id).where(
-        Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
-    ).order_by(Notebook.is_default.desc(), Notebook.display_order, Notebook.id).limit(1))
+    book_id = connection.scalar(select(NotebookCourse.notebook_id).join(
+        Notebook, Notebook.id == NotebookCourse.notebook_id,
+    ).where(
+        NotebookCourse.course_id == course_id, NotebookCourse.is_default.is_(True),
+        Notebook.deleted_at.is_(None),
+    ).limit(1))
+    if book_id is None:
+        book_id = connection.scalar(select(Notebook.id).where(
+            Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
+        ).order_by(Notebook.is_default.desc(), Notebook.display_order, Notebook.id).limit(1))
     if book_id is None:
         course = connection.execute(select(Course.name, Course.notebook_order_revision).where(
             Course.id == course_id)).one()
         slot = connection.scalar(select(func.max(Notebook.tree_slot)).where(Notebook.course_id == course_id))
         book_id = new_id()
+        revision = course.notebook_order_revision + 1
+        connection.execute(Course.__table__.update().where(Course.id == course_id).values(
+            notebook_order_revision=revision,
+        ))
         connection.execute(Notebook.__table__.insert().values(
             id=book_id, course_id=course_id, title=f"{course.name}·课程笔记",
             is_default=True, tree_slot=0 if slot is None else slot + 1,
             display_order=0 if slot is None else slot + 1,
-            order_revision=course.notebook_order_revision))
+            order_revision=revision))
+        connection.execute(NotebookCourse.__table__.insert().values(
+            notebook_id=book_id, course_id=course_id, tree_slot=0 if slot is None else slot + 1,
+            display_order=0 if slot is None else slot + 1,
+            order_revision=revision, is_default=True,
+        ))
     return book_id
 
 

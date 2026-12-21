@@ -217,25 +217,28 @@ def ingest_document(
     allow_duplicate: bool = False, idempotency_key: str | None = None,
     notebook_id: str | None = None,
     upload_batch_id: str | None = None,
+    direct_course: bool = False,
 ) -> tuple[Material, ProcessingJob]:
     route = SOURCE_ROUTE
     max_bytes = source_upload_limit()
     extension = Path(filename).suffix.lower()
     if extension not in settings.allowed_extensions:
         raise UploadRejected("当前支持 PPTX、PDF 和 DOCX 文件", 415)
-    if notebook_id is None:
+    from app.services.course_scope import notebook_in_course
+    from app.services.resource_scopes import require_course, require_notebook
+
+    if notebook_id is None and not (direct_course and course_id and not upload_batch_id):
         raise UploadRejected("请明确选择要归属的笔记本；不会自动选择课程默认笔记", 422)
-    book = db.get(Notebook, notebook_id)
-    if book is None or book.deleted_at is not None:
-        raise UploadRejected("笔记本不存在", 404)
-    if course_id is not None:
-        course = db.get(Course, course_id)
-        if course is None or course.deleted_at is not None:
-            raise UploadRejected("课程不存在", 404)
-        if book.course_id != course_id:
+    book = require_notebook(db, notebook_id) if notebook_id else None
+    if course_id:
+        require_course(db, course_id)
+        if book and not notebook_in_course(db, book.id, course_id):
             raise UploadRejected("所选笔记不属于该课程", 409)
-    notebook_id = book.id
-    keys = [hashlib.sha256(f"{notebook_id}:{item}:{idempotency_key}".encode()).hexdigest()
+    scope = notebook_id or f"course:{course_id}"
+    placement = [Material.notebook_id == notebook_id]
+    if not book:
+        placement.append(Material.course_id == course_id)
+    keys = [hashlib.sha256(f"{scope}:{item}:{idempotency_key}".encode()).hexdigest()
             for item in (route, "standard")] if idempotency_key else []
     key = keys[0] if keys else None
     prior_upload = select(ProcessingJob).where(ProcessingJob.idempotency_key.in_(keys)).order_by(
@@ -244,7 +247,7 @@ def ingest_document(
     if keys:
         prior = db.scalar(prior_upload)
         if prior is not None:
-            if prior.material.notebook_id != notebook_id:
+            if prior.material.notebook_id != notebook_id or (not book and prior.material.course_id != course_id):
                 raise UploadRejected("重复请求不属于当前笔记", 409)
             return prior.material, prior
 
@@ -274,8 +277,13 @@ def ingest_document(
         owner_id, principal_version = principal_execution_snapshot(db, lock=True)
         # Recheck after locking the notebook row: concurrent retries may
         # both have passed the early lookup while streaming their files.
-        db.execute(update(Notebook).where(Notebook.id == notebook_id).values(
-            order_revision=Notebook.order_revision))
+        if book:
+            db.execute(update(Notebook).where(Notebook.id == notebook_id).values(
+                order_revision=Notebook.order_revision))
+        elif not db.scalar(select(Course.id).where(
+            Course.id == course_id, Course.deleted_at.is_(None), Course.owner_id == owner_id,
+        ).with_for_update()):
+            raise UploadRejected("课程不存在", 404)
         if keys:
             prior = db.scalar(prior_upload)
             if prior is not None:
@@ -283,16 +291,16 @@ def ingest_document(
                 db.commit()
                 return material, prior
         duplicate = db.scalar(select(Material).where(
-            Material.notebook_id == notebook_id, Material.content_hash == content_hash,
+            *placement, Material.content_hash == content_hash,
             Material.deleted_at.is_(None),
         ))
         if duplicate is not None and not allow_duplicate:
-            raise UploadRejected(f"该笔记已上传相同文件：{duplicate.lecture_title}。如需作为新讲次导入，请确认。", 409)
+            raise UploadRejected(f"已上传相同文件：{duplicate.lecture_title}。如需作为新讲次导入，请确认。", 409)
         assert_storage_quota(db, owner_id, size)
         material_id = new_id()
         # Serialize chapter allocation with reorders and other uploads.
-        bump_order_revision(db, book.course_id, notebook_id)
-        last_order = db.scalar(select(func.max(Material.chapter_order)).where(Material.notebook_id == notebook_id))
+        bump_order_revision(db, book.course_id if book else course_id, notebook_id)
+        last_order = db.scalar(select(func.max(Material.chapter_order)).where(*placement))
         destination = settings.originals_dir / f"{material_id}{extension}"
         staging_path = settings.data_dir / "staging" / f"{material_id}.upload"
         os.replace(temporary, staging_path)
@@ -309,7 +317,7 @@ def ingest_document(
             processing_route=route, processing_config_json=json.dumps(provider_snapshot(for_source=True)),
         )
         material = Material(
-            id=material_id, asset_id=material_id, course_id=None, notebook_id=notebook_id,
+            id=material_id, asset_id=material_id, course_id=None if book else course_id, notebook_id=notebook_id,
             lecture_title=lecture_title.strip()[:200] or filename[:200],
             topic_title=topic_title.strip()[:200] or None,
             original_filename=Path(filename).name[:255], stored_filename=destination.name,
@@ -322,12 +330,10 @@ def ingest_document(
             material_id=material_id, kind="parse_material", idempotency_key=key,
             owner_id=owner_id, principal_version=principal_version,
         )
-        db.add_all([
-            asset,
-            NotebookAsset(notebook_id=notebook_id, asset_id=material_id,
-                          role="source_material", is_owner=True, created_at=created_at),
-            material, job,
-        ])
+        db.add_all([asset, material, job])
+        if book:
+            db.add(NotebookAsset(notebook_id=book.id, asset_id=material_id,
+                                 role="source_material", is_owner=True, created_at=created_at))
         db.commit()
         committed = True
         try:

@@ -27,7 +27,10 @@ from app.services.resource_scopes import require_notebook
 
 def list_unbound_notebooks(db: Session) -> list[Notebook]:
     return list(db.scalars(select(Notebook).where(
-        Notebook.course_id.is_(None), Notebook.deleted_at.is_(None), ~select(NotebookCourse.notebook_id).where(NotebookCourse.notebook_id == Notebook.id).exists(),
+        Notebook.deleted_at.is_(None),
+        ~select(NotebookCourse.notebook_id).join(Course, Course.id == NotebookCourse.course_id).where(
+            NotebookCourse.notebook_id == Notebook.id, Course.deleted_at.is_(None),
+        ).exists(),
     ).order_by(Notebook.created_at.desc(), Notebook.id)).all())
 
 
@@ -38,6 +41,10 @@ def get_course_notebooks(db: Session, course_id: str) -> list[Notebook]:
 
 def get_unbound_notebook(db: Session, notebook_id: str) -> Notebook:
     return require_notebook(db, notebook_id, unbound=True)
+
+
+def get_notebook_by_id(db: Session, notebook_id: str) -> Notebook:
+    return require_notebook(db, notebook_id)
 
 
 def list_deleted_notebooks(db: Session) -> list[Notebook]:
@@ -82,7 +89,10 @@ def permanently_delete_notebook_service(db: Session, notebook_id: str) -> None:
         raise ApplicationError(409, str(exc)) from exc
 
 
-def create_unbound_notebook(db: Session, title: str, owner_id: str | None = None) -> Notebook:
+def create_unbound_notebook(
+    db: Session, title: str, owner_id: str | None = None,
+    course_ids: list[str] | None = None,
+) -> Notebook:
     verified_owner, _ = principal_execution_snapshot(db)
     if verified_owner is not None:
         owner_id = verified_owner
@@ -91,16 +101,40 @@ def create_unbound_notebook(db: Session, title: str, owner_id: str | None = None
         raise ApplicationError(422, "笔记名称不能为空")
     book = Notebook(course_id=None, title=normalized, tree_slot=0, is_default=False, owner_id=owner_id)
     db.add(book)
+    db.flush()
+    for course_id in course_ids or []:
+        course = _active_course(db, course_id)
+        _require_same_owner(db, book, course)
+        slot, active_count = _reserve_course_notebook_slots(db, course_id)
+        revision = course.notebook_order_revision + 1
+        db.execute(update(Course).where(Course.id == course_id).values(
+            notebook_order_revision=revision,
+        ))
+        db.add(NotebookCourse(
+            notebook_id=book.id, course_id=course_id, tree_slot=slot,
+            display_order=slot, order_revision=revision,
+            is_default=active_count == 0,
+        ))
+        if book.course_id is None:
+            book.course_id = course_id
+            book.tree_slot = book.display_order = slot
+            book.order_revision = revision
+            book.is_default = active_count == 0
+        from app.forest.notebook_relations import enqueue_notebook_relations
+        enqueue_notebook_relations(db, course_id, notebook_id=book.id)
     db.commit()
     db.refresh(book)
     return book
 
 
-def rename_notebook(db: Session, notebook_id: str, title: str, *, course_id: str | None = None) -> Notebook:
+def rename_notebook(
+    db: Session, notebook_id: str, title: str, *, course_id: str | None = None,
+    allow_associated: bool = False,
+) -> Notebook:
     book = db.get(Notebook, notebook_id)
     if (book is None or book.deleted_at is not None
-            or (course_id is None and book.course_id is not None)
-            or (course_id is not None and book.course_id != course_id)):
+            or (course_id is None and not allow_associated and book.course_id is not None)
+            or (course_id is not None and db.get(NotebookCourse, (notebook_id, course_id)) is None)):
         raise ApplicationError(404, "笔记不存在")
     if course_id is not None:
         _active_course(db, course_id)
@@ -145,7 +179,7 @@ def _reserve_course_notebook_slots(db: Session, course_id: str) -> tuple[int, in
 
 
 def _ensure_course_default(db: Session, course_id: str, excluding_ids: list[str] | None = None) -> None:
-    has_default = db.scalar(select(NotebookCourse.notebook_id).where(
+    has_default = db.scalar(select(NotebookCourse.notebook_id).join(Notebook, Notebook.id == NotebookCourse.notebook_id).where(
         NotebookCourse.course_id == course_id,
         Notebook.deleted_at.is_(None),
         NotebookCourse.is_default.is_(True),
@@ -195,34 +229,159 @@ def bind_notebook(db: Session, notebook_id: str, course_id: str) -> Notebook:
     return book
 
 
+def associate_notebook(db: Session, notebook_id: str, course_id: str) -> Notebook:
+    """Add a course placement while preserving the notebook's other placements."""
+    course = _active_course(db, course_id)
+    book = db.get(Notebook, notebook_id)
+    if book is None or book.deleted_at is not None:
+        raise ApplicationError(404, "笔记不存在")
+    _require_same_owner(db, book, course)
+    if db.get(NotebookCourse, (notebook_id, course_id)) is not None:
+        raise ApplicationError(409, "笔记已经属于该课程")
+    slot, active_count = _reserve_course_notebook_slots(db, course_id)
+    revision = course.notebook_order_revision + 1
+    db.execute(update(Course).where(Course.id == course_id).values(notebook_order_revision=revision))
+    db.add(NotebookCourse(notebook_id=notebook_id, course_id=course_id, tree_slot=slot,
+                          display_order=slot, order_revision=revision, is_default=active_count == 0))
+    if book.course_id is None:
+        book.course_id, book.tree_slot = course_id, slot
+        book.display_order, book.order_revision = slot, revision
+        book.is_default = active_count == 0
+    db.flush()
+    from app.forest.notebook_relations import enqueue_notebook_relations
+    enqueue_notebook_relations(db, course_id, notebook_id=notebook_id)
+    db.commit()
+    db.refresh(book)
+    return book
+
+
 def unbind_notebook(db: Session, notebook_id: str) -> Notebook:
     book = db.get(Notebook, notebook_id)
     if book is None or book.deleted_at is not None:
         raise ApplicationError(404, "笔记不存在")
-    link = db.get(NotebookCourse, (notebook_id, book.course_id)) if book.course_id else None
-    if book.course_id is None or link is None:
-        return book
-    _active_course(db, book.course_id)
-    old_course_id = book.course_id
-    db.execute(update(Course).where(Course.id == old_course_id).values(
-        notebook_order_revision=Course.notebook_order_revision + 1,
-    ))
+    return _legacy_move(db, book, None)
+
+
+def _legacy_move(db: Session, book: Notebook, course_id: str | None, *, commit: bool = True) -> Notebook:
+    if len(_active_links(db, book.id)) > 1:
+        raise ApplicationError(409, "此笔记关联多门课程，请使用管理课程标签")
+    return set_notebook_associations(db, book.id, [course_id] if course_id else [], commit=commit)
+
+
+def _active_links(db: Session, notebook_id: str):
+    return db.scalars(select(NotebookCourse).join(Course, Course.id == NotebookCourse.course_id).where(
+        Course.deleted_at.is_(None), NotebookCourse.notebook_id == notebook_id,
+    )).all()
+
+
+def remove_notebook_association(db: Session, notebook_id: str, course_id: str) -> Notebook:
+    """Remove one course placement and retain the notebook and remaining placements."""
+    course = _active_course(db, course_id)
+    book = db.get(Notebook, notebook_id)
+    if book is None or book.deleted_at is not None:
+        raise ApplicationError(404, "笔记不存在")
+    _require_same_owner(db, book, course)
+    link = db.get(NotebookCourse, (notebook_id, course_id))
+    if link is None:
+        raise ApplicationError(404, "笔记不属于该课程")
     db.delete(link)
-    remaining = db.scalars(select(NotebookCourse).where(NotebookCourse.notebook_id == notebook_id)).all()
-    if not remaining:
-        book.course_id = None
-        book.tree_slot = 0
-        book.display_order = 0
-        book.order_revision = 0
-        book.is_default = False
+    db.flush()
+    if book.course_id == course_id:
+        remaining = db.scalar(
+            select(NotebookCourse).join(Course, Course.id == NotebookCourse.course_id)
+            .where(NotebookCourse.notebook_id == notebook_id, Course.deleted_at.is_(None))
+            .order_by(NotebookCourse.display_order, NotebookCourse.course_id).limit(1)
+        )
+        if remaining is None:
+            book.course_id = None
+            book.tree_slot = book.display_order = book.order_revision = 0
+            book.is_default = False
+        else:
+            book.course_id = remaining.course_id
+            book.tree_slot = remaining.tree_slot
+            book.display_order = remaining.display_order
+            book.order_revision = remaining.order_revision
+            book.is_default = remaining.is_default
+        db.execute(update(NotebookSection).where(
+            NotebookSection.notebook_id == notebook_id,
+        ).values(course_id=book.course_id))
     db.flush()
     if link.is_default:
-        _ensure_course_default(db, old_course_id)
+        _ensure_course_default(db, course_id)
+    db.execute(update(Course).where(Course.id == course_id).values(
+        notebook_order_revision=Course.notebook_order_revision + 1,
+    ))
     from app.forest.notebook_relations import enqueue_notebook_relations
-
-    enqueue_notebook_relations(db, old_course_id)
+    enqueue_notebook_relations(db, course_id)
     db.commit()
     db.refresh(book)
+    return book
+
+
+def set_notebook_associations(db: Session, notebook_id: str, course_ids: list[str], *, commit: bool = True) -> Notebook:
+    """Atomically replace one notebook's complete course-label set."""
+    book = db.get(Notebook, notebook_id)
+    if book is None or book.deleted_at is not None:
+        raise ApplicationError(404, "笔记不存在")
+    target_courses = {course_id: _active_course(db, course_id) for course_id in course_ids}
+    for course in target_courses.values():
+        _require_same_owner(db, book, course)
+    old_links = _active_links(db, notebook_id)
+    old_by_id = {link.course_id: link for link in old_links}
+    additions = [course for course_id, course in target_courses.items() if course_id not in old_by_id]
+    removals = [link for course_id, link in old_by_id.items() if course_id not in target_courses]
+    if not additions and not removals:
+        return book
+    changed_ids = {course.id for course in additions} | {link.course_id for link in removals}
+    for course_id in sorted(changed_ids):
+        db.execute(update(Course).where(Course.id == course_id).values(
+            notebook_order_revision=Course.notebook_order_revision + 1,
+        ))
+    for link in removals:
+        db.delete(link)
+    db.flush()
+    new_links: dict[str, NotebookCourse] = {course_id: link for course_id, link in old_by_id.items()
+                                              if course_id in target_courses}
+    for course_id, course in target_courses.items():
+        if course_id in old_by_id:
+            continue
+        slot, active_count = _reserve_course_notebook_slots(db, course_id)
+        revision = db.scalar(select(Course.notebook_order_revision).where(Course.id == course_id)) or 0
+        link = NotebookCourse(
+            notebook_id=notebook_id, course_id=course_id, tree_slot=slot,
+            display_order=slot, order_revision=revision,
+            is_default=active_count == 0,
+        )
+        db.add(link)
+        new_links[course_id] = link
+    db.flush()
+    primary_id = book.course_id if book.course_id in new_links else next(iter(target_courses), None)
+    primary = new_links.get(primary_id) if primary_id else None
+    if primary is None:
+        book.owner_id = notebook_owner_id(db, book)
+        book.course_id = None
+        book.tree_slot = book.display_order = book.order_revision = 0
+        book.is_default = False
+    else:
+        book.course_id = primary.course_id
+        book.tree_slot = primary.tree_slot
+        book.display_order = primary.display_order
+        book.order_revision = primary.order_revision
+        book.is_default = primary.is_default
+    db.execute(update(NotebookSection).where(
+        NotebookSection.notebook_id == notebook_id,
+    ).values(course_id=book.course_id))
+    db.flush()
+    for link in removals:
+        if link.is_default:
+            _ensure_course_default(db, link.course_id)
+    from app.forest.notebook_relations import enqueue_notebook_relations
+    for course_id in sorted(changed_ids):
+        enqueue_notebook_relations(db, course_id)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(book)
     return book
 
 
@@ -235,45 +394,26 @@ def create_course_notebook(
     normalized = title.strip()
     if not normalized:
         raise ApplicationError(422, "笔记本名称不能为空")
+    course = _active_course(db, course_id)
     slot, active_count = _reserve_course_notebook_slots(db, course_id)
+    revision = course.notebook_order_revision + 1
+    db.execute(update(Course).where(Course.id == course_id).values(notebook_order_revision=revision))
     book = Notebook(course_id=course_id, title=normalized, tree_slot=slot,
-                    display_order=slot, is_default=active_count == 0, owner_id=owner_id)
+                    display_order=slot, order_revision=revision,
+                    is_default=active_count == 0, owner_id=owner_id)
     db.add(book)
+    db.flush()
+    db.add(NotebookCourse(
+        notebook_id=book.id, course_id=course_id, tree_slot=slot,
+        display_order=slot, order_revision=revision, is_default=active_count == 0,
+    ))
     db.commit()
     db.refresh(book)
     return book
 
 
 def move_notebook(db: Session, notebook_id: str, course_id: str) -> Notebook:
-    course = _active_course(db, course_id)
-    book = db.get(Notebook, notebook_id)
-    if book is None or book.deleted_at is not None:
-        raise ApplicationError(404, "笔记不存在")
-    _require_same_owner(db, book, course)
-    if book.course_id is not None:
-        _active_course(db, book.course_id)
-    old_course_id = book.course_id
-    if db.get(NotebookCourse, (notebook_id, course_id)) is not None:
-        raise ApplicationError(409, "笔记已经属于该课程")
-    if old_course_id is not None:
-        unbind_notebook(db, notebook_id)
-        book = db.get(Notebook, notebook_id)
-    slot, active_count = _reserve_course_notebook_slots(db, course.id)
-    db.execute(update(Course).where(Course.id == course.id).values(notebook_order_revision=Course.notebook_order_revision + 1))
-    book.course_id = course.id
-    book.tree_slot = slot
-    book.display_order = book.tree_slot
-    book.order_revision = course.notebook_order_revision + 1
-    book.is_default = active_count == 0
-    db.add(NotebookCourse(notebook_id=notebook_id, course_id=course_id, tree_slot=slot, display_order=slot, order_revision=course.notebook_order_revision + 1, is_default=active_count == 0))
-    db.flush()
-    from app.forest.notebook_relations import enqueue_notebook_relations
-
-    for affected_course_id in {old_course_id, course.id} - {None}:
-        enqueue_notebook_relations(db, affected_course_id)
-    db.commit()
-    db.refresh(book)
-    return book
+    return _legacy_move(db, require_notebook(db, notebook_id), course_id)
 
 
 def restore_deleted_notebook(db: Session, notebook_id: str, course_id: str | None) -> Notebook:
@@ -282,33 +422,49 @@ def restore_deleted_notebook(db: Session, notebook_id: str, course_id: str | Non
         raise ApplicationError(404, "待恢复笔记不存在")
     course = _active_course(db, course_id) if course_id is not None else None
     _require_same_owner(db, book, course)
-    if course is None:
+    book.deleted_at = None
+    links = db.scalars(select(NotebookCourse).where(NotebookCourse.notebook_id == notebook_id)).all()
+    active_course_ids = {
+        link.course_id for link in links
+        if (linked_course := db.get(Course, link.course_id)) is not None and linked_course.deleted_at is None
+    }
+    if course is not None and course.id not in active_course_ids:
+        slot, active_count = _reserve_course_notebook_slots(db, course.id)
+        revision = course.notebook_order_revision + 1
+        db.execute(update(Course).where(Course.id == course.id).values(notebook_order_revision=revision))
+        link = NotebookCourse(
+            notebook_id=notebook_id, course_id=course.id, tree_slot=slot,
+            display_order=slot, order_revision=revision, is_default=active_count == 0,
+        )
+        db.add(link)
+        links.append(link)
+        active_course_ids.add(course.id)
+    if course is None and not active_course_ids:
+        # The user chose an unclassified restore. Drop stale placements into
+        # deleted courses so restoring those courses later cannot reclassify it.
+        for link in links:
+            db.delete(link)
+        links = []
+    active_links = [link for link in links if link.course_id in active_course_ids]
+    primary = next((link for link in active_links if link.course_id == course_id), None)
+    if primary is None and book.course_id in active_course_ids:
+        primary = next((link for link in active_links if link.course_id == book.course_id), None)
+    if primary is None and active_links:
+        primary = sorted(active_links, key=lambda link: (link.display_order, link.course_id))[0]
+    if primary is None:
         book.owner_id = notebook_owner_id(db, book)
         book.course_id = None
-        book.tree_slot = 0
-        book.display_order = 0
-        book.order_revision = 0
+        book.tree_slot = book.display_order = book.order_revision = 0
         book.is_default = False
-        book.deleted_at = None
-        db.execute(update(NotebookSection).where(
-            NotebookSection.notebook_id == notebook_id,
-        ).values(course_id=None))
-        db.commit()
-        db.refresh(book)
-        return book
-    slot, active_count = _reserve_course_notebook_slots(db, course.id)
-    book.course_id = course.id
-    book.tree_slot = slot
-    book.display_order = book.tree_slot
-    book.order_revision = course.notebook_order_revision + 1
-    book.is_default = active_count == 0
-    book.deleted_at = None
+    else:
+        book.course_id = primary.course_id
+        book.tree_slot = primary.tree_slot
+        book.display_order = primary.display_order
+        book.order_revision = primary.order_revision
+        book.is_default = primary.is_default
     db.execute(update(NotebookSection).where(
         NotebookSection.notebook_id == notebook_id,
-    ).values(course_id=course.id))
-    db.execute(update(Course).where(Course.id == course.id).values(
-        notebook_order_revision=Course.notebook_order_revision + 1,
-    ))
+    ).values(course_id=book.course_id))
     db.commit()
     db.refresh(book)
     return book
@@ -350,9 +506,14 @@ def bulk_manage_notebooks(
         for book in books:
             book.deleted_at = deleted_at
             book.is_default = False
+        db.execute(update(NotebookCourse).where(
+            NotebookCourse.notebook_id.in_(notebook_ids),
+        ).values(is_default=False))
         # Clear the partial unique default index before promoting replacements.
         db.flush()
-        changed_courses = {book.course_id for book in books if book.course_id}
+        changed_courses = set(db.scalars(select(NotebookCourse.course_id).where(
+            NotebookCourse.notebook_id.in_(notebook_ids),
+        )).all())
         for changed_course_id in changed_courses:
             _ensure_course_default(db, changed_course_id, notebook_ids)
             db.execute(update(Course).where(Course.id == changed_course_id).values(
@@ -361,47 +522,86 @@ def bulk_manage_notebooks(
         db.commit()
         return {"action": "delete", "affected": len(books)}
 
-    target = _active_course(db, course_id) if course_id else None
-    for book in books:
-        _require_same_owner(db, book, target)
-    target_id = target.id if target else None
-    moving = [book for book in books if book.course_id != target_id]
-    if not moving:
-        return {"action": "move", "affected": 0}
+    if action == "associate":
+        if not course_id:
+            raise ApplicationError(422, "请选择目标课程")
+        target = _active_course(db, course_id)
+        for book in books:
+            _require_same_owner(db, book, target)
+        additions = [book for book in books if db.get(NotebookCourse, (book.id, target.id)) is None]
+        if not additions:
+            return {"action": "associate", "affected": 0}
+        first_slot, active_count = _reserve_course_notebook_slots(db, target.id)
+        revision = target.notebook_order_revision + 1
+        db.execute(update(Course).where(Course.id == target.id).values(notebook_order_revision=revision))
+        from app.forest.notebook_relations import enqueue_notebook_relations
+        for offset, book in enumerate(additions):
+            slot = first_slot + offset
+            db.add(NotebookCourse(
+                notebook_id=book.id, course_id=target.id, tree_slot=slot,
+                display_order=slot, order_revision=revision,
+                is_default=active_count == 0 and offset == 0,
+            ))
+            if book.course_id is None:
+                book.course_id, book.tree_slot = target.id, slot
+                book.display_order, book.order_revision = slot, revision
+                book.is_default = active_count == 0 and offset == 0
+            enqueue_notebook_relations(db, target.id, notebook_id=book.id)
+        db.commit()
+        return {"action": "associate", "affected": len(additions)}
 
-    first_slot, target_count = _reserve_course_notebook_slots(db, target_id) if target_id else (0, 0)
-    source_courses = {book.course_id for book in moving if book.course_id}
-    defaults_leaving = {book.course_id for book in moving if book.course_id and book.is_default}
-    for changed_course_id in source_courses | ({target_id} if target_id else set()):
-        db.execute(update(Course).where(Course.id == changed_course_id).values(
+    if action == "remove":
+        if not course_id:
+            raise ApplicationError(422, "请选择要移除的课程")
+        target = _active_course(db, course_id)
+        for book in books:
+            _require_same_owner(db, book, target)
+        links = [db.get(NotebookCourse, (book.id, target.id)) for book in books]
+        changed = [(book, link) for book, link in zip(books, links, strict=True) if link is not None]
+        if not changed:
+            return {"action": "remove", "affected": 0}
+        db.execute(update(Course).where(Course.id == target.id).values(
             notebook_order_revision=Course.notebook_order_revision + 1,
         ))
-
-    next_slot = first_slot
-    for book in moving:
-        if target_id is None:
-            book.owner_id = notebook_owner_id(db, book)
-        book.course_id = target_id
-        book.tree_slot = next_slot if target_id else 0
-        book.display_order = next_slot if target_id else 0
-        book.order_revision = (target.notebook_order_revision + 1) if target else 0
-        book.is_default = bool(target_id and target_count == 0 and next_slot == first_slot)
-        if target_id:
-            next_slot += 1
-        db.execute(
-            NotebookSection.__table__.update().where(
+        removed_ids = {book.id for book, _link in changed}
+        default_removed = any(link.is_default for _book, link in changed)
+        for _book, link in changed:
+            db.delete(link)
+        db.flush()
+        for book, _link in changed:
+            remaining = db.scalars(select(NotebookCourse).join(
+                Course, Course.id == NotebookCourse.course_id,
+            ).where(NotebookCourse.notebook_id == book.id, Course.deleted_at.is_(None))
+              .order_by(NotebookCourse.display_order, NotebookCourse.course_id)).all()
+            primary = next((link for link in remaining if link.course_id == book.course_id),
+                           remaining[0] if remaining else None)
+            if primary is None:
+                book.owner_id = notebook_owner_id(db, book)
+                book.course_id = None
+                book.tree_slot = book.display_order = book.order_revision = 0
+                book.is_default = False
+            else:
+                book.course_id = primary.course_id
+                book.tree_slot = primary.tree_slot
+                book.display_order = primary.display_order
+                book.order_revision = primary.order_revision
+                book.is_default = primary.is_default
+            db.execute(update(NotebookSection).where(
                 NotebookSection.notebook_id == book.id,
-            ).values(course_id=target_id)
-        )
+            ).values(course_id=book.course_id))
+        if default_removed:
+            _ensure_course_default(db, target.id, list(removed_ids))
+        from app.forest.notebook_relations import enqueue_notebook_relations
+        for book_id in removed_ids:
+            enqueue_notebook_relations(db, target.id, notebook_id=book_id)
+        db.commit()
+        return {"action": "remove", "affected": len(changed)}
 
-    # Move default owners out of their source course before promoting replacements.
-    db.flush()
-    for changed_course_id in defaults_leaving - ({target_id} if target_id else set()):
-        _ensure_course_default(db, changed_course_id, notebook_ids)
-    from app.forest.notebook_relations import enqueue_notebook_relations
-
-    for affected_course_id in source_courses | ({target_id} if target_id else set()):
-        enqueue_notebook_relations(db, affected_course_id)
+    if action != "move":
+        raise ApplicationError(422, "未知批量操作")
+    moving = [book for book in books if book.course_id != course_id]
+    for book in moving:
+        _legacy_move(db, book, course_id, commit=False)
     db.commit()
     return {"action": "move", "affected": len(moving)}
 
@@ -417,19 +617,26 @@ def delete_unbound_notebook(db: Session, notebook_id: str) -> None:
 
 
 def delete_course_notebook(db: Session, course_id: str, notebook_id: str) -> None:
-    book = db.scalar(select(Notebook).where(
-        Notebook.id == notebook_id, Notebook.course_id == course_id,
-    ))
+    book = db.scalar(select(Notebook).join(
+        NotebookCourse, NotebookCourse.notebook_id == Notebook.id,
+    ).where(Notebook.id == notebook_id, NotebookCourse.course_id == course_id))
     if book is None or book.deleted_at is not None:
         raise ApplicationError(404, "笔记不存在")
     _active_course(db, course_id)
     ensure_notebook_has_no_active_jobs(db, [notebook_id])
     book.deleted_at = datetime.now(UTC)
     book.is_default = False
+    db.execute(update(NotebookCourse).where(
+        NotebookCourse.notebook_id == notebook_id,
+    ).values(is_default=False))
     # Free the partial unique index before promoting the replacement.
     db.flush()
-    _ensure_course_default(db, course_id, [notebook_id])
-    db.execute(update(Course).where(Course.id == course_id).values(
-        notebook_order_revision=Course.notebook_order_revision + 1,
-    ))
+    associated_course_ids = set(db.scalars(select(NotebookCourse.course_id).where(
+        NotebookCourse.notebook_id == notebook_id,
+    )).all())
+    for associated_course_id in associated_course_ids:
+        _ensure_course_default(db, associated_course_id, [notebook_id])
+        db.execute(update(Course).where(Course.id == associated_course_id).values(
+            notebook_order_revision=Course.notebook_order_revision + 1,
+        ))
     db.commit()

@@ -9,6 +9,7 @@ from app.db.models import (
     Material,
     Notebook,
     NotebookAsset,
+    NotebookCourse,
     NotebookGenerationInput,
     NotebookGenerationJob,
     NotebookSection,
@@ -23,10 +24,17 @@ from app.schemas.notebook import (
 
 
 def default_notebook(db: Session, course: Course, *, create: bool = True) -> Notebook | None:
-    book = db.scalar(select(Notebook).where(
-        Notebook.course_id == course.id, Notebook.is_default.is_(True),
+    book = db.scalar(select(Notebook).join(
+        NotebookCourse, NotebookCourse.notebook_id == Notebook.id,
+    ).where(
+        NotebookCourse.course_id == course.id, NotebookCourse.is_default.is_(True),
         Notebook.deleted_at.is_(None),
     ))
+    if book is None:
+        book = db.scalar(select(Notebook).where(
+            Notebook.course_id == course.id, Notebook.is_default.is_(True),
+            Notebook.deleted_at.is_(None),
+        ))
     if book is None and create:
         # This helper is reserved for course-scoped navigation compatibility;
         # uploads and Note/Notebook creation require an explicit notebook_id.
@@ -159,7 +167,7 @@ def notebook_outline(db: Session, course: Course, book: Notebook | None = None) 
             current.sections.append(section)
     return NotebookRead(
         id=book.id,
-        course_id=book.course_id or course.id,
+        course_id=course.id,
         title=book.title,
         tree_slot=book.tree_slot,
         order_revision=book.order_revision,

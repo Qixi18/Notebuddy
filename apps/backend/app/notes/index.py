@@ -16,7 +16,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.db.model_utils import new_id
-from app.db.models import Notebook, NotebookSection, utc_now
+from app.db.models import Notebook, NotebookCourse, NotebookSection, utc_now
 from app.notes.document import INLINE_MATH_RE, MAX_LATEX
 
 _PREVIEW_CHARS = 300
@@ -172,7 +172,9 @@ def search_sections(
         | (NotebookSection.text.icontains(term, autoescape=True)),
     )
     if course_id:
-        query = query.where(NotebookSection.course_id == course_id)
+        query = query.join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id).where(
+            NotebookCourse.course_id == course_id,
+        )
     return list(db.scalars(query.order_by(NotebookSection.notebook_id, NotebookSection.order)
                             .limit(limit)).all())
 

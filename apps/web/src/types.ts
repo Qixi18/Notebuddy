@@ -1,6 +1,8 @@
 export type Course = {
   id: string
   name: string
+  icon_key?: 'book' | 'tree' | 'network' | 'curve' | 'chip' | 'graph'
+  color_key?: 'sage' | 'sand' | 'sky' | 'lavender'
   description: string | null
   created_at: string
   deleted_at?: string | null

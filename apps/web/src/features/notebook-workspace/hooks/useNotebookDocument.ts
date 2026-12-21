@@ -49,10 +49,11 @@ type NotebookDocumentApi = ReturnType<typeof import('../adapters/notebookApiAdap
  * 三者都只通过本 hook 暴露的 save/refresh 原语改正文，不再各自持有副本。
  */
 export function useNotebookDocument({
-  notebookId, courseId, notebookApi, editorRef, onNotice,
+  notebookId, courseId, direct = false, notebookApi, editorRef, onNotice,
 }: {
   notebookId?: string
   courseId: string | null
+  direct?: boolean
   notebookApi: NotebookDocumentApi
   editorRef: RefObject<NotebookEditorHandle | null>
   onNotice: (message: string) => void
@@ -77,7 +78,7 @@ export function useNotebookDocument({
   const onNoticeRef = useRef(onNotice)
   onNoticeRef.current = onNotice
 
-  const save = useNotebookSave({ courseId, notebookId })
+  const save = useNotebookSave({ courseId, notebookId, direct })
 
   useEffect(() => {
     pageActiveRef.current = true

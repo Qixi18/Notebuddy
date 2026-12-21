@@ -55,6 +55,8 @@ def create_course(payload: CourseCreate, db: Session = Depends(get_db)) -> Cours
         name=payload.name.strip(),
         description=payload.description,
         owner_id=_owner_id(),
+        icon_key=payload.icon_key,
+        color_key=payload.color_key,
     )
 
 
@@ -70,7 +72,10 @@ def list_courses(db: Session = Depends(get_db)) -> list[Course]:
 @router.patch("/courses/{course_id}", response_model=CourseRead)
 def rename_course(course_id: str, payload: CourseUpdate, db: Session = Depends(get_db)) -> Course:
     _owned_course(db, course_id, _owner_id())
-    return rename_course_use_case(db, course_id, payload.name.strip())
+    return rename_course_use_case(
+        db, course_id, payload.name.strip(),
+        icon_key=payload.icon_key, color_key=payload.color_key,
+    )
 
 
 @router.get("/courses/deleted", response_model=list[CourseRead])

@@ -8,6 +8,7 @@ from app.db.models import (
     Asset,
     Material,
     Notebook,
+    NotebookCourse,
     NotebookAsset,
     NotebookAttachment,
     ProcessingJob,
@@ -27,9 +28,10 @@ def list_course_materials(db: Session, course_id: str) -> list[Material]:
 
 def list_course_notebook_files(db: Session, course_id: str) -> dict:
     require_course(db, course_id)
-    notebooks = db.scalars(select(Notebook).where(
-        Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
-    )).all()
+    notebooks = db.scalars(select(Notebook).join(
+        NotebookCourse, NotebookCourse.notebook_id == Notebook.id,
+    ).where(NotebookCourse.course_id == course_id,
+            Notebook.deleted_at.is_(None))).unique().all()
     titles = {book.id: book.title for book in notebooks}
     files: list[dict] = []
     for item in sorted(materials_for_course(db, course_id), key=lambda row: row.created_at,

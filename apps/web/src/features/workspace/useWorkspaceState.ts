@@ -75,21 +75,6 @@ export function useWorkspaceState() {
     assistantNotebookId ?? undefined,
   )
 
-  useEffect(() => {
-    if (!courseId || !course) return
-    let active = true
-    void api.visitCourse(courseId).then(({ last_opened_at }) => {
-      if (!active) return
-      setCourses(current => current.map(item => item.id === courseId ? { ...item, last_opened_at } : item))
-      const ownerId = getExpectedUserId()
-      const key = ownerId
-        ? `notebuddy.user.${encodeURIComponent(ownerId)}.course.${courseId}.lastVisited`
-        : `notebuddy.course.${courseId}.lastVisited`
-      try { localStorage.setItem(key, last_opened_at) } catch { /* Server remains the recency source. */ }
-    }).catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : '课程访问时间保存失败') })
-    return () => { active = false }
-  }, [courseId, course?.id, location.pathname])
-
   const refreshCourses = useCallback(async () => {
     try {
       setCoursesLoading(true)
@@ -197,8 +182,8 @@ export function useWorkspaceState() {
     return () => { active = false; window.clearInterval(timer) }
   }, [job, courseId, refreshMaterials, refreshGraph])
 
-  async function createCourse(name: string): Promise<Course> {
-    const created = await api.createCourse(name)
+  async function createCourse(name: string, iconKey?: Course['icon_key'], colorKey?: Course['color_key']): Promise<Course> {
+    const created = await api.createCourse(name, undefined, iconKey, colorKey)
     setCourses((current) => [created, ...current.filter((item) => item.id !== created.id)])
     return created
   }

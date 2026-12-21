@@ -1,8 +1,9 @@
-"""Single source of course ownership: ``Notebook.course_id``.
+"""Shared course scope queries for notebooks and their material references.
 
 ``Material.course_id`` is a legacy column.  It is never written by new flows and
 must not decide whether a resource can be parsed, generated, searched or opened.
-Every course-scoped query goes through this module.
+``NotebookCourse`` is authoritative for notebook membership. ``Notebook.course_id``
+remains a compatibility primary placement only.
 """
 
 from __future__ import annotations
@@ -69,6 +70,23 @@ def materials_for_course(
     )).all()
     from app.core.ownership import material_owner_id
 
+    return [row for row in rows if material_owner_id(db, row) == course.owner_id]
+
+
+def direct_materials_for_course(
+    db: Session, course_id: str, *, include_deleted: bool = False,
+) -> list[Material]:
+    """Materials directly collected by a course, excluding notebook sources."""
+    course = db.get(Course, course_id)
+    if course is None:
+        return []
+    query = select(Material).where(
+        Material.course_id == course_id, Material.notebook_id.is_(None),
+    )
+    if not include_deleted:
+        query = query.where(Material.deleted_at.is_(None))
+    rows = list(db.scalars(query.order_by(Material.created_at, Material.id)).all())
+    from app.core.ownership import material_owner_id
     return [row for row in rows if material_owner_id(db, row) == course.owner_id]
 
 

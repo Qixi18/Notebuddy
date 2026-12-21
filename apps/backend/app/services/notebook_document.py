@@ -36,9 +36,10 @@ from app.services.resource_scopes import require_notebook
 
 def get_notebook_document(
     db: Session, notebook_id: str, *, course_id: str | None = None,
+    allow_associated: bool = False,
 ) -> dict:
     notebook = require_notebook(db, notebook_id, course_id=course_id,
-                                unbound=course_id is None)
+                                unbound=course_id is None and not allow_associated)
     stored = load_document(notebook.document_json)
     return {
         "schema_version": 2, "content": stored.content,
@@ -67,16 +68,14 @@ def get_notebook_sections(
 def list_notebook_revisions(
     db: Session, notebook_id: str, *, course_id: str | None = None,
 ) -> list:
-    require_notebook(db, notebook_id, course_id=course_id,
-                     unbound=course_id is None)
+    require_notebook(db, notebook_id, course_id=course_id)
     return list_snapshots(db, notebook_id)
 
 
 def get_notebook_revision(
     db: Session, notebook_id: str, revision: int, *, course_id: str | None = None,
 ) -> dict:
-    require_notebook(db, notebook_id, course_id=course_id,
-                     unbound=course_id is None)
+    require_notebook(db, notebook_id, course_id=course_id)
     snapshot = get_snapshot(db, notebook_id, revision)
     if snapshot is None:
         raise ApplicationError(404, "历史版本不存在")
@@ -196,10 +195,10 @@ def save_notebook_document(
 
 def save_notebook_document_payload(
     db: Session, notebook_id: str, payload: NotebookDocumentUpdate, *,
-    course_id: str | None = None, refresh_relations: bool,
+    course_id: str | None = None, refresh_relations: bool, allow_associated: bool = False,
 ) -> dict:
     notebook = require_notebook(db, notebook_id, course_id=course_id,
-                                unbound=course_id is None)
+                                unbound=course_id is None and not allow_associated)
     revision, content = save_notebook_document(
         db, notebook, payload, refresh_relations=refresh_relations,
     )
@@ -241,10 +240,10 @@ def restore_notebook_document(
 
 def restore_notebook_document_payload(
     db: Session, notebook_id: str, source_revision: int, expected_revision: int, *,
-    course_id: str | None = None, refresh_relations: bool,
+    course_id: str | None = None, refresh_relations: bool, allow_associated: bool = False,
 ) -> dict:
     notebook = require_notebook(db, notebook_id, course_id=course_id,
-                                unbound=course_id is None)
+                                unbound=course_id is None and not allow_associated)
     revision, content = restore_notebook_document(
         db, notebook, source_revision, expected_revision,
         refresh_relations=refresh_relations,

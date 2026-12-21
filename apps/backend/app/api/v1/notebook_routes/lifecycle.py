@@ -17,6 +17,8 @@ from app.db.database import get_db
 from app.schemas.notebook import (
     NotebookBindRequest,
     NotebookBulkManageRequest,
+    NotebookCreateRequest,
+    NotebookAssociationsUpdate,
     NotebookMoveRequest,
     NotebookOrderUpdate,
     NotebookRead,
@@ -27,6 +29,15 @@ from app.schemas.notebook import (
 )
 from app.services.notebook_lifecycle import (
     bind_notebook as bind_notebook_service,
+)
+from app.services.notebook_lifecycle import (
+    associate_notebook as associate_notebook_service,
+)
+from app.services.notebook_lifecycle import (
+    set_notebook_associations as set_notebook_associations_service,
+)
+from app.services.notebook_lifecycle import (
+    remove_notebook_association as remove_notebook_association_service,
 )
 from app.services.notebook_lifecycle import (
     bulk_manage_notebooks as bulk_manage_notebooks_service,
@@ -55,6 +66,9 @@ from app.services.notebook_lifecycle import (
     get_unbound_notebook as get_unbound_notebook_service,
 )
 from app.services.notebook_lifecycle import (
+    get_notebook_by_id as get_notebook_by_id_service,
+)
+from app.services.notebook_lifecycle import (
     list_deleted_notebooks as list_deleted_notebooks_service,
 )
 from app.services.notebook_lifecycle import (
@@ -72,7 +86,7 @@ from app.services.notebook_lifecycle import (
 from app.services.notebook_lifecycle import (
     unbind_notebook as unbind_notebook_service,
 )
-from app.services.notebook_ownership import filter_owned_ids, filter_visible
+from app.services.notebook_ownership import filter_visible
 
 from .common import _summary
 
@@ -83,9 +97,11 @@ router = APIRouter()
 @router.post("/notebooks/bulk-manage")
 def bulk_manage_notebooks(payload: NotebookBulkManageRequest, db: Session = Depends(get_db)):
     owner_id = current_owner_id()
-    if payload.action == "move" and payload.course_id is not None:
+    if payload.action in {"move", "associate", "remove"} and payload.course_id is not None:
         owned_course(db, payload.course_id, owner_id)
-    notebook_ids = filter_owned_ids(db, payload.notebook_ids, owner_id)
+    for notebook_id in payload.notebook_ids:
+        owned_notebook(db, notebook_id, owner_id)
+    notebook_ids = payload.notebook_ids
     return bulk_manage_notebooks_service(
         db, notebook_ids, action=payload.action, course_id=payload.course_id,
     )
@@ -96,9 +112,14 @@ def list_unbound_notebooks(db: Session = Depends(get_db)):
     return [_summary(book) for book in books]
 
 @router.post("/notebooks/unbound", response_model=UnboundNotebookSummary, status_code=201)
-def create_unbound_notebook(payload: NotebookTitleUpdate, db: Session = Depends(get_db)):
+def create_unbound_notebook(payload: NotebookCreateRequest, db: Session = Depends(get_db)):
+    owner_id = current_owner_id()
+    for course_id in payload.course_ids:
+        owned_course(db, course_id, owner_id)
     return _summary(
-        create_unbound_notebook_service(db, payload.title, owner_id=current_owner_id())
+        create_unbound_notebook_service(
+            db, payload.title, owner_id=owner_id, course_ids=payload.course_ids,
+        )
     )
 
 @router.get("/notebooks/unbound/{notebook_id}", response_model=UnboundNotebookSummary)
@@ -123,6 +144,32 @@ def bind_notebook(notebook_id: str, payload: NotebookBindRequest, db: Session = 
     owned_notebook(db, notebook_id, owner_id)
     owned_course(db, payload.course_id, owner_id)
     return _summary(bind_notebook_service(db, notebook_id, payload.course_id))
+
+
+@router.post("/notebooks/{notebook_id}/associations", response_model=NotebookSummary)
+def associate_notebook(notebook_id: str, payload: NotebookBindRequest, db: Session = Depends(get_db)):
+    owner_id = current_owner_id()
+    owned_notebook(db, notebook_id, owner_id)
+    owned_course(db, payload.course_id, owner_id)
+    return _summary(associate_notebook_service(db, notebook_id, payload.course_id))
+
+
+@router.delete("/notebooks/{notebook_id}/associations/{course_id}", response_model=NotebookSummary)
+def remove_notebook_association(notebook_id: str, course_id: str, db: Session = Depends(get_db)):
+    owner_id = current_owner_id()
+    owned_notebook(db, notebook_id, owner_id)
+    owned_course(db, course_id, owner_id)
+    return _summary(remove_notebook_association_service(db, notebook_id, course_id))
+
+
+@router.put("/notebooks/{notebook_id}/associations", response_model=NotebookSummary)
+def set_notebook_associations(notebook_id: str, payload: NotebookAssociationsUpdate,
+                              db: Session = Depends(get_db)):
+    owner_id = current_owner_id()
+    owned_notebook(db, notebook_id, owner_id)
+    for course_id in payload.course_ids:
+        owned_course(db, course_id, owner_id)
+    return _summary(set_notebook_associations_service(db, notebook_id, payload.course_ids))
 
 @router.post("/notebooks/{notebook_id}/unbind", response_model=UnboundNotebookSummary)
 def unbind_notebook(notebook_id: str, db: Session = Depends(get_db)):
@@ -214,3 +261,16 @@ def reorder_notebook(course_id: str, payload: NotebookOrderUpdate, db: Session =
     owned_course(db, course_id, current_owner_id())
     return reorder_notebook_outline(db, course_id, None,
                                     payload.material_ids, payload.expected_order_revision)
+
+
+@router.get("/notebooks/{notebook_id}", response_model=NotebookSummary)
+def get_notebook_by_id(notebook_id: str, db: Session = Depends(get_db)):
+    owned_notebook(db, notebook_id, current_owner_id())
+    return _summary(get_notebook_by_id_service(db, notebook_id))
+
+
+@router.patch("/notebooks/{notebook_id}", response_model=NotebookSummary)
+def rename_notebook_by_id(notebook_id: str, payload: NotebookTitleUpdate, db: Session = Depends(get_db)):
+    owned_notebook(db, notebook_id, current_owner_id())
+    book = rename_notebook_service(db, notebook_id, payload.title, allow_associated=True)
+    return _summary(book)

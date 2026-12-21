@@ -107,7 +107,8 @@ def upload_course_material(
     course = _active_course(db, course_id)
     notebook = _active_notebook(db, notebook_id) if notebook_id else None
     if notebook is not None:
-        if notebook.course_id != course.id:
+        from app.services.course_scope import notebook_in_course
+        if not notebook_in_course(db, notebook.id, course.id):
             raise ApplicationError(409, "所选笔记不属于该课程")
         batch = ensure_upload_batch(
             db, notebook.id, upload_batch_id,
@@ -123,7 +124,7 @@ def upload_course_material(
                 lecture_title=lecture_title, topic_title=topic_title,
                 media_type=media_type, allow_duplicate=allow_duplicate,
                 idempotency_key=idempotency_key, notebook_id=None,
-                upload_batch_id=None,
+                upload_batch_id=None, direct_course=True,
             )
         else:
             material, job = _upload_document(

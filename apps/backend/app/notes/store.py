@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.db.models import Notebook, NotebookBlockSource
+from app.db.models import Notebook, NotebookBlockSource, NotebookCourse
 from app.notes.document import (
     DocumentValidationError,
     dump_document,
@@ -68,13 +68,19 @@ def write_document(
     rebuild_notebook_sections(db, notebook, normalized, next_revision)
     mark_orphaned_sources_stale(db, notebook.id, normalized, previous_content=previous)
     db.flush()
-    if refresh_relations and body_changed and notebook.course_id is not None:
+    if refresh_relations and body_changed:
         # Keep Forest's automatic cross-course relation candidates in step with
         # the canonical Notebook body. Generation and explicit forest actions
         # may enqueue the same snapshot; the job idempotency key coalesces them.
         from app.forest.notebook_relations import enqueue_notebook_relations
 
-        enqueue_notebook_relations(db, notebook.course_id, notebook_id=notebook.id)
+        course_ids = set(db.scalars(select(NotebookCourse.course_id).where(
+            NotebookCourse.notebook_id == notebook.id,
+        )).all())
+        if not course_ids and notebook.course_id is not None:
+            course_ids.add(notebook.course_id)
+        for course_id in course_ids:
+            enqueue_notebook_relations(db, course_id, notebook_id=notebook.id)
     return next_revision, normalized
 
 

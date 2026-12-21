@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useParams } from 'react-router-dom'
+import { useLocation, useParams } from 'react-router-dom'
 import { notebookApiAdapter } from '../adapters/notebookApiAdapter'
 
 /**
@@ -10,15 +10,19 @@ import { notebookApiAdapter } from '../adapters/notebookApiAdapter'
  * 冒充课程 ID；``unbound`` 只保留在本地草稿键命名空间里。
  */
 export function useNotebookIdentity() {
+  const location = useLocation()
   const { courseId: routeCourseId, notebookId } = useParams<{ courseId?: string; notebookId?: string }>()
+  const direct = Boolean(notebookId && location.pathname === `/notebooks/${notebookId}`)
   const isUnbound = !routeCourseId
   const courseId: string | null = routeCourseId ?? null
   const identity = useMemo(
     () => (courseId
       ? { kind: 'course' as const, courseId, notebookId: notebookId ?? '' }
-      : { kind: 'unbound' as const, notebookId: notebookId ?? '' }),
-    [courseId, notebookId],
+      : direct
+        ? { kind: 'direct' as const, notebookId: notebookId ?? '' }
+        : { kind: 'unbound' as const, notebookId: notebookId ?? '' }),
+    [courseId, direct, notebookId],
   )
   const api = useMemo(() => notebookApiAdapter(identity), [identity])
-  return { identity, isUnbound, courseId, notebookId, api }
+  return { identity, isUnbound, isDirect: direct, courseId, notebookId, api }
 }

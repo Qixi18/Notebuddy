@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.deepseek import DeepSeekClient, DeepSeekError
-from app.db.models import DocumentChunk, Material, Notebook
+from app.db.models import DocumentChunk, Material, Notebook, NotebookCourse
 from app.document_processing.service import current_run
 from app.notes.document import document_to_markdown, load_document
 from app.services.course_scope import material_in_course
@@ -34,7 +34,10 @@ def _skill_source(db: Session, *, course_id: str, material_id: str | None, noteb
     """技能素材：指定 Notebook 正文 > 指定课件 > 全课程文档章节。"""
     if notebook_id:
         notebook = db.get(Notebook, notebook_id)
-        if notebook is not None and notebook.course_id == course_id and notebook.deleted_at is None:
+        linked = db.scalar(select(NotebookCourse.notebook_id).where(
+            NotebookCourse.notebook_id == notebook_id, NotebookCourse.course_id == course_id,
+        )) is not None
+        if notebook is not None and linked and notebook.deleted_at is None:
             stored = load_document(notebook.document_json)
             if stored.warning is None:
                 return document_to_markdown(stored.content)[:SKILL_SOURCE_MAX_CHARS]
@@ -63,8 +66,8 @@ def _skill_source(db: Session, *, course_id: str, material_id: str | None, noteb
             used += len(text)
         return "\n\n".join(parts)
     notebooks = list(db.scalars(
-        select(Notebook)
-        .where(Notebook.course_id == course_id, Notebook.deleted_at.is_(None))
+        select(Notebook).join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
+        .where(NotebookCourse.course_id == course_id, Notebook.deleted_at.is_(None))
         .order_by(Notebook.created_at)
         .limit(40)
     ).all())

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.db.models import Notebook, NotebookEditSuggestion, utc_now
+from app.db.models import Notebook, NotebookCourse, NotebookEditSuggestion, utc_now
 from app.notes.document import (
     DocumentValidationError,
     document_to_blocks,
@@ -48,7 +48,8 @@ def list_course_edit_suggestions(
     rows = db.execute(
         select(NotebookEditSuggestion, Notebook.title)
         .join(Notebook, Notebook.id == NotebookEditSuggestion.notebook_id)
-        .where(Notebook.course_id == course_id, Notebook.deleted_at.is_(None),
+        .join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
+        .where(NotebookCourse.course_id == course_id, Notebook.deleted_at.is_(None),
                *([NotebookEditSuggestion.status == status] if status else []))
         .order_by(NotebookEditSuggestion.created_at.desc())
         .limit(200)
@@ -161,8 +162,9 @@ def apply_course_edit_suggestions(
     rows = db.execute(
         select(NotebookEditSuggestion, Notebook)
         .join(Notebook, Notebook.id == NotebookEditSuggestion.notebook_id)
+        .join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
         .where(NotebookEditSuggestion.id.in_(suggestion_ids),
-               Notebook.course_id == course_id, Notebook.deleted_at.is_(None))
+               NotebookCourse.course_id == course_id, Notebook.deleted_at.is_(None))
         .order_by(NotebookEditSuggestion.created_at, NotebookEditSuggestion.id)
     ).all()
     if len(rows) != len(suggestion_ids):

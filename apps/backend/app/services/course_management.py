@@ -11,8 +11,13 @@ from app.db.models import Asset, Course, NotebookGenerationJob, NotebookSection,
 from app.document_processing.ir import QualityReport
 from app.document_processing.service import current_run, latest_run
 from app.forest.service import ensure_profile, prepare_course_restore
-from app.services.course_scope import materials_for_course, notebooks_for_course
-from app.services.deletion import impact_preview, permanently_delete_course, soft_delete_course
+from app.services.course_scope import direct_materials_for_course, notebooks_for_course
+from app.services.deletion import (
+    impact_preview,
+    permanently_delete_course,
+    restore_course_notebook_placements,
+    soft_delete_course,
+)
 from app.services.errors import ApplicationError
 from app.services.principal_registry import principal_execution_snapshot
 from app.services.resource_scopes import require_course
@@ -26,12 +31,16 @@ def visit_course(db: Session, course_id: str) -> dict:
 
 
 def create_course(
-    db: Session, *, name: str, description: str | None, owner_id: str | None = None
+    db: Session, *, name: str, description: str | None, owner_id: str | None = None,
+    icon_key: str = "book", color_key: str = "sage",
 ) -> Course:
     verified_owner, _ = principal_execution_snapshot(db)
     if verified_owner is not None:
         owner_id = verified_owner
-    course = Course(name=name, description=description, owner_id=owner_id)
+    if not name.strip():
+        raise ApplicationError(422, "课程名称不能为空")
+    course = Course(name=name, description=description, owner_id=owner_id,
+                    icon_key=icon_key, color_key=color_key)
     db.add(course)
     db.flush()
     ensure_profile(db, course, owner_id=course.owner_id, auto_home=True)
@@ -40,11 +49,18 @@ def create_course(
     return course
 
 
-def rename_course(db: Session, course_id: str, name: str) -> Course:
+def rename_course(
+    db: Session, course_id: str, name: str, *, icon_key: str | None = None,
+    color_key: str | None = None,
+) -> Course:
     course = require_course(db, course_id)
     if not name:
         raise ApplicationError(400, "课程名称不能为空")
     course.name = name
+    if icon_key is not None:
+        course.icon_key = icon_key
+    if color_key is not None:
+        course.color_key = color_key
     db.commit()
     db.refresh(course)
     return course
@@ -58,7 +74,7 @@ def course_overview(db: Session, course_id: str) -> dict:
         .where(NotebookSection.notebook_id.in_([book.id for book in notebooks]))
         .group_by(NotebookSection.notebook_id)
     ).all()) if notebooks else {}
-    materials = materials_for_course(db, course_id)
+    materials = direct_materials_for_course(db, course_id)
     material_rows, needs_attention = [], 0
     for material in materials:
         asset = db.get(Asset, material.asset_id) if material.asset_id else db.get(Asset, material.id)
@@ -121,6 +137,7 @@ def restore_course(db: Session, course_id: str) -> Course:
         raise ApplicationError(404, "待恢复课程不存在")
     prepare_course_restore(db, course, owner_id=course.owner_id)
     course.deleted_at = None
+    restore_course_notebook_placements(db, course)
     db.commit()
     db.refresh(course)
     return course

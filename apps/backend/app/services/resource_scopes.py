@@ -1,6 +1,7 @@
 """Shared resource scope checks for application use cases and HTTP adapters."""
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.ownership import (
@@ -10,7 +11,7 @@ from app.core.ownership import (
     owned_course,
     owned_material,
 )
-from app.db.models import Conversation, Course, Material, Note, Notebook
+from app.db.models import Conversation, Course, Material, Note, Notebook, NotebookCourse
 from app.services.errors import ApplicationError
 
 
@@ -69,7 +70,10 @@ def require_notebook(
         raise ApplicationError(404, "笔记不存在")
     if course_id is not None:
         require_course(db, course_id)
-        if notebook.course_id != course_id:
+        linked = db.scalar(select(NotebookCourse.notebook_id).where(
+            NotebookCourse.notebook_id == notebook_id, NotebookCourse.course_id == course_id,
+        )) is not None
+        if not linked:
             raise ApplicationError(404, "该课程中的笔记本不存在")
     return notebook
 

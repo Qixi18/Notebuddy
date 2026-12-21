@@ -54,7 +54,7 @@ def restore_unbound_revision(notebook_id: str, revision: int,
     _guard(db, notebook_id=notebook_id)
     return restore_notebook_document_payload(
         db, notebook_id, revision, payload.expected_revision,
-        refresh_relations=False,
+        refresh_relations=True, allow_associated=True,
     )
 
 

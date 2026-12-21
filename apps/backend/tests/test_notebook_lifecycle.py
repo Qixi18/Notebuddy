@@ -10,6 +10,7 @@ from app.db.models import (
     AssetProcessingJob,
     Notebook,
     NotebookAsset,
+    NotebookCourse,
     NotebookGenerationJob,
     ProcessingJob,
 )
@@ -17,6 +18,15 @@ from app.main import app
 from tests.notebook_fixtures import make_course, make_notebook
 
 pytest_plugins = ["tests.notebook_fixtures"]
+
+
+def _placed_book(**kwargs):
+    book = Notebook(**kwargs)
+    book.course_links.append(NotebookCourse(
+        course_id=book.course_id, tree_slot=book.tree_slot,
+        display_order=book.display_order, is_default=book.is_default,
+    ))
+    return book
 
 
 @pytest.mark.parametrize("action", ["create", "bind", "move", "bulk", "restore"])
@@ -167,8 +177,8 @@ def test_delete_default_notebook_selects_stable_replacement(session):
 
     course = make_course(session, "课程")
     first = make_notebook(session, course, "默认")
-    second = Notebook(course_id=course.id, owner_id=course.owner_id, title="第二", tree_slot=1, display_order=2, is_default=False)
-    third = Notebook(course_id=course.id, owner_id=course.owner_id, title="第三", tree_slot=2, display_order=1, is_default=False)
+    second = _placed_book(course_id=course.id, owner_id=course.owner_id, title="第二", tree_slot=1, display_order=2, is_default=False)
+    third = _placed_book(course_id=course.id, owner_id=course.owner_id, title="第三", tree_slot=2, display_order=1, is_default=False)
     session.add_all([second, third])
     session.commit()
 
@@ -189,7 +199,7 @@ def test_delete_non_default_keeps_existing_default(session):
     session.flush()
     default.is_default = True
     session.flush()
-    other = Notebook(course_id=course.id, owner_id=course.owner_id, title="其他", tree_slot=1, display_order=1, is_default=False)
+    other = _placed_book(course_id=course.id, owner_id=course.owner_id, title="其他", tree_slot=1, display_order=1, is_default=False)
     session.add(other)
     session.commit()
     delete_course_notebook(session, course.id, other.id)
@@ -284,7 +294,7 @@ def test_bulk_delete_is_atomic_when_one_notebook_has_an_active_job(session):
 
     course = make_course(session, "课程")
     first = make_notebook(session, course, "默认笔记")
-    second = Notebook(
+    second = _placed_book(
         course_id=course.id, owner_id=course.owner_id, title="第二本", tree_slot=1, display_order=1,
         is_default=False,
     )
@@ -312,11 +322,11 @@ def test_bulk_delete_promotes_first_remaining_notebook_deterministically(session
 
     course = make_course(session, "课程")
     first = make_notebook(session, course, "默认笔记")
-    second = Notebook(
+    second = _placed_book(
         course_id=course.id, owner_id=course.owner_id, title="第二本", tree_slot=1, display_order=3,
         is_default=False,
     )
-    third = Notebook(
+    third = _placed_book(
         course_id=course.id, owner_id=course.owner_id, title="第三本", tree_slot=2, display_order=1,
         is_default=False,
     )
@@ -342,7 +352,7 @@ def test_moving_or_unbinding_default_promotes_source_replacement(session, monkey
     source = make_course(session, "来源课程")
     target = make_course(session, "目标课程")
     moving = make_notebook(session, source, "待移动")
-    replacement = Notebook(
+    replacement = _placed_book(
         course_id=source.id, owner_id=source.owner_id, title="留在来源课程", tree_slot=1,
         display_order=2, is_default=False,
     )
@@ -404,3 +414,22 @@ def test_permanent_notebook_delete_rejects_cancel_requested_jobs_before_cleanup(
 
     assert session.get(Notebook, book.id) is not None
     assert session.get(type(job), job.id) is not None
+
+
+def test_shared_notebook_membership_and_history(session):
+    from app.services.notebook_lifecycle import (
+        create_unbound_notebook, list_unbound_notebooks, set_notebook_associations,
+    )
+    from app.services.deletion import soft_delete_course
+    from app.services.notebook_document import list_notebook_revisions
+    from app.services.resource_scopes import require_notebook
+
+    a, b = make_course(session, "A"), make_course(session, "B")
+    book = create_unbound_notebook(session, "共享", course_ids=[a.id, b.id])
+    assert require_notebook(session, book.id, course_id=b.id) is book
+    assert list_notebook_revisions(session, book.id) == []
+    set_notebook_associations(session, book.id, [b.id])
+    assert book.course_id == b.id
+    soft_delete_course(session, b)
+    assert book in list_unbound_notebooks(session)
+    assert session.get(NotebookCourse, (book.id, b.id)) is not None

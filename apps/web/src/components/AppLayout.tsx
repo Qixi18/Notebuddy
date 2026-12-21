@@ -52,7 +52,7 @@ export type WorkspaceContextValue = {
   setDocumentDirty: (dirty: boolean) => void
   error?: string
   setError: (message: string | undefined) => void
-  createCourse: (name: string) => Promise<Course>
+  createCourse: (name: string, iconKey?: Course['icon_key'], colorKey?: Course['color_key']) => Promise<Course>
   uploadMaterial: (file: File, lectureTitle: string, notebookId: string, topicTitle?: string, allowDuplicate?: boolean, batchId?: string) => Promise<UploadResponse>
   retryMaterial: (materialId: string) => Promise<void>
   reparseMaterial: (materialId: string) => Promise<void>

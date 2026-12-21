@@ -137,3 +137,30 @@ def test_upload_batch_endpoint_projects_current_document_and_generation_job_prog
         "id": generation_job.id, "status": "processing",
         "stage_label": "正在规划笔记结构", "progress_percent": 10, "plan": None,
     }]
+
+
+def test_course_upload_without_notebook_is_idempotent(session, monkeypatch, tmp_path):
+    import fitz
+    from app.db.models import Notebook
+    from app.services.asset_uploads import upload_course_material
+    from app.services.course_scope import direct_materials_for_course
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    course = make_course(session)
+    with fitz.open() as doc:
+        doc.new_page().insert_text((60, 60), "NoteBuddy")
+        data = doc.tobytes()
+
+    def upload():
+        return upload_course_material(
+            session, course_id=course.id, source=BytesIO(data), filename="lesson.pdf",
+            lecture_title="lesson", topic_title="", media_type="application/pdf",
+            notebook_id=None, allow_duplicate=False, idempotency_key="same-upload", upload_batch_id=None,
+        )
+
+    result = upload()
+    assert upload().job.id == result.job.id
+    assert result.material.notebook_id is None
+    assert direct_materials_for_course(session, course.id) == [result.material]
+    assert session.scalar(select(Notebook.id)) is None
+    assert session.scalar(select(NotebookGenerationJob.id)) is None

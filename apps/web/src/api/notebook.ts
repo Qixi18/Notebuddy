@@ -34,10 +34,14 @@ export const notebookApi = {
     block_id: string; heading: string; level: number; order: number; revision: number; excerpt: string
   }>>(`/api/v1/courses/${courseId}/notebooks/${notebookId}/sections`),
   listUnboundNotebooks: () => request<UnboundNotebookSummary[]>('/api/v1/notebooks/unbound'),
-  createUnboundNotebook: (title: string) => request<UnboundNotebookSummary>('/api/v1/notebooks/unbound', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
+  createUnboundNotebook: (title: string, courseIds: string[] = []) => request<UnboundNotebookSummary>('/api/v1/notebooks/unbound', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, course_ids: courseIds }),
   }),
   getUnboundNotebook: (notebookId: string) => request<UnboundNotebookSummary>(`/api/v1/notebooks/unbound/${notebookId}`),
+  getNotebookSummaryById: (notebookId: string) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}`),
+  renameNotebookById: (notebookId: string, title: string) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
+  }),
   renameUnboundNotebook: (notebookId: string, title: string) => request<UnboundNotebookSummary>(`/api/v1/notebooks/unbound/${notebookId}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
   }),
@@ -60,10 +64,17 @@ export const notebookApi = {
   bindNotebook: (notebookId: string, courseId: string) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}/bind`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId }),
   }),
+  associateNotebook: (notebookId: string, courseId: string) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}/associations`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId }),
+  }),
+  removeNotebookAssociation: (notebookId: string, courseId: string) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}/associations/${courseId}`, { method: 'DELETE' }),
+  setNotebookAssociations: (notebookId: string, courseIds: string[]) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}/associations`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_ids: courseIds }),
+  }),
   moveNotebook: (notebookId: string, courseId: string) => request<NotebookSummary>(`/api/v1/notebooks/${notebookId}/move`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course_id: courseId }),
   }),
-  bulkManageNotebooks: (notebookIds: string[], action: 'move' | 'delete', courseId?: string | null) => request<{ action: 'move' | 'delete'; affected: number }>('/api/v1/notebooks/bulk-manage', {
+  bulkManageNotebooks: (notebookIds: string[], action: 'move' | 'associate' | 'remove' | 'delete', courseId?: string | null) => request<{ action: 'move' | 'associate' | 'remove' | 'delete'; affected: number }>('/api/v1/notebooks/bulk-manage', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ notebook_ids: notebookIds, action, course_id: courseId ?? null }),
   }),
@@ -88,6 +99,11 @@ export const notebookApi = {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
   }),
   getNotebookDocument: (courseId: string, notebookId: string) => request<NotebookDocumentResponse>(`/api/v1/courses/${courseId}/notebooks/${notebookId}/document`),
+  getNotebookDocumentById: (notebookId: string) => request<NotebookDocumentResponse>(`/api/v1/notebooks/${notebookId}/document`),
+  saveNotebookDocumentById: (notebookId: string, content: DocNode, expectedRevision: number) => request<NotebookDocumentResponse>(`/api/v1/notebooks/${notebookId}/document`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ schema_version: 2, content, expected_revision: expectedRevision }),
+  }),
   saveNotebookDocument: (courseId: string, notebookId: string, content: DocNode, expectedRevision: number) => request<NotebookDocumentResponse>(`/api/v1/courses/${courseId}/notebooks/${notebookId}/document`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ schema_version: 2, content, expected_revision: expectedRevision }),

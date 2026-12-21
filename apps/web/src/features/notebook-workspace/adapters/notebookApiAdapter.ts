@@ -9,6 +9,7 @@ import type { NotebookDocumentResponse, NotebookRead, NotebookRevision, Notebook
  */
 export type NotebookIdentity =
   | { kind: 'course'; courseId: string; notebookId: string }
+  | { kind: 'direct'; notebookId: string }
   | { kind: 'unbound'; notebookId: string }
 
 /** 未分类 Notebook 在展示层的占位结构；调用方必须自己检查 `identity.kind`。 */
@@ -30,7 +31,7 @@ function unboundNotebook(book: { id: string; title: string; created_at?: string;
 /** Normalizes identity-specific routes into one Notebook workspace contract. */
 export function notebookApiAdapter(identity: NotebookIdentity) {
   const { notebookId } = identity
-  const unbound = identity.kind === 'unbound'
+  const direct = identity.kind === 'direct'
   /* null 表示"没有课程归属"，不再用伪课程 ID；调用方需要 URL 时必须显式判空。 */
   const courseId: string | null = identity.kind === 'course' ? identity.courseId : null
   const courseRoute = () => {
@@ -41,27 +42,29 @@ export function notebookApiAdapter(identity: NotebookIdentity) {
     courseId,
     identity,
     getNotebook: async (): Promise<NotebookRead> => {
-      if (!unbound) return api.getNotebookById(courseRoute(), notebookId)
+      if (identity.kind === 'course') return api.getNotebookById(courseRoute(), notebookId)
+      if (direct) return unboundNotebook(await api.getNotebookSummaryById(notebookId))
       return unboundNotebook(await api.getUnboundNotebook(notebookId))
     },
-    getDocument: (): Promise<NotebookDocumentResponse> => unbound
-      ? api.getUnboundNotebookDocument(notebookId)
-      : api.getNotebookDocument(courseRoute(), notebookId),
+    getDocument: (): Promise<NotebookDocumentResponse> => identity.kind === 'course'
+      ? api.getNotebookDocument(courseRoute(), notebookId)
+      : direct ? api.getNotebookDocumentById(notebookId) : api.getUnboundNotebookDocument(notebookId),
     rename: async (title: string): Promise<NotebookRead> => {
-      if (!unbound) return api.renameNotebook(courseRoute(), notebookId, title)
+      if (identity.kind === 'course') return api.renameNotebook(courseRoute(), notebookId, title)
+      if (direct) return unboundNotebook(await api.renameNotebookById(notebookId, title))
       return unboundNotebook(await api.renameUnboundNotebook(notebookId, title))
     },
-    uploadAttachment: (file: File) => unbound
-      ? api.uploadUnboundNotebookAttachment(notebookId, file)
-      : api.uploadNotebookAttachment(courseRoute(), notebookId, file),
-    listRevisions: (): Promise<NotebookRevisionSummary[]> => unbound
-      ? api.listUnboundNotebookRevisions(notebookId)
-      : api.listNotebookRevisions(courseRoute(), notebookId),
-    getRevision: (revision: number): Promise<NotebookRevision> => unbound
-      ? api.getUnboundNotebookRevision(notebookId, revision)
-      : api.getNotebookRevision(courseRoute(), notebookId, revision),
-    restoreRevision: (revision: number, expectedRevision: number): Promise<NotebookDocumentResponse> => unbound
-      ? api.restoreUnboundNotebookRevision(notebookId, revision, expectedRevision)
-      : api.restoreNotebookRevision(courseRoute(), notebookId, revision, expectedRevision),
+    uploadAttachment: (file: File) => identity.kind === 'course'
+      ? api.uploadNotebookAttachment(courseRoute(), notebookId, file)
+      : api.uploadUnboundNotebookAttachment(notebookId, file),
+    listRevisions: (): Promise<NotebookRevisionSummary[]> => identity.kind === 'course'
+      ? api.listNotebookRevisions(courseRoute(), notebookId)
+      : api.listUnboundNotebookRevisions(notebookId),
+    getRevision: (revision: number): Promise<NotebookRevision> => identity.kind === 'course'
+      ? api.getNotebookRevision(courseRoute(), notebookId, revision)
+      : api.getUnboundNotebookRevision(notebookId, revision),
+    restoreRevision: (revision: number, expectedRevision: number): Promise<NotebookDocumentResponse> => identity.kind === 'course'
+      ? api.restoreNotebookRevision(courseRoute(), notebookId, revision, expectedRevision)
+      : api.restoreUnboundNotebookRevision(notebookId, revision, expectedRevision),
   }
 }

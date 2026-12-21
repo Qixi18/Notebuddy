@@ -22,6 +22,7 @@ from app.db.models import (
     NotebookAsset,
     NotebookAttachment,
     NotebookBlockSource,
+    NotebookCourse,
     NotebookGenerationJob,
     NotebookRevisionAsset,
     NotebookSection,
@@ -31,6 +32,7 @@ from app.notes.assets import AssetUnavailable, storage_path
 from app.notes.attachments import AttachmentRejected, attachment_path
 from app.notes.notebook import bump_order_revision
 from app.services.course_scope import (
+    direct_materials_for_course,
     material_course_id,
     materials_for_course,
     notebook_ids_for_course,
@@ -64,7 +66,7 @@ def restore_material(db: Session, material_id: str) -> Material:
 
 
 def _material_ids(db: Session, course_id: str) -> list[str]:
-    return [item.id for item in materials_for_course(db, course_id)]
+    return [item.id for item in direct_materials_for_course(db, course_id)]
 
 
 def impact_preview(db: Session, *, course_id: str | None, material_id: str | None = None) -> dict:
@@ -136,14 +138,58 @@ def soft_delete_course(db: Session, course: Course) -> dict:
         raise DeletionConflict("课程仍有处理任务；完成或取消后再删除")
     notebook_ids = notebook_ids_for_course(db, course.id, include_deleted=True)
     if notebook_ids:
-        db.execute(update(Notebook).where(Notebook.id.in_(notebook_ids)).values(
-            course_id=None, tree_slot=0, display_order=0, order_revision=0, is_default=False))
-        db.execute(update(NotebookSection).where(
-            NotebookSection.notebook_id.in_(notebook_ids),
-        ).values(course_id=None))
+        for notebook_id in notebook_ids:
+            book = db.get(Notebook, notebook_id)
+            if book is None:
+                continue
+            remaining = db.scalar(
+                select(NotebookCourse)
+                .join(Course, Course.id == NotebookCourse.course_id)
+                .where(
+                    NotebookCourse.notebook_id == notebook_id,
+                    NotebookCourse.course_id != course.id,
+                    Course.deleted_at.is_(None),
+                )
+                .order_by(NotebookCourse.display_order, NotebookCourse.course_id)
+                .limit(1)
+            )
+            if remaining is None:
+                book.course_id = None
+                book.tree_slot = book.display_order = book.order_revision = 0
+                book.is_default = False
+            else:
+                book.course_id = remaining.course_id
+                book.tree_slot = remaining.tree_slot
+                book.display_order = remaining.display_order
+                book.order_revision = remaining.order_revision
+                book.is_default = remaining.is_default
+            db.execute(update(NotebookSection).where(
+                NotebookSection.notebook_id == notebook_id,
+            ).values(course_id=book.course_id))
     course.deleted_at = datetime.now(UTC)
     db.commit()
     return preview
+
+
+def restore_course_notebook_placements(db: Session, course: Course) -> None:
+    """Restore legacy primary placement only for notebooks without another active placement."""
+    for notebook in db.scalars(
+        select(Notebook).join(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
+        .where(NotebookCourse.course_id == course.id, Notebook.deleted_at.is_(None))
+    ).all():
+        if notebook.course_id is not None:
+            continue
+        link = db.get(NotebookCourse, (notebook.id, course.id))
+        if link is None:
+            continue
+        notebook.course_id = course.id
+        notebook.tree_slot = link.tree_slot
+        notebook.display_order = link.display_order
+        notebook.order_revision = link.order_revision
+        notebook.is_default = link.is_default
+        db.execute(update(NotebookSection).where(
+            NotebookSection.notebook_id == notebook.id,
+        ).values(course_id=course.id))
 
 
 def permanently_delete_course(db: Session, course: Course) -> None:
