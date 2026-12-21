@@ -70,4 +70,81 @@ export const materialApi = {
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/materials/${encodeURIComponent(materialId)}/link`,
     { method: 'POST' },
   ),
+  removeMaterialFromCourse: (courseId: string, materialId: string, unlinkNotebooks = false) =>
+    request<{ course_id: string; material_id: string; asset_id: string; removed_from_course: boolean; unlinked_notebooks: string[] }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/materials/${encodeURIComponent(materialId)}?unlink_notebooks=${String(unlinkNotebooks)}`,
+      { method: 'DELETE' },
+    ),
+  unlinkNotebookAsset: (notebookId: string, assetId: string) =>
+    request<{ notebook_id: string; asset_id: string; unlinked: boolean }>(
+      `/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/${encodeURIComponent(assetId)}/unlink`,
+      { method: 'DELETE' },
+    ),
+  linkAssetsToNotebookBatch: (notebookId: string, assetIds: string[]) =>
+    request<{ notebook_id: string; linked_asset_ids: string[]; count: number }>(
+      `/api/v1/notebooks/${encodeURIComponent(notebookId)}/assets/link-batch`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asset_ids: assetIds }) },
+    ),
+  checkDuplicateAsset: (sha256: string) =>
+    request<{ duplicate: boolean; asset: { id: string; material_id: string | null; original_name: string; byte_size: number; media_type: string; page_count: number | null; parse_status: string | null; created_at: string } | null }>(
+      '/api/v1/assets/check-duplicate',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sha256 }) },
+    ),
+  listCourseResources: (courseId: string, params?: { folder_id?: string; tag_id?: string; q?: string }) => {
+    const qs = new URLSearchParams()
+    if (params?.folder_id) qs.set('folder_id', params.folder_id)
+    if (params?.tag_id) qs.set('tag_id', params.tag_id)
+    if (params?.q) qs.set('q', params.q)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<{
+      course_id: string
+      folders: Array<{ id: string; name: string; parent_id: string | null; sort_order: number }>
+      tags: Array<{ id: string; name: string; color_key: string }>
+      items: Array<{
+        id: string; asset_id: string; title: string; filename: string; media_type: string; status: string
+        size_bytes: number; page_count: number | null; folder_id: string | null
+        tags: Array<{ id: string; name: string; color_key: string }>
+        version_count: number; linked_notebooks: Array<{ id: string; title: string }>
+        parse_run_id: string | null; quality_status: string | null; generation_allowed: boolean
+        quality_issues: Array<{ code: string; severity: string; message: string; page_numbers: number[]; retry_hint?: string | null }>
+        download_url: string; created_at: string
+      }>
+    }>(`/api/v1/courses/${encodeURIComponent(courseId)}/resources${suffix}`)
+  },
+  linkAssetToCourse: (courseId: string, assetId: string, payload?: { display_name?: string; folder_id?: string }) =>
+    request<{ course_id: string; asset_id: string; display_name: string; folder_id: string | null }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/assets/${encodeURIComponent(assetId)}/link`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload ?? {}) },
+    ),
+  updateCourseResourceMeta: (courseId: string, assetId: string, payload: { display_name?: string; folder_id?: string; clear_folder?: boolean }) =>
+    request<{ course_id: string; asset_id: string; display_name: string | null; folder_id: string | null }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
+    ),
+  createResourceFolder: (courseId: string, name: string, parentId?: string) =>
+    request<{ id: string; course_id: string; name: string; parent_id: string | null }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/folders`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parent_id: parentId ?? null }) },
+    ),
+  deleteResourceFolder: (courseId: string, folderId: string) =>
+    request<{ deleted: boolean; folder_id: string }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/folders/${encodeURIComponent(folderId)}`,
+      { method: 'DELETE' },
+    ),
+  createResourceTag: (courseId: string, name: string, colorKey = 'sage') =>
+    request<{ id: string; name: string; color_key: string }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/tags`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, color_key: colorKey }) },
+    ),
+  setAssetTags: (courseId: string, assetId: string, tagIds: string[]) =>
+    request<{ asset_id: string; tag_ids: string[] }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/assets/${encodeURIComponent(assetId)}/tags`,
+      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag_ids: tagIds }) },
+    ),
+  searchCourseContent: (courseId: string, q: string, limit = 30) =>
+    request<{
+      query: string
+      notebook_hits: Array<{ notebook_id: string; notebook_title: string; section_id: string; block_id: string | null; heading: string; snippet: string }>
+      material_hits: Array<{ asset_id: string | null; material_id: string | null; filename: string; page_start: number; page_end: number; snippet: string }>
+    }>(`/api/v1/courses/${encodeURIComponent(courseId)}/search?q=${encodeURIComponent(q)}&limit=${limit}`),
 }

@@ -18,6 +18,9 @@ from app.services.notebook_resources import (
 from app.services.notebook_resources import (
     restore_notebook_asset as restore_notebook_asset_service,
 )
+from app.services.notebook_resources import (
+    unlink_notebook_asset as unlink_notebook_asset_service,
+)
 
 router = APIRouter()
 
@@ -51,3 +54,8 @@ def mark_asset_inline(notebook_id: str, asset_id: str, db: Session = Depends(get
 def delete_notebook_asset(notebook_id: str, asset_id: str, db: Session = Depends(get_db)):
     state = delete_notebook_asset_service(db, notebook_id, asset_id)
     return {"asset_id": asset_id, "state": state}
+
+
+@router.delete("/notebooks/{notebook_id}/assets/{asset_id}/unlink")
+def unlink_notebook_asset(notebook_id: str, asset_id: str, db: Session = Depends(get_db)):
+    return unlink_notebook_asset_service(db, notebook_id, asset_id)

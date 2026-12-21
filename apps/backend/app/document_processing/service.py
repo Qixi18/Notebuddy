@@ -140,9 +140,13 @@ def execute_parse_run(
     from app.document_processing.cloud_files import read_original_file
     from app.document_processing.config import DIRECT_FILE_POLICY
     from app.document_processing.engines.pdf_text import EngineInfo
+    from app.document_processing.registry import default_parser_registry
 
-    provider = json.loads(run.config_json or '{}').get('provider', {})
-    if provider.get('direct_file') != DIRECT_FILE_POLICY:
+    run_config = json.loads(run.config_json or '{}')
+    provider = run_config.get('provider', {})
+    parser_strategy = run_config.get('parser_strategy')
+    use_local = parser_strategy == 'local'
+    if not use_local and provider.get('direct_file') != DIRECT_FILE_POLICY:
         raise DocumentProcessingError(
             '此读取方式已停用，请重试以通过 DeepSeek 读取原件', code='processing_route_retired',
         )
@@ -154,10 +158,13 @@ def execute_parse_run(
     db.commit()
 
     try:
-        options = {"before_publish": before_publish} if before_publish else {}
-        document = read_original_file(
-            db, run, asset, source_path or _asset_path(asset), progress=progress, **options,
-        )
+        if use_local:
+            document = default_parser_registry.parse(asset, source_path or _asset_path(asset), parse_run_id=run.id)
+        else:
+            options = {"before_publish": before_publish} if before_publish else {}
+            document = read_original_file(
+                db, run, asset, source_path or _asset_path(asset), progress=progress, **options,
+            )
     except FileNotFoundError as exc:
         raise DocumentProcessingError('原始文件不存在，无法解析', code='asset_missing') from exc
     except Exception as exc:

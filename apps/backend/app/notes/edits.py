@@ -71,10 +71,30 @@ def apply_edits(content: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
             raise EditRejected("操作必须是对象")
         op = edit.get("op")
         if op == "replace_selection":
+            target_block_id = edit.get("block_id")
+            for node in nodes:
+                if (
+                    isinstance(node, dict)
+                    and (node.get("attrs") or {}).get("blockId") == target_block_id
+                    and (node.get("attrs") or {}).get("locked") is True
+                ):
+                    raise EditRejected("目标内容块已锁定，禁止 AI 自动改写")
             replace_selection(nodes, edit)
             continue
         if op == "append":
             nodes.extend(_markdown_nodes(str(edit.get("content") or "")))
+            continue
+        if op == "insert_after_block":
+            target_block_id = str(edit.get("block_id") or "").strip()
+            idx = next(
+                (i for i, n in enumerate(nodes)
+                 if isinstance(n, dict) and (n.get("attrs") or {}).get("blockId") == target_block_id),
+                None,
+            )
+            if idx is None:
+                raise EditRejected(f"找不到内容块「{target_block_id}」")
+            additions = _markdown_nodes(str(edit.get("content") or ""))
+            nodes[idx + 1:idx + 1] = additions
             continue
         anchor = str(edit.get("anchor") or "").strip()
         target = _section_index(nodes, anchor) if anchor else None
@@ -85,9 +105,13 @@ def apply_edits(content: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
             additions = _markdown_nodes(str(edit.get("content") or ""))
             nodes[end:end] = additions
         elif op == "replace_section":
+            if any(isinstance(n, dict) and (n.get("attrs") or {}).get("locked") is True for n in nodes[start + 1:end]):
+                raise EditRejected("该小节包含已锁定的内容块，禁止 AI 自动改写")
             additions = _markdown_nodes(str(edit.get("content") or ""))
             nodes[start + 1:end] = additions
         elif op == "remove_section":
+            if any(isinstance(n, dict) and (n.get("attrs") or {}).get("locked") is True for n in nodes[start:end]):
+                raise EditRejected("该小节包含已锁定的内容块，禁止 AI 自动删除")
             del nodes[start:end]
         else:
             raise EditRejected(f"不支持的操作：{op}")

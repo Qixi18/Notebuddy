@@ -373,6 +373,7 @@ class Asset(Base):
     __table_args__ = (
         Index("ix_assets_state_created", "state", "created_at"),
         Index("ix_assets_sha256", "sha256"),
+        Index("ix_assets_owner_sha256", "owner_id", "sha256"),
         CheckConstraint(
             "state IN ('staging','ready','missing','quarantined','delete_pending','deleted')",
             name="ck_assets_state",
@@ -380,6 +381,9 @@ class Asset(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    owner_id: Mapped[str | None] = mapped_column(
+        ForeignKey("user_principals.id", ondelete="SET NULL"), nullable=True,
+    )
     source_type: Mapped[str] = mapped_column(String(30), nullable=False)
     media_type: Mapped[str] = mapped_column(String(20), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -394,6 +398,7 @@ class Asset(Base):
     state: Mapped[str] = mapped_column(String(20), nullable=False, default="ready", server_default="ready")
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     verified_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(nullable=True)
     processing_route: Mapped[str] = mapped_column(String(20), default="standard", server_default="standard")
     processing_config_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
 
@@ -519,6 +524,136 @@ class NotebookAsset(Base):
     is_owner: Mapped[bool] = mapped_column(default=False, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
     detached_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class ResourceFolder(Base):
+    """User-defined folder hierarchy inside a course resource library."""
+
+    __tablename__ = "resource_folders"
+    __table_args__ = (
+        Index("ix_resource_folders_course", "course_id", "sort_order"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
+    parent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("resource_folders.id", ondelete="SET NULL"), nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    sort_order: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class CourseAsset(Base):
+    """Authoritative many-to-many link between a Course and an Asset."""
+
+    __tablename__ = "course_assets"
+    __table_args__ = (
+        Index(
+            "uq_course_assets_active", "course_id", "asset_id", unique=True,
+            postgresql_where=text("detached_at IS NULL"),
+        ),
+        Index("ix_course_assets_course", "course_id", "created_at"),
+        Index("ix_course_assets_asset", "asset_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    folder_id: Mapped[str | None] = mapped_column(
+        ForeignKey("resource_folders.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+    detached_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class ResourceTag(Base):
+    """Course-scoped tag for organizing materials and assets."""
+
+    __tablename__ = "resource_tags"
+    __table_args__ = (
+        UniqueConstraint("course_id", "name", name="uq_resource_tags_course_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    color_key: Mapped[str] = mapped_column(String(24), default="sage", server_default="sage", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+
+
+class AssetTag(Base):
+    """Association between an Asset and a ResourceTag."""
+
+    __tablename__ = "asset_tags"
+
+    asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True,
+    )
+    tag_id: Mapped[str] = mapped_column(
+        ForeignKey("resource_tags.id", ondelete="CASCADE"), primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+
+
+class AssetVersion(Base):
+    """Version lineage when a newer edition of a course file is uploaded."""
+
+    __tablename__ = "asset_versions"
+    __table_args__ = (
+        Index("ix_asset_versions_asset", "asset_id", "version_number"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
+    parent_asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), nullable=True,
+    )
+    version_number: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
+    change_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+
+
+class NotebookBlockAnnotation(Base):
+    """Independent smart margin note / user annotation anchored to a document block."""
+
+    __tablename__ = "notebook_block_annotations"
+    __table_args__ = (
+        Index("ix_notebook_block_annotations_notebook_block", "notebook_id", "block_id"),
+        CheckConstraint(
+            "status IN ('active','needs_reanchor','dismissed')",
+            name="ck_notebook_block_annotations_status",
+        ),
+        CheckConstraint(
+            "side_hint IN ('left','right','auto')",
+            name="ck_notebook_block_annotations_side",
+        ),
+        CheckConstraint(
+            "author_type IN ('ai','user')",
+            name="ck_notebook_block_annotations_author",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    notebook_id: Mapped[str] = mapped_column(ForeignKey("notebooks.id", ondelete="CASCADE"), nullable=False)
+    block_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    anchor_quote: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    start_offset: Mapped[int | None] = mapped_column(nullable=True)
+    end_offset: Mapped[int | None] = mapped_column(nullable=True)
+    annotation_type: Mapped[str] = mapped_column(
+        String(32), default="user_note", server_default="user_note", nullable=False,
+    )
+    side_hint: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto", nullable=False)
+    body_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    author_type: Mapped[str] = mapped_column(String(16), default="user", server_default="user", nullable=False)
+    base_document_revision: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+    block_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_ref_json: Mapped[str] = mapped_column(Text, default="{}", server_default="{}", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", server_default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now, nullable=False)
 
 
 class NotebookCoverAsset(Base):

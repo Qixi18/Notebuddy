@@ -28,7 +28,18 @@ class GenerationInputError(RuntimeError):
         self.details = details or []
 
 
-def build_snapshot(db: Session, notebook: Notebook, asset_ids: list[str]) -> dict[str, Any]:
+def build_snapshot(
+    db: Session,
+    notebook: Notebook,
+    asset_ids: list[str],
+    *,
+    source_configs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    config_by_asset = {
+        str(cfg["asset_id"]): cfg
+        for cfg in (source_configs or [])
+        if isinstance(cfg, dict) and cfg.get("asset_id")
+    }
     sources: list[dict[str, Any]] = []
     failures: list[dict] = []
     for asset_id in asset_ids:
@@ -38,17 +49,19 @@ def build_snapshot(db: Session, notebook: Notebook, asset_ids: list[str]) -> dic
                              "message": "资料资源不存在"})
             continue
         try:
-            sources.append(_source_snapshot(db, asset))
+            sources.append(_source_snapshot(db, asset, source_config=config_by_asset.get(asset_id)))
         except GenerationInputError as exc:
             failures.append({"asset_id": asset_id, "code": exc.code, "message": str(exc)})
     if failures:
         message = "部分资料尚不能用于生成：" + "；".join(item["message"] for item in failures)
         code = failures[0]["code"] if len(failures) == 1 else "generation_input_invalid"
         raise GenerationInputError(message, code=code, details=failures)
-    routes = {source['processing_route'] for source in sources}
-    if len(routes) > 1:
-        raise GenerationInputError('不同处理路线的资料需分别生成', code='mixed_processing_routes')
-    route = next(iter(routes), 'standard')
+    routes = sorted({source["processing_route"] for source in sources})
+    # Cross-route synthesis is supported: pick llm provider if any source uses llm, else first available.
+    route = "llm" if "llm" in routes else (routes[0] if routes else "standard")
+    provider = next((s.get("provider", {}) for s in sources if s.get("processing_route") == route and s.get("provider")), {})
+    if not provider and sources:
+        provider = sources[0].get("provider", {})
     current = load_document(notebook.document_json)
     return {
         "notebook_id": notebook.id,
@@ -59,13 +72,25 @@ def build_snapshot(db: Session, notebook: Notebook, asset_ids: list[str]) -> dic
         "sources": sources,
         "generator": settings.notebook_generator,
         "processing_route": route,
-        "provider": sources[0].get('provider', {}) if sources else {},
+        "processing_routes": routes,
+        "provider": provider,
         "batch_chars": settings.generation_batch_chars,
         "created_for_assets": list(asset_ids),
     }
 
 
-def _source_snapshot(db: Session, asset: Asset) -> dict[str, Any]:
+def _page_in_ranges(page_number: int | None, ranges: list[list[int]] | None) -> bool:
+    if not ranges or page_number is None:
+        return True
+    return any(len(r) == 2 and r[0] <= page_number <= r[1] for r in ranges)
+
+
+def _source_snapshot(
+    db: Session,
+    asset: Asset,
+    *,
+    source_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     run = current_run(db, asset.id)
     if run is None:
         raise GenerationInputError(
@@ -81,11 +106,17 @@ def _source_snapshot(db: Session, asset: Asset) -> dict[str, Any]:
             code="parse_quality_insufficient",
         )
     document = load_ir(db, run)
+    page_ranges = (source_config or {}).get("page_ranges")
+    role = (source_config or {}).get("role") or "reference"
     sections = []
     for section in document.sections:
         blocks = []
         for block in document.section_blocks(section):
+            if not _page_in_ranges(block.page_number, page_ranges):
+                continue
             blocks.append(_block_payload(block, full=asset.processing_route == 'llm'))
+        if page_ranges and not blocks:
+            continue
         sections.append({
             "section_id": section.section_id,
             "title": section.title,
@@ -104,6 +135,9 @@ def _source_snapshot(db: Session, asset: Asset) -> dict[str, Any]:
     return {
         "asset_id": asset.id,
         "name": asset.original_name,
+        "filename": asset.original_name,
+        "role": role,
+        "page_ranges": page_ranges or [],
         "mime_type": asset.mime_type,
         "doc_type": document.doc_type,
         "page_count": document.page_count,

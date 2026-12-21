@@ -272,12 +272,12 @@ export function CourseDetailPage() {
 
   async function removeMaterialFromCourse(item: CourseOverview['materials'][number]) {
     if (busy) return
-    if (!window.confirm(`从「${course?.name ?? '本课程'}」移除资料《${item.title || item.filename}》？`)) return
+    if (!window.confirm(`从「${course?.name ?? '本课程'}」移除资料《${item.title || item.filename}》？（不会删除其他笔记对原文件的引用）`)) return
     setBusy(true); setMaterialActionError('')
     try {
-      await api.deleteMaterial(item.id)
+      await api.removeMaterialFromCourse(courseId, item.id, false)
       if (previewMaterial?.id === item.id) setPreviewMaterial(undefined)
-      setNotice({ text: `已移除资料《${item.title || item.filename}》。` })
+      setNotice({ text: `已从本课程移除资料《${item.title || item.filename}》。` })
       await refresh()
     } catch (cause) { setMaterialActionError(cause instanceof Error ? cause.message : '移除资料失败') }
     finally { setBusy(false) }

@@ -10,6 +10,8 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useWorkspace } from '../components/AppLayout'
 import type { NotebookGenerationOptions } from '../types'
 import type { AIAction, NotebookEditorHandle, SelectionAnchor } from '../features/notebook-editor/NotebookEditor'
+import { LearningOutlinePanel } from '../features/notebook-navigation/LearningOutlinePanel'
+import { SmartMarginNotesLayer } from '../features/notebook-annotations/SmartMarginNotesLayer'
 import {
   countText, docToMarkdown, excerptAroundSelection, extractOutline, normalizeDocument, type DocNode,
 } from '../features/notebook-editor/document'
@@ -156,12 +158,12 @@ function NotebookPageBody() {
     refreshNotebookAfterUpload, restoreDraft, discardDraft, showServerVersion, useServerVersion,
   } = doc
   const {
-    bookMaterials, sourceImages, assetResources, assetResourcesLoaded,
+    bookMaterials, sourceImages, linkedDocumentAssets, totalSourceCount, assetResources, assetResourcesLoaded,
     materialRemoval, setMaterialRemoval, materialActionError, setMaterialActionError,
     materialBusyId, assetUploadError, setAssetUploadError, imageError, setImageError,
     assetRemoval, setAssetRemoval, deletedBookMaterials, detachedAssetResources,
     prepareMaterialRemoval, confirmMaterialRemoval, restoreBookMaterial, runMaterialOperation,
-    restoreNotebookAsset, insertSourceAsset, uploadImage,
+    unlinkSourceAsset, restoreNotebookAsset, insertSourceAsset, uploadImage,
   } = resources
   const {
     uploadBatch, uploadBatchId, setUploadBatchId, generationJob, setGenerationJob,
@@ -295,7 +297,7 @@ function NotebookPageBody() {
     setSearchParams(next, { replace: true, state: navigationState })
   }, [checkUploadReadiness, isUnbound, loaded, navigationState, searchParams, setSearchParams, uploadRequested])
 
-  /* 正文滚动时自动联动高亮左侧目录当前章节（scroll-spy）。 */
+  /* 正文滚动时自动联动高亮左侧目录当前章节（scroll-spy，兼容桌面端 canvas 与移动端 window 滚动）。 */
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !editorReady || headings.length === 0) return
@@ -304,7 +306,8 @@ function NotebookPageBody() {
       frame = 0
       const editorDom = editorRef.current?.editor?.view?.dom
       if (!editorDom) return
-      const canvasTop = canvas.getBoundingClientRect().top
+      const isMobileScroll = window.innerWidth <= 760
+      const referenceTop = isMobileScroll ? 0 : canvas.getBoundingClientRect().top
       let currentId: string | undefined
       for (const heading of headings) {
         const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -312,7 +315,7 @@ function NotebookPageBody() {
           : heading.id.replace(/["\\]/g, '\\$&')
         const element = editorDom.querySelector<HTMLElement>(`[data-block-id="${escapedId}"]`)
         if (!element) continue
-        const top = element.getBoundingClientRect().top - canvasTop
+        const top = element.getBoundingClientRect().top - referenceTop
         if (top <= 110) currentId = heading.id
         else break
       }
@@ -322,11 +325,26 @@ function NotebookPageBody() {
       if (!frame) frame = window.requestAnimationFrame(updateActiveHeading)
     }
     canvas.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       canvas.removeEventListener('scroll', onScroll)
+      window.removeEventListener('scroll', onScroll)
       if (frame) window.cancelAnimationFrame(frame)
     }
   }, [editorReady, headings])
+
+  /* 支持 #block=<blockId> 精确锚点跳转 */
+  useEffect(() => {
+    if (!editorReady) return
+    const hash = window.location.hash
+    if (hash.startsWith('#block=')) {
+      const targetId = decodeURIComponent(hash.slice('#block='.length))
+      if (targetId) {
+        editorRef.current?.focusBlock(targetId, 'top')
+        setActiveBlockId(targetId)
+      }
+    }
+  }, [editorReady, notebookId])
 
   const closeAssetPreview = () => {
     const next = new URLSearchParams(searchParams)
@@ -458,7 +476,7 @@ function NotebookPageBody() {
     setLeftPanelCollapsed(false)
     setSidebarFocus((current) => (current === 'directory' ? 'all' : current))
     setResourcesOpen(true)
-    const count = bookMaterials.length + sourceImages.length
+    const count = totalSourceCount
     setActionFeedback({ message: count ? `已展开本篇资料，共 ${count} 项。` : '这篇笔记还没有上传原始资料。' })
     requestAnimationFrame(() => {
       resourcesRef.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
@@ -473,6 +491,9 @@ function NotebookPageBody() {
   }
 
   const [sourceTab, setSourceTab] = useState<'source' | 'note'>('source')
+  const [viewMode, setViewMode] = useState<'edit' | 'read'>('edit')
+  const [reviewMode, setReviewMode] = useState(false)
+  const [marginNotesOpen, setMarginNotesOpen] = useState(false)
   const previousDirectory = useRef<boolean | undefined>(undefined)
   const activeLinkedAsset = linkedAssetId && assetResourcesLoaded && notebookId
     ? assetResources.find((item) => item.id === linkedAssetId && item.role === 'source_material')
@@ -483,7 +504,7 @@ function NotebookPageBody() {
   useEffect(() => {
     if (loaded && editorReady && notebookId) {
       recordRecentNotebook(notebookId, courseId)
-      if (courseId) void api.visitCourse(courseId).catch(() => undefined)
+      if (courseId && typeof api.visitCourse === 'function') void api.visitCourse(courseId).catch(() => undefined)
       return trackReading()
     }
   }, [loaded, editorReady, notebookId, courseId])
@@ -515,7 +536,7 @@ function NotebookPageBody() {
         : displaySaveState === 'unsaved' ? titleDirty ? '名称待保存' : '待保存'
           : `已保存${lastEditedAt ? ` ${clock(lastEditedAt)}` : ''}`
 
-  const sourceMaterialCount = bookMaterials.length || assetResources.filter((item) => item.role === 'source_material').length
+  const sourceMaterialCount = totalSourceCount
   const showEmptyLaunchpad = loaded && !emptyDismissed && isDocumentEmpty(content) && !uploadProgress && !['pending', 'processing'].includes(generationJob?.status ?? '')
   const hasReadySources = bookMaterials.some((item) => item.status === 'completed' && Boolean(item.asset_id))
     || assetResources.some((item) => item.role === 'source_material' && item.state === 'ready')
@@ -545,7 +566,42 @@ function NotebookPageBody() {
 
       <div className="notebook-document-top-actions">
         <button type="button" className="notebook-document-top-pill" aria-expanded={!leftPanelCollapsed} onClick={() => setLeftPanelCollapsed(v => !v)}>目录</button>
+        <div className="notebook-mode-switch" role="group" aria-label="阅读与编辑模式">
+          <button
+            type="button"
+            className={`notebook-document-top-pill${viewMode === 'read' ? ' is-active' : ''}`}
+            aria-pressed={viewMode === 'read'}
+            onClick={() => setViewMode('read')}
+          >阅读</button>
+          <button
+            type="button"
+            className={`notebook-document-top-pill${viewMode === 'edit' ? ' is-active' : ''}`}
+            aria-pressed={viewMode === 'edit'}
+            onClick={() => setViewMode('edit')}
+          >编辑</button>
+        </div>
+        {viewMode === 'read' && (
+          <button
+            type="button"
+            className={`notebook-document-top-pill${reviewMode ? ' is-active' : ''}`}
+            aria-pressed={reviewMode}
+            title="一键折叠证明与解答，便于自测复习"
+            onClick={() => {
+              const next = !reviewMode
+              setReviewMode(next)
+              window.dispatchEvent(new CustomEvent('notebuddy:review-mode', { detail: { active: next } }))
+            }}
+          >{reviewMode ? '退出复习' : '复习模式'}</button>
+        )}
         {showSplitSourcePreview && <button type="button" className="notebook-document-top-pill source-mobile-toggle" onClick={() => setSourceTab(v => v === 'source' ? 'note' : 'source')}>{sourceTab === 'source' ? '查看笔记' : '查看原文'}</button>}
+        {!showSplitSourcePreview && (
+          <button
+            type="button"
+            className={`notebook-document-top-pill${marginNotesOpen ? ' is-active' : ''}`}
+            aria-pressed={marginNotesOpen}
+            onClick={() => setMarginNotesOpen((v) => !v)}
+          >旁注</button>
+        )}
         <button type="button" className="notebook-document-top-pill" onClick={() => window.dispatchEvent(new CustomEvent('notebuddy:open-assistant'))}>问助教</button>
         <span className={`notebook-document-save-status notebook-document-save-${displaySaveState}`} role="status" aria-live="polite">
           <span aria-hidden="true" />{saveLabel}
@@ -636,17 +692,14 @@ function NotebookPageBody() {
             <strong>笔记目录</strong><small>{headings.length ? `${headings.length} 个标题` : '随标题更新'}</small><span className={`notebook-document-section-chevron${directoryOpen ? ' is-open' : ''}`} aria-hidden="true">›</span>
           </button>
           {directoryOpen && <nav className="notebook-document-section-body" aria-label="笔记目录">
-            {headings.length ? headings.map((heading) => <button
-              className={`notebook-document-outline-item notebook-document-outline-h${heading.level}${activeBlockId === heading.id ? ' is-active' : ''}`}
-              key={heading.id}
-              type="button"
-              disabled={!editorReady}
-              aria-current={activeBlockId === heading.id ? 'location' : undefined}
-              onClick={() => {
-                editorRef.current?.focusBlock(heading.id, 'top')
-                setActiveBlockId(heading.id)
+            <LearningOutlinePanel
+              content={content}
+              activeBlockId={activeBlockId}
+              onJump={(blockId) => {
+                editorRef.current?.focusBlock(blockId, 'top')
+                setActiveBlockId(blockId)
               }}
-            >{heading.text}</button>) : <p className="notebook-document-sidebar-empty">正文标题会显示在这里</p>}
+            />
           </nav>}
         </section>
 
@@ -698,7 +751,7 @@ function NotebookPageBody() {
           </button>
           {resourcesOpen && <div className="notebook-document-section-body">
             {materialActionError && <p className="notebook-document-sidebar-error" role="alert">{materialActionError}</p>}
-            {bookMaterials.length ? <ul className="notebook-document-material-list">{bookMaterials.map((material) => <li className="notebook-document-material-row" key={material.id}>
+            {(bookMaterials.length > 0 || linkedDocumentAssets.length > 0) ? <ul className="notebook-document-material-list">{bookMaterials.map((material) => <li className="notebook-document-material-row" key={material.id}>
               <Link className={`notebook-document-material${linkedAssetId && linkedAssetId === material.asset_id ? ' is-active' : ''}`}
                 to={courseId
                   ? `/courses/${courseId}/notebooks/${notebookId}${material.asset_id ? `?asset=${encodeURIComponent(material.asset_id)}` : ''}`
@@ -720,6 +773,22 @@ function NotebookPageBody() {
                   {material.status === 'failed'
                     ? <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'retry')}>用 DeepSeek 重试</button>
                     : <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void runMaterialOperation(material.id, 'reparse')}>用 DeepSeek 重新读取</button>}
+                </div>
+              </details>
+            </li>)}{linkedDocumentAssets.map((asset) => <li className="notebook-document-material-row" key={asset.id}>
+              <Link className={`notebook-document-material${linkedAssetId === asset.id ? ' is-active' : ''}`}
+                to={courseId
+                  ? `/courses/${courseId}/notebooks/${notebookId}?asset=${encodeURIComponent(asset.id)}`
+                  : `/notebooks/${notebookId}?asset=${encodeURIComponent(asset.id)}`} title={asset.original_name}>
+                <span className="notebook-document-file-icon" aria-hidden="true">{fileTypeBadge(asset.original_name)}</span>
+                <span><strong>{asset.original_name}</strong><small className="is-completed">{asset.state === 'ready' ? '已关联资料' : asset.state}</small></span>
+              </Link>
+              <details className="notebook-document-material-actions"><summary aria-label={`管理${asset.original_name}`}>⋯</summary>
+                <div className="notebook-document-material-popover">
+                  <button type="button" disabled={generationBusy} onClick={() => setGenerationModal({ mode: 'existing' })}>
+                    基于此资料生成笔记
+                  </button>
+                  <button type="button" disabled={Boolean(materialBusyId)} onClick={() => void unlinkSourceAsset(asset)}>解除本篇关联</button>
                 </div>
               </details>
             </li>)}</ul> : <p className="notebook-document-sidebar-empty">尚未上传资料</p>}
@@ -886,7 +955,7 @@ function NotebookPageBody() {
           <NotebookEditor
             ref={editorRef}
             initialContent={content}
-            editable={!revisionTarget}
+            editable={viewMode === 'edit' && !revisionTarget}
             onChange={(nextDoc) => {
               if (!emptyDismissed) setEmptyDismissed(true)
               handleChange(nextDoc)
@@ -909,6 +978,18 @@ function NotebookPageBody() {
           </Suspense>
         </article>}
       </main>
+
+      {!showSplitSourcePreview && marginNotesOpen && notebookId && (
+        <SmartMarginNotesLayer
+          notebookId={notebookId}
+          visible={marginNotesOpen}
+          activeBlockId={activeBlockId ?? editorRef.current?.getCurrentBlockId() ?? undefined}
+          onJumpToBlock={(blockId) => {
+            editorRef.current?.focusBlock(blockId, 'top')
+            setActiveBlockId(blockId)
+          }}
+        />
+      )}
 
       {showSplitSourcePreview && <SourceSplitHandle />}
       {showSplitSourcePreview && activeLinkedAsset && (

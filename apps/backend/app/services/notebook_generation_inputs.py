@@ -427,12 +427,8 @@ def coordinate_generation_inputs(db: Session) -> int:
         ).order_by(NotebookGenerationInput.created_at, NotebookGenerationInput.asset_id)).all()
         if not ready:
             continue
-        groups = {}
-        for row in ready:
-            asset = db.get(Asset, row.asset_id)
-            groups.setdefault(asset.processing_route, []).append(row)
-        for group in groups.values():
-            enqueued += _enqueue_ready_group(db, batch, group, now, options=options)
+        # Cross-route synthesis is supported; enqueue the batch together as one job.
+        enqueued += _enqueue_ready_group(db, batch, list(ready), now, options=options)
     db.commit()
     return enqueued
 

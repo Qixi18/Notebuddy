@@ -11,7 +11,16 @@ from __future__ import annotations
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Asset, Course, Material, Notebook, NotebookAsset, NotebookCourse
+from app.db.models import (
+    Asset,
+    Course,
+    CourseAsset,
+    Material,
+    Notebook,
+    NotebookAsset,
+    NotebookCourse,
+    utc_now,
+)
 
 
 def notebook_course_id(db: Session, notebook_id: str | None) -> str | None:
@@ -47,18 +56,59 @@ def asset_course_id(db: Session, asset_id: str) -> str | None:
     return material_course_id(db, material)
 
 
+def ensure_course_asset(
+    db: Session,
+    course_id: str,
+    asset_id: str,
+    *,
+    display_name: str | None = None,
+    folder_id: str | None = None,
+) -> CourseAsset:
+    """Idempotently link an Asset into a Course resource library."""
+    existing = db.scalar(
+        select(CourseAsset).where(
+            CourseAsset.course_id == course_id,
+            CourseAsset.asset_id == asset_id,
+            CourseAsset.detached_at.is_(None),
+        )
+    )
+    if existing is not None:
+        if display_name and not existing.display_name:
+            existing.display_name = display_name
+        if folder_id is not None and existing.folder_id is None:
+            existing.folder_id = folder_id
+        return existing
+    link = CourseAsset(
+        course_id=course_id,
+        asset_id=asset_id,
+        display_name=display_name,
+        folder_id=folder_id,
+        created_at=utc_now(),
+    )
+    db.add(link)
+    return link
+
+
 def materials_for_course(
     db: Session, course_id: str, *, include_deleted: bool = False,
 ) -> list[Material]:
     course = db.get(Course, course_id)
     if course is None:
         return []
+    course_asset_ids = select(CourseAsset.asset_id).where(
+        CourseAsset.course_id == course_id,
+        CourseAsset.detached_at.is_(None),
+    )
     query = (
         select(Material)
         .outerjoin(Notebook, Notebook.id == Material.notebook_id)
         .outerjoin(NotebookCourse, NotebookCourse.notebook_id == Notebook.id)
-        .where(or_(NotebookCourse.course_id == course_id,
-                   (Material.notebook_id.is_(None) & (Material.course_id == course_id))))
+        .where(or_(
+            NotebookCourse.course_id == course_id,
+            (Material.notebook_id.is_(None) & (Material.course_id == course_id)),
+            Material.asset_id.in_(course_asset_ids),
+            Material.id.in_(course_asset_ids),
+        ))
     )
     if not include_deleted:
         query = query.where(
@@ -70,7 +120,15 @@ def materials_for_course(
     )).all()
     from app.core.ownership import material_owner_id
 
-    return [row for row in rows if material_owner_id(db, row) == course.owner_id]
+    seen: set[str] = set()
+    result: list[Material] = []
+    for row in rows:
+        if row.id in seen:
+            continue
+        if material_owner_id(db, row) == course.owner_id:
+            seen.add(row.id)
+            result.append(row)
+    return result
 
 
 def direct_materials_for_course(

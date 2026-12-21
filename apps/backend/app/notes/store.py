@@ -67,6 +67,8 @@ def write_document(
     record_snapshot(db, notebook.id, next_revision, normalized, origin=origin)
     rebuild_notebook_sections(db, notebook, normalized, next_revision)
     mark_orphaned_sources_stale(db, notebook.id, normalized, previous_content=previous)
+    from app.services.notebook_annotations import reconcile_annotations_on_save
+    reconcile_annotations_on_save(db, notebook.id, normalized)
     db.flush()
     if refresh_relations and body_changed:
         # Keep Forest's automatic cross-course relation candidates in step with
@@ -84,11 +86,30 @@ def write_document(
     return next_revision, normalized
 
 
+_FINGERPRINT_IGNORED_ATTRS = {"locked"}
+
+
+def _strip_fingerprint_meta(node: Any) -> Any:
+    if isinstance(node, dict):
+        out: dict[str, Any] = {}
+        for k, v in node.items():
+            if k == "attrs" and isinstance(v, dict):
+                cleaned = {ak: av for ak, av in v.items() if ak not in _FINGERPRINT_IGNORED_ATTRS}
+                if cleaned:
+                    out[k] = cleaned
+            else:
+                out[k] = _strip_fingerprint_meta(v)
+        return out
+    if isinstance(node, list):
+        return [_strip_fingerprint_meta(item) for item in node]
+    return node
+
+
 def body_fingerprint(node: dict[str, Any]) -> str:
-    """A relation supports this exact block content, including nested structure."""
+    """A relation supports this exact block content, ignoring protection metadata like locked."""
 
     return hashlib.sha256(json.dumps(
-        node, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        _strip_fingerprint_meta(node), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
     ).encode("utf-8")).hexdigest()
 
 

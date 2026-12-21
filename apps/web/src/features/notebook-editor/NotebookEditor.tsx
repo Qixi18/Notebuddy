@@ -575,6 +575,17 @@ export const NotebookEditor = forwardRef<NotebookEditorHandle, {
             onViewBlockSources(String(blockMenuNode.attrs.blockId))
             setBlockMenu(null)
           }}>查看此段来源</button>
+          <button type="button" role="menuitem" onClick={() => {
+            const bid = String(blockMenuNode.attrs.blockId)
+            editor.chain().focus().toggleBlockLock(bid).run()
+            setBlockMenu(null)
+          }}>{blockMenuNode.attrs.locked ? '解除内容锁定' : '锁定内容（防 AI 改写）'}</button>
+          <button type="button" role="menuitem" onClick={() => {
+            const bid = String(blockMenuNode.attrs.blockId)
+            const url = `${window.location.origin}${window.location.pathname}#block=${encodeURIComponent(bid)}`
+            void navigator.clipboard?.writeText(url).catch(() => undefined)
+            setBlockMenu(null)
+          }}>复制此段链接</button>
           <span className="nb-menu-divider" aria-hidden="true" />
         </>
       )}

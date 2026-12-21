@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -8,11 +9,20 @@ from app.core.identity import ai_endpoint
 from app.core.ownership import current_owner_id, owned_notebook
 from app.db.database import get_db
 from app.db.models import NotebookGenerationJob
-from app.schemas.generation import NotebookGenerationCreate, NotebookGenerationJobRead
+from app.schemas.generation import (
+    GenerationSourceConfig,
+    NotebookGenerationCreate,
+    NotebookGenerationJobRead,
+)
 from app.services.generation_jobs import _job_read
 from app.services.generation_jobs import cancel_generation_job as _cancel_generation_job
 from app.services.generation_jobs import create_generation_job as _create_generation_job
 from app.services.generation_jobs import retry_generation_job as _retry_generation_job
+from app.services.multi_source_synthesis import (
+    build_incremental_supplement_plan,
+    preview_synthesis_outline,
+    stage_incremental_proposals,
+)
 from app.services.resource_ownership import require_visible_assets
 
 
@@ -79,3 +89,63 @@ def retry_generation_job(notebook_id: str, job_id: str, db: Session = Depends(ge
 def cancel_generation_job(notebook_id: str, job_id: str, db: Session = Depends(get_db)):
     owned_notebook(db, notebook_id, current_owner_id())
     return _cancel_generation_job(db, notebook_id, job_id)
+
+
+class OutlinePreviewRequest(BaseModel):
+    asset_ids: list[str] = Field(min_length=1, max_length=100)
+    source_configs: list[GenerationSourceConfig] = Field(default_factory=list)
+    organization_mode: str = Field(default="primary_slides", max_length=40)
+
+
+class IncrementalPlanRequest(BaseModel):
+    asset_ids: list[str] = Field(min_length=1, max_length=100)
+    source_configs: list[GenerationSourceConfig] = Field(default_factory=list)
+    supplement_mode: str = Field(default="missing_topics", max_length=40)
+
+
+class StageProposalsRequest(BaseModel):
+    proposals: list[dict] = Field(min_length=1, max_length=20)
+
+
+@router.post("/notebooks/{notebook_id}/generation-outline-preview")
+def api_preview_generation_outline(
+    notebook_id: str,
+    payload: OutlinePreviewRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    owned_notebook(db, notebook_id, current_owner_id())
+    require_visible_assets(db, list(payload.asset_ids), current_owner_id())
+    return preview_synthesis_outline(
+        db,
+        notebook_id,
+        asset_ids=payload.asset_ids,
+        source_configs=[item.model_dump() for item in payload.source_configs],
+        organization_mode=payload.organization_mode,
+    )
+
+
+@router.post("/notebooks/{notebook_id}/incremental-supplement/plan")
+def api_incremental_supplement_plan(
+    notebook_id: str,
+    payload: IncrementalPlanRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    owned_notebook(db, notebook_id, current_owner_id())
+    require_visible_assets(db, list(payload.asset_ids), current_owner_id())
+    return build_incremental_supplement_plan(
+        db,
+        notebook_id,
+        asset_ids=payload.asset_ids,
+        source_configs=[item.model_dump() for item in payload.source_configs],
+        supplement_mode=payload.supplement_mode,
+    )
+
+
+@router.post("/notebooks/{notebook_id}/incremental-supplement/stage")
+def api_stage_incremental_proposals(
+    notebook_id: str,
+    payload: StageProposalsRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    owned_notebook(db, notebook_id, current_owner_id())
+    return stage_incremental_proposals(db, notebook_id, proposals=payload.proposals)

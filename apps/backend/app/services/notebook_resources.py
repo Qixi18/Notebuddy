@@ -75,7 +75,6 @@ def list_notebook_assets(db: Session, notebook_id: str, *, detached: bool = Fals
         NotebookAsset, NotebookAsset.asset_id == Asset.id,
     ).where(
         NotebookAsset.notebook_id == notebook_id,
-        NotebookAsset.is_owner.is_(True),
     )
     if detached:
         statement = statement.where(
@@ -86,6 +85,23 @@ def list_notebook_assets(db: Session, notebook_id: str, *, detached: bool = Fals
             NotebookAsset.created_at.desc(),
         )
     return list(db.execute(statement).all())
+
+
+def unlink_notebook_asset(db: Session, notebook_id: str, asset_id: str) -> dict:
+    """Detach an asset link from a notebook without deleting the underlying asset."""
+    require_notebook(db, notebook_id)
+    links = list(db.scalars(select(NotebookAsset).where(
+        NotebookAsset.notebook_id == notebook_id,
+        NotebookAsset.asset_id == asset_id,
+        NotebookAsset.detached_at.is_(None),
+    )).all())
+    if not links:
+        raise ApplicationError(404, "该资料未关联到当前笔记")
+    now = utc_now()
+    for link in links:
+        link.detached_at = now
+    db.commit()
+    return {"notebook_id": notebook_id, "asset_id": asset_id, "unlinked": True}
 
 
 def mark_notebook_asset_inline(db: Session, notebook_id: str, asset_id: str) -> tuple[Asset, str]:

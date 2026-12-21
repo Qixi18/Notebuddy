@@ -69,23 +69,51 @@ export function useNotebookResources({
   const sourceImages = useMemo(() => assetResources.filter(
     (asset) => asset.role === 'source_material' && asset.media_type === 'image',
   ), [assetResources])
+  const linkedDocumentAssets = useMemo(() => {
+    const bookAssetIds = new Set(bookMaterials.map((m) => m.asset_id).filter(Boolean))
+    return assetResources.filter(
+      (asset) => asset.role === 'source_material' && asset.media_type !== 'image' && !bookAssetIds.has(asset.id),
+    )
+  }, [assetResources, bookMaterials])
+  const totalSourceCount = useMemo(() => {
+    const ids = new Set<string>()
+    for (const m of bookMaterials) ids.add(m.asset_id ?? m.id)
+    for (const a of assetResources) {
+      if (a.role === 'source_material') ids.add(a.id)
+    }
+    return ids.size
+  }, [assetResources, bookMaterials])
 
-  /* 图片资产的上传后处理状态：2.5s 轮询，直到任务结束。 */
+  /* 图片资产的上传后处理状态：仅在存在未终态任务时 2.5s 轮询，全部终态后自动停止。 */
   useEffect(() => {
-    if (!notebookId || assetResources.length === 0) return
+    if (!notebookId || sourceImages.length === 0) return
     let active = true
-    const refresh = () => {
-      for (const asset of assetResources.filter((item) => item.media_type === 'image' && item.role === 'source_material')) {
-        void api.listNotebookAssetJobs(notebookId, asset.id).then((jobs) => {
+    let timer: number | undefined
+    const terminal = new Set(['completed', 'completed_with_warnings', 'failed', 'cancelled'])
+    const refresh = async () => {
+      let hasActiveJob = false
+      await Promise.all(sourceImages.map(async (asset) => {
+        try {
+          const jobs = await api.listNotebookAssetJobs(notebookId, asset.id)
           if (!active || !jobs[0]) return
           setAssetJobs((current) => ({ ...current, [asset.id]: jobs[0] }))
-        }).catch(() => undefined)
+          if (!terminal.has(jobs[0].status)) hasActiveJob = true
+        } catch {
+          // ignore transient poll errors
+        }
+      }))
+      if (active && !hasActiveJob && timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
       }
     }
-    refresh()
-    const timer = window.setInterval(refresh, 2500)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [assetResources, notebookId])
+    void refresh()
+    timer = window.setInterval(() => { void refresh() }, 2500)
+    return () => {
+      active = false
+      if (timer !== undefined) window.clearInterval(timer)
+    }
+  }, [sourceImages, notebookId])
 
   /* 可恢复的课程资料：未分类 Notebook 没有课程归属，不请求。 */
   useEffect(() => {
@@ -222,13 +250,28 @@ export function useNotebookResources({
     }
   }
 
+  async function unlinkSourceAsset(asset: AssetResource) {
+    if (!notebookId) return
+    setMaterialBusyId(asset.id)
+    setMaterialActionError(undefined)
+    try {
+      await api.unlinkNotebookAsset(notebookId, asset.id)
+      await refreshAssetResources()
+      onNotice(`已从当前笔记解除关联《${asset.original_name}》（不影响原文件与其他笔记）。`)
+    } catch (cause) {
+      setMaterialActionError(cause instanceof Error ? cause.message : '解除关联失败')
+    } finally {
+      setMaterialBusyId(undefined)
+    }
+  }
+
   return {
     assetResources, detachedAssetResources, assetResourcesLoaded, deletedBookMaterials,
     materialRemoval, setMaterialRemoval, materialActionError, setMaterialActionError,
     materialBusyId, assetJobs, assetUploadError, setAssetUploadError,
     imageError, setImageError, assetRemoval, setAssetRemoval,
-    refreshAssetResources, bookMaterials, sourceImages,
+    refreshAssetResources, bookMaterials, sourceImages, linkedDocumentAssets, totalSourceCount,
     prepareMaterialRemoval, confirmMaterialRemoval, restoreBookMaterial, runMaterialOperation,
-    removeNotebookAsset, restoreNotebookAsset, handleUploadSourceImage, insertSourceAsset, uploadImage,
+    removeNotebookAsset, unlinkSourceAsset, restoreNotebookAsset, handleUploadSourceImage, insertSourceAsset, uploadImage,
   }
 }

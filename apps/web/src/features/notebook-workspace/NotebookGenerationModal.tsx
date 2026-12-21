@@ -55,7 +55,7 @@ export function NotebookGenerationModal({
   const [mode, setMode] = useState<GenerationModalMode>(initialMode)
   const [files, setFiles] = useState<File[]>(initialFiles)
   const [dragActive, setDragActive] = useState(false)
-  const [autoGenerate, setAutoGenerate] = useState(true)
+  const [autoGenerate, setAutoGenerate] = useState(false)
   const [style, setStyle] = useState<NotebookGenerationStyle>('detailed')
   const [customInstruction, setCustomInstruction] = useState('')
   const [allowDuplicate, setAllowDuplicate] = useState(allowDuplicateDefault)

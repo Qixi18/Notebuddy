@@ -7,11 +7,19 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.ownership import require_owner_id
-from app.db.models import Asset, Course, Notebook, NotebookAsset, NotebookGenerationJob, NotebookSection, utc_now
+from app.db.models import (
+    Asset,
+    Course,
+    Notebook,
+    NotebookAsset,
+    NotebookGenerationJob,
+    NotebookSection,
+    utc_now,
+)
 from app.document_processing.ir import QualityReport
 from app.document_processing.service import current_run, latest_run
 from app.forest.service import ensure_profile, prepare_course_restore
-from app.services.course_scope import direct_materials_for_course, notebooks_for_course
+from app.services.course_scope import materials_for_course, notebooks_for_course
 from app.services.deletion import (
     impact_preview,
     permanently_delete_course,
@@ -74,15 +82,22 @@ def course_overview(db: Session, course_id: str) -> dict:
         .where(NotebookSection.notebook_id.in_([book.id for book in notebooks]))
         .group_by(NotebookSection.notebook_id)
     ).all()) if notebooks else {}
-    materials = direct_materials_for_course(db, course_id)
+    materials = materials_for_course(db, course_id)
     material_rows, needs_attention = [], 0
+    materials_ready, materials_processing, materials_failed = 0, 0, 0
     for material in materials:
         asset = db.get(Asset, material.asset_id) if material.asset_id else db.get(Asset, material.id)
         run = current_run(db, asset.id) if asset is not None else None
         latest = run or (latest_run(db, asset.id) if asset is not None else None)
         quality = QualityReport.from_dict(json.loads(run.quality_json or "{}")) if run else None
-        if material.status == "failed" or (quality is not None and not quality.generation_allowed):
+        is_failed = material.status == "failed" or (quality is not None and not quality.generation_allowed)
+        if is_failed:
             needs_attention += 1
+            materials_failed += 1
+        elif material.status in {"pending", "processing"}:
+            materials_processing += 1
+        else:
+            materials_ready += 1
         ref_asset_id = asset.id if asset else material.id
         linked_rows = db.execute(
             select(Notebook.id, Notebook.title)
@@ -117,15 +132,27 @@ def course_overview(db: Session, course_id: str) -> dict:
         "generator": job.generator, "created_at": job.created_at,
         "finished_at": job.finished_at,
     } for job in jobs]
+    last_opened_notebook = None
+    if notebooks:
+        recent = max(notebooks, key=lambda b: b.updated_at)
+        last_opened_notebook = {
+            "id": recent.id,
+            "title": recent.title,
+            "updated_at": recent.updated_at,
+        }
     return {
         "course_id": course.id, "name": course.name,
         "counts": {
             "notebooks": len(notebooks), "sections": sum(section_counts.values()),
             "materials": sum(item.deleted_at is None for item in materials),
+            "materials_ready": materials_ready,
+            "materials_processing": materials_processing,
+            "materials_failed": materials_failed,
             "materials_needing_attention": needs_attention,
             "generation_running": sum(row["status"] in {"pending", "processing"} for row in job_rows),
             "generation_failed": sum(row["status"] == "failed" for row in job_rows),
         },
+        "last_opened_notebook": last_opened_notebook,
         "notebooks": [{"id": book.id, "title": book.title,
                        "revision": book.document_revision,
                        "sections": int(section_counts.get(book.id, 0)),

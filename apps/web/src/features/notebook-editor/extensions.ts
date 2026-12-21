@@ -11,6 +11,8 @@ import { ReactNodeViewRenderer } from '@tiptap/react'
 import { NodeSelection, Plugin, TextSelection } from '@tiptap/pm/state'
 import { Fragment } from '@tiptap/pm/model'
 import { CalloutView } from './CalloutView'
+import { ToggleView } from './ToggleView'
+import { MermaidBlockView } from '../notebook-diagrams/MermaidBlockView'
 import { newBlockId } from './document'
 import { LegacyMathDisplay, notebookKatexOptions, renderWrappedMath } from './legacyMath'
 
@@ -41,6 +43,9 @@ declare module '@tiptap/core' {
       moveBlockDown: () => ReturnType
       setCallout: (attrs?: { tone?: string; title?: string }) => ReturnType
       setExample: (attrs?: { title?: string }) => ReturnType
+      setToggle: (attrs?: { title?: string; kind?: string; defaultOpen?: boolean }) => ReturnType
+      insertMermaid: (attrs?: { diagramType?: string; title?: string; source?: string; caption?: string }) => ReturnType
+      toggleBlockLock: (blockId?: string) => ReturnType
       insertImage: (attrs: { src: string; attachmentId?: string; assetId?: string; alt?: string; title?: string; width?: number | null }) => ReturnType
     }
   }
@@ -54,7 +59,9 @@ const BLOCK_TYPES = [
   'taskList',
   'blockquote',
   'codeBlock',
+  'horizontalRule',
   'table',
+  'image',
   'blockMath',
 ]
 
@@ -62,12 +69,17 @@ export const NotebookBlockIds = Extension.create({
   name: 'notebookBlockIds',
   addGlobalAttributes() {
     return [{
-      types: BLOCK_TYPES,
+      types: [...BLOCK_TYPES, 'callout', 'example', 'toggle', 'mermaid'],
       attributes: {
         blockId: {
           default: null,
           parseHTML: (element) => element.getAttribute('data-block-id'),
           renderHTML: (attributes) => attributes.blockId ? { 'data-block-id': attributes.blockId } : {},
+        },
+        locked: {
+          default: false,
+          parseHTML: (element) => element.getAttribute('data-locked') === 'true',
+          renderHTML: (attributes) => attributes.locked ? { 'data-locked': 'true' } : {},
         },
       },
     }]
@@ -78,8 +90,9 @@ export const NotebookBlockIds = Extension.create({
         if (!transactions.some((transaction) => transaction.docChanged)) return null
         const updates: Array<{ pos: number; attrs: Record<string, unknown> }> = []
         const used = new Set<string>()
+        const tracked = new Set([...BLOCK_TYPES, 'callout', 'example', 'toggle', 'mermaid'])
         newState.doc.forEach((node, offset) => {
-          if (!BLOCK_TYPES.includes(node.type.name) && node.type.name !== 'callout' && node.type.name !== 'example') return
+          if (!tracked.has(node.type.name)) return
           const blockId = node.attrs.blockId
           if (typeof blockId === 'string' && blockId && !used.has(blockId)) {
             used.add(blockId)
@@ -267,6 +280,109 @@ export const NotebookImage = Image.extend({
   },
 }).configure({ inline: false, allowBase64: false })
 
+const Toggle = Node.create({
+  name: 'toggle',
+  group: 'block',
+  content: 'block+',
+  defining: true,
+  addAttributes() {
+    return {
+      blockId: { default: null },
+      title: { default: '查看详细解答' },
+      kind: { default: 'solution' },
+      defaultOpen: { default: false },
+      locked: { default: false },
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="toggle"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'toggle' }), 0]
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ToggleView)
+  },
+  addCommands() {
+    return {
+      setToggle: (attrs) => ({ commands }) => commands.insertContent({
+        type: 'toggle',
+        attrs: {
+          blockId: newBlockId('toggle'),
+          title: attrs?.title ?? '查看详细解答',
+          kind: attrs?.kind ?? 'solution',
+          defaultOpen: attrs?.defaultOpen ?? false,
+          locked: false,
+        },
+        content: [{ type: 'paragraph' }],
+      }),
+    }
+  },
+})
+
+const MermaidBlock = Node.create({
+  name: 'mermaid',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      blockId: { default: null },
+      diagramType: { default: 'flowchart' },
+      title: { default: '知识结构图' },
+      source: { default: 'flowchart TD\n    A[核心概念] --> B[子概念 1]\n    A --> C[子概念 2]' },
+      caption: { default: '' },
+      locked: { default: false },
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="mermaid"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'mermaid' })]
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(MermaidBlockView)
+  },
+  addCommands() {
+    return {
+      insertMermaid: (attrs) => ({ commands }) => commands.insertContent({
+        type: 'mermaid',
+        attrs: {
+          blockId: newBlockId('diagram'),
+          diagramType: attrs?.diagramType ?? 'flowchart',
+          title: attrs?.title ?? '知识结构图',
+          source: attrs?.source ?? 'flowchart TD\n    A[核心概念] --> B[子概念 1]\n    A --> C[子概念 2]',
+          caption: attrs?.caption ?? '',
+          locked: false,
+        },
+      }),
+      toggleBlockLock: (blockId) => ({ state, dispatch }) => {
+        let targetPos: number | null = null
+        let targetNode: import('@tiptap/pm/model').Node | null = null
+        if (blockId) {
+          state.doc.forEach((node, offset) => {
+            if (node.attrs.blockId === blockId) {
+              targetPos = offset
+              targetNode = node
+            }
+          })
+        } else if (state.selection.$from.depth >= 1) {
+          targetPos = state.selection.$from.before(1)
+          targetNode = state.doc.nodeAt(targetPos)
+        }
+        if (targetPos === null || !targetNode) return false
+        if (!dispatch) return true
+        dispatch(state.tr.setNodeMarkup(targetPos, undefined, {
+          ...targetNode.attrs,
+          locked: !targetNode.attrs.locked,
+        }))
+        return true
+      },
+    }
+  },
+})
+
 export function buildExtensions(): AnyExtension[] {
   return [
     StarterKit.configure({
@@ -279,6 +395,8 @@ export function buildExtensions(): AnyExtension[] {
     NotebookHighlight,
     Callout,
     Example,
+    Toggle,
+    MermaidBlock,
     TaskList,
     TaskItem.configure({ nested: true }),
     Table.configure({ resizable: false, allowTableNodeSelection: true }),

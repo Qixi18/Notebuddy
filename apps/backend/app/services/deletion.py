@@ -12,6 +12,7 @@ from app.db.models import (
     Asset,
     AssetProcessingJob,
     Course,
+    CourseAsset,
     DocumentBlock,
     DocumentPage,
     DocumentParseRun,
@@ -34,7 +35,6 @@ from app.notes.notebook import bump_order_revision
 from app.services.course_scope import (
     direct_materials_for_course,
     material_course_id,
-    materials_for_course,
     notebook_ids_for_course,
 )
 from app.services.errors import ApplicationError
@@ -149,6 +149,63 @@ def impact_preview(db: Session, *, course_id: str | None, material_id: str | Non
         "total_notebooks": total_notebooks,
         "notebooks_becoming_unbound": notebooks_becoming_unbound,
         "exclusive_materials": exclusive_materials,
+    }
+
+
+def remove_material_from_course(
+    db: Session,
+    course_id: str,
+    material: Material,
+    *,
+    unlink_notebooks: bool = False,
+) -> dict:
+    """Remove a material from a course without deleting shared assets or other notebooks."""
+    asset_id = material.asset_id or material.id
+    now = datetime.now(UTC)
+    course_links = list(db.scalars(select(CourseAsset).where(
+        CourseAsset.course_id == course_id,
+        CourseAsset.asset_id == asset_id,
+        CourseAsset.detached_at.is_(None),
+    )).all())
+    for link in course_links:
+        link.detached_at = now
+
+    unlinked_notebook_ids: list[str] = []
+    if unlink_notebooks:
+        nb_ids = notebook_ids_for_course(db, course_id, include_deleted=False)
+        if nb_ids:
+            nb_links = list(db.scalars(select(NotebookAsset).where(
+                NotebookAsset.notebook_id.in_(nb_ids),
+                NotebookAsset.asset_id == asset_id,
+                NotebookAsset.detached_at.is_(None),
+            )).all())
+            for link in nb_links:
+                link.detached_at = now
+                unlinked_notebook_ids.append(link.notebook_id)
+
+    # Clear legacy direct course placement if it pointed to this course.
+    if material.course_id == course_id and material.notebook_id is None:
+        other_nb_refs = db.scalar(select(func.count(NotebookAsset.id)).where(
+            NotebookAsset.asset_id == asset_id,
+            NotebookAsset.detached_at.is_(None),
+        )) or 0
+        other_course_refs = db.scalar(select(func.count(CourseAsset.id)).where(
+            CourseAsset.asset_id == asset_id,
+            CourseAsset.course_id != course_id,
+            CourseAsset.detached_at.is_(None),
+        )) or 0
+        material.course_id = None
+        if other_nb_refs == 0 and other_course_refs == 0:
+            material.deleted_at = now
+
+    bump_order_revision(db, course_id, material.notebook_id)
+    db.commit()
+    return {
+        "course_id": course_id,
+        "material_id": material.id,
+        "asset_id": asset_id,
+        "removed_from_course": True,
+        "unlinked_notebooks": unlinked_notebook_ids,
     }
 
 

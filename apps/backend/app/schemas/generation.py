@@ -8,10 +8,25 @@ from pydantic import BaseModel, Field, model_validator
 from app.services.job_progress import generation_job_progress
 
 GenerationStyle = Literal["detailed", "concise", "exam"]
+SourceRole = Literal[
+    "primary_slides", "textbook", "lecture_notes", "exercises", "exam", "reading", "reference",
+]
+GenerationMode = Literal["create_new", "incremental_supplement"]
+
+
+class GenerationSourceConfig(BaseModel):
+    asset_id: str
+    role: SourceRole = "reference"
+    page_ranges: list[list[int]] = Field(default_factory=list, max_length=20)
+    section_ids: list[str] = Field(default_factory=list, max_length=100)
 
 
 class NotebookGenerationCreate(BaseModel):
     asset_ids: list[str] = Field(default_factory=list, max_length=100)
+    source_configs: list[GenerationSourceConfig] = Field(default_factory=list, max_length=100)
+    organization_mode: str | None = Field(default=None, max_length=40)
+    include_blocks: list[str] = Field(default_factory=list, max_length=20)
+    generation_mode: GenerationMode = "create_new"
     style: GenerationStyle | None = None
     custom_instruction: str | None = Field(default=None, max_length=500)
 

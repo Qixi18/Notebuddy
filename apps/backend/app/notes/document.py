@@ -39,6 +39,8 @@ TOP_LEVEL_TYPES = {
     "table",
     "callout",
     "example",
+    "toggle",
+    "mermaid",
     "image",
     "blockMath",
 }
@@ -59,38 +61,42 @@ ALLOWED_NODES = TOP_LEVEL_TYPES | {
 
 INLINE_TYPES = {"text", "hardBreak", "inlineMath"}
 BLOCK_TYPES = TOP_LEVEL_TYPES
-LEAF_TYPES = {"text", "hardBreak", "inlineMath", "blockMath", "image", "horizontalRule"}
+LEAF_TYPES = {"text", "hardBreak", "inlineMath", "blockMath", "image", "horizontalRule", "mermaid"}
 
 ALLOWED_MARKS = {"bold", "italic", "underline", "strike", "link", "code", "highlight"}
 
 ALLOWED_ATTRS: dict[str, set[str]] = {
     "doc": set(),
-    "paragraph": {"blockId", "textAlign"},
-    "heading": {"blockId", "level", "textAlign"},
+    "paragraph": {"blockId", "textAlign", "locked"},
+    "heading": {"blockId", "level", "textAlign", "locked"},
     "text": set(),
     "hardBreak": set(),
-    "bulletList": {"blockId"},
+    "bulletList": {"blockId", "locked"},
     # Tiptap serializes the standard <ol type> attribute (null by default).
     # Keep it in the storage contract so browser round trips remain lossless.
-    "orderedList": {"blockId", "start", "type"},
+    "orderedList": {"blockId", "start", "type", "locked"},
     "listItem": set(),
-    "taskList": {"blockId"},
+    "taskList": {"blockId", "locked"},
     "taskItem": {"checked"},
-    "blockquote": {"blockId"},
-    "codeBlock": {"blockId", "language"},
-    "horizontalRule": set(),
-    "table": {"blockId"},
+    "blockquote": {"blockId", "locked"},
+    "codeBlock": {"blockId", "language", "locked"},
+    "horizontalRule": {"blockId", "locked"},
+    "table": {"blockId", "locked"},
     "tableRow": set(),
     "tableCell": {"colspan", "rowspan", "colwidth", "align"},
     "tableHeader": {"colspan", "rowspan", "colwidth", "align"},
-    "image": {"src", "alt", "title", "attachmentId", "assetId", "width", "height"},
+    "image": {"blockId", "src", "alt", "title", "attachmentId", "assetId", "width", "height", "locked"},
     "inlineMath": {"latex"},
-    "blockMath": {"latex", "blockId"},
-    "callout": {"blockId", "tone", "title"},
-    "example": {"blockId", "title"},
+    "blockMath": {"latex", "blockId", "locked"},
+    "callout": {"blockId", "tone", "title", "locked"},
+    "example": {"blockId", "title", "locked"},
+    "toggle": {"blockId", "title", "kind", "defaultOpen", "locked"},
+    "mermaid": {"blockId", "diagramType", "title", "source", "caption", "locked"},
 }
 
-CALLOUT_TONES = {"tip", "warning", "note"}
+CALLOUT_TONES = {"tip", "warning", "note", "definition", "theorem", "pitfall", "supplement"}
+TOGGLE_KINDS = {"proof", "solution", "section", "quiz", "note"}
+MERMAID_DIAGRAM_TYPES = {"flowchart", "mindmap", "state", "sequence", "class", "er", "auto"}
 
 ATTACHMENT_SRC_RE = re.compile(r"^/api/v1/notebook-attachments/[A-Za-z0-9_-]{1,64}$")
 ASSET_SRC_RE = re.compile(r"^/api/v1/assets/[A-Za-z0-9_-]{1,64}/content$")
@@ -662,6 +668,30 @@ def _validate_node(node: Any, *, depth: int, top_level: bool, counts: dict[str, 
         _validate_title(attrs.get("title"), "提示标题")
     if node_type == "example":
         _validate_title(attrs.get("title"), "例题标题")
+    if node_type == "toggle":
+        _validate_title(attrs.get("title"), "折叠块标题")
+        kind = attrs.get("kind", "note")
+        if kind is not None and kind not in TOGGLE_KINDS:
+            raise DocumentValidationError("折叠块类型不合法")
+        default_open = attrs.get("defaultOpen", False)
+        if default_open is not None and not isinstance(default_open, bool):
+            raise DocumentValidationError("折叠块默认展开状态不合法")
+    if node_type == "mermaid":
+        source = attrs.get("source")
+        if not isinstance(source, str) or not source.strip() or len(source) > MAX_BLOCK_TEXT:
+            raise DocumentValidationError("Mermaid 图表源码不合法")
+        diagram_type = attrs.get("diagramType", "auto")
+        if diagram_type is not None and diagram_type not in MERMAID_DIAGRAM_TYPES:
+            raise DocumentValidationError("Mermaid 图表类型不合法")
+        title = attrs.get("title")
+        if title is not None and (not isinstance(title, str) or len(title) > 120):
+            raise DocumentValidationError("图表标题不合法")
+        caption = attrs.get("caption")
+        if caption is not None and (not isinstance(caption, str) or len(caption) > 300):
+            raise DocumentValidationError("图表说明不合法")
+    locked = attrs.get("locked")
+    if locked is not None and not isinstance(locked, bool):
+        raise DocumentValidationError("块锁定状态必须为布尔值")
     if node_type == "orderedList":
         start = attrs.get("start", 1)
         if not isinstance(start, int) or start < 1 or start > 100_000:
@@ -720,7 +750,7 @@ def _validate_children(node_type: str, content: Any) -> None:
         valid = bool(children) and all(child == "tableRow" for child in children)
     elif node_type == "tableRow":
         valid = bool(children) and all(child in {"tableCell", "tableHeader"} for child in children)
-    elif node_type in {"tableCell", "tableHeader", "blockquote", "callout", "example"}:
+    elif node_type in {"tableCell", "tableHeader", "blockquote", "callout", "example", "toggle"}:
         valid = bool(children) and all(child in BLOCK_TYPES for child in children)
     else:
         valid = False

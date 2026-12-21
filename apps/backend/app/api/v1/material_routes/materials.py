@@ -6,6 +6,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.v1.shared import ensure_material
@@ -28,6 +29,9 @@ from app.schemas.api import (
     WebSourceRead,
 )
 from app.services.coverage import material_coverage
+from app.services.deletion import (
+    remove_material_from_course as remove_material_from_course_service,
+)
 from app.services.deletion import restore_material as restore_material_service
 from app.services.deletion import soft_delete_material
 from app.services.document_reads import (
@@ -184,6 +188,20 @@ def download_material(material_id: str, db: Session = Depends(get_db)) -> FileRe
     )
 
 
+@router.delete("/courses/{course_id}/materials/{material_id}")
+def remove_material_from_course(
+    course_id: str,
+    material_id: str,
+    unlink_notebooks: bool = False,
+    db: Session = Depends(get_db),
+) -> dict:
+    _guard_course(db, course_id)
+    _guard_material(db, material_id)
+    return remove_material_from_course_service(
+        db, course_id, ensure_material(db, material_id), unlink_notebooks=unlink_notebooks,
+    )
+
+
 @router.post("/notebooks/{notebook_id}/materials/{material_id}/link")
 def link_material_to_notebook(
     notebook_id: str, material_id: str, db: Session = Depends(get_db),
@@ -192,7 +210,13 @@ def link_material_to_notebook(
     _guard_material(db, material_id)
     material = ensure_material(db, material_id)
     asset_id = material.asset_id or material.id
-    existing = db.get(NotebookAsset, (notebook_id, asset_id))
+    existing = db.scalar(
+        select(NotebookAsset).where(
+            NotebookAsset.notebook_id == notebook_id,
+            NotebookAsset.asset_id == asset_id,
+            NotebookAsset.role == "source_material",
+        )
+    )
     if existing is None:
         db.add(NotebookAsset(
             notebook_id=notebook_id,
