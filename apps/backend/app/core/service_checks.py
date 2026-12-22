@@ -99,7 +99,7 @@ def check_provider(provider: str, db: Session | None = None) -> dict:
         )
     try:
         if provider == "deepseek":
-            DeepSeekClient().complete([{"role": "user", "content": "请回复 OK"}], max_tokens=8)
+            DeepSeekClient().complete([{"role": "user", "content": "请回复 OK"}], max_tokens=8, thinking=False)
         elif provider == "embedding":
             EmbeddingClient().embed(["连接测试"])
         else:

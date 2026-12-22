@@ -15,10 +15,10 @@ from app.core.ownership import (
 )
 from app.db.database import get_db
 from app.schemas.notebook import (
+    NotebookAssociationsUpdate,
     NotebookBindRequest,
     NotebookBulkManageRequest,
     NotebookCreateRequest,
-    NotebookAssociationsUpdate,
     NotebookMoveRequest,
     NotebookOrderUpdate,
     NotebookRead,
@@ -28,16 +28,10 @@ from app.schemas.notebook import (
     UnboundNotebookSummary,
 )
 from app.services.notebook_lifecycle import (
-    bind_notebook as bind_notebook_service,
-)
-from app.services.notebook_lifecycle import (
     associate_notebook as associate_notebook_service,
 )
 from app.services.notebook_lifecycle import (
-    set_notebook_associations as set_notebook_associations_service,
-)
-from app.services.notebook_lifecycle import (
-    remove_notebook_association as remove_notebook_association_service,
+    bind_notebook as bind_notebook_service,
 )
 from app.services.notebook_lifecycle import (
     bulk_manage_notebooks as bulk_manage_notebooks_service,
@@ -58,15 +52,15 @@ from app.services.notebook_lifecycle import (
     get_course_notebooks as get_course_notebooks_service,
 )
 from app.services.notebook_lifecycle import (
+    get_notebook_by_id as get_notebook_by_id_service,
+)
+from app.services.notebook_lifecycle import (
     get_notebook_outline,
     permanently_delete_notebook_service,
     reorder_notebook_outline,
 )
 from app.services.notebook_lifecycle import (
     get_unbound_notebook as get_unbound_notebook_service,
-)
-from app.services.notebook_lifecycle import (
-    get_notebook_by_id as get_notebook_by_id_service,
 )
 from app.services.notebook_lifecycle import (
     list_deleted_notebooks as list_deleted_notebooks_service,
@@ -78,10 +72,16 @@ from app.services.notebook_lifecycle import (
     move_notebook as move_notebook_service,
 )
 from app.services.notebook_lifecycle import (
+    remove_notebook_association as remove_notebook_association_service,
+)
+from app.services.notebook_lifecycle import (
     rename_notebook as rename_notebook_service,
 )
 from app.services.notebook_lifecycle import (
     restore_deleted_notebook as restore_deleted_notebook_service,
+)
+from app.services.notebook_lifecycle import (
+    set_notebook_associations as set_notebook_associations_service,
 )
 from app.services.notebook_lifecycle import (
     unbind_notebook as unbind_notebook_service,

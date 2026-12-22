@@ -38,7 +38,7 @@ it('lazy directories preserve a camera the reader already moved', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   const callbacks = { onRoot: vi.fn(), onNotebook: vi.fn(), onNote: vi.fn(), onRelation: vi.fn() }
   const { container, rerender } = render(<KnowledgeTreeScene courses={[course]} trees={[]} {...callbacks} />)
-  fireEvent.click(screen.getByRole('button', { name: '向右浏览课程' }))
+  fireEvent.click(screen.getByRole('button', { name: '放大知识树' }))
   const before = container.querySelector('.kt-canvas > g')!.getAttribute('transform')
   rerender(<KnowledgeTreeScene courses={[course]} trees={[{ course_id: 'course', notebooks: [book(200)] }]} {...callbacks} />)
   await waitFor(() => expect(container.querySelector('[data-note-id="note-0"]')).toBeTruthy())
@@ -85,7 +85,7 @@ describe('persistent botanical slots', () => {
     const seventh = { ...book(0, 6), id: 'seventh', title: '第七本笔记本' }
     view.rerender(<KnowledgeTreeScene {...props} trees={[{ course_id: 'course', notebooks: [...initialBooks, seventh] }]} />)
     expect(view.container.querySelectorAll('.kt-branch')).toHaveLength(6)
-    fireEvent.click(screen.getByRole('button', { name: '展开离散数学的全部7本笔记本' }))
+    fireEvent.click(screen.getByRole('button', { name: '查看离散数学的完整目录' }))
     fireEvent.click(screen.getByRole('button', { name: '第七本笔记本 · 继续阅读' }))
     expect(callbacks.onNotebook).toHaveBeenCalledExactlyOnceWith('course', 'seventh')
   })
@@ -210,7 +210,7 @@ describe('tree actions', () => {
     mount(200, { initialView: { camera: { x: 0, y: 0, k: 1 }, viewport: { width: 1000, height: 700 }, slots: {}, revealedNoteId: 'note-199' } })
     expect(screen.getByRole('button', { name: '打开知识点：知识点199' })).toBeTruthy()
   })
-  it.each(['fresh', 'old-row'])('frames a requested fixed stem after both owning notebook branches arrive (%s view)', async loadMode => {
+  it.each(['fresh', 'old-row'])('renders a single-tree short vine and supports jumping to the linked course (%s view)', async loadMode => {
     const dimensions = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 1100, bottom: 750, width: 1100, height: 750, toJSON: () => ({}) })
     const courses = Array.from({ length: 9 }, (_, index) => ({ ...course, course_id: `course-${index}`, position: index }))
     const a = book(1); a.course_id = 'course-0'
@@ -218,34 +218,16 @@ describe('tree actions', () => {
     const relation: TreeRelation = { id: 'vine', source_course_id: a.course_id, target_course_id: b.course_id, source_notebook_id: a.id, target_notebook_id: b.id, source_block_id: 'note-0', target_block_id: 'target-note', source_title: '知识点0', target_title: '目标知识点', source_course_name: '甲', target_course_name: '乙', relation_type: 'related', reason: '课程证据', status: 'confirmed', origin: 'ai', source_revision: 1, target_revision: 1, stale: false, source_ref_ids: [], target_ref_ids: [] }
     const onViewChange = vi.fn()
     const onVisibleCourseIdsChange = vi.fn()
-    const props = { courses, trees: [{ course_id: a.course_id, notebooks: [a] }], relations: [relation], selectedRelationId: 'vine', onRoot: vi.fn(), onNotebook: vi.fn(), onNote: vi.fn(), onRelation: vi.fn(), onViewChange, onVisibleCourseIdsChange }
+    const onJumpToCourse = vi.fn()
+    const props = { courses, trees: [{ course_id: a.course_id, notebooks: [a] }], relations: [relation], selectedRelationId: 'vine', onRoot: vi.fn(), onNotebook: vi.fn(), onNote: vi.fn(), onRelation: vi.fn(), onViewChange, onVisibleCourseIdsChange, onJumpToCourse }
     const legacyView = loadMode === 'old-row' ? { camera: { x: -125, y: -80, k: .7 }, viewport: { width: 1100, height: 750 }, slots: {} } : undefined
     const location = { id: 'vine', request: 1 }
     const instance = render(<KnowledgeTreeScene {...props} initialView={legacyView} relationLocation={location} />)
     await waitFor(() => expect(onViewChange).toHaveBeenCalled())
-    expect(onVisibleCourseIdsChange.mock.lastCall![0]).toEqual(expect.arrayContaining([a.course_id, b.course_id]))
-    expect(instance.container.querySelector('.vine-located-route')).toBeNull()
-    const pair = [...props.trees, { course_id: b.course_id, notebooks: [b] }]
-    instance.rerender(<KnowledgeTreeScene {...props} initialView={legacyView} trees={pair} relationLocation={location} />)
-    const number = /-?\d+(?:\.\d+)?/g
-    await waitFor(() => {
-      const current = onViewChange.mock.lastCall![0].camera
-      const path = instance.container.querySelector('.vine-located-route')!.getAttribute('d')!
-      expect(path).toBe(instance.container.querySelector('.vine-focus')!.getAttribute('d'))
-      const route = path.match(number)!.map(Number)
-      for (const [x, y] of [route.slice(0, 2), route.slice(-2)]) {
-        expect(x * current.k + current.x).toBeGreaterThan(0)
-        expect(x * current.k + current.x).toBeLessThan(1100)
-        expect(y * current.k + current.y).toBeGreaterThan(0)
-        expect(y * current.k + current.y).toBeLessThan(750)
-      }
-      expect(instance.container.querySelector('[data-vine-endpoint]')).toBeNull()
-    })
-    const framed = onViewChange.mock.lastCall![0].camera
-    fireEvent.click(screen.getByRole('button', { name: '向右浏览课程' }))
-    await waitFor(() => expect(onViewChange.mock.lastCall![0].camera).not.toEqual(framed))
-    instance.rerender(<KnowledgeTreeScene {...props} initialView={legacyView} trees={pair} relationLocation={{ id: location.id, request: 2 }} />)
-    await waitFor(() => expect(onViewChange.mock.lastCall![0].camera).toEqual(framed))
+    expect(onVisibleCourseIdsChange.mock.lastCall![0]).toEqual([a.course_id])
+    expect(instance.container.querySelector('.kt-short-vine[data-relation-id="vine"].is-active')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /跳转到关联课程 乙：目标知识点/ }))
+    expect(onJumpToCourse).toHaveBeenCalledWith(b.course_id, relation, 'target-note')
     instance.unmount()
     const savedCamera = { x: -125, y: -80, k: .7 }
     const initialView = { layoutVersion: FOREST_LAYOUT_VERSION, camera: savedCamera, viewport: { width: 1100, height: 750 }, slots: {} }

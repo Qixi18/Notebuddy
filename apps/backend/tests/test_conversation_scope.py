@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import engine, get_db
 from app.db.identity_models import UserPrincipal
-from app.db.models import Course, Notebook
+from app.db.models import Course, Notebook, NotebookCourse
 from app.main import app
 
 
@@ -28,6 +28,10 @@ def _client():
         course_id = course.id
         notebook = Notebook(course_id=course_id, owner_id=LOCAL_PRINCIPAL_ID, title="红黑树", tree_slot=0)
         db.add(notebook)
+        db.flush()
+        db.add(NotebookCourse(
+            notebook_id=notebook.id, course_id=course_id, tree_slot=notebook.tree_slot, display_order=0,
+        ))
         db.commit()
         notebook_id = notebook.id
     return TestClient(app), course_id, notebook_id

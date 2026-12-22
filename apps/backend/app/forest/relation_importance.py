@@ -41,7 +41,7 @@ def rating_candidates(db, course_ids, *, owner_id: str):
     ).order_by(NotebookRelation.id))
     sections = {}
     for relation in relations:
-        row = notebook_relation_display(db, relation, section_cache=sections)
+        row = notebook_relation_display(db, relation, course_ids=course_ids, section_cache=sections)
         if row is None or row["stale"] or not row["reason"].strip():
             continue
         evidence = {

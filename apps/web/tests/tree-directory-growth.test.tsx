@@ -110,7 +110,7 @@ test.each(['forest'])('%s receives automatic vines after background completion w
   const camera = container.querySelector('.kt-canvas > g')?.getAttribute('transform')
   completed = true
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
-  await screen.findByRole('button', { name: mode === 'home' ? '查看知识关联 ↗' : /查看a与b的模型推断关联/ })
+  await screen.findByRole('button', { name: mode === 'home' ? '查看知识关联 ↗' : /跳转到关联课程 b：b/ })
   expect(container.querySelector('.knowledge-tree-scene')).toBe(scene)
   expect(container.querySelector('.kt-canvas > g')?.getAttribute('transform')).toBe(camera)
   const finished = vi.mocked(api.getForestJob).mock.calls.length

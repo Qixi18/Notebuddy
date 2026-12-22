@@ -97,7 +97,7 @@ async function flushQueue(key: string, entry: QueueEntry): Promise<void> {
       data: encodeCanvasData(canvas),
       expectedRevision: canvas.revision,
     })
-    if (getExpectedUserId() !== entry.owner) return
+    if (getExpectedUserId() !== entry.owner || queues.get(key) !== entry) return
     const nextRevision = res?.revision ?? (typeof canvas.revision === 'number' ? canvas.revision + 1 : undefined)
     // 如果期间没有新的待写快照，清除脏标记
     const queuedAfter = entry.queuedCanvas as Canvas | null
@@ -112,11 +112,12 @@ async function flushQueue(key: string, entry: QueueEntry): Promise<void> {
     const result: PushResult = { ok: true, revision: nextRevision }
     callbacks.forEach((fn) => fn(true, result))
   } catch (err) {
-    if (getExpectedUserId() !== entry.owner) return
+    if (getExpectedUserId() !== entry.owner || queues.get(key) !== entry) return
     const isConflict = err instanceof ApiError && err.status === 409
     if (isConflict) {
       entry.pausedConflict = true
       entry.queuedCanvas = null
+      entry.queuedDone = []
     }
     const result: PushResult = { ok: false, conflict: isConflict }
     callbacks.forEach((fn) => fn(false, result))
@@ -131,7 +132,14 @@ async function flushQueue(key: string, entry: QueueEntry): Promise<void> {
 export function resumeConflictQueue(canvasId: string): void {
   const key = canvasKey('ac.pending.' + canvasId)
   const entry = queues.get(key)
-  if (entry) entry.pausedConflict = false
+  if (entry) {
+    if (entry.timer) clearTimeout(entry.timer)
+    queues.delete(key)
+  }
+}
+
+export function hasConflict(canvasId: string): boolean {
+  return queues.get(canvasKey('ac.pending.' + canvasId))?.pausedConflict === true
 }
 
 export function pushRemote(canvas: Canvas, done: (ok: boolean, meta?: PushResult) => void): void {
@@ -170,9 +178,18 @@ export async function pushNewCanvas(canvas: Canvas): Promise<{ id: string; revis
   }
 }
 
-export function deleteRemote(id: string, expectedRevision?: number): void {
-  if (!online()) return
+export async function deleteRemote(id: string, expectedRevision?: number): Promise<PushResult> {
+  const owner = getExpectedUserId()
+  if (!owner) return { ok: false }
   const key = canvasKey('ac.pending.' + id)
+  try {
+    await api.deleteCanvas(id, expectedRevision)
+  } catch (err) {
+    const conflict = err instanceof ApiError && err.status === 409
+    if (conflict && owner === getExpectedUserId()) getQueue(key, owner).pausedConflict = true
+    return { ok: false, conflict }
+  }
+  if (owner !== getExpectedUserId()) return { ok: false }
   const entry = queues.get(key)
   if (entry) {
     if (entry.timer) clearTimeout(entry.timer)
@@ -182,7 +199,7 @@ export function deleteRemote(id: string, expectedRevision?: number): void {
     queues.delete(key)
   }
   clearPending(id)
-  void api.deleteCanvas(id, expectedRevision).catch(() => {})
+  return { ok: true }
 }
 
 /** 拉取真实资料库；失败返回 null（调用方保留本地 mock 库） */

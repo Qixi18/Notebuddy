@@ -9,7 +9,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.identity_models import UserPrincipal
 from app.db.model_utils import new_id, utc_now
+from app.db.models import ProviderCall
 from app.db.user_account_models import UserAIProvider, UserProfileAvatar
 from app.services.credential_encryption import (
     CredentialEncryptionError,
@@ -111,6 +112,13 @@ def list_user_providers(db: Session, owner_id: str) -> list[dict[str, object]]:
     } for row in rows]
 
 
+def _read_credential(row: UserAIProvider) -> str:
+    return decrypt_api_key(
+        row.api_key_ciphertext, row.api_key_nonce, row.key_version,
+        record_id=row.id, owner_id=row.owner_id, provider_type=row.provider_type,
+    )
+
+
 def save_user_provider(
     db: Session,
     owner_id: str,
@@ -148,6 +156,8 @@ def save_user_provider(
             api_key, record_id=record_id, owner_id=owner_id, provider_type=provider_type,
         )
     elif row is not None:
+        if make_default or row.is_default:
+            _read_credential(row)
         ciphertext, nonce, key_version = row.api_key_ciphertext, row.api_key_nonce, row.key_version
     else:
         raise UserAccountSettingsError("首次配置时必须填写 API Key")
@@ -195,10 +205,11 @@ def set_user_provider_default(db: Session, owner_id: str, provider_type: str | N
     rows = db.scalars(select(UserAIProvider).where(
         UserAIProvider.owner_id == owner_id,
     ).order_by(UserAIProvider.provider_type).with_for_update()).all()
-    if provider_type is not None and not any(
-        row.provider_type == provider_type and row.is_enabled for row in rows
-    ):
-        raise UserAccountSettingsError("请先保存并启用该服务商", 404, "provider_not_found")
+    if provider_type is not None:
+        selected = next((row for row in rows if row.provider_type == provider_type and row.is_enabled), None)
+        if selected is None:
+            raise UserAccountSettingsError("请先保存并启用该服务商", 404, "provider_not_found")
+        _read_credential(selected)
     now = utc_now()
     # Clear every existing default and flush before selecting the next one so a
     # transient two-default state can never trip the partial unique index.
@@ -248,10 +259,7 @@ def resolve_user_provider(db: Session, owner_id: str) -> ResolvedUserProvider | 
     if row is None:
         return None
     try:
-        api_key = decrypt_api_key(
-            row.api_key_ciphertext, row.api_key_nonce, row.key_version,
-            record_id=row.id, owner_id=row.owner_id, provider_type=row.provider_type,
-        )
+        api_key = _read_credential(row)
     except CredentialEncryptionError:
         # A selected but unreadable key must fail closed; callers must not fall back
         # to a deployment credential after the user opted into this provider.
@@ -293,7 +301,7 @@ def rotate_user_provider_credentials(db: Session) -> int:
 
 
 def test_saved_user_provider(db: Session, owner_id: str, provider_type: str) -> dict[str, object]:
-    require_registered_principal(db, owner_id)
+    require_registered_principal(db, owner_id, lock=True)
     row = db.scalar(select(UserAIProvider).where(
         UserAIProvider.owner_id == owner_id,
         UserAIProvider.provider_type == provider_type,
@@ -301,15 +309,24 @@ def test_saved_user_provider(db: Session, owner_id: str, provider_type: str) -> 
     if row is None:
         raise UserAccountSettingsError("未找到该服务商配置", 404, "provider_not_found")
     now = utc_now()
-    last_tested = row.last_tested_at
-    if last_tested is not None and last_tested.tzinfo is None:
-        last_tested = last_tested.replace(tzinfo=UTC)
-    if last_tested is not None and now - last_tested < _PROVIDER_TEST_INTERVAL:
+    # Record admission independently of editable credentials. The owner lock
+    # serializes reservations across processes, including delete/recreate.
+    scope = hashlib.sha256(f"provider-test:{owner_id}:{provider_type}".encode()).hexdigest()
+    metadata = json.dumps({"scope": scope})
+    recent = db.scalar(select(ProviderCall.id).where(
+        ProviderCall.provider == provider_type,
+        ProviderCall.operation == "personal_connection_test",
+        ProviderCall.created_at > (now - _PROVIDER_TEST_INTERVAL).replace(tzinfo=None),
+        ProviderCall.metadata_json == metadata,
+    ).limit(1))
+    if recent is not None:
         raise UserAccountSettingsError("连接测试过于频繁，请稍后再试", 429, "provider_test_rate_limited")
-    credential = decrypt_api_key(
-        row.api_key_ciphertext, row.api_key_nonce, row.key_version,
-        record_id=row.id, owner_id=row.owner_id, provider_type=row.provider_type,
-    )
+    credential = _read_credential(row)
+    model = row.model
+    db.add(ProviderCall(
+        provider=provider_type, operation="personal_connection_test", status="admitted",
+        metadata_json=metadata, created_at=now.replace(tzinfo=None), started_at=now.replace(tzinfo=None),
+    ))
     row.last_tested_at = now
     row.updated_at = now
     db.commit()
@@ -320,12 +337,12 @@ def test_saved_user_provider(db: Session, owner_id: str, provider_type: str) -> 
             timeout=httpx.Timeout(10.0, connect=4.0), follow_redirects=False, trust_env=False,
             verify=True, limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
         ) as client, client.stream(
-            "POST", PROVIDER_ENDPOINTS[row.provider_type],
+            "POST", PROVIDER_ENDPOINTS[provider_type],
             headers={"Authorization": f"Bearer {credential}", "Content-Type": "application/json"},
             json={
-                "model": row.model,
+                "model": model,
                 "messages": [{"role": "user", "content": "Reply with OK."}],
-                "max_tokens": 8, "stream": False,
+                "max_tokens": 32, "stream": False,
             },
         ) as response):
             if response.status_code == 200:
@@ -387,7 +404,10 @@ def _valid_chat_completion(body: object) -> bool:
     if not isinstance(message, dict):
         return False
     content = message.get("content")
-    return isinstance(content, str) and bool(content.strip())
+    if isinstance(content, str) and bool(content.strip()):
+        return True
+    reasoning = message.get("reasoning_content")
+    return isinstance(reasoning, str) and bool(reasoning.strip())
 
 
 def _unsupported_model_or_request(status_code: int, raw: bytes) -> bool:

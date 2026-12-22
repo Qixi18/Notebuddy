@@ -6,8 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Notebook, NotebookRelation
-from app.forest.service import notebook_relation_display, relation_anchor_fingerprint
+from app.db.models import Course, Notebook, NotebookRelation
+from app.forest.service import (
+    active_placements,
+    notebook_relation_display,
+    relation_anchor_fingerprint,
+)
 from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_notebook
 
@@ -95,12 +99,14 @@ def create_notebook_relation(db: Session, *, source_id: str, target_id: str,
 def create_forest_relation(db: Session, *, source_id: str, target_id: str,
                            relation_type: str, reason: str,
                            source_block_id: str | None, target_block_id: str | None) -> dict:
-    source, target = db.get(Notebook, source_id), db.get(Notebook, target_id)
-    for notebook in (source, target):
-        if notebook is None or notebook.deleted_at is not None or notebook.course_id is None:
-            raise ApplicationError(404, "关系引用的笔记不存在或尚未归入课程")
-    assert source is not None and target is not None
-    if source.id == target.id or source.course_id == target.course_id:
+    source, target = require_notebook(db, source_id), require_notebook(db, target_id)
+    placements = db.execute(
+        active_placements(Notebook.id, Course.id).where(Notebook.id.in_([source_id, target_id]))
+        .order_by(Notebook.id, Course.id).with_for_update(read=True)
+    ).all()
+    if not _same_owner(db, source, target) or {row[0] for row in placements} != {source_id, target_id}:
+        raise ApplicationError(404, "关系引用的笔记不存在或尚未归入课程")
+    if source.id == target.id or len({row[1] for row in placements}) < 2:
         raise ApplicationError(422, "跨课关系必须引用不同课程中的两本笔记")
     fingerprints = _anchor_pair(source, target, source_block_id, target_block_id)
     relation = NotebookRelation(
@@ -156,8 +162,8 @@ def refresh_forest_relation(db: Session, relation_id: str) -> dict:
     relation = db.get(NotebookRelation, relation_id)
     if relation is None or notebook_relation_display(db, relation) is None:
         raise ApplicationError(404, "关系不存在或笔记已不可用")
-    source = db.get(Notebook, relation.source_notebook_id)
-    target = db.get(Notebook, relation.target_notebook_id)
+    source = require_notebook(db, relation.source_notebook_id)
+    target = require_notebook(db, relation.target_notebook_id)
     fingerprints = _anchor_pair(source, target, relation.source_block_id, relation.target_block_id)
     if fingerprints != (relation.source_fingerprint, relation.target_fingerprint):
         relation.importance = None

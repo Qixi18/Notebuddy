@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.core.identity import LOCAL_PRINCIPAL_ID
 from app.db.database import engine
 from app.db.identity_models import UserPrincipal
-from app.db.models import Course, Notebook
+from app.db.models import Course, Notebook, NotebookCourse
 from app.notes.document import dump_document
 from app.services.skills import _skill_source
 
@@ -34,6 +34,10 @@ def test_course_skill_source_reads_only_canonical_notebooks() -> None:
             if deleted:
                 book.deleted_at = datetime.now(UTC)
             db.add(book)
+            db.flush()
+            db.add(NotebookCourse(
+                notebook_id=book.id, course_id=course, tree_slot=book.tree_slot, display_order=0,
+            ))
         db.commit()
 
         source = _skill_source(db, course_id="course-a", material_id=None, notebook_id=None)

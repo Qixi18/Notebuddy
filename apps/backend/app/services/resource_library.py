@@ -7,11 +7,12 @@ import json
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.ownership import current_owner_id, owned_course, owned_notebook
+from app.core.ownership import current_owner_id
 from app.db.models import (
     Asset,
     AssetTag,
     AssetVersion,
+    Course,
     CourseAsset,
     DocumentChunk,
     DocumentParseRun,
@@ -32,6 +33,7 @@ from app.services.course_scope import (
 )
 from app.services.errors import ApplicationError
 from app.services.resource_ownership import asset_visible_to, require_visible_assets
+from app.services.resource_scopes import require_course, require_notebook
 
 
 def check_duplicate_asset(db: Session, *, sha256: str) -> dict:
@@ -82,7 +84,7 @@ def list_course_resources(
     query_text: str | None = None,
 ) -> dict:
     """Return unified course resource items, folders, and tags."""
-    owned_course(db, course_id, current_owner_id())
+    require_course(db, course_id)
     materials = materials_for_course(db, course_id)
     folders = list(db.scalars(
         select(ResourceFolder)
@@ -195,12 +197,34 @@ def list_course_resources(
     }
 
 
+def _lock_active_course(db: Session, course_id: str) -> None:
+    course = require_course(db, course_id)
+    # Hold a shared lock until commit so a concurrent soft delete cannot win
+    # between checking the destination and writing the link or metadata.
+    if db.scalar(select(Course.id).where(
+        Course.id == course_id, Course.owner_id == course.owner_id, Course.deleted_at.is_(None),
+    ).with_for_update(read=True)) is None:
+        raise ApplicationError(404, "课程不存在")
+
+
+def _active_asset(db: Session, asset_id: str) -> Asset:
+    require_visible_assets(db, [asset_id], current_owner_id())
+    asset = db.scalar(select(Asset).where(
+        Asset.id == asset_id, Asset.deleted_at.is_(None),
+    ).with_for_update(read=True))
+    if asset is None:
+        raise ApplicationError(404, "资料资产不存在")
+    return asset
+
+
 def link_assets_to_notebook_batch(
     db: Session,
     notebook_id: str,
     asset_ids: list[str],
 ) -> dict:
-    owned_notebook(db, notebook_id, current_owner_id())
+    book = require_notebook(db, notebook_id)
+    db.refresh(book, with_for_update=True)
+    require_notebook(db, notebook_id)
     asset_ids = list(dict.fromkeys(asset_ids))
     require_visible_assets(db, asset_ids, current_owner_id())
     linked: list[str] = []
@@ -243,14 +267,11 @@ def link_asset_to_course(
     display_name: str | None = None,
     folder_id: str | None = None,
 ) -> dict:
-    owned_course(db, course_id, current_owner_id())
-    require_visible_assets(db, [asset_id], current_owner_id())
+    _lock_active_course(db, course_id)
+    asset = _active_asset(db, asset_id)
     if folder_id and not db.scalar(select(ResourceFolder.id).where(
             ResourceFolder.id == folder_id, ResourceFolder.course_id == course_id)):
         raise ApplicationError(404, "目标文件夹不存在")
-    asset = db.get(Asset, asset_id)
-    if asset is None or asset.deleted_at is not None:
-        raise ApplicationError(404, "资料资产不存在")
     link = ensure_course_asset(db, course_id, asset.id, display_name=display_name, folder_id=folder_id)
     db.commit()
     return {
@@ -270,8 +291,8 @@ def update_course_resource_meta(
     folder_id: str | None = None,
     clear_folder: bool = False,
 ) -> dict:
-    owned_course(db, course_id, current_owner_id())
-    require_visible_assets(db, [asset_id], current_owner_id())
+    _lock_active_course(db, course_id)
+    _active_asset(db, asset_id)
     link = ensure_course_asset(db, course_id, asset_id)
     if display_name is not None and display_name.strip():
         link.display_name = display_name.strip()[:255]
@@ -292,7 +313,11 @@ def update_course_resource_meta(
 
 
 def create_folder(db: Session, course_id: str, *, name: str, parent_id: str | None = None) -> dict:
-    owned_course(db, course_id, current_owner_id())
+    _lock_active_course(db, course_id)
+    if parent_id is not None and db.scalar(select(ResourceFolder.id).where(
+        ResourceFolder.id == parent_id, ResourceFolder.course_id == course_id,
+    ).with_for_update(read=True)) is None:
+        raise ApplicationError(404, "父文件夹不存在")
     cleaned = name.strip()
     if not cleaned:
         raise ApplicationError(422, "文件夹名称不能为空")
@@ -304,7 +329,7 @@ def create_folder(db: Session, course_id: str, *, name: str, parent_id: str | No
 
 
 def delete_folder(db: Session, course_id: str, folder_id: str) -> dict:
-    owned_course(db, course_id, current_owner_id())
+    _lock_active_course(db, course_id)
     folder = db.get(ResourceFolder, folder_id)
     if folder is None or folder.course_id != course_id:
         raise ApplicationError(404, "文件夹不存在")
@@ -314,7 +339,7 @@ def delete_folder(db: Session, course_id: str, folder_id: str) -> dict:
 
 
 def create_tag(db: Session, course_id: str, *, name: str, color_key: str = "sage") -> dict:
-    owned_course(db, course_id, current_owner_id())
+    _lock_active_course(db, course_id)
     cleaned = name.strip()
     if not cleaned:
         raise ApplicationError(422, "标签名称不能为空")
@@ -331,8 +356,8 @@ def create_tag(db: Session, course_id: str, *, name: str, color_key: str = "sage
 
 
 def set_asset_tags(db: Session, course_id: str, asset_id: str, tag_ids: list[str]) -> dict:
-    owned_course(db, course_id, current_owner_id())
-    require_visible_assets(db, [asset_id], current_owner_id())
+    _lock_active_course(db, course_id)
+    _active_asset(db, asset_id)
     valid_tags = set(db.scalars(
         select(ResourceTag.id).where(ResourceTag.course_id == course_id, ResourceTag.id.in_(tag_ids))
     ).all()) if tag_ids else set()
@@ -349,7 +374,7 @@ def set_asset_tags(db: Session, course_id: str, asset_id: str, tag_ids: list[str
 
 def search_course_content(db: Session, course_id: str, *, query: str, limit: int = 30) -> dict:
     """Unified full-text search across course notebooks (sections) and parsed material chunks."""
-    owned_course(db, course_id, current_owner_id())
+    require_course(db, course_id)
     q = query.strip()
     if not q:
         return {"query": "", "notebook_hits": [], "material_hits": []}
@@ -424,21 +449,25 @@ def search_course_content(db: Session, course_id: str, *, query: str, limit: int
 
 
 def register_version(db: Session, course_id: str, parent_id: str, asset_id: str) -> dict:
-    owned_course(db, course_id, current_owner_id())
+    _lock_active_course(db, course_id)
     require_visible_assets(db, [parent_id, asset_id], current_owner_id())
     available = {m.asset_id or m.id for m in materials_for_course(db, course_id)}
     if parent_id == asset_id or not {parent_id, asset_id} <= available:
         raise ApplicationError(422, "请选择本课程的两份不同文件")
-    parent = db.get(Asset, parent_id, with_for_update=True)
-    child = db.get(Asset, asset_id, with_for_update=True)
-    if not parent or not child or child.state != "ready":
+    assets = {a.id: a for a in db.scalars(select(Asset).where(
+        Asset.id.in_([parent_id, asset_id]), Asset.deleted_at.is_(None),
+    ).order_by(Asset.id).with_for_update())}
+    if len(assets) != 2 or assets[asset_id].state != "ready":
         raise ApplicationError(409, "文件尚未就绪")
     if db.scalar(select(AssetVersion.id).where(or_(AssetVersion.asset_id == asset_id,
                                                    AssetVersion.parent_asset_id == asset_id))):
         raise ApplicationError(409, "文件已有版本记录")
     previous = db.scalar(select(AssetVersion).where(AssetVersion.asset_id == parent_id))
     root = previous.parent_asset_id if previous else parent_id
-    db.get(Asset, root, with_for_update=True)
+    if root not in assets and db.scalar(select(Asset.id).where(
+        Asset.id == root, Asset.deleted_at.is_(None),
+    ).with_for_update()) is None:
+        raise ApplicationError(404, "资料资产不存在")
     number = (db.scalar(select(func.max(AssetVersion.version_number)).where(
         AssetVersion.parent_asset_id == root)) or 1) + 1
     db.add(AssetVersion(asset_id=asset_id, parent_asset_id=root, version_number=number))

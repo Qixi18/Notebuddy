@@ -450,7 +450,7 @@ def restore_deleted_notebook(db: Session, notebook_id: str, course_id: str | Non
     if primary is None and book.course_id in active_course_ids:
         primary = next((link for link in active_links if link.course_id == book.course_id), None)
     if primary is None and active_links:
-        primary = sorted(active_links, key=lambda link: (link.display_order, link.course_id))[0]
+        primary = min(active_links, key=lambda link: (link.display_order, link.course_id))
     if primary is None:
         book.owner_id = notebook_owner_id(db, book)
         book.course_id = None

@@ -1,6 +1,7 @@
 """AI 画布 API：画布 CRUD + 真实资料库 + AI 辅助能力。"""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.ai.deepseek import DeepSeekError
+from app.core.identity import admitted_ai_stream, ai_endpoint, current_principal
 from app.core.ownership import current_owner_id
 from app.db.database import get_db
 from app.services import ai_canvas as svc
@@ -73,6 +75,13 @@ def _owner() -> str:
     if not owner:
         raise HTTPException(status_code=401, detail="请先登录")
     return owner
+
+
+def _require_canvas(db: Session, owner: str, canvas_id: str):
+    try:
+        return svc.get_canvas(db, owner, canvas_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def _ai_error(exc: Exception) -> HTTPException:
@@ -142,7 +151,11 @@ def library(db: Session = Depends(get_db)):
     materials = (
         db.query(Material)
         .join(Notebook, Material.notebook_id == Notebook.id)
-        .filter(Notebook.owner_id == owner, Material.deleted_at.is_(None))
+        .filter(
+            Notebook.owner_id == owner,
+            Notebook.deleted_at.is_(None),
+            Material.deleted_at.is_(None),
+        )
         .all()
     )
     notebooks = db.query(Notebook).filter(Notebook.owner_id == owner, Notebook.deleted_at.is_(None)).all()
@@ -169,7 +182,12 @@ def source_preview(sourceId: str, db: Session = Depends(get_db)):
         material = (
             db.query(Material)
             .join(Notebook, Material.notebook_id == Notebook.id)
-            .filter(Material.id == raw, Notebook.owner_id == owner, Material.deleted_at.is_(None))
+            .filter(
+                Material.id == raw,
+                Notebook.owner_id == owner,
+                Notebook.deleted_at.is_(None),
+                Material.deleted_at.is_(None),
+            )
             .first()
         )
         if not material:
@@ -206,8 +224,9 @@ def source_preview(sourceId: str, db: Session = Depends(get_db)):
 
 # ---- AI 能力 ----
 @router.post("/ai-canvas/ask")
+@ai_endpoint
 def ask(payload: AskPayload, db: Session = Depends(get_db)):
-    svc.get_canvas(db, _owner(), payload.canvasId)
+    _require_canvas(db, _owner(), payload.canvasId)
     try:
         text, memories = svc.answer_node(
             payload.question, payload.nodeTitle or "概念",
@@ -221,30 +240,47 @@ def ask(payload: AskPayload, db: Session = Depends(get_db)):
 
 
 @router.post("/ai-canvas/ask-stream")
+@ai_endpoint
 def ask_stream(payload: AskPayload, db: Session = Depends(get_db)):
     # 鉴权/归属在建流前完成，避免流中泄露；快照参数也在此刻固定
-    svc.get_canvas(db, _owner(), payload.canvasId)
-    owner = _owner()
+    _require_canvas(db, _owner(), payload.canvasId)
+    # 建流前释放请求级数据库事务，避免长时间 SSE 流占满连接池
+    db.rollback()
     ancestors = [a.model_dump() for a in payload.ancestors]
     history = payload.history or []
     images = payload.images
     thinking = payload.thinking
     question = payload.question
     focus_text = payload.focusText
+    principal = current_principal()
+    events = svc.answer_node_stream(question, ancestors, history, images, thinking, focus_text)
 
     def event_stream():
+        iterator = iter(events)
         try:
-            for event in svc.answer_node_stream(question, ancestors, history, images, thinking, focus_text):
-                yield f"data: {__import__('json').dumps(event, ensure_ascii=False)}\n\n"
+            while True:
+                with admitted_ai_stream(principal):
+                    try:
+                        event = next(iterator)
+                    except StopIteration:
+                        return
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except Exception as exc:
-            yield f"data: {__import__('json').dumps({'type': 'error', 'message': str(exc)}, ensure_ascii=False)}\n\n"
+            message = str(exc) if isinstance(exc, DeepSeekError) and str(exc) else "AI 服务暂不可用"
+            yield f"data: {json.dumps({'type': 'error', 'message': message}, ensure_ascii=False)}\n\n"
+        finally:
+            close = getattr(iterator, "close", None)
+            if close is not None:
+                with admitted_ai_stream(principal):
+                    close()
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @router.post("/ai-canvas/suggest-nodes")
+@ai_endpoint
 def suggest_nodes(payload: SuggestNodesPayload, db: Session = Depends(get_db)):
-    svc.get_canvas(db, _owner(), payload.canvasId)
+    _require_canvas(db, _owner(), payload.canvasId)
     material_text = svc.material_text_by_id(db, _owner(), payload.materialId) if payload.materialId else ""
     try:
         tree = svc.suggest_nodes(payload.nodes, payload.rootTitle, material_text)
@@ -254,6 +290,7 @@ def suggest_nodes(payload: SuggestNodesPayload, db: Session = Depends(get_db)):
 
 
 @router.post("/ai-canvas/suggest-hierarchy")
+@ai_endpoint
 def suggest_hierarchy(payload: SuggestHierarchyPayload, db: Session = Depends(get_db)):
     _owner()
     try:
@@ -263,8 +300,9 @@ def suggest_hierarchy(payload: SuggestHierarchyPayload, db: Session = Depends(ge
 
 
 @router.post("/ai-canvas/note")
+@ai_endpoint
 def build_note(payload: NotePayload, db: Session = Depends(get_db)):
-    svc.get_canvas(db, _owner(), payload.canvasId)
+    _require_canvas(db, _owner(), payload.canvasId)
     material_text = ""
     for n in payload.nodes.values():
         sid = n.get("sourceMaterialId")
@@ -278,9 +316,10 @@ def build_note(payload: NotePayload, db: Session = Depends(get_db)):
 
 
 @router.post("/ai-canvas/mindmap")
+@ai_endpoint
 def build_mindmap(payload: MindmapPayload, db: Session = Depends(get_db)):
     """综合资料+节点+对话+排布，生成带关系类型与解释的知识导图。"""
-    svc.get_canvas(db, _owner(), payload.canvasId)
+    _require_canvas(db, _owner(), payload.canvasId)
     # 从资料根节点找 sourceMaterialId，读课程资料解析正文
     material_text = ""
     for n in payload.nodes.values():
