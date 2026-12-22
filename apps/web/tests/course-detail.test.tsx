@@ -31,9 +31,12 @@ vi.mock('../src/api', () => ({
     deleteMaterial: vi.fn(),
     uploadMaterial: vi.fn(),
     retryMaterial: vi.fn(),
+    removeMaterialFromCourse: vi.fn(),
+    listCourseResources: vi.fn().mockResolvedValue({ items: [], folders: [], tags: [] }),
   },
 }))
 
+import { api } from '../src/api'
 import { CourseDetailPage } from '../src/pages/CourseDetailPage'
 
 afterEach(() => {
@@ -135,4 +138,28 @@ test('课程内可以给单篇笔记从九张封面中任选一张', async () =>
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+test('失败的 PDF 展示原因，禁止空生成，批量本地重试只处理失败项', async () => {
+  setupCourseMocks()
+  const items = ['failed', 'completed'].map((status, i) => ({
+    id: 'm' + i, asset_id: 'a' + i, title: '课件' + i, filename: i + '.pdf', tags: [],
+    status, generation_allowed: i === 1, quality_reason: i ? null : '原件读取超时',
+  }))
+  const overview = await getCourseOverview()
+  getCourseOverview.mockResolvedValue({ ...overview, materials: items })
+  vi.mocked(api.listCourseResources).mockResolvedValue({ items, folders: [], tags: [] } as never)
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  try {
+    renderDetail()
+    await screen.findByText('原件读取超时')
+    for (const item of items) fireEvent.click(await screen.findByLabelText('选择 ' + item.title))
+    expect(screen.getByText('关联并综合整理（2）').hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByText('本地重试 PDF（1）'))
+    await waitFor(() => expect(api.retryMaterial).toHaveBeenCalledWith('m0', true))
+    expect(api.retryMaterial).toHaveBeenCalledTimes(1)
+    fireEvent.click(await screen.findByText('从课程移除（2）'))
+    await waitFor(() => expect(api.removeMaterialFromCourse).toHaveBeenCalledTimes(2))
+    expect(api.removeMaterialFromCourse).toHaveBeenCalledWith('c1', 'm1', false)
+  } finally { confirm.mockRestore() }
 })

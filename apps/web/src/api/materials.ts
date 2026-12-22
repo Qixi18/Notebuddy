@@ -48,7 +48,7 @@ export const materialApi = {
   getJob: (jobId: string) => request<Job>(`/api/v1/jobs/${jobId}`),
   getLatestMaterialJob: (materialId: string) => request<Job>(`/api/v1/materials/${materialId}/latest-job`),
   listMaterialWebSources: (materialId: string) => request<WebSource[]>(`/api/v1/materials/${materialId}/web-sources`),
-  retryMaterial: (materialId: string) => request<Job>(`/api/v1/materials/${materialId}/retry`, { method: 'POST' }),
+  retryMaterial: (materialId: string, localParse = false) => request<Job>(`/api/v1/materials/${materialId}/retry${localParse ? "?local_parse=true" : ""}`, { method: 'POST' }),
   listPages: (materialId: string) => request<Page[]>(`/api/v1/materials/${materialId}/pages`),
   getPageEvidence: (materialId: string, pageNumber: number) => request<PageEvidence>(`/api/v1/materials/${materialId}/pages/${pageNumber}/evidence`),
   getCoverage: (materialId: string) => request<Coverage>(`/api/v1/materials/${materialId}/coverage`),

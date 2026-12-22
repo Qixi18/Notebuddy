@@ -81,7 +81,7 @@ test('空课程可进入独立详情', async () => {
 test('新建第四篇笔记时仍能选择原课程', async () => {
   listNotebooks.mockResolvedValue([1,2,3].map(id => ({ id: String(id), title: String(id), updated_at: '2026-01-01' })))
   renderPage('/courses?view=notes')
-  await screen.findByText('全部 3')
+  await screen.findByRole('link', { name: '打开笔记：3' })
   fireEvent.click(screen.getByText(/新建 ▾/))
   fireEvent.click(screen.getByText('新建笔记'))
   fireEvent.click(within(screen.getByRole('group', { name: '课程（可选）' })).getByLabelText('数学分析'))
@@ -179,4 +179,18 @@ test('批量删除成功不因后续列表不可读而报告失败', async () =>
   expect(screen.queryByRole('link', { name: '打开笔记：一元微积分' })).toBeNull()
   expect(screen.queryByRole('link', { name: '打开笔记：波动光学' })).toBeNull()
   expect(screen.getByRole('link', { name: '打开笔记：导数' })).toBeTruthy()
+})
+
+test('全部笔记忽略旧链接的课程筛选，仍可搜索和切换显示方式', async () => {
+  mockNotes()
+  renderPage('/courses?view=notes&course=math')
+  await screen.findByRole('link', { name: '打开笔记：波动光学' })
+  expect(screen.getByRole('link', { name: '打开笔记：导数' })).toBeTruthy()
+  expect(screen.queryByText('按课程筛选')).toBeNull()
+  expect(screen.queryByLabelText('笔记筛选')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '列表' }))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '不存在的笔记' } })
+  expect(await screen.findByText('没有匹配的笔记')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '清空搜索' }))
+  expect(await screen.findByRole('link', { name: '打开笔记：波动光学' })).toBeTruthy()
 })

@@ -21,12 +21,8 @@
 .course-notes-all-grid.is-list-view { grid-template-columns:1fr; max-width:1100px; }
 .course-notes-all-grid .course-note-card-unbound { min-width:0; border:1px solid #e6e3d8; border-radius:15px; padding:10px 10px 8px; background:#fffefa; box-shadow:0 3px 12px #39452d06; transition:border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
 .course-notes-all-grid .course-note-card-unbound:hover { border-color:#cfd7c8; box-shadow:0 10px 22px #35442a0f; transform:translateY(-1px); }
-.course-note-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:-8px 0 20px; }
-.course-note-filters > button,.course-note-filters select { height:34px; min-height:34px; border:1px solid #e0dfd4; border-radius:9px; padding:0 12px; color:#627064; background:#fffefa; font:inherit; font-size:12px; box-sizing:border-box; cursor:pointer; }
-.course-note-filters > button.is-active { border-color:#cedacb; color:#2b533b; background:#e7eee0; font-weight:600; }
-.course-note-filters .course-detail-add-notes > summary { min-height:34px; height:34px; border-color:#e0dfd4; font-size:12px; color:#627064; padding:0 12px; box-sizing:border-box; }
-.course-note-filter-controls { display:flex; align-items:center; gap:8px; margin-left:auto; }
-.course-note-filter-controls select { padding:0 12px; }
+.course-note-display-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.course-note-display-controls select { height:38px; border:1px solid #e0dfd4; border-radius:9px; padding:0 10px; color:#405644; background:#fffefa; font:inherit; font-size:13px; cursor:pointer; }
 .course-notes-view-compact { padding:3px; border-radius:10px; border-color:#e0dfd4; background:#fffefa; }
 .course-notes-view-compact button { min-height:28px; height:28px; padding:0 11px; font-size:12px; border-radius:7px; }
 .course-note-memberships { display:flex; gap:6px; padding:4px 4px 2px; min-height:24px; }
@@ -786,7 +782,6 @@
 .course-note-memberships button { border:0; color:#365840; background:transparent; cursor:pointer }
 .course-note-tag-options input[type=checkbox] { width:16px; height:16px; min-height:0; padding:0 }
 .course-detail-materials li .course-detail-material-open { grid-area:1/1; overflow-wrap:anywhere }
-.course-note-filters .course-detail-add-panel { left:0; right:auto }
 @container course-library (min-width:761px) {
  .materials-collapsed .course-detail-materials { display:none }
  .course-notes-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
@@ -800,7 +795,7 @@
  .course-detail-mobile-tabs .is-active { background:#dfeada }
  .mobile-notes .course-detail-materials,.mobile-materials .course-detail-notebooks,.course-detail-expand,.course-detail-section-heading > button { display:none }
  .course-detail-section-heading,.course-detail-heading { align-items:flex-start; flex-direction:column }
- .course-detail-add-panel,.course-note-filters .course-detail-add-panel { position:fixed; inset:20% 5% auto; width:90%; box-sizing:border-box }
+ .course-detail-add-panel { position:fixed; inset:20% 5% auto; width:90%; box-sizing:border-box }
  .course-notes-create { flex-wrap:wrap }
 }
 
@@ -814,10 +809,8 @@
 .course-note-tag-popover a:hover { background:#eef3e8 }
 .course-note-tag-popover button { margin-top:4px; padding-top:6px; border-top:1px solid #eceae0; text-align:left; font-size:12px; color:#315b41 }
 .course-note-source-count { margin-left:auto; color:#6b766c; background:transparent !important; font-size:11px !important }
-.course-filter-clear { border-style:dashed !important; color:#4f6956 !important }
 .course-detail-add-filters { display:flex; align-items:center; gap:8px; margin:12px 0 }
 .course-detail-add-filters input,.course-detail-add-filters select { flex:1; height:36px; min-height:36px; border:1px solid #dad8cd; border-radius:9px; padding:0 10px; background:#fffefa; font:inherit; font-size:13px; line-height:1.2; box-sizing:border-box }
-.course-note-filters select { height:34px; line-height:1.2; box-sizing:border-box }
 .course-note-delete-actions button { white-space:nowrap; flex:0 0 auto; width:auto }
 .course-note-delete-actions .course-notes-dialog-submit { width:auto; margin-top:0; padding:0 18px }
 .course-detail-add-options label.is-disabled { opacity:.58; cursor:not-allowed }

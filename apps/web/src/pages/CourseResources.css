@@ -117,3 +117,22 @@
 .nb-res-tags label { flex-wrap: nowrap; cursor: pointer; }
 .nb-res-tags input { flex: none; }
 .nb-res-panel a { color: #325f42; }
+
+.nb-res-problem {
+  grid-column: 1 / -1;
+  color: #90452f;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.nb-res-problem button, .nb-res-remove {
+  border: none;
+  background: transparent;
+  color: #305e44;
+  padding: 4px 6px;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.nb-res-remove { color: #90452f; justify-self: start; }
+.course-detail-materials button:disabled { opacity: .55; cursor: not-allowed; }

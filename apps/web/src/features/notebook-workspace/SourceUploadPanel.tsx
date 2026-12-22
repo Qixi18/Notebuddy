@@ -48,7 +48,7 @@ export function SourceUploadPanel({
       ])
       if (!stillCurrent()) return
       if (next) setBatch(next)
-      const latest = jobs[0]
+      const latest = next ? jobs.find(candidate => next.generation_jobs.some(item => item.id === candidate.id)) : jobs[0]
       if (latest) setJob(latest)
       if (latest?.status === 'completed' && notified.current !== latest.id) {
         notified.current = latest.id
@@ -118,7 +118,8 @@ export function SourceUploadPanel({
       setBatch(closed)
       notified.current = undefined
       if (failures.length) setError(`${files.length - failures.length} 份资料已上传，${failures.length} 份上传失败。${failures.join('；')}`)
-      void poll()
+      setJob(undefined)
+      void poll(closed.id)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '资料上传失败')
     } finally {
@@ -190,7 +191,20 @@ export function SourceUploadPanel({
               {item.status === 'parse_failed' && <button type="button" onClick={() => {
                 const retry = item.material_id ? api.reparseMaterial(item.material_id) : api.retryAssetParse(item.asset_id)
                 void retry.then(() => poll(batch.id)).catch(cause => setError(String(cause)))
-              }}>用 DeepSeek 重试</button>}
+              }}>重试解析</button>}
+              {item.status === 'parse_failed' && item.can_retry_local_pdf && item.material_id && (
+                <button type="button" disabled={jobBusy} onClick={async () => {
+                  if (!window.confirm('改用本地文本解析这份 PDF？后续重试沿用本地解析，正文生成仍使用原配置。')) return
+                  setJobBusy(true)
+                  setError(undefined)
+                  try {
+                    await api.retryMaterial(item.material_id!, true)
+                    await poll(batch.id)
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : '本地重试失败')
+                  } finally { setJobBusy(false) }
+                }}>本地重试 PDF</button>
+              )}
 
               {['waiting_parse', 'parsing'].includes(item.status) && <button type="button" onClick={() => {
                 void api.cancelAssetProcessing(item.asset_id).then(() => poll(batch.id)).catch(cause => setError(String(cause)))

@@ -242,12 +242,12 @@ class TextPdfConverter(BaseDocumentConverter):
         return info.extension.lower() == ".pdf"
 
     def convert(self, asset: Asset, path: Path, info: StreamInfo, *, parse_run_id: str) -> DocumentIR:
-        import fitz
+        import pymupdf
 
         pages: list[PageIR] = []
         sections: list[SectionIR] = []
         global_order = 0
-        with fitz.open(str(path)) as pdf:
+        with pymupdf.open(str(path)) as pdf:
             for idx, page in enumerate(pdf, start=1):
                 raw_text = (page.get_text("text") or "").strip()
                 paras = [p.strip() for p in raw_text.split("\n\n") if p.strip()]

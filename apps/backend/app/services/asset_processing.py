@@ -106,6 +106,8 @@ def _queue_parse(db: Session, material: Material, kind: str) -> ProcessingJob:
         if row is not None and row.status not in {"completed", "generating"}:
             row.parse_job_id = job.id
             row.status = "waiting_parse"
+            row.error_code = row.error_message = None
+            row.finished_at = None
             row.retry_count += 1
             row.updated_at = datetime.now(UTC)
     db.commit()
@@ -113,11 +115,26 @@ def _queue_parse(db: Session, material: Material, kind: str) -> ProcessingJob:
     return job
 
 
-def retry_material_parse(db: Session, material_id: str) -> ProcessingJob:
+def retry_material_parse(db: Session, material_id: str, *, local_parse: bool = False) -> ProcessingJob:
     material = _material(db, material_id)
+    db.refresh(material, with_for_update=True)
+    if material.deleted_at is not None:
+        raise ApplicationError(404, "资料不存在")
     if material.status != "failed":
         raise ApplicationError(409, "只有解析失败的资料可以重试")
     _source_exists(material)
+    if local_parse:
+        from app.services.uploads import UploadRejected, _validate_container
+
+        asset = db.get(Asset, material.asset_id or material.id)
+        if not asset or asset.state != "ready" or (asset.extension or "").lower() != ".pdf":
+            raise ApplicationError(409, "仅可对可读取的 PDF 原件使用本地重试")
+        try:
+            _validate_container(settings.originals_dir / material.stored_filename, ".pdf")
+        except UploadRejected as exc:
+            raise ApplicationError(exc.status_code, str(exc)) from exc
+        asset.processing_config_json = json.dumps({"parser_strategy": "local"})
+        asset.processing_route = material.processing_route = "standard"
     return _queue_parse(db, material, "reparse_material")
 
 

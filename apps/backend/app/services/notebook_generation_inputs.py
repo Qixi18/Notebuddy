@@ -169,6 +169,11 @@ def _batch_parse_progress(db: Session, row: NotebookGenerationInput) -> dict:
             percent = max(0, min(99, task.progress))
     return {
         "material_id": task.material_id if isinstance(task, ProcessingJob) else None,
+        "can_retry_local_pdf": (
+            isinstance(task, ProcessingJob) and task.status == "failed"
+            and task.material is not None and task.material.status == "failed"
+            and task.material.original_filename.lower().endswith(".pdf")
+        ),
         "phase": getattr(task, "phase", None),
         "completed_pages": getattr(task, "completed_pages", 0),
         "total_pages": getattr(task, "total_pages", 0),

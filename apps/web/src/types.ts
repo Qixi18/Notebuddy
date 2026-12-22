@@ -167,6 +167,7 @@ export type JobStageProgress = {
 }
 
 export type NotebookGenerationInputStatus = JobStageProgress & {
+  can_retry_local_pdf?: boolean
   material_id?: string | null
   processing_route?: 'standard' | 'llm'
   completed_pages?: number

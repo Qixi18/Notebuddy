@@ -255,7 +255,7 @@ export function useNotebookGeneration({
         if (!active) return
         setGenerationJob(job)
         const trackedByUploadBatch = uploadBatchGenerationJobIds.split('|').includes(job.id)
-        if (job.status === 'failed' && !trackedByUploadBatch) {
+        if (['failed', 'conflict'].includes(job.status) && !trackedByUploadBatch) {
           setUploadProgress((current) => current?.jobId === job.id ? {
             ...current,
             phase: 'failed',
@@ -295,7 +295,9 @@ export function useNotebookGeneration({
               })
               return
             }
-            onNotice('AI 已完成；正文刷新失败，请手动重新加载页面。')
+            setUploadProgress(current => current?.jobId === job.id
+              ? { ...current, phase: 'failed', errorKind: 'refresh', message: '正文已生成，载入失败。请重试载入。' }
+              : current)
             return
           }
           /* 有未保存修改时保留草稿：这是「后台生成不能覆盖用户正在写的内容」的硬边界。 */
@@ -429,14 +431,20 @@ export function useNotebookGeneration({
     }
   }
 
-  async function retryUploadProgress() {
+  async function retryUploadProgress(localPdf = false) {
     const progress = uploadProgress
     if (!progress || generationBusy) return
     if (progress.jobId && !progress.batchId && progress.errorKind === 'generation') {
-      await retryGenerationJob()
+      const retried = await retryGenerationJob(progress.jobId)
+      if (!retried) return 'done' as const
       setUploadProgress((current) => current && current.jobId === progress.jobId
-        ? { ...current, phase: 'generating', errorKind: undefined, message: '正在重新生成学习笔记…' }
+        ? { ...current, jobId: retried.id, phase: 'generating', errorKind: undefined, message: '正在重新生成学习笔记…' }
         : current)
+      return 'done' as const
+    }
+    if (progress.errorKind === 'refresh' && progress.jobId && !progress.batchId) {
+      const result = await onRefresh(progress.jobId)
+      if (result.status !== 'failed') finishUploadProgress(progress.jobId, result.message, result.status === 'protected')
       return 'done' as const
     }
     if (progress.errorKind === 'upload' || !progress.batchId) {
@@ -456,6 +464,7 @@ export function useNotebookGeneration({
     const batch = uploadBatch?.id === progress.batchId ? uploadBatch : null
     if (!batch || !notebookId) return 'done' as const
     const failedInputs = batch.inputs.filter((input) => input.status === 'parse_failed' || input.status === 'generation_failed')
+    if (localPdf && !window.confirm('只重试解析失败的 PDF，改用本地提取文字。扫描件可能无法识别，自动生成正文仍使用原配置。')) return
     if (!failedInputs.length) return 'done' as const
     setGenerationBusy(true)
     setGenerationError(undefined)
@@ -467,9 +476,19 @@ export function useNotebookGeneration({
       for (const input of failedInputs) {
         if (input.status === 'parse_failed') {
           const material = bookMaterials.find((item) => item.asset_id === input.asset_id)
+          if (localPdf) {
+            if (input.can_retry_local_pdf && input.material_id) await api.retryMaterial(input.material_id, true)
+            continue
+          }
+          if (!material && input.material_id) {
+            await api.retryMaterial(input.material_id)
+            continue
+          }
           if (!material) throw new Error('找不到解析失败的资料，请从侧栏重新上传。')
           if (material.status === 'failed') await api.retryMaterial(material.id)
           else if (!['pending', 'processing'].includes(material.status)) await api.reparseMaterial(material.id)
+        } else if (localPdf) {
+          continue
         } else if (input.generation_job_id) {
           generationJobIds.add(input.generation_job_id)
         } else {
@@ -500,13 +519,18 @@ export function useNotebookGeneration({
     return 'done' as const
   }
 
-  async function retryGenerationJob() {
-    if (!notebookId || !generationJob) return
+  async function retryGenerationJob(jobId = generationJob?.id) {
+    if (!notebookId || !jobId || generationBusy) return
     setGenerationBusy(true)
     try {
-      setGenerationJob(await api.retryNotebookGenerationJob(notebookId, generationJob.id))
+      setGenerationError(undefined)
+      const retried = await api.retryNotebookGenerationJob(notebookId, jobId)
+      setGenerationJob(retried)
+      return retried
     } catch (cause) {
-      setGenerationError(cause instanceof Error ? cause.message : '重试失败')
+      const message = cause instanceof Error ? cause.message : '重试失败'
+      setGenerationError(message)
+      setUploadProgress(current => current?.jobId === jobId ? { ...current, phase: 'failed', message } : current)
     } finally { setGenerationBusy(false) }
   }
 

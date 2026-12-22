@@ -119,8 +119,10 @@ def course_overview(db: Session, course_id: str) -> dict:
             "parse_run_id": run.id if run else (latest.id if latest else None),
             "quality_status": run.quality_status if run else None,
             "generation_allowed": quality.generation_allowed if quality else False,
-            "quality_reason": (quality.generation_block_reason if quality else
-                (latest.error_message if latest and latest.status == "failed" else None)),
+            "quality_reason": (
+                material.document_warning or (latest.error_message if latest and latest.status == "failed" else None)
+                if material.status == "failed" else quality.generation_block_reason if quality else None
+            ),
             "deleted_at": material.deleted_at,
         })
     jobs = db.scalars(select(NotebookGenerationJob).where(

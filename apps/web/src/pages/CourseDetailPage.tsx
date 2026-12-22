@@ -66,7 +66,6 @@ export function CourseDetailPage() {
   const [mode, setMode] = useState<'cover' | 'list'>('cover')
   const [query, setQuery] = useState('')
   const [mobileTab, setMobileTab] = useState<'notes' | 'materials'>('notes')
-  const [retryingMaterialId, setRetryingMaterialId] = useState<string>()
   const [materialActionError, setMaterialActionError] = useState('')
   const [previewMaterial, setPreviewMaterial] = useState<CourseOverview['materials'][number]>()
   const [previewPages, setPreviewPages] = useState<Page[]>([])
@@ -327,25 +326,39 @@ export function CourseDetailPage() {
     setUploading(false)
   }
 
-  async function retryMaterial(materialId: string) {
-    if (retryingMaterialId) return
-    setRetryingMaterialId(materialId); setMaterialActionError('')
-    try { await api.retryMaterial(materialId); await refresh() }
-    catch (cause) { setMaterialActionError(cause instanceof Error ? cause.message : '资料重试失败') }
-    finally { setRetryingMaterialId(undefined) }
-  }
-
-  async function removeMaterialFromCourse(item: CourseOverview['materials'][number]) {
-    if (busy) return
-    if (!window.confirm(`从「${course?.name ?? '本课程'}」移除资料《${item.title || item.filename}》？（不会删除其他笔记对原文件的引用）`)) return
-    setBusy(true); setMaterialActionError('')
+  async function manageMaterials(items: CourseOverview['materials'], action: 'retry' | 'local' | 'remove') {
+    if (busy || !items.length) return
+    const removing = action === 'remove'
+    const label = items.length === 1 ? '《' + items[0].filename + '》' : items.length + ' 份资料'
+    if (removing && !window.confirm(`从本课程移除${label}？保留原文件和已有笔记引用。`)) return
+    if (action === 'local' && !window.confirm(`改用本地文本解析重试${label}？扫描件可能无法提取文字。后续重试将沿用本地解析，正文生成仍使用原有配置。`)) return
+    setBusy(true)
+    setMaterialActionError('')
+    setNotice(undefined)
+    const errors: string[] = []
+    const done = new Set<string>()
     try {
-      await api.removeMaterialFromCourse(courseId, item.id, false)
-      if (previewMaterial?.id === item.id) setPreviewMaterial(undefined)
-      setNotice({ text: `已从本课程移除资料《${item.title || item.filename}》。` })
-      await refresh()
-    } catch (cause) { setMaterialActionError(cause instanceof Error ? cause.message : '移除资料失败') }
-    finally { setBusy(false) }
+      for (const item of items) {
+        try {
+          if (removing) await api.removeMaterialFromCourse(courseId, item.id, false)
+          else await api.retryMaterial(item.id, action === 'local')
+          done.add(item.asset_id ?? item.id)
+          if (removing && previewMaterial?.id === item.id) setPreviewMaterial(undefined)
+        } catch (cause) {
+          errors.push(item.filename + '：' + (cause instanceof Error ? cause.message : '操作失败'))
+        }
+      }
+      if (done.size) {
+        if (removing) setSelected(ids => ids.filter(id => !done.has(id)))
+        setNotice({ text: removing ? `已从课程移除 ${done.size} 份资料。` : `${done.size} 份资料已提交重试。` })
+        await refresh()
+      }
+    } catch {
+      errors.push('操作已提交，列表刷新失败，请刷新页面。')
+    } finally {
+      setMaterialActionError(errors.join('；'))
+      setBusy(false)
+    }
   }
 
   async function openMaterialPreview(material: CourseOverview['materials'][number]) {
@@ -377,7 +390,9 @@ export function CourseDetailPage() {
       const created = await api.createUnboundNotebook(defaultTitle, [courseId])
       await api.linkMaterialToNotebook(created.id, material.id)
       setPreviewMaterial(undefined)
-      navigate(`/courses/${courseId}/notebooks/${created.id}`)
+      navigate(`/courses/${courseId}/notebooks/${created.id}?synth=1`, {
+        state: { sourceIds: [material.asset_id ?? material.id] },
+      })
     } catch (cause) { setMaterialActionError(cause instanceof Error ? cause.message : '使用此资料新建笔记失败') }
     finally { setBusy(false) }
   }
@@ -386,6 +401,12 @@ export function CourseDetailPage() {
   const visibleNotebooks = notebooks.filter((note) => !needle || hits?.notebook_hits.some(h => h.notebook_id === note.id) || note.title.toLocaleLowerCase().includes(needle))
   const materials = overview?.materials ?? []
   const info = new Map(library?.items.map(i => [i.id, i]))
+  const chosen = materials.filter(item => selected.includes(item.asset_id ?? item.id))
+  const failed = chosen.filter(item => item.status === 'failed')
+  const failedPdfs = failed.filter(item => /\.pdf$/i.test(item.filename))
+  const canGenerate = (item: CourseOverview['materials'][number]) =>
+    item.status === 'completed' && item.generation_allowed !== false
+  const ready = chosen.length === selected.length && chosen.every(canGenerate)
   const visibleMaterials = materials.filter(item => {
     const meta = info.get(item.id)
     return (!folder || meta?.folder_id === folder) && (!tag || meta?.tags.some(t => t.id === tag))
@@ -454,8 +475,12 @@ export function CourseDetailPage() {
           {selected.length>0 && <div>
             <ResourcePicker label="目标笔记" placeholder="新建笔记" value={target} onChange={setTarget}
               options={notebooks.map(n => ({ id: n.id, name: n.title }))} />
-            <button disabled={busy} onClick={()=>void change(associate)}>关联并综合整理（{selected.length}）</button>
-            <button onClick={()=>setSelected([])}>取消选择</button>
+            <button disabled={busy || !ready} onClick={()=>void change(associate)}>关联并综合整理（{selected.length}）</button>
+            {failed.length > 0 && <button disabled={busy} onClick={() => void manageMaterials(failed, 'retry')}>重试失败项（{failed.length}）</button>}
+            {failedPdfs.length > 0 && <button disabled={busy} onClick={() => void manageMaterials(failedPdfs, 'local')}>本地重试 PDF（{failedPdfs.length}）</button>}
+            <button disabled={busy} onClick={() => void manageMaterials(chosen, 'remove')}>从课程移除（{chosen.length}）</button>
+            <button disabled={busy} onClick={()=>setSelected([])}>取消选择</button>
+            {!ready && <small>请等待解析完成，或取消勾选未通过解析的资料，再综合整理。</small>}
           </div>}
         </div>
         {materialsError ? <div className="course-detail-empty"><p role="alert">资料读取失败：{materialsError}</p><button type="button" onClick={() => void refresh()}>重试</button></div> : <>
@@ -480,6 +505,7 @@ export function CourseDetailPage() {
                     <label className="nb-res-upload"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2m-4 4 4-4 4 4M2 10v4h12v-4"/></svg>上传新版<input type="file" onChange={e=>{const f=e.target.files?.[0];if(f)void change(()=>uploadOne(f,m.asset_id));e.target.value=''}}/></label>
                   </div>
                   <small>上传新版后保留原有引用。</small>
+                  <button type="button" className="nb-res-remove" disabled={busy} onClick={() => void manageMaterials([item], 'remove')}>从课程移除</button>
                   <div className="nb-res-folder">文件夹
                     <ResourcePicker label="移动到文件夹" placeholder="未分类" options={library?.folders}
                       value={m.folder_id ?? ''} onChange={id => void change(() => api.updateCourseResourceMeta(
@@ -496,9 +522,15 @@ export function CourseDetailPage() {
             <button className="course-detail-material-open" type="button" onClick={() => void openMaterialPreview(item)}>{info.get(item.id)?.title || item.title || item.filename}</button>
             <small>
               {formatBytes(item.size_bytes) ? `${formatBytes(item.size_bytes)} · ` : ''}
-              {item.status === 'failed' ? '解析失败' : item.status === 'completed' ? '可用' : item.status === 'queued' ? '等待处理' : item.status === 'processing' ? '处理中' : item.status}
+              {item.status === 'failed' ? '解析失败' : item.status === 'completed' ? (canGenerate(item) ? '可用' : '暂不能生成正文') : ['queued', 'pending'].includes(item.status) ? '等待处理' : item.status === 'processing' ? '处理中' : item.status}
             </small>
-            {item.status === 'failed' && <button type="button" disabled={Boolean(retryingMaterialId)} onClick={() => void retryMaterial(item.id)}>{retryingMaterialId === item.id ? '正在重试…' : '重试'}</button>}
+            {item.status === 'failed' && <button type="button" disabled={busy} onClick={() => void manageMaterials([item], 'retry')}>重试</button>}
+            {(item.status === 'failed' || (item.status === 'completed' && !canGenerate(item))) &&
+              <div className="nb-res-problem">
+                {item.quality_reason || '未取得可用于生成正文的内容，请检查文件是否有可复制的文字。'}
+                {item.status === 'failed' && /\.pdf$/i.test(item.filename) &&
+                  <button type="button" disabled={busy} onClick={() => void manageMaterials([item], 'local')}>改用本地解析</button>}
+              </div>}
           </li>)}</ul> : <p className="course-detail-empty">{materials.length ? `资料中没有匹配“${query}”的结果` : '此课程还没有资料'}</p>}
         </>}
       </section>
@@ -658,11 +690,12 @@ export function CourseDetailPage() {
               ? previewMaterial.linked_notebooks!.map((nb) => <Link key={nb.id} to={`/notebooks/${nb.id}`} onClick={() => setPreviewMaterial(undefined)}>{nb.title}</Link>)
               : <span>暂未关联笔记</span>}
           </div>
+          {!canGenerate(previewMaterial) && <p>{previewMaterial.quality_reason || "资料尚未解析成功，暂不能生成正文。"}</p>}
           <div className="course-material-preview-actions">
             {previewMaterial.download_url && <a className="course-material-action-link" href={previewMaterial.download_url} download={previewMaterial.filename}>下载</a>}
             <button type="button" onClick={() => setLinkPickerOpen((v) => !v)}>关联已有笔记</button>
-            <button type="button" disabled={busy} onClick={() => void createNoteFromMaterial(previewMaterial)}>用此资料新建笔记</button>
-            <button type="button" className="course-note-menu-danger" disabled={busy} onClick={() => void removeMaterialFromCourse(previewMaterial)}>从课程移除</button>
+            <button type="button" disabled={busy || !canGenerate(previewMaterial)} onClick={() => void createNoteFromMaterial(previewMaterial)}>用此资料新建笔记</button>
+            <button type="button" className="course-note-menu-danger" disabled={busy} onClick={() => void manageMaterials([previewMaterial], 'remove')}>从课程移除</button>
           </div>
           {linkPickerOpen && <div className="course-material-link-box">
             <div className="course-detail-add-filters">

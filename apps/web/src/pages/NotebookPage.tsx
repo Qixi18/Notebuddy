@@ -178,8 +178,8 @@ function NotebookPageBody() {
     void runUploadMaterial(event).then(() => setResourcesOpen(true))
   }
 
-  const retryUploadProgress = async () => {
-    const outcome = await runRetryUploadProgress()
+  const retryUploadProgress = async (localPdf = false) => {
+    const outcome = await runRetryUploadProgress(localPdf)
     if (outcome === 'pick-file') setGenerationModal({ mode: 'upload' })
   }
 
@@ -938,6 +938,9 @@ function NotebookPageBody() {
                 设置 AI
               </button>
             )}
+            {uploadProgress.phase === 'failed' && uploadProgress.batchId === uploadBatch?.id &&
+              uploadBatch?.inputs.some(input => input.status === 'parse_failed' && input.can_retry_local_pdf) &&
+              <button type="button" className="notebook-document-progress-retry" disabled={generationBusy} onClick={() => void retryUploadProgress(true)}>本地重试 PDF</button>}
             {uploadProgress.phase === 'failed' && <button className="notebook-document-progress-retry" type="button" disabled={generationBusy} onClick={() => void retryUploadProgress()}>
               {generationBusy ? '重试中…' : uploadProgress.errorKind === 'upload' ? '重新选择文件' : uploadProgress.errorKind === 'refresh' ? '重试载入' : '重试失败项'}
             </button>}

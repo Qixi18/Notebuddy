@@ -32,10 +32,10 @@ def _guard_asset(db: Session, asset_id: str) -> None:
 
 @router.post("/materials/{material_id}/retry", response_model=JobRead, status_code=202)
 @ai_endpoint
-def retry_material(material_id: str, db: Session = Depends(get_db)):
+def retry_material(material_id: str, db: Session = Depends(get_db), *, local_parse: bool = False):
     if current_owner_id() is not None:
         owned_material(db, material_id, current_owner_id())
-    return retry_material_parse(db, material_id)
+    return retry_material_parse(db, material_id, local_parse=local_parse)
 
 
 @router.post("/materials/{material_id}/reparse", response_model=JobRead, status_code=202)
