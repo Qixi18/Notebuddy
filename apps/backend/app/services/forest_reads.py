@@ -8,6 +8,7 @@ from app.core.ownership import current_owner_id, require_owner_id
 from app.db.models import Course, Notebook, NotebookRelation, NotebookSection
 from app.forest.service import (
     ForestConflict,
+    active_placements,
     list_forest_courses,
     notebook_relation_display,
     update_profile,
@@ -38,15 +39,12 @@ def search_forest(db: Session, query: str, *, owner_id: str | None) -> list[dict
     term = query.strip()
     if not term:
         return []
-    rows = db.execute(select(
+    rows = db.execute(active_placements(
         Course.id, Course.name, Notebook.id, Notebook.title,
         NotebookSection.block_id, NotebookSection.heading, NotebookSection.text,
-    ).join(Notebook, Notebook.course_id == Course.id)
+    )
       .outerjoin(NotebookSection, NotebookSection.notebook_id == Notebook.id)
-      .where(Course.deleted_at.is_(None), Notebook.deleted_at.is_(None),
-          Course.owner_id == owner_id,
-          or_(Notebook.owner_id == owner_id,
-              (Notebook.owner_id.is_(None) & (Course.owner_id == owner_id))), or_(
+      .where(Course.owner_id == owner_id, or_(
           Notebook.title.icontains(term, autoescape=True),
           NotebookSection.heading.icontains(term, autoescape=True),
           NotebookSection.text.icontains(term, autoescape=True),
@@ -80,10 +78,8 @@ def patch_profile(
 
 def get_relations(db: Session, owner_id: str | None = None) -> list[dict]:
     owner_id = require_owner_id(owner_id or current_owner_id())
-    relations = db.scalars(select(NotebookRelation).join(
-        Notebook, Notebook.id == NotebookRelation.source_notebook_id,
-    ).join(Course, Course.id == Notebook.course_id).where(
-        Course.owner_id == owner_id,
+    relations = db.scalars(select(NotebookRelation).where(
+        NotebookRelation.source_notebook_id.in_(active_placements(Notebook.id).where(Course.owner_id == owner_id)),
     ).order_by(
         NotebookRelation.created_at, NotebookRelation.id)).all()
     sections: dict[str, dict[str, SectionDraft]] = {}

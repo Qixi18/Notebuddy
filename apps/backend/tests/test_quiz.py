@@ -86,7 +86,7 @@ def test_create_and_grade_quiz_choice_and_short(monkeypatch: pytest.MonkeyPatch)
             def __init__(self) -> None:
                 self.configured = True
 
-            def complete_json(self, messages, *, max_tokens=0):
+            def complete_json(self, messages, *, max_tokens=0, **_kwargs):
                 return {"correct": True, "comment": "要点覆盖"}
 
         monkeypatch.setattr("app.services.quiz.DeepSeekClient", FakeJudge)
@@ -252,7 +252,7 @@ def test_short_answer_returns_point_breakdown(monkeypatch: pytest.MonkeyPatch) -
         class FakeJudge:
             configured = True
 
-            def complete_json(self, messages, *, max_tokens=0):
+            def complete_json(self, messages, *, max_tokens=0, **_kwargs):
                 return {
                     "correct": False,
                     "comment": "缺少方向可能翻转这一点",
@@ -314,7 +314,7 @@ def _fake_two_stage(responses: list[dict]):
     class FakeClient:
         configured = True
 
-        def complete_json(self, messages, *, max_tokens=0):
+        def complete_json(self, messages, *, max_tokens=0, **_kwargs):
             index = min(len(calls), len(responses) - 1)
             calls.append(index)
             return responses[index]

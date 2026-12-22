@@ -4,7 +4,13 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import KnowledgeChange, KnowledgeProposal, Notebook, NotebookCourse, NotebookSection
+from app.db.models import (
+    KnowledgeChange,
+    KnowledgeProposal,
+    Notebook,
+    NotebookCourse,
+    NotebookSection,
+)
 from app.knowledge.proposals import apply_proposal
 from app.services.errors import ApplicationError
 from app.services.resource_scopes import require_course

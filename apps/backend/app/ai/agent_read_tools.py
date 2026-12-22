@@ -16,8 +16,8 @@ from app.db.models import (
     DocumentPage,
     Material,
     Notebook,
-    NotebookCourse,
     NotebookBlockSource,
+    NotebookCourse,
     NotebookSection,
 )
 from app.document_processing.service import current_run

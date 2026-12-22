@@ -50,7 +50,7 @@ def structured_call(client, messages, *, max_tokens=8000):
     budget = max_tokens
     for attempt in range(3):
         try:
-            result = client.complete_json(messages, max_tokens=budget)
+            result = client.complete_json(messages, max_tokens=budget, thinking=False)
             if client.last_finish_reason == 'length':
                 raise DeepSeekError('模型输出被截断，请减小批次后重试', code='output_truncated')
             return result

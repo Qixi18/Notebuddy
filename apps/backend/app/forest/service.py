@@ -18,6 +18,7 @@ from app.db.models import (
     ForestCourseProfile,
     Material,
     Notebook,
+    NotebookCourse,
     NotebookRelation,
     NotebookSection,
 )
@@ -57,6 +58,20 @@ def _json_strings(value: str) -> list[str]:
     return [item for item in decoded if isinstance(item, str)] if isinstance(decoded, list) else []
 
 
+def active_placements(*columns):
+    """A shared notebook belongs to each active course of the same owner."""
+    return (
+        select(*columns).select_from(NotebookCourse)
+        .join(Notebook, Notebook.id == NotebookCourse.notebook_id)
+        .join(Course, Course.id == NotebookCourse.course_id)
+        .where(
+            Notebook.deleted_at.is_(None), Course.deleted_at.is_(None),
+            or_(Notebook.owner_id == Course.owner_id,
+                Notebook.owner_id.is_(None) & (Notebook.course_id == Course.id)),
+        )
+    )
+
+
 def ensure_profile(
     db: Session, course: Course, *, owner_id: str | None = None, auto_home: bool = False,
 ) -> ForestCourseProfile:
@@ -75,10 +90,9 @@ def ensure_profile(
     position = int(last_position) + 1 if last_position is not None else 0
     has_material = (
         db.scalar(
-            select(Material.id)
-            .join(Notebook, Notebook.id == Material.notebook_id)
-            .where(Notebook.course_id == course.id, Notebook.deleted_at.is_(None),
-                   Material.deleted_at.is_(None))
+            active_placements(Material.id)
+            .join(Material, Material.notebook_id == Notebook.id)
+            .where(Course.id == course.id, Material.deleted_at.is_(None))
             .limit(1)
         )
         is not None
@@ -100,43 +114,20 @@ def ensure_profile(
 
 def list_forest_courses(db: Session, owner_id: str | None = None) -> list[dict]:
     course_scope = [Course.owner_id == owner_id] if owner_id is not None else [Course.owner_id.is_not(None)]
-    notebook_owner_scope = (
-        [or_(Notebook.owner_id == owner_id,
-             (Notebook.owner_id.is_(None) & (Course.owner_id == owner_id)))]
-        if owner_id is not None else [or_(Notebook.owner_id.is_not(None), Course.owner_id.is_not(None))]
-    )
     courses = list(
         db.scalars(
             select(Course).where(Course.deleted_at.is_(None), *course_scope)
             .order_by(Course.created_at, Course.id)
         ).all()
     )
-    notebook_counts = dict(
-        db.execute(
-            select(Notebook.course_id, func.count())
-            .join(Course, Course.id == Notebook.course_id)
-            .where(Notebook.deleted_at.is_(None), Notebook.course_id.is_not(None), *course_scope, *notebook_owner_scope)
-            .group_by(Notebook.course_id)
-        ).all()
-    )
-    section_counts = dict(
-        db.execute(
-            select(Notebook.course_id, func.count(NotebookSection.id))
-            .join(Notebook, Notebook.id == NotebookSection.notebook_id)
-            .join(Course, Course.id == Notebook.course_id)
-            .where(Notebook.course_id.is_not(None), Notebook.deleted_at.is_(None), *course_scope, *notebook_owner_scope)
-            .group_by(Notebook.course_id)
-        ).all()
-    )
-    material_counts = dict(
-        db.execute(
-            select(Notebook.course_id, func.count(Material.id))
-            .join(Material, Material.notebook_id == Notebook.id)
-            .join(Course, Course.id == Notebook.course_id)
-            .where(Notebook.deleted_at.is_(None), Material.deleted_at.is_(None), *course_scope, *notebook_owner_scope)
-            .group_by(Notebook.course_id)
-        ).all()
-    )
+    counts = active_placements(Course.id, func.count()).where(*course_scope).group_by(Course.id)
+    notebook_counts = dict(db.execute(counts).all())
+    section_counts = dict(db.execute(
+        counts.join(NotebookSection, NotebookSection.notebook_id == Notebook.id)
+    ).all())
+    material_counts = dict(db.execute(
+        counts.join(Material, Material.notebook_id == Notebook.id).where(Material.deleted_at.is_(None))
+    ).all())
     rows = []
     for course in courses:
         profile = ensure_profile(db, course, owner_id=course.owner_id)
@@ -217,18 +208,26 @@ def prepare_course_restore(db: Session, course: Course, *, owner_id: str | None 
 
 
 def notebook_relation_display(
-    db: Session, relation: NotebookRelation, *, section_cache: dict[str, dict[str, SectionDraft]] | None = None,
+    db: Session, relation: NotebookRelation, *, course_ids=None,
+    section_cache: dict[str, dict[str, SectionDraft]] | None = None,
 ) -> dict | None:
     source = db.get(Notebook, relation.source_notebook_id)
     target = db.get(Notebook, relation.target_notebook_id)
     if source is None or target is None or source.deleted_at or target.deleted_at:
         return None
-    if source.course_id is None or target.course_id is None or source.course_id == target.course_id:
+    # A relation is stored once per notebook pair. Prefer primary courses, then
+    # a stable active pair, restricted to the requested courses for rating.
+    placements = active_placements(Notebook.id, Course).where(Notebook.id.in_([source.id, target.id]))
+    if course_ids is not None:
+        placements = placements.where(Course.id.in_(course_ids))
+    courses = {source.id: [], target.id: []}
+    for book_id, course in db.execute(placements.order_by((Notebook.course_id == Course.id).desc(), Course.id)):
+        courses[book_id].append(course)
+    pair = next(((a, b) for a in courses[source.id] for b in courses[target.id]
+                 if a.id != b.id and a.owner_id == b.owner_id), None)
+    if pair is None:
         return None
-    source_course = db.get(Course, source.course_id)
-    target_course = db.get(Course, target.course_id)
-    if source_course is None or target_course is None or source_course.deleted_at or target_course.deleted_at:
-        return None
+    source_course, target_course = pair
 
     cache = section_cache if section_cache is not None else {}
 
@@ -245,8 +244,8 @@ def notebook_relation_display(
     reason = relation.description or ""
     return {
         "id": relation.id,
-        "source_course_id": source.course_id,
-        "target_course_id": target.course_id,
+        "source_course_id": source_course.id,
+        "target_course_id": target_course.id,
         "source_notebook_id": source.id,
         "target_notebook_id": target.id,
         "source_title": source.title,

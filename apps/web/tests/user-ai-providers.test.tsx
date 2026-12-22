@@ -31,7 +31,7 @@ test('provider key is sent only on save, never rendered back, and provider choic
   authMocks.saveAIProvider.mockResolvedValue({})
   render(<UserAIProvidersPanel />)
 
-  await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')
+  await screen.findByText(/尚未添加个人服务商/)
   fireEvent.click(screen.getByRole('button', { name: '添加服务商' }))
   const chooser = await screen.findByRole('dialog', { name: '添加服务商' })
   fireEvent.click(within(chooser).getByRole('button', { name: 'DeepSeek' }))
@@ -41,23 +41,36 @@ test('provider key is sent only on save, never rendered back, and provider choic
   fireEvent.click(screen.getByRole('button', { name: '加密保存' }))
 
   await waitFor(() => expect(authMocks.saveAIProvider).toHaveBeenCalledWith('deepseek', {
-    model: 'deepseek-chat', apiKey: 'synthetic-secret-value', isDefault: true,
+    model: 'deepseek-chat', apiKey: 'synthetic-secret-value', isDefault: false,
   }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(dialog.textContent).not.toContain('synthetic-secret-value')
   expect(document.body.textContent).not.toContain('synthetic-secret-value')
 })
 
-test('missing encryption key disables personal credential entry and explains why', async () => {
-  authMocks.aiProviders.mockResolvedValue({ credential_storage_available: false, providers: [] })
+test('missing encryption key disables personal credential entry with user-facing guidance', async () => {
+  authMocks.aiProviders.mockResolvedValue({
+    credential_storage_available: false, system_provider_available: true, providers: [],
+  })
   render(<UserAIProvidersPanel />)
 
   const add = await screen.findByRole('button', { name: '添加服务商' })
   expect((add as HTMLButtonElement).disabled).toBe(true)
-  expect(await screen.findByText(/服务端尚未配置独立的凭据加密密钥/)).toBeTruthy()
+  expect(await screen.findByText('当前可以使用系统提供的 AI 服务。此环境暂未开放个人 API Key 配置。')).toBeTruthy()
+  expect(screen.queryByText(/服务端尚未配置独立的凭据加密密钥/)).toBeNull()
 })
 
-test('a failed provider read reports the real failure with retry instead of claiming missing encryption', async () => {
+test('unavailable system and unavailable credential storage shows one clear message without contradiction', async () => {
+  authMocks.aiProviders.mockResolvedValue({
+    credential_storage_available: false, system_provider_available: false, providers: [],
+  })
+  render(<UserAIProvidersPanel />)
+
+  expect(await screen.findByText('当前环境暂未提供可用的 AI 服务，请联系管理员。')).toBeTruthy()
+  expect(screen.queryByText(/你可以继续使用/)).toBeNull()
+})
+
+test('a failed provider read reports the real failure with retry instead of claiming unavailable personal config', async () => {
   authMocks.aiProviders.mockRejectedValueOnce(new Error('配置服务不可达'))
     .mockResolvedValueOnce({ credential_storage_available: true, providers: [] })
   render(<UserAIProvidersPanel />)
@@ -65,11 +78,11 @@ test('a failed provider read reports the real failure with retry instead of clai
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('服务配置读取失败')
   expect(alert.textContent).toContain('配置服务不可达')
-  expect(screen.queryByText(/服务端尚未配置独立的凭据加密密钥/)).toBeNull()
+  expect(screen.queryByText(/暂未开放个人 API Key 配置/)).toBeNull()
   expect((screen.getByRole('button', { name: '添加服务商' }) as HTMLButtonElement).disabled).toBe(true)
 
   fireEvent.click(screen.getByRole('button', { name: '重试' }))
-  expect(await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')).toBeTruthy()
+  expect(await screen.findByText(/尚未添加个人服务商/)).toBeTruthy()
   expect(screen.queryByText(/服务配置读取失败/)).toBeNull()
 })
 
@@ -98,7 +111,7 @@ test('adding is unavailable once both supported providers are configured', async
 test('Escape closes the provider chooser and asks before discarding an unsaved editor draft', async () => {
   authMocks.aiProviders.mockResolvedValue({ credential_storage_available: true, providers: [] })
   render(<UserAIProvidersPanel />)
-  await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')
+  await screen.findByText(/尚未添加个人服务商/)
 
   fireEvent.click(screen.getByRole('button', { name: '添加服务商' }))
   const chooser = await screen.findByRole('dialog', { name: '添加服务商' })
@@ -128,12 +141,12 @@ test('provider configuration shows a loading state until the first read resolves
   expect(screen.getByText('正在读取服务配置…')).toBeTruthy()
   expect((screen.getByRole('button', { name: '添加服务商' }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.getByText('正在读取默认服务…')).toBeTruthy()
-  expect(screen.queryByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')).toBeNull()
+  expect(screen.queryByText(/尚未添加个人服务商/)).toBeNull()
 
   await act(async () => {
     resolveRead?.({ credential_storage_available: true, providers: [] })
   })
-  expect(await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')).toBeTruthy()
+  expect(await screen.findByText(/尚未添加个人服务商/)).toBeTruthy()
   expect((screen.getByRole('button', { name: '添加服务商' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
@@ -143,7 +156,7 @@ test('an editor cannot be closed by button or Escape while saving', async () => 
   authMocks.saveAIProvider.mockImplementation(() => new Promise((resolve) => { resolveSave = resolve }))
   render(<UserAIProvidersPanel />)
 
-  await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')
+  await screen.findByText(/尚未添加个人服务商/)
   fireEvent.click(screen.getByRole('button', { name: '添加服务商' }))
   const chooser = await screen.findByRole('dialog', { name: '添加服务商' })
   fireEvent.click(within(chooser).getByRole('button', { name: 'OpenAI' }))
@@ -200,21 +213,23 @@ test('closing an editor whose add trigger is now disabled moves focus to the per
 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect((screen.getByRole('button', { name: '添加服务商' }) as HTMLButtonElement).disabled).toBe(true)
-  await waitFor(() => expect(document.activeElement?.textContent).toBe('个人模型服务'))
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('个人 API Key'))
 })
 
-test('first provider defaults the save-as-default checkbox on and reports the actual result', async () => {
+test('first provider defaults save-as-default off when system default is usable and on when system default is unavailable', async () => {
   authMocks.aiProviders.mockResolvedValue({
     credential_storage_available: true, system_provider_available: true, providers: [],
   })
   authMocks.saveAIProvider.mockResolvedValue({ ...savedProvider('openai'), is_default: true })
-  render(<UserAIProvidersPanel />)
+  const view = render(<UserAIProvidersPanel />)
 
-  await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')
+  await screen.findByText(/尚未添加个人服务商/)
   fireEvent.click(screen.getByRole('button', { name: '添加服务商' }))
   const chooser = await screen.findByRole('dialog', { name: '添加服务商' })
   fireEvent.click(within(chooser).getByRole('button', { name: 'OpenAI' }))
   const checkbox = (await screen.findByLabelText('保存后设为默认服务')) as HTMLInputElement
+  expect(checkbox.checked).toBe(false)
+  fireEvent.click(checkbox)
   expect(checkbox.checked).toBe(true)
   fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'synthetic-secret-value' } })
   fireEvent.click(screen.getByRole('button', { name: '加密保存' }))
@@ -223,6 +238,17 @@ test('first provider defaults the save-as-default checkbox on and reports the ac
     model: 'gpt-4.1-mini', apiKey: 'synthetic-secret-value', isDefault: true,
   }))
   expect(await screen.findByText('OpenAI 配置已保存，并设为当前默认服务。')).toBeTruthy()
+
+  view.unmount()
+  authMocks.aiProviders.mockResolvedValue({
+    credential_storage_available: true, system_provider_available: false, providers: [],
+  })
+  render(<UserAIProvidersPanel />)
+  await screen.findByText('当前没有可用的默认服务，请添加个人 API Key 后使用 AI 功能。')
+  fireEvent.click(screen.getByRole('button', { name: '添加服务商' }))
+  const chooser2 = await screen.findByRole('dialog', { name: '添加服务商' })
+  fireEvent.click(within(chooser2).getByRole('button', { name: 'OpenAI' }))
+  expect(((await screen.findByLabelText('保存后设为默认服务')) as HTMLInputElement).checked).toBe(true)
 })
 
 test('a second provider is not checked as default and saving it preserves the existing default', async () => {
@@ -322,10 +348,10 @@ test('deleting the default provider explains the system-default result and reloa
   fireEvent.click(screen.getByLabelText('OpenAI 操作'))
   fireEvent.click(screen.getByRole('button', { name: '删除服务' }))
 
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('删除后将使用 Notebuddy 系统默认服务'))
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('删除后将使用 NoteBuddy 系统默认服务'))
   await waitFor(() => expect(authMocks.deleteAIProvider).toHaveBeenCalledWith('openai'))
   await waitFor(() => expect(authMocks.aiProviders).toHaveBeenCalledTimes(2))
-  expect(await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')).toBeTruthy()
+  expect(await screen.findByText(/尚未添加个人服务商/)).toBeTruthy()
   expect(within(document.querySelector('.account-ai-system') as HTMLElement).getByText('当前默认')).toBeTruthy()
 })
 
@@ -402,6 +428,7 @@ test('system default availability comes from deployment configuration and cannot
   expect(await screen.findByText('当前不可用')).toBeTruthy()
   expect(screen.queryByRole('button', { name: '切换为默认服务' })).toBeNull()
   expect(screen.getByText(/系统默认服务当前未配置，且没有设置个人默认服务/)).toBeTruthy()
+  expect(screen.queryByText(/你可以继续使用/)).toBeNull()
 })
 
 test('an unavailable system default is not advertised as usable while a personal default is selected', async () => {
@@ -422,16 +449,31 @@ test('the help text states the real feature coverage, encryption and billing bou
   })
   render(<UserAIProvidersPanel />)
 
-  await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')
+  await screen.findByText(/尚未添加个人服务商/)
   const help = screen.getByText('服务使用与数据安全说明').closest('details')
+  expect(help?.textContent).toContain('AI 画布')
   expect(help?.textContent).toContain('Notebook 正文生成')
   expect(help?.textContent).toContain('资料直读/解析')
   expect(help?.textContent).toContain('仅在服务端加密保存')
   expect(help?.textContent).toContain('供应商侧费用由你承担')
   expect(help?.textContent).toContain('可能产生实际费用')
-  expect(help?.textContent).toContain('不计入每日 AI 配额')
+  expect(help?.textContent).toContain('按服务商独立限频')
   expect(help?.textContent).toContain('系统默认服务与个人配置相互独立')
   expect(help?.textContent).toContain('取决于实际部署配置')
+})
+
+test('previously tested provider omits contradictory untested badge and renders SVG action icon', async () => {
+  authMocks.aiProviders.mockResolvedValue({
+    credential_storage_available: true, system_provider_available: true,
+    providers: [{ ...savedProvider('deepseek'), model: 'deepseek-flash', last_tested_at: '2026-12-22T08:59:04Z' }],
+  })
+  render(<UserAIProvidersPanel />)
+
+  await screen.findByText('DeepSeek')
+  expect(screen.getByText(/最近测试：/)).toBeTruthy()
+  expect(screen.queryByText('未测试')).toBeNull()
+  const actionTrigger = screen.getByLabelText('DeepSeek 操作')
+  expect(actionTrigger.querySelector('svg')).not.toBeNull()
 })
 
 test('changing only the save-as-default checkbox still triggers the unsaved-draft reminder', async () => {

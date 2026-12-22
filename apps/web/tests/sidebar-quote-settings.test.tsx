@@ -36,8 +36,8 @@ function renderHome() {
 
 async function openQuoteEditor() {
   if (!screen.queryByRole('dialog', { name: '账户设置' })) fireEvent.click(screen.getByRole('button', { name: '打开账户' }))
-  fireEvent.click(screen.getByRole('button', { name: '应用设置' }))
-  return await screen.findByRole('textbox', { name: '侧边栏寄语' })
+  fireEvent.click(screen.getByRole('button', { name: '个性签名' }))
+  return await screen.findByRole('textbox', { name: '个性签名' })
 }
 
 function visibleQuote() {
@@ -117,7 +117,7 @@ test('a forbidden system-settings read leaves the lightweight personalization la
   fireEvent.change(field, { target: { value: '新的寄语' } })
   expect(screen.getByText('4 / 80 字符')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
-  field = screen.getByLabelText('侧边栏寄语') as HTMLTextAreaElement
+  field = screen.getByLabelText('个性签名') as HTMLTextAreaElement
   expect(field.value).toBe('')
   expect(screen.getByText('0 / 80 字符')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '保存' }))

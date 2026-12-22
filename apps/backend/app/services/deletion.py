@@ -335,6 +335,9 @@ def permanently_delete_notebook(db: Session, notebook: Notebook) -> None:
         db.delete(notebook)
         db.flush()
         for asset_id in asset_ids:
+            # Even detached links pin the asset through the CourseAsset RESTRICT FK.
+            if db.scalar(select(CourseAsset.id).where(CourseAsset.asset_id == asset_id).limit(1)):
+                continue
             if db.scalar(select(NotebookAsset.id).where(NotebookAsset.asset_id == asset_id).limit(1)):
                 continue
             if db.scalar(select(Material.id).where(Material.asset_id == asset_id).limit(1)):

@@ -47,7 +47,28 @@ export function HomeSearch({ courses, onCourse, onNote }: {
   }, [])
 
   function choose(action: () => void) { setOpen(false); setQuery(''); action() }
-  return <div className="home-search" ref={host} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); input.current?.focus(); setOpen(false) } }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      input.current?.focus()
+      setOpen(false)
+      return
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const items = Array.from(host.current?.querySelectorAll<HTMLButtonElement>('.home-search-results button') ?? [])
+    if (!items.length) return
+    event.preventDefault()
+    const current = document.activeElement instanceof HTMLButtonElement ? items.indexOf(document.activeElement) : -1
+    if (event.key === 'ArrowDown') {
+      items[current < 0 ? 0 : (current + 1) % items.length].focus()
+    } else if (current <= 0) {
+      input.current?.focus()
+    } else {
+      items[current - 1].focus()
+    }
+  }
+  return <div className="home-search" ref={host} onKeyDown={handleKeyDown} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
     <div className="home-search-field" role="search" aria-label="学习花园搜索">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
       <input ref={input} type="search" aria-label="搜索课程或知识点" placeholder="搜索课程或知识点" value={query} aria-controls={open && text ? resultsId : undefined} onFocus={() => setOpen(true)} onChange={event => { setQuery(event.target.value); setOpen(true) }} />

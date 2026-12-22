@@ -8,11 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.ownership import current_owner_id, owned_notebook
 from app.db.models import Notebook, NotebookEditSuggestion, utc_now
-from app.generation.context import build_snapshot
+from app.generation.context import GenerationInputError, build_snapshot
 from app.notes.document import dump_document, load_document
-from app.notes.edits import apply_edits, EditRejected
+from app.notes.edits import EditRejected, apply_edits
 from app.services.errors import ApplicationError
-from app.generation.context import GenerationInputError
 
 
 def _snapshot(db, notebook, asset_ids, source_configs):

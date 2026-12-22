@@ -8,10 +8,8 @@ import re
 from collections import deque
 from collections.abc import Collection
 
-from sqlalchemy import select
-
 from app.db.models import Course, Notebook
-from app.forest.service import section_relation_fingerprint
+from app.forest.service import active_placements, section_relation_fingerprint
 from app.notes.document import load_document
 from app.notes.index import build_sections
 
@@ -26,13 +24,17 @@ def _tokens(value: str) -> set[str]:
     return words
 
 
-def body_sections(db, *, owner_id: str, full: bool = False) -> list[dict]:
-    rows = db.execute(select(Notebook, Course.name).join(Course, Course.id == Notebook.course_id)
-                      .where(Notebook.deleted_at.is_(None), Course.deleted_at.is_(None),
-                             Notebook.owner_id == owner_id, Course.owner_id == owner_id)
-                      .order_by(Notebook.id)).all()
+def body_sections(db, *, owner_id: str, full: bool = False, preferred_course_id: str | None = None) -> list[dict]:
+    # Pick one placement per notebook so a shared body cannot be its own target.
+    rows = db.execute(
+        active_placements(Notebook, Course.id, Course.name)
+        .where(Notebook.owner_id == owner_id, Course.owner_id == owner_id)
+        .distinct(Notebook.id)
+        .order_by(Notebook.id, (Course.id == preferred_course_id).desc(),
+                  (Course.id == Notebook.course_id).desc(), Course.id)
+    )
     result = []
-    for book, course_name in rows:
+    for book, course_id, course_name in rows:
         stored = load_document(book.document_json)
         if stored.warning:
             continue
@@ -40,7 +42,7 @@ def body_sections(db, *, owner_id: str, full: bool = False) -> list[dict]:
             if not section.text.strip() and (not full or not section.heading.strip()):
                 continue
             result.append({
-                "notebook_id": book.id, "course_id": book.course_id,
+                "notebook_id": book.id, "course_id": course_id,
                 "course_name": course_name, "notebook_title": book.title,
                 "block_id": section.block_id, "title": section.heading or book.title,
                 "excerpt": section.text if full else section.text[:RELATION_EXCERPT_CHARS],
@@ -83,7 +85,7 @@ def _select_sections(rows: list[dict], reference: set[str], preferred_blocks: Co
 
 def candidate_snapshots(db, course_id: str, *, owner_id: str, notebook_id: str | None = None,
                         processing_route: str = 'standard', preferred_source_blocks: Collection[str] = ()) -> dict:
-    rows = body_sections(db, owner_id=owner_id, full=processing_route == 'llm')
+    rows = body_sections(db, owner_id=owner_id, preferred_course_id=course_id, full=processing_route == 'llm')
     source = [row for row in rows if row["course_id"] == course_id
               and (notebook_id is None or row["notebook_id"] == notebook_id)]
     target = [row for row in rows if row["course_id"] != course_id]

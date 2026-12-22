@@ -187,7 +187,7 @@ def plan_quiz_points(
     ]
     last_error: QuizSchemaError | None = None
     for _attempt in range(1, QUIZ_PLAN_RETRIES + 2):
-        payload = client.complete_json(messages, max_tokens=1200)
+        payload = client.complete_json(messages, max_tokens=1200, thinking=False)
         try:
             return validate_quiz_points(payload, source, expected=count + 2)
         except QuizSchemaError as exc:
@@ -235,7 +235,7 @@ def _regenerate_item(
         payload = client.complete_json([
             {"role": "system", "content": QUIZ_GENERATION_SYSTEM},
             {"role": "user", "content": user},
-        ], max_tokens=1200)
+        ], max_tokens=1200, thinking=False)
         candidate = (payload.get("items") or [None])[0] if isinstance(payload, dict) else None
         if not isinstance(candidate, dict):
             return None
@@ -272,7 +272,7 @@ def generate_quiz_from_points(
     payload = client.complete_json([
         {"role": "system", "content": QUIZ_GENERATION_SYSTEM},
         {"role": "user", "content": user},
-    ], max_tokens=3000)
+    ], max_tokens=3000, thinking=False)
     items = validate_quiz_payload(payload, expected_count=target)
 
     passed: list[dict[str, Any]] = []
@@ -413,7 +413,7 @@ def grade_answers(
             verdict = judge.complete_json([
                 {"role": "system", "content": "你是简答题判分器。对比学生答案与参考答案，输出 JSON：{\"correct\": true/false, \"comment\": \"一句话点评（指出参考答案的关键缺失）\", \"points\": [{\"point\": \"参考答案的一个关键要点\", \"hit\": true/false}]}。points 覆盖参考答案 2-5 个主要要点，hit 表示学生是否答到。学生答案覆盖核心要点即算对，表述不同不算错。"},
                 {"role": "user", "content": f"题目：{item.stem}\n参考答案：{item.answer}\n判分要点：{item.explanation}\n学生答案：{answer}"},
-            ], max_tokens=600)
+            ], max_tokens=600, thinking=False)
             correct = bool(verdict.get("correct"))
             rationale = str(verdict.get("comment") or "")
             # B1 结构化判分：要点命中明细（模型可能不返回，按空处理，前端不依赖它才显示讲评）
