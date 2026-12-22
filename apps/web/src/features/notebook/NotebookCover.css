@@ -9,20 +9,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cover-themes, .cover-actions, .cover-preview {
+.cover-actions, .cover-preview {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.cover-gallery .cover-themes button {
-  border-radius: 20px;
-  min-height: 34px;
-  padding: 6px 12px;
-  font-size: 13px;
-  background: transparent;
-}
-.cover-gallery :is(.cover-themes, .cover-actions) button[aria-pressed="true"] {
+.cover-gallery .cover-actions button[aria-pressed="true"] {
   background: #e2eddf;
   border-color: #538263;
   color: #245239;
@@ -63,5 +56,4 @@
 @media (max-width: 540px) {
   .cover-options { gap: 10px; }
   .cover-gallery .cover-actions button { padding-inline: 9px; font-size: 13px; }
-  .cover-gallery .cover-themes button { padding-inline: 9px; }
 }
