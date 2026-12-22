@@ -7,28 +7,26 @@ import { hashId } from '../tree/layout'
 import './NotebookCover.css'
 
 const themes = [
-  { id: 'math', label: '数学', pattern: /数学|高数|线代|微积分|几何|代数|概率|统计|优化|最小二乘|矩阵|函数|math|calculus/i },
-  { id: 'physics', label: '物理', pattern: /物理|力学|光学|天文|电磁|量子|physics/i },
-  { id: 'computing', label: '计算机与电子', pattern: /计算机|软件|编程|程序|算法|数据结构|数据库|网络|机器学习|人工智能|电子|电路|数字系统|通信|python|java|c\+\+|computer/i },
-  { id: 'chemistry', label: '化学', pattern: /化学|有机|无机|材料科学|chemistry/i },
-  { id: 'biology', label: '生命科学', pattern: /生物|生命|医学|细胞|遗传|植物|生态|biology/i },
-  { id: 'literature', label: '语言文学', pattern: /语文|语言|文学|英语|日语|法语|德语|写作|阅读|翻译|诗词|english|literature/i },
-  { id: 'history', label: '历史地理', pattern: /历史|地理|人文|考古|世界史|中国史|history|geography/i },
-  { id: 'economics', label: '经济管理', pattern: /经济|金融|管理|财务|会计|营销|商业|贸易|economics|finance/i },
-  { id: 'art', label: '艺术', pattern: /艺术|美术|绘画|音乐|摄影|设计|素描|music|\bart\b/i },
+  { id: 'math', label: '曲面' },
+  { id: 'physics', label: '三棱镜' },
+  { id: 'computing', label: '芯片' },
+  { id: 'chemistry', label: '烧瓶' },
+  { id: 'biology', label: '蕨叶' },
+  { id: 'literature', label: '羽毛笔' },
+  { id: 'history', label: '石柱' },
+  { id: 'economics', label: '金币与新芽' },
+  { id: 'art', label: '调色盘' },
 ]
 
 type CoverNote = UnboundNotebookSummary
 const coverPath = (id: string) => `/assets/notebook-covers/${id}.webp`
 
-function themeFor(note: CoverNote, courseName?: string) {
-  return themes.find(theme => theme.pattern.test(courseName ?? ''))
-    ?? themes.find(theme => theme.pattern.test(note.title))
-    ?? themes[hashId(courseName || note.id) % themes.length]
+function themeFor(note: CoverNote) {
+  return themes[hashId(note.id) % themes.length]
 }
 
-export function NoteCover({ note, courseName }: { note: CoverNote; courseName?: string }) {
-  const theme = themeFor(note, courseName)
+export function NoteCover({ note }: { note: CoverNote }) {
+  const theme = themeFor(note)
   const fallback = coverPath(theme.id)
   const [failed, setFailed] = useState<string>()
   const custom = note.cover_url && note.cover_url !== failed ? withApiBase(note.cover_url) : undefined
@@ -38,13 +36,12 @@ export function NoteCover({ note, courseName }: { note: CoverNote; courseName?: 
   </span>
 }
 
-export function NotebookCoverDialog({ note, courseName, onSave, onClose }: {
+export function NotebookCoverDialog({ note, onSave, onClose }: {
   note: CoverNote
-  courseName?: string
   onSave: (url: string | null) => void
   onClose: () => void
 }) {
-  const defaultTheme = themeFor(note, courseName)
+  const defaultTheme = themeFor(note)
   const [choice, setChoice] = useState<string | File | null>()
   const [preview, setPreview] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -97,7 +94,7 @@ export function NotebookCoverDialog({ note, courseName, onSave, onClose }: {
     <input ref={input} type="file" aria-label="选择封面图片" hidden accept="image/png,image/jpeg,image/webp,image/gif"
       onChange={event => { selectFile(event.target.files?.[0]); event.target.value = '' }} />
     <Dialog title="设置封面" className="cover-gallery" description={note.title} onClose={onClose} busy={busy}>
-      <div className="cover-options" role="group" aria-label="学科主题">
+      <div className="cover-options" role="group" aria-label="内置封面">
         {themes.map(theme => {
           const src = coverPath(theme.id)
           const label = theme === defaultTheme ? theme.label + '（默认）' : theme.label

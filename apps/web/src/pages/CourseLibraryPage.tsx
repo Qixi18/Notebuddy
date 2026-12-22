@@ -826,7 +826,6 @@ export function CourseLibraryPage() {
         </div>
       )}
       {coverNote && createPortal(<NotebookCoverDialog note={coverNote}
-        courseName={courses.find(course => course.id === coverNote.course_id)?.name}
         onClose={() => setCoverNote(undefined)} onSave={saveCover} />, document.body)}
       {actionNote && actionKind && createPortal(
         <div className="course-notes-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !actionBusy) setActionNote(undefined) }}>

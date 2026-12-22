@@ -6,7 +6,7 @@ import { resolveActiveNav } from '../src/features/navigation/sidebarNav'
 const {
   listCourses, getCourseOverview, listNotebooks, listUnboundNotebooks,
   bulkManageNotebooks, createUnboundNotebook, removeNotebookAssociation,
-  linkMaterialToNotebook, listPages, visitCourse,
+  linkMaterialToNotebook, listPages, visitCourse, uploadNotebookCover,
 } = vi.hoisted(() => ({
   listCourses: vi.fn(),
   getCourseOverview: vi.fn(),
@@ -17,6 +17,7 @@ const {
   removeNotebookAssociation: vi.fn(),
   linkMaterialToNotebook: vi.fn(),
   listPages: vi.fn(),
+  uploadNotebookCover: vi.fn(),
   visitCourse: vi.fn().mockResolvedValue({ last_opened_at: '2026-12-21T10:00:00Z' }),
 }))
 
@@ -24,7 +25,7 @@ vi.mock('../src/api', () => ({
   api: {
     listCourses, getCourseOverview, listNotebooks, listUnboundNotebooks,
     bulkManageNotebooks, createUnboundNotebook, removeNotebookAssociation,
-    linkMaterialToNotebook, listPages, visitCourse,
+    linkMaterialToNotebook, listPages, visitCourse, uploadNotebookCover,
     setNotebookAssociations: vi.fn(),
     deleteNotebook: vi.fn(),
     deleteMaterial: vi.fn(),
@@ -116,4 +117,22 @@ test('课程详情资料预览支持下载、关联已有笔记且不改课程�
   fireEvent.change(within(dialog).getByLabelText('选择要关联的笔记'), { target: { value: 'n1' } })
   fireEvent.click(within(dialog).getByRole('button', { name: '确认关联' }))
   await waitFor(() => expect(linkMaterialToNotebook).toHaveBeenCalledWith('n1', 'm1'))
+})
+
+test('课程内可以给单篇笔记从九张封面中任选一张', async () => {
+  setupCourseMocks()
+  uploadNotebookCover.mockResolvedValue({ cover_url: '/covers/n1' })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('image')))
+  try {
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: '设置封面' }))
+    const gallery = screen.getByRole('group', { name: '内置封面' })
+    expect(within(gallery).getAllByRole('button')).toHaveLength(9)
+    fireEvent.click(within(gallery).getByRole('button', { name: /羽毛笔/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存封面' }))
+    await waitFor(() => expect(uploadNotebookCover).toHaveBeenCalledWith('n1', expect.objectContaining({ name: 'literature.webp' })))
+    await waitFor(() => expect(document.querySelector('.course-note-cover-image')?.getAttribute('src')).toContain('/covers/n1?v='))
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

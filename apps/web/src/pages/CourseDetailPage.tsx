@@ -1,3 +1,4 @@
+import { ResourcePicker } from './ResourcePicker'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -5,7 +6,7 @@ import { existingSource } from '../features/resource-library/fileIdentity'
 import './CourseResources.css'
 import { api } from '../api'
 import type { Course, CourseOverview, NotebookSummary, Page } from '../types'
-import { NoteCover } from '../features/notebook/NotebookCover'
+import { NoteCover, NotebookCoverDialog } from '../features/notebook/NotebookCover'
 import './CourseLibraryPage.css'
 
 type CandidateNote = {
@@ -41,6 +42,7 @@ export function CourseDetailPage() {
   const [creatingNote, setCreatingNote] = useState(false)
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedBulkIds, setSelectedBulkIds] = useState<Set<string>>(() => new Set())
+  const [coverNote, setCoverNote] = useState<NotebookSummary>()
   const [tagDialogNote, setTagDialogNote] = useState<NotebookSummary>()
   const [tagDialogCourseIds, setTagDialogCourseIds] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -48,6 +50,7 @@ export function CourseDetailPage() {
   const [materialsError, setMaterialsError] = useState('')
   const [notebooksError, setNotebooksError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [expandedResources, setExpandedResources] = useState<string[]>([])
   const [library, setLibrary] = useState<Awaited<ReturnType<typeof api.listCourseResources>>>()
   const [folder, setFolder] = useState('')
   const [tag, setTag] = useState('')
@@ -431,20 +434,26 @@ export function CourseDetailPage() {
       <section className="course-detail-materials" aria-label="课件与资料">
         <div className="course-detail-section-heading"><h2>课件与资料 <span>({materialsError ? '暂不可用' : overview?.counts.materials ?? 0})</span></h2><button type="button" onClick={() => setCollapsed(true)}>收起</button></div>
         <div className="nb-res-tools">
-          <label><input type="checkbox" checked={local} onChange={e => setLocal(e.target.checked)} /> 本地解析课件</label>
+          <label className="nb-res-switch">本地解析课件
+            <input type="checkbox" role="switch" checked={local} onChange={e => setLocal(e.target.checked)} />
+          </label>
           <small>Markdown、TXT 自动本地解析。相同原件复用已有解析结果。</small>
-          <div>
-            <select aria-label="文件夹" value={folder} onChange={e=>setFolder(e.target.value)}><option value="">全部文件夹</option>
-              {library?.folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select>
-            <button onClick={()=>{const name=prompt('文件夹名称')?.trim(); if(name) void change(()=>api.createResourceFolder(courseId,name))}}>＋ 文件夹</button>
-            {folder && <button onClick={()=>void change(async()=>{await api.deleteResourceFolder(courseId,folder);setFolder('')})}>解散文件夹</button>}
-            <select aria-label="筛选标签" value={tag} onChange={e=>setTag(e.target.value)}><option value="">全部标签</option>
-              {library?.tags.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>
-            <button onClick={()=>{const name=prompt('标签名称')?.trim(); if(name) void change(()=>api.createResourceTag(courseId,name))}}>＋ 标签</button>
+          <div className="nb-res-filters">
+            <ResourcePicker label="文件夹" placeholder="全部文件夹" options={library?.folders}
+              value={folder} onChange={setFolder} create={{ label: '新建文件夹', run: () => {
+                const name = prompt('文件夹名称')?.trim()
+                if (name) void change(() => api.createResourceFolder(courseId, name))
+              } }} />
+            <ResourcePicker label="筛选标签" placeholder="全部标签" options={library?.tags}
+              value={tag} onChange={setTag} create={{ label: '新建标签', run: () => {
+                const name = prompt('标签名称')?.trim()
+                if (name) void change(() => api.createResourceTag(courseId, name))
+              } }} />
           </div>
+          {folder && <button onClick={()=>void change(async()=>{await api.deleteResourceFolder(courseId,folder);setFolder('')})}>解散文件夹</button>}
           {selected.length>0 && <div>
-            <select aria-label="目标笔记" value={target} onChange={e=>setTarget(e.target.value)}><option value="">新建笔记</option>
-              {notebooks.map(n=><option key={n.id} value={n.id}>{n.title}</option>)}</select>
+            <ResourcePicker label="目标笔记" placeholder="新建笔记" value={target} onChange={setTarget}
+              options={notebooks.map(n => ({ id: n.id, name: n.title }))} />
             <button disabled={busy} onClick={()=>void change(associate)}>关联并综合整理（{selected.length}）</button>
             <button onClick={()=>setSelected([])}>取消选择</button>
           </div>}
@@ -454,19 +463,35 @@ export function CourseDetailPage() {
           {visibleMaterials.length ? <ul>{visibleMaterials.map((item) => <li key={item.id}>
             {info.has(item.id) && (() => {
               const m=info.get(item.id)!
-              return <div className="nb-res-row">
-                <input type="checkbox" aria-label={'选择 '+m.title} checked={selected.includes(m.asset_id)} onChange={e=>setSelected(e.target.checked?[...selected,m.asset_id]:selected.filter(id=>id!==m.asset_id))}/>
-                <small>{m.version_count>1 ? '版本 '+m.version_number+' · ':''}{m.tags.map(t=>t.name).join(' · ')}</small>
-                <details><summary>管理</summary>
-                  <button onClick={()=>{const name=prompt('资料名称',m.title)?.trim();if(name)void change(()=>api.updateCourseResourceMeta(courseId,m.asset_id,{display_name:name}))}}>重命名</button>
-                  <select aria-label="移动到文件夹" value={m.folder_id??''} onChange={e=>void change(()=>api.updateCourseResourceMeta(courseId,m.asset_id,{folder_id:e.target.value||undefined,clear_folder:!e.target.value}))}>
-                    <option value="">未分类</option>{library?.folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
-                  </select>
-                  {library?.tags.map(t=><label key={t.id}><input type="checkbox" checked={m.tags.some(v=>v.id===t.id)} onChange={e=>void change(()=>api.setAssetTags(courseId,m.asset_id,e.target.checked?[...m.tags.map(v=>v.id),t.id]:m.tags.filter(v=>v.id!==t.id).map(v=>v.id)))}/>{t.name}</label>)}
-                  <label>上传新版（保留旧引用）<input type="file" onChange={e=>{const f=e.target.files?.[0];if(f)void change(()=>uploadOne(f,m.asset_id));e.target.value=''}}/></label>
+              const expanded = expandedResources.includes(item.id)
+              return <>
+                <label className="nb-res-check">
+                  <input type="checkbox" aria-label={'选择 '+m.title} checked={selected.includes(m.asset_id)} onChange={e=>setSelected(e.target.checked?[...selected,m.asset_id]:selected.filter(id=>id!==m.asset_id))}/>
+                </label>
+                <div className="nb-res-row">
+                  <button type="button" aria-expanded={expanded} onClick={() => setExpandedResources(ids =>
+                    ids.includes(item.id) ? ids.filter(id => id !== item.id) : [...ids, item.id]
+                  )}>管理</button>
+                </div>
+                {(m.version_count > 1 || m.tags.length > 0) && <small className="nb-res-meta">{m.version_count>1 ? '版本 '+m.version_number+' · ':''}{m.tags.map(t=>t.name).join(' · ')}</small>}
+                {expanded && <div className="nb-res-panel" role="group" aria-label={m.title + ' 管理'}>
+                  <div className="nb-res-actions">
+                    <button onClick={()=>{const name=prompt('资料名称',m.title)?.trim();if(name)void change(()=>api.updateCourseResourceMeta(courseId,m.asset_id,{display_name:name}))}}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10 11 2l3 3-8 8-4 1zM9 4l3 3"/></svg>重命名</button>
+                    <label className="nb-res-upload"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2m-4 4 4-4 4 4M2 10v4h12v-4"/></svg>上传新版<input type="file" onChange={e=>{const f=e.target.files?.[0];if(f)void change(()=>uploadOne(f,m.asset_id));e.target.value=''}}/></label>
+                  </div>
+                  <small>上传新版后保留原有引用。</small>
+                  <div className="nb-res-folder">文件夹
+                    <ResourcePicker label="移动到文件夹" placeholder="未分类" options={library?.folders}
+                      value={m.folder_id ?? ''} onChange={id => void change(() => api.updateCourseResourceMeta(
+                        courseId, m.asset_id, { folder_id: id || undefined, clear_folder: !id }
+                      ))} />
+                  </div>
+                  {!!library?.tags.length && <div className="nb-res-tags">
+                    {library?.tags.map(t=><label key={t.id}><input type="checkbox" checked={m.tags.some(v=>v.id===t.id)} onChange={e=>void change(()=>api.setAssetTags(courseId,m.asset_id,e.target.checked?[...m.tags.map(v=>v.id),t.id]:m.tags.filter(v=>v.id!==t.id).map(v=>v.id)))}/>{t.name}</label>)}
+                  </div>}
                   {library?.items.filter(v=>v.family===m.family && v.id!==m.id).map(v=><a key={v.id} href={v.download_url} download={v.filename}>版本 {v.version_number} · {v.filename}</a>)}
-                </details>
-              </div>
+                </div>}
+              </>
             })()}
             <button className="course-detail-material-open" type="button" onClick={() => void openMaterialPreview(item)}>{info.get(item.id)?.title || item.title || item.filename}</button>
             <small>
@@ -508,9 +533,10 @@ export function CourseDetailPage() {
                     event.preventDefault()
                     setSelectedBulkIds((cur) => { const next = new Set(cur); if (next.has(note.id)) next.delete(note.id); else next.add(note.id); return next })
                   }
-                }}><NoteCover note={note} courseName={course.name} /><strong title={note.title}>{note.title}</strong></Link>
+                }}><NoteCover note={note} /><strong title={note.title}>{note.title}</strong></Link>
                 {otherCount > 0 && <small className="course-detail-other-courses">另关联 {otherCount} 门</small>}
                 {!selectionMode && <div className="course-detail-note-actions">
+                  <button type="button" disabled={busy} onClick={() => setCoverNote(note)}>设置封面</button>
                   <button type="button" disabled={busy} onClick={() => openTagDialog(note)}>管理标签</button>
                   <button type="button" disabled={busy} onClick={() => void removeNotebook(note)}>从本课程移除</button>
                   <button type="button" disabled={busy} onClick={() => void deleteSingleNotebook(note)}>移至回收站</button>
@@ -521,6 +547,13 @@ export function CourseDetailPage() {
         ) : <p className="course-detail-empty">{notebooks.length ? `笔记中没有匹配“${query}”的结果` : '还没有课程笔记，可添加已有笔记或新建一篇。'}</p>}
       </section>
     </div>
+
+    {coverNote && createPortal(
+      <NotebookCoverDialog note={coverNote} onClose={() => setCoverNote(undefined)} onSave={url => {
+        setNotebooks(current => current.map(note => note.id === coverNote.id ? { ...note, cover_url: url } : note))
+        setCoverNote(undefined)
+      }} />, document.body
+    )}
 
     {addModalOpen && createPortal(
       <div className="course-notes-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setAddModalOpen(false) }}>
