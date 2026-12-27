@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
@@ -19,7 +19,7 @@ from app.core.feature_flags import daily_ai_limit_enabled
 from app.core.identity import ai_request_is_admitted, current_principal
 from app.db.database import SessionLocal
 from app.db.identity_models import UserPrincipal
-from app.db.models import Course, ForestJob, Notebook, NotebookRelation
+from app.db.models import Course, ForestJob, Notebook, NotebookCourse, NotebookRelation
 from app.document_processing.checkpoints import (
     WorkPending,
     fingerprint,
@@ -166,13 +166,15 @@ def _existing_relation(db, source: dict, target: dict, relation_type: str) -> No
 
 def _validate_endpoints(db, owner_id: str, rows: list[dict], *, lock: bool = False) -> None:
     expected = {(row["notebook_id"], row["course_id"]) for row in rows}
-    query = select(Notebook.id, Course.id).join(Course, Course.id == Notebook.course_id).where(
-        Notebook.id.in_({book_id for book_id, _ in expected}),
+    query = select(Notebook.id, Course.id).select_from(NotebookCourse).join(
+        Notebook, Notebook.id == NotebookCourse.notebook_id,
+    ).join(Course, Course.id == NotebookCourse.course_id).where(
+        tuple_(Notebook.id, Course.id).in_(expected),
         Notebook.owner_id == owner_id, Course.owner_id == owner_id,
         Notebook.deleted_at.is_(None), Course.deleted_at.is_(None),
-    ).order_by(Notebook.id)
+    ).order_by(Notebook.id, Course.id)
     if lock:
-        query = query.with_for_update(of=(Notebook, Course))
+        query = query.with_for_update(of=(Notebook, NotebookCourse, Course))
     if {tuple(row) for row in db.execute(query)} != expected:
         raise ValueError("关联依据的课程或笔记归属已变化，请重新生成")
 
@@ -180,23 +182,27 @@ def _validate_endpoints(db, owner_id: str, rows: list[dict], *, lock: bool = Fal
 def _validate_ratings(db, owner_id: str, snapshot: dict, *, lock: bool = False) -> None:
     expected = {row["id"] for row in snapshot["rows"]}
     source, target = aliased(Notebook), aliased(Notebook)
+    left, right = aliased(NotebookCourse), aliased(NotebookCourse)
     source_course, target_course = aliased(Course), aliased(Course)
     query = (
         select(NotebookRelation.id)
         .join(source, source.id == NotebookRelation.source_notebook_id)
         .join(target, target.id == NotebookRelation.target_notebook_id)
-        .join(source_course, source_course.id == source.course_id)
-        .join(target_course, target_course.id == target.course_id)
+        .join(left, left.notebook_id == source.id)
+        .join(right, right.notebook_id == target.id)
+        .join(source_course, source_course.id == left.course_id)
+        .join(target_course, target_course.id == right.course_id)
         .where(
             NotebookRelation.id.in_(expected), source.owner_id == owner_id, target.owner_id == owner_id,
             source_course.owner_id == owner_id, target_course.owner_id == owner_id,
+            source_course.id != target_course.id,
             source_course.id.in_(snapshot["course_ids"]), target_course.id.in_(snapshot["course_ids"]),
             source.deleted_at.is_(None), target.deleted_at.is_(None),
             source_course.deleted_at.is_(None), target_course.deleted_at.is_(None),
         ).order_by(NotebookRelation.id)
     )
     if lock:
-        query = query.with_for_update(of=(NotebookRelation, source, target, source_course, target_course))
+        query = query.with_for_update(of=(NotebookRelation, source, target, left, right, source_course, target_course))
     if set(db.scalars(query)) != expected:
         raise ValueError("待评估关联的归属已变化")
 
@@ -306,7 +312,6 @@ def process_notebook_relation_job(job_id: str) -> None:
                     book = db.get(Notebook, endpoint["notebook_id"], populate_existing=True)
                     course = db.get(Course, endpoint["course_id"], populate_existing=True)
                     if (book is None or book.deleted_at is not None
-                            or book.course_id != endpoint["course_id"]
                             or course is None or course.deleted_at is not None
                             or relation_anchor_fingerprint(book, endpoint["block_id"]) != endpoint["fingerprint"]):
                         raise ValueError("关联依据的正文或课程归属已变化，请基于当前正文重新生成")

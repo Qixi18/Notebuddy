@@ -13,6 +13,7 @@ import { createCanvas, hasLocalStore, loadStore, newId, saveLocalView, saveStore
 import {
   clearPending,
   deleteRemote,
+  hasConflict,
   pending,
   pullLibrary,
   pullRemote,
@@ -56,11 +57,23 @@ interface ActiveRun {
   aiMsgId: string
 }
 
+// A server acknowledgement and a viewport change both create new objects.
+// Neither is an edit. Compare immutable business fields, including updatedAt.
+function sameContent(before: Canvas, after: Canvas): boolean {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof Canvas)[])
+  keys.delete('revision')
+  keys.delete('view')
+  return [...keys].every(key => before[key] === after[key])
+}
+
 export function useCanvasStore() {
   const [store, setStore] = useState(loadStore)
   const [owner] = useState(getExpectedUserId)
-  const [syncStatus, setSyncStatus] = useState(owner ? '正在读取画布…' : '本机模式')
-  const [syncConflict, setSyncConflict] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<string | { message: string; deleteTarget: Canvas | null }>(
+    owner ? '正在读取画布…' : '本机模式',
+  )
+  const [conflicts, setConflicts] = useState(() => new Set<string>())
+  const syncConflict = conflicts.has(store.currentId) || hasConflict(store.currentId)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [runningNodeIds, setRunningNodeIds] = useState<string[]>([])
 
@@ -71,7 +84,8 @@ export function useCanvasStore() {
   const storeRef = useRef(store)
   storeRef.current = store
   const suspendedRef = useRef(false)
-  const viewOnlyRef = useRef(false)
+  const remoteSnapshots = useRef(new WeakSet<Canvas>())
+  const deleting = useRef(new Set<string>())
   const hydrated = useRef<typeof store | null>(null)
   const creating = useRef(new Set<string>())
   const historyRef = useRef(new CanvasHistoryManager(50))
@@ -108,15 +122,21 @@ export function useCanvasStore() {
     }
     if (!storeRef.current.canvases.some((c) => c.id === created.id)) {
       // 若创建返回前用户已在本地删除，清理新建远端记录
-      deleteRemote(remote.id, remote.revision)
+      const result = await deleteRemote(remote.id, remote.revision)
+      if (!result.ok && owner === getExpectedUserId()) {
+        setSyncStatus({ message: '删除失败，请重新载入云端画布', deleteTarget: null })
+      }
       return
     }
     historyRef.current.renameKey(created.id, remote.id)
     setStore((prev) => ({
       currentId: prev.currentId === created.id ? remote.id : prev.currentId,
-      canvases: prev.canvases.map((c) =>
-        c.id === created.id ? { ...c, id: remote.id, revision: remote.revision } : c,
-      ),
+      canvases: prev.canvases.map((c) => {
+        if (c.id !== created.id) return c
+        const saved = { ...c, id: remote.id, revision: remote.revision }
+        if (sameContent(c, created)) remoteSnapshots.current.add(saved)
+        return saved
+      }),
     }))
   }, [owner])
 
@@ -157,10 +177,6 @@ export function useCanvasStore() {
     if (owner !== getExpectedUserId() || previous.current === s) return
     const old = previous.current
     previous.current = s
-    if (viewOnlyRef.current) {
-      viewOnlyRef.current = false
-      return
-    }
     const stored = saveStore(s)
     const current = s.canvases.find((c) => c.id === s.currentId)
     if (!current) return
@@ -169,8 +185,10 @@ export function useCanvasStore() {
     else setSyncStatus((current.id.startsWith('local-') || pending(current.id)) ? '有未同步更改' : '本机已保存')
     if (!owner || hydrated.current === s) return
 
+    const byId = new Map(old.canvases.map(item => [item.id, item]))
     for (const c of s.canvases) {
-      if (old.canvases.includes(c)) continue
+      const before = byId.get(c.id)
+      if (before === c || remoteSnapshots.current.has(c) || (before && sameContent(before, c))) continue
       if (c.readOnlyReason) continue
       if (stored && c === current) setSyncStatus('正在同步…')
       if (c.id.startsWith('local-')) {
@@ -178,10 +196,10 @@ export function useCanvasStore() {
         continue
       }
       pushRemote(c, (ok, meta) => {
-        if (owner !== getExpectedUserId() || !stored) return
+        if (owner !== getExpectedUserId()) return
         if (meta?.conflict) {
-          setSyncConflict(true)
-          setSyncStatus('检测到版本冲突')
+          setConflicts(prev => new Set(prev).add(c.id))
+          if (storeRef.current.currentId === c.id) setSyncStatus('检测到版本冲突')
           return
         }
         if (ok && typeof meta?.revision === 'number') {
@@ -193,22 +211,12 @@ export function useCanvasStore() {
           }))
         }
         const latest = storeRef.current
-        if (latest.currentId === c.id) {
+        if (stored && latest.currentId === c.id) {
           setSyncStatus(ok ? '已同步' : '本机已保存，未同步')
         }
       })
     }
   }, [owner, createRemote])
-
-  const retrySync = useCallback(() => {
-    if (owner !== getExpectedUserId()) return
-    resumeConflictQueue(storeRef.current.currentId)
-    setSyncConflict(false)
-    setStore((prev) => ({
-      ...prev,
-      canvases: prev.canvases.map((c) => (c.id === prev.currentId ? { ...c, updatedAt: Date.now() } : c)),
-    }))
-  }, [owner])
 
   /** 冲突恢复方式 1：把当前本地改动另存为新画布，保留双方版本 */
   const saveConflictAsCopy = useCallback(() => {
@@ -222,24 +230,30 @@ export function useCanvasStore() {
       clientCreateId: newId('ccid-'),
       updatedAt: Date.now(),
     }
-    setSyncConflict(false)
     setStore((prev) => ({ currentId: copy.id, canvases: [copy, ...prev.canvases] }))
   }, [])
 
   /** 冲突恢复方式 2：重新拉取远端最新版本 */
   const reloadFromRemote = useCallback(async () => {
+    if (!owner || owner !== getExpectedUserId()) return
     const cid = storeRef.current.currentId
+    const original = storeRef.current.canvases.find(c => c.id === cid)
+    const remote = await pullRemote()
+    if (owner !== getExpectedUserId() || storeRef.current.currentId !== cid) return
+    const replacement = remote?.canvases.find(c => c.id === cid)
+    if (!replacement || !original || storeRef.current.canvases.find(c => c.id === cid) !== original) {
+      setSyncStatus('重新加载失败，已保留本机修改')
+      return
+    }
+    remoteSnapshots.current.add(replacement)
     clearPending(cid)
     resumeConflictQueue(cid)
-    const remote = await pullRemote()
-    if (!remote) return
     historyRef.current.clear(cid)
     setHistoryVersion((v) => v + 1)
-    setSyncConflict(false)
-    hydrated.current = remote
-    setStore(remote)
+    setConflicts(prev => new Set([...prev].filter(id => id !== cid)))
+    setStore(prev => ({ ...prev, canvases: prev.canvases.map(c => c === original ? replacement : c) }))
     setSyncStatus('已同步远端版本')
-  }, [])
+  }, [owner])
 
   const setInteracting = useCallback((active: boolean) => {
     const was = suspendedRef.current
@@ -333,7 +347,6 @@ export function useCanvasStore() {
   const canRedo = historyRef.current.canRedo(canvas.id)
 
   const switchCanvas = useCallback((id: string) => {
-    setSyncConflict(false)
     setStore((prev) => {
       if (id === prev.currentId) return prev
       return { ...prev, currentId: id }
@@ -343,7 +356,6 @@ export function useCanvasStore() {
 
   const addCanvas = useCallback(() => {
     const created = createCanvas()
-    setSyncConflict(false)
     setStore((prev) => ({ currentId: created.id, canvases: [created, ...prev.canvases] }))
   }, [])
 
@@ -351,8 +363,25 @@ export function useCanvasStore() {
     dispatchCommand({ type: 'RenameCanvas', title }, '重命名画布')
   }, [dispatchCommand])
 
-  const removeCanvas = useCallback((id: string) => {
-    if (storeRef.current.canvases.length <= 1) return
+  const removeCanvas = useCallback(async (id: string) => {
+    if (owner !== getExpectedUserId() || deleting.current.size || storeRef.current.canvases.length <= 1) return
+    const target = storeRef.current.canvases.find(c => c.id === id)
+    if (!target) return
+    if (!id.startsWith('local-') && owner) {
+      deleting.current.add(id)
+      const result = await deleteRemote(id, target.revision)
+      deleting.current.delete(id)
+      if (owner !== getExpectedUserId()) return
+      if (!result.ok) {
+        if (result.conflict) {
+          setConflicts(prev => new Set(prev).add(id))
+          setSyncStatus({ message: '删除失败，画布版本冲突', deleteTarget: null })
+        } else {
+          setSyncStatus({ message: `删除失败，重试将删除「${target.title}」`, deleteTarget: target })
+        }
+        return
+      }
+    }
     // 中止该画布上的在途流
     for (const [key, run] of activeRunsRef.current.entries()) {
       if (run.canvasId === id) {
@@ -360,9 +389,17 @@ export function useCanvasStore() {
         activeRunsRef.current.delete(key)
       }
     }
-    const target = storeRef.current.canvases.find((c) => c.id === id)
-    if (!id.startsWith('local-') && owner === getExpectedUserId()) {
-      deleteRemote(id, target?.revision)
+    const latest = storeRef.current.canvases.find(c => c.id === id)
+    if (latest && !sameContent(target, latest)) {
+      // DELETE succeeded for the old version. Keep edits made after confirmation.
+      const copyId = newId('local-')
+      const clientCreateId = newId('ccid-')
+      historyRef.current.renameKey(id, copyId)
+      setStore(prev => ({
+        currentId: prev.currentId === id ? copyId : prev.currentId,
+        canvases: prev.canvases.map(c => c.id === id ? { ...c, id: copyId, revision: undefined, clientCreateId } : c),
+      }))
+      return
     }
     historyRef.current.clear(id)
     setStore((prev) => {
@@ -373,6 +410,21 @@ export function useCanvasStore() {
     })
     setHistoryVersion((v) => v + 1)
   }, [owner])
+
+  const retrySync = useCallback(() => {
+    if (owner !== getExpectedUserId()) return
+    if (typeof syncStatus !== 'string') {
+      const target = syncStatus.deleteTarget
+      if (target && storeRef.current.canvases.includes(target)) void removeCanvas(target.id)
+      else setSyncStatus('请在画布列表中重新确认删除')
+      return
+    }
+    if (hasConflict(storeRef.current.currentId)) return
+    setStore((prev) => ({
+      ...prev,
+      canvases: prev.canvases.map((c) => (c.id === prev.currentId ? { ...c, updatedAt: Math.max(Date.now(), c.updatedAt + 1) } : c)),
+    }))
+  }, [owner, removeCanvas, syncStatus])
 
   /** 祖先链（祖宗 → 父亲，带 visited 防环） */
   const ancestors = useCallback((id: string): CanvasNode[] => getAncestors(canvas.nodes, id), [canvas])
@@ -905,7 +957,6 @@ export function useCanvasStore() {
   const setView = useCallback((view: Canvas['view']) => {
     const cid = storeRef.current.currentId
     saveLocalView(cid, view)
-    viewOnlyRef.current = true
     setStore((prev) => ({
       ...prev,
       canvases: prev.canvases.map((c) => (c.id === prev.currentId ? { ...c, view: { ...view } } : c)),
@@ -949,7 +1000,7 @@ export function useCanvasStore() {
     saveMindmap,
     reparentNode,
     pullLibrary,
-    syncStatus,
+    syncStatus: typeof syncStatus === 'string' ? syncStatus : syncStatus.message,
     syncConflict,
     retrySync,
     saveConflictAsCopy,

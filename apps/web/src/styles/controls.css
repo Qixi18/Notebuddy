@@ -65,7 +65,7 @@ button[aria-busy=true] { cursor: progress; }
 .route-state-card .route-error-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .route-state-card .route-state-symbol { color: var(--nb-forest); font-variant-numeric: tabular-nums; }
 .route-suspense-shell > span { font-size: 14px; color: var(--nb-muted); }
-.account-ai-panel .account-ai-card-copy { min-width: 0; overflow-wrap: anywhere; line-height: 1.55; }
+.account-ai-panel .account-ai-card-copy { min-width: 0; overflow-wrap: break-word; line-height: 1.55; }
 .account-ai-panel .account-ai-default { color: var(--nb-success); background: var(--nb-selected); border-radius: 6px; padding: 3px 7px; }
 .account-ai-panel .account-ai-unavailable { color: var(--nb-warning); }
 .settings-panel-embedded .settings-section { min-width: 0; border-color: var(--nb-line); }

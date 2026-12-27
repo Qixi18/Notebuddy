@@ -12,7 +12,7 @@ export function saveSidebarQuote(value: string): string {
   const quote = value.replace(/\r\n?/g, '\n').trim().slice(0, SIDEBAR_QUOTE_MAX_LENGTH) || DEFAULT_SIDEBAR_QUOTE
   writeStorage(STORAGE_KEY, quote)
   if (readStorage(STORAGE_KEY) !== quote) {
-    throw new Error('浏览器无法保存寄语，请允许本地存储后重试。')
+    throw new Error('浏览器无法保存个性签名，请允许本地存储后重试。')
   }
   return quote
 }

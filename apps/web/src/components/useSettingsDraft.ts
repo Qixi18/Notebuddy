@@ -168,9 +168,9 @@ export function useSettingsDraft() {
       setSidebarQuote(savedQuote)
       setOriginalSidebarQuote(savedQuote)
       window.dispatchEvent(new Event('notebuddy-settings-changed'))
-      setNotice('寄语已保存。')
+      setNotice('个性签名已保存。')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '寄语保存失败')
+      setError(cause instanceof Error ? cause.message : '个性签名保存失败')
     } finally {
       setSaving(false)
     }

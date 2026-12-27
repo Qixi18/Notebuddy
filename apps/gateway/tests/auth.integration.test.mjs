@@ -813,6 +813,23 @@ pgTest('email verification gates password sign-in and the user can revoke their 
     const sessions = JSON.parse(sessionsBody)
     assert.ok(sessions.some((item) => item.id === currentSession.session.id))
     assert.ok(sessions.every((item) => !('token' in item)), 'raw session tokens must not reach the browser')
+    const mismatch = await fetch(`${base}/api/auth/list-sessions`, {
+      headers: { origin, cookie: currentCookie, 'x-expected-user-id': 'another-account' },
+    })
+    assert.equal(mismatch.status, 409)
+    assert.equal((await mismatch.json()).detail.code, 'ACCOUNT_CHANGED')
+    await query(db, `UPDATE "session" SET "createdAt" = now() - interval '25 hours' WHERE id = ?`, [currentSession.session.id])
+    for (const route of ['list-sessions', 'revoke-session']) {
+      const response = await fetch(`${base}/api/auth/${route}`, {
+        headers: { origin, cookie: currentCookie, 'content-type': 'application/json' },
+        ...(route === 'revoke-session' ? { method: 'POST', body: JSON.stringify({ sessionId: currentSession.session.id }) } : {}),
+      })
+      assert.equal(response.status, 403)
+      assert.deepEqual(await response.json(), {
+        detail: { code: 'SESSION_NOT_FRESH', message: '为了保护账户安全，请重新登录后管理登录设备。' },
+      })
+    }
+    await query(db, 'UPDATE "session" SET "createdAt" = now() WHERE id = ?', [currentSession.session.id])
     const revoked = await fetch(`${base}/api/auth/revoke-session`, {
       method: 'POST', headers: { origin, cookie: currentCookie, 'content-type': 'application/json' },
       body: JSON.stringify({ sessionId: currentSession.session.id }),

@@ -155,7 +155,7 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
     if (trigger) triggerRef.current = trigger
     const existing = providerMap.get(providerType)
     const nextModel = existing?.model ?? suggestedModels[providerType]
-    const defaultOnSave = existing ? existing.is_default : providers.length === 0
+    const defaultOnSave = existing ? existing.is_default : (!systemUsable && !currentDefault)
     setEditing(providerType)
     setChoosing(false)
     setModel(nextModel)
@@ -304,7 +304,7 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
     try {
       await authApi.makeDefaultAIProvider(providerType)
       await reload()
-      setNotice(providerType ? `${providerNames[providerType]} 已设为默认模型服务。` : '已切换为 Notebuddy 系统默认服务。')
+      setNotice(providerType ? `${providerNames[providerType]} 已设为默认模型服务。` : '已切换为 NoteBuddy 系统默认服务。')
     } catch (reason) {
       setError(errorText(reason))
     } finally {
@@ -338,8 +338,8 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
     const isDefault = providerMap.get(providerType)?.is_default ?? false
     const message = isDefault
       ? (systemUsable
-        ? `删除 ${providerNames[providerType]} 配置？删除后将使用 Notebuddy 系统默认服务。`
-        : `删除 ${providerNames[providerType]} 配置？删除后将使用 Notebuddy 系统默认服务；但系统默认服务在当前部署中未配置，AI 功能可能不可用。`)
+        ? `删除 ${providerNames[providerType]} 配置？删除后将使用 NoteBuddy 系统默认服务。`
+        : `删除 ${providerNames[providerType]} 配置？删除后将使用 NoteBuddy 系统默认服务；但系统默认服务在当前部署中未配置，AI 功能可能不可用。`)
       : `删除 ${providerNames[providerType]} 配置？当前默认服务保持不变。`
     if (!window.confirm(message)) return
     setBusy(true)
@@ -365,14 +365,40 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
     }
   }
 
+  const activeServiceSummary = !configurationReady
+    ? (loadState === 'loading' ? '正在读取当前模型服务…' : '当前模型服务状态未知')
+    : currentDefault
+      ? `${providerNames[currentDefault.provider_type]}（${currentDefault.model}）`
+      : systemUsable
+        ? 'NoteBuddy 默认服务'
+        : '暂无可用默认服务'
+
+  const unavailableStorageNotice = !credentialUnavailable
+    ? null
+    : currentDefault
+      ? (systemUsable
+        ? '此环境暂未开放个人 API Key 加密保存；已保存的个人服务可能暂时无法使用，你可以切换到 NoteBuddy 默认服务。'
+        : '此环境暂未开放个人 API Key 加密保存，且系统默认服务不可用；已保存的个人服务可能暂时无法使用，请联系管理员。')
+      : systemUsable
+        ? '当前可以使用系统提供的 AI 服务。此环境暂未开放个人 API Key 配置。'
+        : '当前环境暂未提供可用的 AI 服务，请联系管理员。'
+
+  const emptyPersonalNotice = !(configurationReady && providers.length === 0 && storageReady)
+    ? null
+    : systemUsable
+      ? '尚未添加个人服务商。当前使用系统默认服务，也可以添加自己的 API Key。'
+      : '当前没有可用的默认服务，请添加个人 API Key 后使用 AI 功能。'
+
   return (
     <section className="account-ai-panel" aria-label="AI 模型服务">
+      <p className="account-ai-state" role="status">当前使用的服务：{activeServiceSummary}</p>
+
       <section className="account-ai-system" aria-labelledby="account-ai-system-title">
         <h3 id="account-ai-system-title">系统默认服务</h3>
         <article className="account-ai-card account-ai-managed">
           <span className="account-ai-mark" aria-hidden="true">N</span>
           <div className="account-ai-card-copy">
-            <strong>Notebuddy 默认服务</strong>
+            <strong>NoteBuddy 默认服务</strong>
             <small>
               {systemAvailable === false
                 ? '系统服务未配置（取决于部署环境）'
@@ -387,18 +413,18 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
                 : <button className="account-inline-action" type="button" disabled={!operationAvailable} onClick={() => void makeDefault(null)}>切换为默认服务</button>))
             : <span className="account-ai-state">{loadState === 'loading' ? '正在读取默认服务…' : '默认服务状态未知'}</span>}
         </article>
-        {configurationReady && !systemUsable && !currentDefault && (
+        {configurationReady && !systemUsable && !currentDefault && storageReady && (
           <p className="account-ai-warning" role="status">系统默认服务当前未配置，且没有设置个人默认服务；AI 功能暂时不可用。</p>
         )}
       </section>
 
       <section className="account-ai-personal" aria-labelledby="account-ai-personal-title">
         <header className="account-ai-section-header">
-          <h3 id="account-ai-personal-title" ref={personalHeadingRef} tabIndex={-1}>个人模型服务</h3>
+          <h3 id="account-ai-personal-title" ref={personalHeadingRef} tabIndex={-1}>个人 API Key</h3>
           <button ref={addButtonRef} className="account-ai-add" type="button" disabled={!canAddProvider} onClick={(event) => beginAdd(event.currentTarget)}>添加服务商</button>
         </header>
 
-        {credentialUnavailable && <p className="account-ai-warning" role="status">服务端尚未配置独立的凭据加密密钥，个人 API Key 暂不能保存。现有账户设置不受影响。</p>}
+        {unavailableStorageNotice && <p className="account-ai-warning" role="status">{unavailableStorageNotice}</p>}
 
         {loadState === 'loading' && providers.length === 0 && <p className="account-ai-state">正在读取服务配置…</p>}
         {loadState === 'loading' && providers.length > 0 && <p className="account-ai-state">正在重新读取服务配置…</p>}
@@ -415,23 +441,36 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
         {providers.length > 0 && (
           <div className="account-ai-provider-list">
             {providers.map((provider) => {
-              const testState = testStates[provider.provider_type] ?? 'untested'
+              const explicitTestState = testStates[provider.provider_type]
+              const testState = explicitTestState ?? (provider.last_tested_at ? null : 'untested')
               return (
                 <article className="account-ai-card" key={provider.provider_type}>
                   <span className="account-ai-mark" aria-hidden="true">{provider.provider_type === 'openai' ? 'O' : 'D'}</span>
                   <div className="account-ai-card-copy">
                     <strong>{providerNames[provider.provider_type]}</strong>
-                    <small>{provider.key_configured ? 'API Key 已加密保存' : '未配置 API Key'} · {provider.model}</small>
-                    {provider.last_tested_at && <small>最近测试：{new Date(provider.last_tested_at).toLocaleString()}</small>}
-                    <small className={`account-ai-test-status account-ai-test-${testState}`} role="status">
-                      {testStatusLabels[testState]}
+                    <small className="account-ai-card-meta">
+                      <span>{provider.key_configured ? 'API Key 已加密保存' : '未配置 API Key'}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span className="account-ai-model">{provider.model}</span>
                     </small>
+                    {provider.last_tested_at && <small>最近测试：{new Date(provider.last_tested_at).toLocaleString()}</small>}
+                    {testState && (
+                      <small className={`account-ai-test-status account-ai-test-${testState}`} role="status">
+                        {testStatusLabels[testState]}
+                      </small>
+                    )}
                   </div>
                   {provider.is_default ? <span className="account-ai-default">当前默认</span> : (
                     <button className="account-inline-action" type="button" disabled={!operationAvailable} onClick={() => void makeDefault(provider.provider_type)}>设为默认</button>
                   )}
                   <details className="account-ai-actions">
-                    <summary aria-label={`${providerNames[provider.provider_type]} 操作`}>•••</summary>
+                    <summary aria-label={`${providerNames[provider.provider_type]} 操作`}>
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <circle cx="3.2" cy="8" r="1.35" />
+                        <circle cx="8" cy="8" r="1.35" />
+                        <circle cx="12.8" cy="8" r="1.35" />
+                      </svg>
+                    </summary>
                     <div>
                       <button type="button" disabled={!canEditProvider} onClick={(event) => openEditor(provider.provider_type, event.currentTarget.closest('details')?.querySelector<HTMLElement>('summary'))}>编辑配置</button>
                       <button type="button" disabled={!canTestProvider} onClick={() => void test(provider.provider_type)}>测试连接</button>
@@ -445,13 +484,13 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
           </div>
         )}
 
-        {loadState === 'ready' && providers.length === 0 && <p className="account-ai-empty">尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。</p>}
+        {emptyPersonalNotice && <p className="account-ai-empty">{emptyPersonalNotice}</p>}
         {loadState === 'ready' && storageAvailable === true && availableProviders.length === 0 && <p className="account-ai-empty">已添加所有支持的个人服务商。</p>}
       </section>
 
       <details className="account-ai-help">
         <summary>服务使用与数据安全说明</summary>
-        <p className="account-ai-footnote">个人默认服务用于课程文本对话、Notebook 答疑、智能助手、Notebook 正文生成、会话标题、选区修订、测验判定和知识森林关系生成。资料直读/解析、培养方案导入、Embedding 与联网搜索继续使用部署配置的系统 Provider。个人 API Key 仅在服务端加密保存，不会返回到浏览器；供应商侧费用由你承担。连接测试会向供应商发送一条短请求，可能产生实际费用，且不计入每日 AI 配额（按服务商独立限频）。系统默认服务与个人配置相互独立；选择个人服务后，个人凭据失败不会改用系统密钥。系统默认服务是否可用取决于实际部署配置。</p>
+        <p className="account-ai-footnote">个人默认服务用于课程文本对话、Notebook 答疑、智能助手、AI 画布、Notebook 正文生成、会话标题、选区修订、测验判定和知识森林关系生成。资料直读/解析、培养方案导入、Embedding 与联网搜索继续使用部署配置的系统 Provider。个人 API Key 仅在服务端加密保存，不会返回到浏览器；供应商侧费用由你承担。连接测试会向供应商发送一条短请求，可能产生实际费用，并按服务商独立限频。系统默认服务与个人配置相互独立；选择个人服务后，个人凭据失败不会改用系统密钥。系统默认服务是否可用取决于实际部署配置。</p>
       </details>
 
       {error && <p className="auth-error account-popup-message" role="alert">{error}</p>}
@@ -480,14 +519,14 @@ export function UserAIProvidersPanel({ onDraftStateChange }: {
             <header><div><h3 id="account-ai-editor-title">{providerMap.has(editing) ? '编辑服务商' : '添加服务商'}</h3><p>{providerNames[editing]} · 官方 HTTPS 服务地址由系统固定</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={() => closeEditor()}>×</button></header>
             <label>服务商<input value={providerNames[editing]} readOnly /></label>
             <label>模型名称<input required maxLength={120} autoComplete="off" value={model} onChange={(event) => setModel(event.target.value)} /></label>
-            <label>API Key<input type="password" autoComplete="new-password" maxLength={4096} required={!providerMap.get(editing)?.key_configured} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={providerMap.get(editing)?.key_configured ? '已配置；留空则保持原密钥' : '粘贴服务商提供的 API Key'} /></label>
+            <label>API Key<input type="password" autoComplete="new-password" spellCheck={false} maxLength={4096} required={!providerMap.get(editing)?.key_configured} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={providerMap.get(editing)?.key_configured ? '已配置；留空则保持原密钥' : '粘贴服务商提供的 API Key'} /></label>
             {isNewEditor && (
               <label className="account-ai-checkbox">
                 <input type="checkbox" checked={makeDefaultOnSave} onChange={(event) => setMakeDefaultOnSave(event.target.checked)} />
                 <span>保存后设为默认服务</span>
               </label>
             )}
-            <p className="account-ai-editor-note">密钥通过当前账户的安全连接发送，服务端加密保存。保存后不会再次显示。测试连接会向供应商发送一条短请求，可能产生少量费用。</p>
+            <p className="account-ai-editor-note">密钥将由服务端加密保存，保存后无法查看原文。使用个人模型产生的费用由对应服务商收取；测试连接会向供应商发送一条短请求，可能产生少量费用。</p>
             {error && <p className="auth-error" role="alert">{error}</p>}
             <footer><button type="button" className="auth-secondary" disabled={busy} onClick={() => closeEditor()}>取消</button><button className="auth-primary" disabled={busy || !model.trim()}>{busy ? '正在保存…' : '加密保存'}</button></footer>
           </form>

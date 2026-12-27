@@ -36,7 +36,7 @@ test('target book is carried through workspace upload to the multipart API bound
   expect(vi.mocked(api.uploadMaterial).mock.calls.at(-1)?.[3]).toBe('b2')
   expect(result.current.selectedMaterialId).toBe('m2')
 })
-test('forest display and directory browsing do not visit a course; entering its book does', async () => {
+test('forest display and directory browsing do not trigger course visit from workspace shell', async () => {
   vi.mocked(api.visitCourse).mockClear()
   let navigate!: ReturnType<typeof useNavigate>
   function Controls() { navigate = useNavigate(); return null }
@@ -44,5 +44,5 @@ test('forest display and directory browsing do not visit a course; entering its 
   await waitFor(() => expect(api.listCourses).toHaveBeenCalled())
   expect(api.visitCourse).not.toHaveBeenCalled()
   act(() => navigate('/courses/c/notebooks/b2'))
-  await waitFor(() => expect(api.visitCourse).toHaveBeenCalledWith('c'))
+  expect(api.visitCourse).not.toHaveBeenCalled()
 })

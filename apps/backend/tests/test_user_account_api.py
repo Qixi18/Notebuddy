@@ -319,6 +319,12 @@ def _install_fake_provider_http(
     ("status", "body", "expected", "ok"),
     [
         (200, b'{"choices":[{"message":{"role":"assistant","content":"OK"}}]}', "connected", True),
+        (
+            200,
+            b'{"choices":[{"message":{"role":"assistant","content":"","reasoning_content":"Thinking..."}}]}',
+            "connected",
+            True,
+        ),
         (200, b'{"choices":[]}', "invalid_response", False),
         (200, b'{"choices":[{"message":{"content":""}}]}', "invalid_response", False),
         (200, b'{"choices":[{"oops":"synthetic-provider-private-body"}]}', "invalid_response", False),
@@ -370,14 +376,19 @@ def test_provider_api_connection_test_maps_network_failures(
     tested = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
     assert tested.json() == {"ok": False, "status": "network_unavailable"}
 
-    with SessionLocal() as db:
-        row = db.scalar(select(UserAIProvider).where(UserAIProvider.owner_id == "account-api-network"))
-        assert row is not None
-        row.last_tested_at = None
-        db.commit()
+    _advance_test_clock(monkeypatch)
     _install_fake_provider_http(monkeypatch, status=200, body=b"", error=httpx.ConnectError("refused"))
     retried = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
     assert retried.json() == {"ok": False, "status": "network_unavailable"}
+
+
+def _advance_test_clock(monkeypatch):
+    from datetime import timedelta
+
+    from app.services import user_account_settings
+
+    later = user_account_settings.utc_now() + timedelta(seconds=31)
+    monkeypatch.setattr(user_account_settings, "utc_now", lambda: later)
 
 
 def test_provider_api_connection_test_is_independently_rate_limited(
@@ -393,6 +404,37 @@ def test_provider_api_connection_test_is_independently_rate_limited(
     second = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)
     assert second.status_code == 429
     assert second.json()["detail"]["code"] == "provider_test_rate_limited"
+    path = "/api/v1/account/ai-providers/openai"
+    changed = client.put(path, headers=headers, json={"model": "new-model", "api_key": "synthetic-replacement"})
+    assert changed.json()["last_tested_at"] is None
+    assert client.post(path + "/test", headers=headers).status_code == 429
+    assert client.delete(path, headers=headers).status_code == 204
+    assert client.put(path, headers=headers, json={"model": "new-model", "api_key": "synthetic-new"}).status_code == 200
+    assert client.post(path + "/test", headers=headers).status_code == 429
+
+
+def test_unreadable_key_cannot_replace_current_default(client, monkeypatch):
+    _set_key(monkeypatch)
+    owner = "account-api-unreadable"
+    headers = _save_openai_provider(client, owner)
+    path = "/api/v1/account/ai-providers"
+    assert client.put(path + "/deepseek", headers=headers, json={
+        "model": "test-model", "api_key": "synthetic-test", "is_default": False,
+    }).status_code == 200
+    with SessionLocal() as db:
+        row = db.scalar(select(UserAIProvider).where(
+            UserAIProvider.owner_id == owner, UserAIProvider.provider_type == "deepseek",
+        ))
+        row.key_version = "v99999"
+        db.commit()
+    for response in (
+        client.patch(path + "/default", headers=headers, json={"provider_type": "deepseek"}),
+        client.put(path + "/deepseek", headers=headers, json={"model": "test-model", "is_default": True}),
+    ):
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "provider_credential_unavailable"
+    providers = client.get(path, headers=headers).json()["providers"]
+    assert [p["provider_type"] for p in providers if p["is_default"]] == ["openai"]
 
 
 def _install_gzip_provider_http(
@@ -432,11 +474,7 @@ def test_provider_api_connection_test_decodes_gzip_and_limits_decoded_bytes(
     assert connected.status_code == 200
     assert connected.json() == {"ok": True, "status": "connected"}
 
-    with SessionLocal() as db:
-        row = db.scalar(select(UserAIProvider).where(UserAIProvider.owner_id == "account-api-gzip"))
-        assert row is not None
-        row.last_tested_at = None
-        db.commit()
+    _advance_test_clock(monkeypatch)
     oversized = json.dumps({"padding": "x" * 20000}).encode()
     _install_gzip_provider_http(monkeypatch, body=oversized)
     rejected = client.post("/api/v1/account/ai-providers/openai/test", headers=headers)

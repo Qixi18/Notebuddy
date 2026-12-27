@@ -141,6 +141,7 @@ def test_upload_batch_endpoint_projects_current_document_and_generation_job_prog
 
 def test_course_upload_without_notebook_is_idempotent(session, monkeypatch, tmp_path):
     import fitz
+
     from app.db.models import Notebook
     from app.services.asset_uploads import upload_course_material
     from app.services.course_scope import direct_materials_for_course

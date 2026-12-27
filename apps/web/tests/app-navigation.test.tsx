@@ -21,17 +21,9 @@ test('data-router route tree keeps primary and legacy URLs addressable', () => {
     .toBe('/courses/:courseId/notes/:noteId')
 })
 
-test('旧课程详情链接定位到课程库内对应分组', async () => {
-  const route = matchRoutes(appRoutes, '/courses/math')!.at(-1)!.route
-  const workspace = { course: { id: 'math' }, coursesLoading: false } as WorkspaceContextValue
-  const router = createMemoryRouter([
-    { path: route.path, element: <WorkspaceProvider value={workspace}>{route.element}</WorkspaceProvider> },
-    { path: '/courses', element: <p>课程库</p> },
-  ], { initialEntries: ['/courses/math'] })
-  render(<RouterProvider router={router} />)
-  await screen.findByText('课程库')
-  expect(router.state.location.hash).toBe('#course-notes-math')
-  expect(router.state.historyAction).toBe('REPLACE')
+test('课程详情链接进入独立课程详情页路由', async () => {
+  const matched = matchRoutes(appRoutes, '/courses/math')?.at(-1)
+  expect(matched?.route.path).toBe('/courses/:courseId')
 })
 
 test('desktop auth deep links resume email verification, password reset and account pages only', () => {

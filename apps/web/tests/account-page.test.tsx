@@ -36,6 +36,7 @@ vi.mock('../src/features/auth/authApi', () => ({
 }))
 
 import { AccountPage } from '../src/features/auth/AuthPages'
+import { ApiError } from '../src/api/http'
 
 afterEach(() => {
   cleanup()
@@ -66,14 +67,14 @@ function renderAccountPage() {
 test('switching away from unsaved settings asks before discarding the draft', async () => {
   prepareRegisteredAccount()
   renderAccountPage()
-  await screen.findByRole('button', { name: '应用设置' })
-  fireEvent.click(screen.getByRole('button', { name: '应用设置' }))
-  fireEvent.change(screen.getByLabelText('侧边栏寄语'), { target: { value: '尚未保存的寄语' } })
+  await screen.findByRole('button', { name: '个性签名' })
+  fireEvent.click(screen.getByRole('button', { name: '个性签名' }))
+  fireEvent.change(screen.getByLabelText('个性签名'), { target: { value: '尚未保存的签名' } })
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
   fireEvent.click(screen.getByRole('button', { name: '个人资料' }))
   expect(confirm).toHaveBeenCalledOnce()
-  expect(screen.getByRole('heading', { name: '应用设置' })).toBeTruthy()
-  expect((screen.getByLabelText('侧边栏寄语') as HTMLTextAreaElement).value).toBe('尚未保存的寄语')
+  expect(screen.getByRole('heading', { name: '个性签名' })).toBeTruthy()
+  expect((screen.getByLabelText('个性签名') as HTMLTextAreaElement).value).toBe('尚未保存的签名')
   confirm.mockReturnValue(true)
   fireEvent.click(screen.getByRole('button', { name: '个人资料' }))
   expect(screen.getByRole('heading', { name: '个人资料' })).toBeTruthy()
@@ -314,22 +315,47 @@ test('account menu opens real storage data and returns to menu', async () => {
 })
 
 
-test('application settings opens inside the account dialog and returns to its menu', async () => {
+test('signature settings opens inside the account dialog and returns to its menu', async () => {
   prepareRegisteredAccount()
   const router = createMemoryRouter([{ path: '/', element: <AccountPage /> }])
   render(<RouterProvider router={router} />)
   await screen.findAllByText('learner@example.test')
-  fireEvent.click(screen.getByRole('button', { name: '应用设置' }))
-  expect(screen.getByRole('heading', { name: '应用设置' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '个性签名' }))
+  expect(screen.getByRole('heading', { name: '个性签名' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '返回账户菜单' }))
   expect(screen.getByRole('button', { name: '个人资料' })).toBeTruthy()
 })
 
-test('identity and profile remain available when session list fails', async () => {
+test('sessions are loaded lazily and stale sessions prompt re-login only inside device management', async () => {
+  prepareRegisteredAccount()
+  authMocks.sessions.mockRejectedValue(new ApiError('为了保护账户安全，请重新登录后管理登录设备。', 403, 'SESSION_NOT_FRESH'))
+  const router = createMemoryRouter([
+    { path: '/account', element: <AccountPage initialSection="profile" /> },
+    { path: '/auth', element: <div>auth-screen</div> },
+  ], { initialEntries: ['/account'] })
+  render(<RouterProvider router={router} />)
+
+  expect((await screen.findAllByText('learner@example.test')).length).toBeGreaterThan(0)
+  expect(authMocks.sessions).not.toHaveBeenCalled()
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: '账户安全' }))
+  fireEvent.click(screen.getByRole('button', { name: /设备与会话/ }))
+  await waitFor(() => expect(authMocks.sessions).toHaveBeenCalledOnce())
+  expect(await screen.findByText(/查看和管理登录设备前需要重新登录/)).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '重新登录' }))
+  expect(await screen.findByText('auth-screen')).toBeTruthy()
+})
+
+test('identity and profile remain available when session list fails inside device management', async () => {
   prepareRegisteredAccount()
   authMocks.sessions.mockRejectedValue(new Error('会话读取失败'))
-  const router = createMemoryRouter([{ path: '/', element: <AccountPage /> }])
+  const router = createMemoryRouter([{ path: '/', element: <AccountPage initialSection="security" /> }])
   render(<RouterProvider router={router} />)
+  await screen.findAllByText('learner@example.test')
+  expect(authMocks.sessions).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: /设备与会话/ }))
   expect((await screen.findByRole('alert')).textContent).toContain('会话读取失败')
   expect(screen.getAllByText('learner@example.test').length).toBeGreaterThan(0)
   expect(screen.getAllByText('0 MB / 1 MB').length).toBeGreaterThan(0)
@@ -365,7 +391,7 @@ test('cancelling session revocation leaves the current and other sessions active
   vi.spyOn(window, 'confirm').mockReturnValue(false)
   renderAccountPage()
   fireEvent.click(await screen.findByRole('button', { name: /设备与会话/ }))
-  const sessionLabels = screen.getAllByText(/^(当前登录|其他登录)$/)
+  const sessionLabels = await screen.findAllByText(/^(当前登录|其他登录)$/)
   expect(sessionLabels[0].textContent).toBe('当前登录')
   expect(sessionLabels[1].textContent).toBe('其他登录')
   expect(screen.getByText('Windows · Edge')).toBeTruthy()
@@ -400,7 +426,7 @@ test('switching away from an unsaved provider editor asks before discarding it',
   prepareRegisteredAccount()
   renderAccountPage()
   fireEvent.click(await screen.findByRole('button', { name: /AI 模型服务/ }))
-  await screen.findByText('尚未添加个人服务商。你可以继续使用 Notebuddy 默认服务。')
+  await screen.findByText(/尚未添加个人服务商/)
   fireEvent.click(await screen.findByRole('button', { name: '添加服务商' }))
   const chooser = await screen.findByRole('dialog', { name: '添加服务商' })
   fireEvent.click(chooser.querySelectorAll('.account-ai-chooser-options button')[1] as HTMLButtonElement)

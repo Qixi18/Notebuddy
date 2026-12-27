@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from typing import Any
 
+from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.ai.deepseek import DeepSeekClient
+from app.ai.deepseek import DeepSeekClient, DeepSeekError
 from app.db.ai_canvas_models import AiCanvas
 from app.db.model_utils import new_id, utc_now
 
@@ -48,16 +51,7 @@ def create_canvas(db: Session, owner_id: str, payload: dict[str, Any]) -> AiCanv
     else:
         client_create_id = None
 
-    if client_create_id:
-        existing = (
-            db.query(AiCanvas)
-            .filter(AiCanvas.owner_id == owner_id, AiCanvas.client_create_id == client_create_id)
-            .first()
-        )
-        if existing:
-            return existing
-
-    row = AiCanvas(
+    statement = insert(AiCanvas).values(
         id=new_id(),
         owner_id=owner_id,
         title=payload.get("title") or "未命名画布",
@@ -67,9 +61,17 @@ def create_canvas(db: Session, owner_id: str, payload: dict[str, Any]) -> AiCanv
         created_at=utc_now(),
         updated_at=utc_now(),
     )
-    db.add(row)
+    if client_create_id:
+        # Race-safe replay: never overwrite the existing title, data or revision.
+        statement = statement.on_conflict_do_update(
+            index_elements=[AiCanvas.owner_id, AiCanvas.client_create_id],
+            index_where=AiCanvas.client_create_id.is_not(None),
+            set_={"client_create_id": statement.excluded.client_create_id},
+        )
+    row = db.scalars(statement.returning(AiCanvas), execution_options={"populate_existing": True}).one()
+    # SessionLocal expires attached rows at commit. Keep the exact RETURNING snapshot.
+    db.expunge(row)
     db.commit()
-    db.refresh(row)
     return row
 
 
@@ -84,20 +86,24 @@ def update_canvas(db: Session, owner_id: str, canvas_id: str, payload: dict[str,
     if "data" in payload:
         values[AiCanvas.data_json] = payload["data"]
 
-    query = db.query(AiCanvas).filter(AiCanvas.id == canvas_id, AiCanvas.owner_id == owner_id)
+    statement = update(AiCanvas).where(AiCanvas.id == canvas_id, AiCanvas.owner_id == owner_id)
     if expected_revision is not None:
-        query = query.filter(AiCanvas.revision == expected_revision)
+        statement = statement.where(AiCanvas.revision == expected_revision)
 
-    updated = query.update(values, synchronize_session=False)
-    if updated == 0:
+    row = db.scalars(
+        statement.values(values).returning(AiCanvas),
+        execution_options={"synchronize_session": False, "populate_existing": True},
+    ).one_or_none()
+    if row is None:
         db.rollback()
         existing = db.query(AiCanvas).filter(AiCanvas.id == canvas_id, AiCanvas.owner_id == owner_id).first()
         if not existing:
             raise LookupError("画布不存在")
         raise CanvasConflictError("画布已被其他窗口或设备更新，请先处理版本冲突", existing.revision)
 
+    db.expunge(row)
     db.commit()
-    return get_canvas(db, owner_id, canvas_id)
+    return row
 
 
 def delete_canvas(db: Session, owner_id: str, canvas_id: str, expected_revision: int | None = None) -> None:
@@ -154,7 +160,7 @@ def suggest_nodes(nodes: dict[str, Any], root_title: str, material_text: str = "
                 result = None
     tree = result.get("tree") if isinstance(result, dict) else None
     if not isinstance(tree, list):
-        raise ValueError("AI 返回的结构格式不正确")
+        raise TypeError("AI 返回的结构格式不正确")
 
     allowed_colors = {"forest", "sage", "amber", "clay", "blue", "purple"}
 
@@ -206,11 +212,16 @@ def source_text_by_id(db: Any, owner: str, source_id: str) -> str:
         return document_to_markdown(load_document(book.document_json).content).strip()
 
     # 资料：走解析管线
-    raw = source_id[2:] if source_id.startswith("m-") else source_id
+    raw = source_id.removeprefix("m-")
     material = (
         db.query(Material)
         .join(Notebook, Material.notebook_id == Notebook.id)
-        .filter(Material.id == raw, Notebook.owner_id == owner, Material.deleted_at.is_(None))
+        .filter(
+            Material.id == raw,
+            Notebook.owner_id == owner,
+            Notebook.deleted_at.is_(None),
+            Material.deleted_at.is_(None),
+        )
         .first()
     )
     if not material or not material.asset_id:
@@ -400,7 +411,8 @@ def answer_node_stream(
     try:
         messages, memories = _build_answer_messages(question, ancestors, history, images, client, focus_text)
     except Exception as exc:
-        yield {"type": "error", "message": str(exc) or "记忆整理失败"}
+        message = str(exc) if isinstance(exc, DeepSeekError) and str(exc) else "记忆整理失败"
+        yield {"type": "error", "message": message}
         return
 
     parts: list[str] = []
@@ -420,7 +432,8 @@ def answer_node_stream(
                 return
         yield {"type": "done", "text": "".join(parts), "memories": memories}
     except Exception as exc:
-        yield {"type": "error", "message": str(exc) or "生成失败"}
+        message = str(exc) if isinstance(exc, DeepSeekError) and str(exc) else "生成失败"
+        yield {"type": "error", "message": message}
 
 
 NOTE_SYSTEM = """你是学习笔记撰写助手。根据一份学习画布，写一份"个性化学习笔记"。
@@ -550,7 +563,7 @@ def build_mindmap(nodes: dict[str, Any], chats: dict[str, Any], root_title: str,
     raw_edges = result.get("edges") if isinstance(result, dict) else None
     raw_overview = result.get("overview") if isinstance(result, dict) else None
     if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
-        raise ValueError("AI 返回的导图格式不正确")
+        raise TypeError("AI 返回的导图格式不正确")
 
     allowed_types = {"先修", "包含", "相关", "应用", "对比"}
     clean_nodes = []

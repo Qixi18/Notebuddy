@@ -33,10 +33,12 @@ it('keeps sibling branches visible during leaf preview and label focus', () => {
   check()
 })
 
-it('uses the home natural forked crown and only prints the course name on the canvas', () => {
+it('uses the botanical crown and displays course name and knowledge callouts on the canvas', () => {
   const { container } = render(<KnowledgeTreeScene {...props} />)
   expect(container.querySelector('.home-natural-limb-2')).toBeTruthy()
-  expect([...container.querySelectorAll('.kt-canvas text')].map(el => el.textContent)).toEqual(['离散数学'])
+  const texts = [...container.querySelectorAll('.kt-canvas text')].map(el => el.textContent)
+  expect(texts).toContain('离散数学')
+  expect(texts).toContain('命题逻辑')
   fireEvent.click(screen.getByRole('button', { name: '打开知识点：命题逻辑' }))
   expect(props.onNote).toHaveBeenCalledWith('c', 'b', section)
 })
@@ -64,66 +66,43 @@ it('reframes an old row-layout camera once and records the new layout version', 
   vi.restoreAllMocks()
 })
 
-it('keeps long course captions inside their own slot without covering a neighbouring course', () => {
-  const grouped = Array.from({ length: 2 }, (_, index) => ({ ...course, course_id: `long-${index}`, name: `${index}${'知识森林'.repeat(30)}`.slice(0, 120), position: index }))
-  const { container } = render(<KnowledgeTreeScene {...props} courses={grouped} trees={[]} initialView={{ layoutVersion: FOREST_LAYOUT_VERSION, camera: { x: 0, y: 0, k: .5 }, viewport: { width: 1100, height: 720 }, slots: {} }} />)
-  const captions = [...container.querySelectorAll('.kt-forest-botanical')].map((element, index) => {
-    const [center] = element.getAttribute('transform')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
-    const action = screen.getByRole('button', { name: `课程菜单：${grouped[index].name}` })
-    const target = action.querySelector('rect')!
-    const left = center + Number(target.getAttribute('x'))
-    const right = left + Number(target.getAttribute('width'))
-    expect(action.querySelector('title')!.textContent).toContain(grouped[index].name)
-    expect(action.querySelector('text')!.textContent!.length).toBeLessThan(grouped[index].name.length)
-    expect(right - left).toBeLessThanOrEqual(580)
-    return { center, left, right }
-  })
-  expect(captions[0].right).toBeLessThan(captions[1].left)
-  expect(captions[0].right).toBeLessThan(captions[1].center)
+it('truncates long course captions inside the single-tree caption width with full tooltip', () => {
+  const longCourse = { ...course, course_id: 'long-0', name: `0${'知识森林'.repeat(30)}`.slice(0, 120), position: 0 }
+  const { container } = render(<KnowledgeTreeScene {...props} courses={[longCourse]} trees={[]} initialView={{ layoutVersion: FOREST_LAYOUT_VERSION, camera: { x: 0, y: 0, k: .5 }, viewport: { width: 1100, height: 720 }, slots: {} }} />)
+  const action = screen.getByRole('button', { name: `课程菜单：${longCourse.name}` })
+  const target = action.querySelector('rect')!
+  expect(action.querySelector('title')!.textContent).toContain(longCourse.name)
+  expect(action.querySelector('text')!.textContent!.length).toBeLessThan(longCourse.name.length)
+  expect(Number(target.getAttribute('width'))).toBeLessThanOrEqual(580)
+  expect(container.querySelectorAll('.kt-forest-botanical')).toHaveLength(1)
 })
 
-it('frames a grounded three-tree grove with root-attached stones and all three AI connection sides', async () => {
+it('renders a focused single botanical tree with root caption and cross-course short vine', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   const onViewChange = vi.fn()
   const grouped = Array.from({ length: 3 }, (_, index) => ({ ...course, course_id: `grove-${index}`, name: `课程${index}`, position: index }))
   const directories = grouped.map((row, index) => ({ course_id: row.course_id, notebooks: [{ ...book, id: `grove-book-${index}`, course_id: row.course_id, chapters: [{ ...book.chapters[0], sections: [{ ...section, id: `grove-note-${index}`, notebook_id: `grove-book-${index}` }] }] }] }))
-  const edge = { id: 'grove-edge', source_course_id: grouped[0].course_id, target_course_id: grouped[2].course_id, source_notebook_id: 'grove-book-0', target_notebook_id: 'grove-book-2', source_block_id: 'grove-note-0', target_block_id: 'grove-note-2', source_title: '起点', target_title: '终点', status: 'confirmed', origin: 'ai', stale: false } as TreeRelation
-  const { container } = render(<KnowledgeTreeScene {...props} courses={grouped} trees={directories} relations={[edge]} onViewChange={onViewChange} />)
-  const roots = [...container.querySelectorAll('.kt-forest-botanical')].map(element => {
-    const [x, y] = element.getAttribute('transform')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
-    const [, offset] = element.querySelector('.kt-forest-course-info')!.getAttribute('transform')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
-    return { x, y, caption: y + offset }
-  })
-  expect(roots[2].y).toBeLessThan(Math.min(roots[0].y, roots[1].y) - 500)
-  for (const root of roots) expect(root.caption - root.y).toBeLessThanOrEqual(50)
-  expect(container.querySelector('[data-vine-members="grove-edge"]')).toBeTruthy()
-  await waitFor(() => {
-    const camera = onViewChange.mock.lastCall![0].camera
-    for (const root of roots) {
-      expect((root.x - 290) * camera.k + camera.x).toBeGreaterThanOrEqual(0)
-      expect((root.x + 290) * camera.k + camera.x).toBeLessThanOrEqual(1100)
-      expect((root.caption + 170) * camera.k + camera.y).toBeLessThanOrEqual(720)
-    }
-  })
+  const edge = { id: 'grove-edge', source_course_id: grouped[0].course_id, target_course_id: grouped[2].course_id, source_notebook_id: 'grove-book-0', target_notebook_id: 'grove-book-2', source_block_id: 'grove-note-0', target_block_id: 'grove-note-2', source_title: '起点', target_title: '终点', source_course_name: '课程0', target_course_name: '课程2', status: 'confirmed', origin: 'ai', stale: false } as TreeRelation
+  const { container } = render(<KnowledgeTreeScene {...props} courses={grouped} focusCourseId="grove-0" trees={directories} relations={[edge]} onViewChange={onViewChange} />)
+  expect(container.querySelectorAll('.kt-forest-botanical')).toHaveLength(1)
+  expect(container.querySelector('.kt-short-vine[data-relation-id="grove-edge"]')).toBeTruthy()
+  await waitFor(() => expect(onViewChange).toHaveBeenCalled())
   vi.restoreAllMocks()
 })
 
-it('uses the course caption to enter an operable detail view without a duplicate overview strip', async () => {
+it('fits the current knowledge tree without rendering a duplicate overview strip', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   const grouped = Array.from({ length: 3 }, (_, index) => ({ ...course, course_id: `focus-${index}`, name: `课程${index}`, position: index }))
   const directories = grouped.map((row, index) => ({ course_id: row.course_id, notebooks: [{ ...book, id: `focus-book-${index}`, course_id: row.course_id, chapters: [{ ...book.chapters[0], sections: [{ ...section, id: `focus-note-${index}`, notebook_id: `focus-book-${index}` }] }] }] }))
-  render(<KnowledgeTreeScene {...props} courses={grouped} trees={directories} />)
-  fireEvent.click(screen.getByRole('button', { name: '适应全部课程' }))
-  const focus = await screen.findByRole('button', { name: '聚焦课程：课程1' })
+  render(<KnowledgeTreeScene {...props} courses={grouped} focusCourseId="focus-1" trees={directories} />)
+  fireEvent.click(screen.getByRole('button', { name: '适应当前知识树' }))
   expect(document.querySelector('.kt-overview-controls')).toBeNull()
-  fireEvent.keyDown(focus, { key: 'Enter' })
-  await screen.findByRole('button', { name: '课程菜单：课程1' })
-  expect(Number.parseInt(screen.getByLabelText('知识树缩放').textContent!)).toBeGreaterThanOrEqual(50)
-  expect(screen.getAllByRole('button', { name: '打开知识点：命题逻辑' })).toHaveLength(3)
+  expect(await screen.findByRole('button', { name: '课程菜单：课程1' })).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: '打开知识点：命题逻辑' })).toHaveLength(1)
   vi.restoreAllMocks()
 })
 
-it('keeps the camera fixed when switching relation details and reframes only on explicit location', async () => {
+it('keeps the camera fixed when switching selected relation without an explicit reframe', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1100, height: 720 } as DOMRect)
   const otherCourse = { ...course, course_id: 'other', name: '数字逻辑' }
   const otherNote = { ...section, id: 'other-note', notebook_id: 'other-book' }
@@ -131,16 +110,12 @@ it('keeps the camera fixed when switching relation details and reframes only on 
   const relation: TreeRelation = { id: 'r1', source_course_id: 'c', target_course_id: 'other', source_notebook_id: book.id, target_notebook_id: otherBook.id, source_block_id: section.id, target_block_id: otherNote.id, source_title: section.title, target_title: otherNote.title, source_course_name: course.name, target_course_name: otherCourse.name, relation_type: 'related', reason: '真实联系', status: 'confirmed', origin: 'ai', activation_mode: 'automatic', evidence_fingerprint: null, source_revision: 1, target_revision: 1, stale: false, source_ref_ids: [], target_ref_ids: [] }
   const shared = { ...props, courses: [course, otherCourse], trees: [...props.trees, { course_id: 'other', notebooks: [otherBook] }], relations: [relation, { ...relation, id: 'r2' }] }
   const view = render(<KnowledgeTreeScene {...shared} selectedRelationId="r1" />)
-  await waitFor(() => expect(view.container.querySelector('.vine-focus')).toBeTruthy())
-  const path = view.container.querySelector('.vine-focus')!.getAttribute('d')
-  fireEvent.click(screen.getByRole('button', { name: '向右浏览课程' }))
+  await waitFor(() => expect(view.container.querySelector('.kt-short-vine[data-relation-id="r1"].is-active')).toBeTruthy())
+  fireEvent.click(screen.getByRole('button', { name: '放大知识树' }))
   const moved = view.container.querySelector('.kt-canvas > g')!.getAttribute('transform')
   view.rerender(<KnowledgeTreeScene {...shared} selectedRelationId="r2" />)
   expect(view.container.querySelector('.kt-canvas > g')!.getAttribute('transform')).toBe(moved)
-  expect(view.container.querySelector('.vine-focus')!.getAttribute('d')).toBe(path)
-  view.rerender(<KnowledgeTreeScene {...shared} selectedRelationId="r2" relationLocation={{ id: 'r2', request: 1 }} />)
-  await waitFor(() => expect(view.container.querySelector('.kt-canvas > g')!.getAttribute('transform')).not.toBe(moved))
-  expect(view.container.querySelector('.vine-focus')!.getAttribute('d')).toBe(path)
+  expect(view.container.querySelector('.kt-short-vine[data-relation-id="r2"].is-active')).toBeTruthy()
   vi.restoreAllMocks()
 })
 
@@ -225,13 +200,11 @@ it('keeps tree action buttons clickable on mousedown and only disables pointer h
   expect(scene.getAttribute('data-dragging')).toBeNull()
 })
 
-it.each([.18, .44])('keeps a readable, single focus target at zoom %s', k => {
-  const onFocusCourse = vi.fn()
-  const { container } = render(<KnowledgeTreeScene {...props} onFocusCourse={onFocusCourse}
+it.each([.18, .44])('keeps the course menu entry operable at zoom %s', k => {
+  const onRoot = vi.fn()
+  render(<KnowledgeTreeScene {...props} onRoot={onRoot}
     initialView={{ layoutVersion: FOREST_LAYOUT_VERSION, camera: { x: 0, y: 0, k }, viewport: { width: 1100, height: 720 }, slots: {} }} />)
-  const target = screen.getByRole('button', { name: '聚焦课程：离散数学' })
-  expect(container.querySelectorAll('.kt-overview-label')).toHaveLength(1)
-  expect(parseFloat(target.querySelector('text')!.style.fontSize) * k).toBeCloseTo(14)
+  const target = screen.getByRole('button', { name: '课程菜单：离散数学' })
   fireEvent.keyDown(target, { key: 'Enter' })
-  expect(onFocusCourse).toHaveBeenCalledWith('c')
+  expect(onRoot).toHaveBeenCalledWith('c')
 })

@@ -182,7 +182,7 @@ def _complete_validated(
     ]
     last_error: SkillSchemaError | None = None
     for _attempt in range(1, SKILL_RETRIES + 1):
-        payload = client.complete_json(messages, max_tokens=max_tokens)
+        payload = client.complete_json(messages, max_tokens=max_tokens, thinking=False)
         try:
             return validate(payload)
         except SkillSchemaError as exc:

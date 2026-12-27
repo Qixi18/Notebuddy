@@ -95,6 +95,7 @@ def run_answer(
                         persona=persona.id,
                     ),
                     max_tokens=1200,
+                    thinking=False,
                 )
                 answer = str(response.get("answer_markdown") or "").strip()
                 usage = client.last_usage or {}
@@ -162,6 +163,7 @@ def run_answer(
                     persona=persona.id,
                 ),
                 max_tokens=2400,
+                thinking=False,
             )
             answer = str(response.get("answer_markdown") or "").strip()
             usage = client.last_usage or {}

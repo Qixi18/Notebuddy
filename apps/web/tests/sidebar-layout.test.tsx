@@ -43,7 +43,7 @@ test('主导航按约定顺序渲染，设置不在主导航内', () => {
 test('激活态跟随路由，未命中的项不带 aria-current', () => {
   renderSidebar('/')
   expect(screen.getByRole('button', { name: '首页' }).getAttribute('aria-current')).toBe('page')
-  expect(screen.getByRole('button', { name: '课程' }).getAttribute('aria-current')).toBeNull()
+  expect(screen.getByRole('button', { name: '课程与笔记' }).getAttribute('aria-current')).toBeNull()
 })
 
 test('知识森林路由高亮森林而不是首页', () => {
@@ -54,12 +54,12 @@ test('知识森林路由高亮森林而不是首页', () => {
 
 test('课程内页面归属课程，答疑页归属答疑桌宠', () => {
   renderSidebar('/courses/c1/notebook')
-  expect(screen.getByRole('button', { name: '课程' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('button', { name: '课程与笔记' }).getAttribute('aria-current')).toBe('page')
   expect(screen.getByRole('button', { name: 'AI 助教' }).getAttribute('aria-current')).toBeNull()
   cleanup()
   renderSidebar('/courses/c1/assistant')
   expect(screen.getByRole('button', { name: 'AI 助教' }).getAttribute('aria-current')).toBe('page')
-  expect(screen.getByRole('button', { name: '课程' }).getAttribute('aria-current')).toBeNull()
+  expect(screen.getByRole('button', { name: '课程与笔记' }).getAttribute('aria-current')).toBeNull()
 })
 
 test('回收站是可停留页面：点击后跳转并高亮', () => {

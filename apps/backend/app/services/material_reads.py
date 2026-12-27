@@ -8,9 +8,9 @@ from app.db.models import (
     Asset,
     Material,
     Notebook,
-    NotebookCourse,
     NotebookAsset,
     NotebookAttachment,
+    NotebookCourse,
     ProcessingJob,
     WebSource,
 )

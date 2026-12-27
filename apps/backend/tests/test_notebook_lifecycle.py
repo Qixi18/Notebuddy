@@ -417,11 +417,13 @@ def test_permanent_notebook_delete_rejects_cancel_requested_jobs_before_cleanup(
 
 
 def test_shared_notebook_membership_and_history(session):
-    from app.services.notebook_lifecycle import (
-        create_unbound_notebook, list_unbound_notebooks, set_notebook_associations,
-    )
     from app.services.deletion import soft_delete_course
     from app.services.notebook_document import list_notebook_revisions
+    from app.services.notebook_lifecycle import (
+        create_unbound_notebook,
+        list_unbound_notebooks,
+        set_notebook_associations,
+    )
     from app.services.resource_scopes import require_notebook
 
     a, b = make_course(session, "A"), make_course(session, "B")

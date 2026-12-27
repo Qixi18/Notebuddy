@@ -16,6 +16,7 @@ const AUTH_ERROR_CODE_MESSAGES: Record<string, string> = {
   USER_ALREADY_EXISTS: '该邮箱已注册，请直接登录或使用找回密码。',
   SIGNUP_EXPIRED: '注册验证会话已变更，请重新填写注册信息并获取新验证码。',
   REAUTH_REQUIRED: '为了账户安全，请重新登录后再注销账户。',
+  SESSION_NOT_FRESH: '为了保护账户安全，请重新登录后管理登录设备。',
 }
 function messageOf(error: unknown): string {
   if (error instanceof ApiError) {
@@ -733,9 +734,13 @@ function AccountIcon({ name }: { name: 'profile' | 'security' | 'settings' | 'ai
 }
 
 export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChange }: { onClose?: () => void; initialSection?: 'menu' | 'profile' | 'security' | 'settings'; onDraftStateChange?: (dirty: boolean, saving: boolean) => void } = {}) {
+  const location = useLocation()
+  const initialSecurityPane = initialSection === 'security' && new URLSearchParams(location.search).get('pane') === 'sessions'
+    ? 'sessions'
+    : 'overview'
   const [section, setSection] = useState<'menu' | 'profile' | 'security' | 'settings' | 'ai'>(initialSection)
   const [settingsReturnSection, setSettingsReturnSection] = useState<'menu' | 'profile' | 'security' | 'ai'>('menu')
-  const [securityPane, setSecurityPane] = useState<'overview' | 'password' | 'sessions' | 'claim' | 'delete'>('overview')
+  const [securityPane, setSecurityPane] = useState<'overview' | 'password' | 'sessions' | 'claim' | 'delete'>(initialSecurityPane)
   const [settingsMounted, setSettingsMounted] = useState(initialSection === 'settings')
   const [passwordBusy, setPasswordBusy] = useState(false)
   const draftStates = useRef<Partial<Record<AccountDraftSource, AccountDraftState>>>({})
@@ -824,7 +829,6 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     return () => { document.removeEventListener('keydown', trapFocus); previous?.focus() }
   }, [])
   useEffect(() => { if (section === 'menu') popupRef.current?.focus(); else popupRef.current?.querySelector<HTMLElement>('.account-detail-header h2, .settings-panel-embedded h3')?.focus() }, [section, securityPane])
-  const location = useLocation()
   const [session, setSession] = useState<AuthSession | null>(null)
   const [avatarFile, setAvatarFile] = useState<File | null>(null)
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
@@ -836,7 +840,9 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
   const [editingName, setEditingName] = useState(false)
   const [editingEmail, setEditingEmail] = useState(false)
   const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string; userAgent?: string | null }>>([])
-  const [sessionsState, setSessionsState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [sessionsState, setSessionsState] = useState<'idle' | 'loading' | 'ready' | 'stale' | 'error'>('idle')
+  const [sessionsError, setSessionsError] = useState('')
+  const sessionsRequestId = useRef(0)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
@@ -863,22 +869,43 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
   useEffect(() => { updateDraftSource('security', securityDirty, securitySaving) }, [securityDirty, securitySaving, updateDraftSource])
   useEffect(() => () => { onDraftStateChange?.(false, false) }, [onDraftStateChange])
   const navigate = useNavigate()
+  const loadSessions = useCallback(async () => {
+    const requestId = ++sessionsRequestId.current
+    setSessionsState('loading')
+    setSessionsError('')
+    try {
+      const result = await authApi.sessions()
+      if (sessionsRequestId.current !== requestId) return
+      setSessions(result)
+      setSessionsState('ready')
+    } catch (reason) {
+      if (sessionsRequestId.current !== requestId) return
+      if (reason instanceof ApiError && reason.status === 403 && reason.code === 'SESSION_NOT_FRESH') {
+        setSessions([])
+        setSessionsState('stale')
+        setSessionsError(AUTH_ERROR_CODE_MESSAGES.SESSION_NOT_FRESH)
+        return
+      }
+      setSessionsState('error')
+      setSessionsError(messageOf(reason))
+    }
+  }, [])
   useEffect(() => {
     let active = true
+    sessionsRequestId.current += 1
     setClaimPreview(null)
     setAccountLoading(true)
-    setSessionsState('loading')
-    void Promise.allSettled([authApi.session(), authApi.sessions(), authApi.identity()]).then(async ([sessionResult, sessionsResult, identityResult]) => {
+    setSessions([])
+    setSessionsState('idle')
+    setSessionsError('')
+    void Promise.allSettled([authApi.session(), authApi.identity()]).then(async ([sessionResult, identityResult]) => {
       if (!active) return
       setAccountLoading(false)
       const current = sessionResult.status === 'fulfilled' ? sessionResult.value : null
       if (sessionResult.status === 'rejected') setError(messageOf(sessionResult.reason))
-      else if (sessionsResult.status === 'rejected') setError(messageOf(sessionsResult.reason))
       else if (identityResult.status === 'rejected') setError(messageOf(identityResult.reason))
       setSession(current)
       setDisplayName(current?.user.name ?? '')
-      if (sessionsResult.status === 'fulfilled') { setSessions(sessionsResult.value); setSessionsState('ready') }
-      else setSessionsState('error')
       if (identityResult.status === 'fulfilled') setIdentity(identityResult.value)
       setPendingClaim(readPendingClaim(current?.user.id))
       if (!current || current.user.isAnonymous || !current.user.emailVerified) return
@@ -897,8 +924,13 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
         setError(messageOf(reason))
       }
     }).catch((reason) => { if (active) setError(messageOf(reason)) })
-    return () => { active = false }
+    return () => { active = false; sessionsRequestId.current += 1 }
   }, [location.key])
+  useEffect(() => {
+    if (section === 'security' && securityPane === 'sessions') {
+      void loadSessions()
+    }
+  }, [section, securityPane, loadSessions])
   useEffect(() => {
     // While an accepted event id exists it is authoritative. The newest claim
     // recorded on the account may be an older, already completed migration, so
@@ -983,6 +1015,15 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
       setClaimBusy(false)
     }
   }
+  function handleSessionActionError(reason: unknown) {
+    if (reason instanceof ApiError && reason.status === 403 && reason.code === 'SESSION_NOT_FRESH') {
+      setSessions([])
+      setSessionsState('stale')
+      setSessionsError(AUTH_ERROR_CODE_MESSAGES.SESSION_NOT_FRESH)
+      return
+    }
+    setError(messageOf(reason))
+  }
   async function revoke(sessionId: string) {
     const isCurrent = sessionId === session?.session.id
     const prompt = isCurrent
@@ -992,14 +1033,32 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
     try {
       setError(''); await authApi.revokeSession(sessionId)
       if (isCurrent) { clearPendingClaim(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload(); return }
-      const remaining = await authApi.sessions(); setSessions(remaining)
-    } catch (reason) { setError(messageOf(reason)) }
+      await loadSessions()
+    } catch (reason) { handleSessionActionError(reason) }
   }
-  async function revokeOtherSessions() { if (!window.confirm('将退出当前账户在其他浏览器或设备上的所有登录，当前登录会保留。确定继续吗？')) return; try { await authApi.revokeOtherSessions(); setSessions(await authApi.sessions()); setNotice('其他设备的会话已退出。') } catch (reason) { setError(messageOf(reason)) } }
-  async function revokeAllSessions() { if (!window.confirm('将退出当前登录及其他所有登录，你需要重新登录。确定继续吗？')) return; try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() } catch (reason) { setError(messageOf(reason)) } }
+  async function revokeOtherSessions() {
+    if (!window.confirm('将退出当前账户在其他浏览器或设备上的所有登录，当前登录会保留。确定继续吗？')) return
+    try {
+      await authApi.revokeOtherSessions()
+      await loadSessions()
+      setNotice('其他设备的会话已退出。')
+    } catch (reason) { handleSessionActionError(reason) }
+  }
+  async function revokeAllSessions() {
+    if (!window.confirm('将退出当前登录及其他所有登录，你需要重新登录。确定继续吗？')) return
+    try { clearPendingClaim(); await authApi.revokeSessions(); setExpectedUserId(undefined); navigate('/auth', { replace: true }); window.location.reload() }
+    catch (reason) { handleSessionActionError(reason) }
+  }
   async function changePassword(event: FormEvent) {
     event.preventDefault(); if (passwordBusy) return; setError(''); setNotice(''); setPasswordBusy(true)
-    try { await authApi.changePassword(currentPassword, newPassword); setCurrentPassword(''); setNewPassword(''); setSessions(await authApi.sessions()); setNotice('密码已更新，其他设备已退出。') }
+    try {
+      await authApi.changePassword(currentPassword, newPassword)
+      setCurrentPassword(''); setNewPassword('')
+      if (sessionsState === 'ready') {
+        void loadSessions()
+      }
+      setNotice('密码已更新，其他设备已退出。')
+    }
     catch (reason) { setError(messageOf(reason)) }
     finally { setPasswordBusy(false) }
   }
@@ -1129,7 +1188,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
         <div className="account-menu-nav">
           <button className={section === 'profile' ? 'account-menu-active' : ''} type="button" aria-current={section === 'profile' ? 'page' : undefined} onClick={() => selectSection('profile')}><AccountIcon name="profile" />个人资料 <b aria-hidden="true">›</b></button>
           <button className={section === 'security' ? 'account-menu-active' : ''} type="button" aria-current={section === 'security' ? 'page' : undefined} onClick={() => selectSection('security')}><AccountIcon name="security" />账户安全 <b aria-hidden="true">›</b></button>
-          <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />应用设置 <b aria-hidden="true">›</b></button>
+          <button className={section === 'settings' ? 'account-menu-active' : ''} type="button" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => { setSettingsReturnSection(section === 'settings' ? 'menu' : section); setSettingsMounted(true); setSection('settings') }}><AccountIcon name="settings" />个性签名 <b aria-hidden="true">›</b></button>
           <button className={section === 'ai' ? 'account-menu-active' : ''} type="button" disabled={!session || session.user.isAnonymous} aria-current={section === 'ai' ? 'page' : undefined} onClick={() => selectSection('ai')}><AccountIcon name="ai" />AI 模型服务 <b aria-hidden="true">›</b></button>
           {identity?.role === 'admin' && identity.user_admin_enabled === true && <Link className="account-admin-entry" to="/admin/user-system" onClick={(event) => { const summary = summarizeDraft(draftStates.current); if (summary.saving || (summary.dirty && !window.confirm('设置尚未保存，确定放弃修改吗？'))) { event.preventDefault(); return } clearDraftRegistry(); onClose?.() }}>用户系统管理 ›</Link>}
         </div>
@@ -1194,7 +1253,7 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
           </button>
           <button className="account-security-entry" type="button" onClick={() => setSecurityPane('sessions')}>
             <AccountIcon name="device" />
-            <span className="account-security-copy"><strong>设备与会话</strong><small>{sessionsState === 'loading' ? '正在读取会话…' : sessionsState === 'error' ? '会话读取失败' : `${sessions.length} 个有效登录`}</small></span>
+            <span className="account-security-copy"><strong>设备与会话</strong><small>{sessionsState === 'loading' ? '正在读取会话…' : sessionsState === 'stale' ? '需要重新登录后查看' : sessionsState === 'error' ? '会话读取失败' : sessionsState === 'ready' ? `${sessions.length} 个有效登录` : '查看和管理当前账户的登录设备'}</small></span>
             <span className="account-security-arrow" aria-hidden="true">›</span>
           </button>
         </div>
@@ -1224,12 +1283,23 @@ export function AccountPage({ onClose, initialSection = 'menu', onDraftStateChan
                   <small>登录时间　{new Date(item.createdAt).toLocaleString()}</small>
                   <small>有效至　{new Date(item.expiresAt).toLocaleString()}</small>
                 </span>
-                <button type="button" aria-label="撤销此登录" onClick={() => void revoke(item.id)}>退出</button>
+                <button type="button" aria-label="撤销此登录" disabled={sessionsState !== 'ready'} onClick={() => void revoke(item.id)}>退出</button>
               </li>
             ))}
           </ul>
           {sessionsState === 'loading' && <p className="auth-subtitle">正在读取会话…</p>}
-          {sessionsState === 'error' && <p className="auth-subtitle">会话读取失败</p>}
+          {sessionsState === 'stale' && (
+            <div className="account-ai-warning" role="status">
+              <p>为了保护账户安全，查看和管理登录设备前需要重新登录。你的其他账户功能仍可正常使用。</p>
+              <button className="auth-primary" type="button" onClick={() => navigate('/auth', { state: { from: '/account?section=security&pane=sessions' } })}>重新登录</button>
+            </div>
+          )}
+          {sessionsState === 'error' && (
+            <div className="account-ai-load-error" role="alert">
+              <span>{sessionsError || '会话读取失败'}</span>
+              <button type="button" onClick={() => void loadSessions()}>重试</button>
+            </div>
+          )}
           {sessionsState === 'ready' && sessions.length === 0 && <p className="auth-subtitle">暂无会话信息</p>}
           <div className="account-session-actions">
             <button className="auth-secondary" type="button" disabled={!session || sessionsState !== 'ready'} onClick={() => void revokeOtherSessions()}>退出其他设备</button>

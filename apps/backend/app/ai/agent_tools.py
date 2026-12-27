@@ -25,7 +25,6 @@ from app.ai.agent_read_tools import (
     _read_notebook,
     _search_course,
     _search_forest,
-    load_notebook,
     truncate,
 )
 from app.ai.agent_tool_types import AgentScope, ToolOutcome
@@ -69,9 +68,8 @@ def resolve_editable_notebook(
     if scope in ("notebook", "note"):
         if locked_notebook_id and target_id != locked_notebook_id:
             return None, "只能修改本轮锁定的那一篇笔记。"
-    elif scope == "course":
-        if course_id and book.course_id != course_id:
-            return None, "该笔记不属于当前课程，不能修改。"
+    elif scope == "course" and course_id and book.course_id != course_id:
+        return None, "该笔记不属于当前课程，不能修改。"
     # global：仅按本人归属校验，见下。
 
     if owner_id is not None and notebook_owner_id(db, book) != owner_id:

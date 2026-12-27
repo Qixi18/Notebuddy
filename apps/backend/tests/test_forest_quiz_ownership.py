@@ -22,6 +22,7 @@ from app.db.model_utils import new_id
 from app.db.models import (
     Course,
     Notebook,
+    NotebookCourse,
     Quiz,
     QuizItem,
     ReviewArtifact,
@@ -67,6 +68,8 @@ def _seed(owner_id: str) -> dict[str, str]:
             is_default=True, owner_id=owner_id,
         )
         db.add(book)
+        db.flush()
+        db.add(NotebookCourse(notebook_id=book.id, course_id=course.id, tree_slot=0, is_default=True))
         db.commit()
         quiz = Quiz(id=new_id(), course_id=course.id, title="自测卷", status="active")
         db.add(quiz)
@@ -144,6 +147,7 @@ def test_global_forest_views_are_scoped_to_current_principal(client: TestClient)
     assert {row["course_id"] for row in forest.json()["courses"]} == {owner_data["course_id"]}
     search = client.get("/api/v1/forest/search?q=forest-a", headers=owner)
     assert search.status_code == 200, search.text
+    assert search.json()
     assert all(row["title"].startswith("forest-a") for row in search.json())
     assert client.get("/api/v1/forest/relations", headers=owner).status_code == 200
 

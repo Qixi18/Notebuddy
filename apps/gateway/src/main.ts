@@ -55,6 +55,22 @@ function authSessionFailureStatus(error: unknown): number {
   return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500 ? statusCode : 503
 }
 
+function sendDeviceSessionError(res: Response, error: unknown): void {
+  const status = authSessionFailureStatus(error)
+  const body = error && typeof error === 'object' && 'body' in error ? error.body : null
+  if (status === 403 && body && typeof body === 'object' && 'code' in body && body.code === 'SESSION_NOT_FRESH') {
+    res.status(403).json({
+      detail: { code: 'SESSION_NOT_FRESH', message: '为了保护账户安全，请重新登录后管理登录设备。' },
+    })
+    return
+  }
+  if (status === 503) console.error('[gateway] device session service unavailable')
+  const detail = status === 401 ? 'session unavailable'
+    : status === 403 ? 'access denied'
+      : status === 503 ? 'authentication unavailable' : 'session request rejected'
+  res.status(status).json({ detail })
+}
+
 function readCookieValue(req: Request, cookieName: string, maxLength = 256): string | null {
   const cookieHeader = req.headers.cookie
   if (!cookieHeader) return null
@@ -374,17 +390,25 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
 
   // Keep raw Better Auth session tokens inside Gateway; browser callers work by session ID.
   app.get('/api/auth/list-sessions', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store')
     try {
-      const sessions = await auth.api.listSessions({ headers: fromNodeHeaders(req.headers) })
-      res.setHeader('Cache-Control', 'no-store')
+      const headers = fromNodeHeaders(req.headers)
+      if (req.headers['x-expected-user-id'] !== undefined) {
+        const current = await auth.api.getSession({ headers })
+        if (!current?.user || !current.session) {
+          res.status(401).json({ detail: 'session unavailable' })
+          return
+        }
+        if (!enforceExpectedUserId(req, res, current.user.id)) return
+      }
+      const sessions = await auth.api.listSessions({ headers })
       res.json(sessions.map(({ id, createdAt, expiresAt, userAgent }) => ({ id, createdAt, expiresAt, userAgent })))
     } catch (error) {
-      const status = authSessionFailureStatus(error)
-      console.error('[gateway] failed to list account sessions:', status)
-      res.status(status).json({ detail: status === 401 ? 'session unavailable' : 'authentication unavailable' })
+      sendDeviceSessionError(res, error)
     }
   })
   app.post('/api/auth/revoke-session', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store')
     const sessionId = req.body?.sessionId
     if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 128) {
       res.status(400).json({ detail: 'session ID is required' })
@@ -401,7 +425,6 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       const sessions = await auth.api.listSessions({ headers })
       const target = sessions.find((session) => session.id === sessionId)
       if (!target) {
-        res.setHeader('Cache-Control', 'no-store')
         res.json({ status: true })
         return
       }
@@ -412,12 +435,9 @@ export function createApp(config: GatewayConfig, auth: Auth, authDatabase?: Auth
       })
       const cookies = result.headers.getSetCookie()
       if (cookies.length > 0) res.setHeader('Set-Cookie', cookies)
-      res.setHeader('Cache-Control', 'no-store')
       res.json(result.response)
     } catch (error) {
-      const status = authSessionFailureStatus(error)
-      console.error('[gateway] failed to revoke account session:', status)
-      res.status(status).json({ detail: status === 401 ? 'session unavailable' : 'authentication unavailable' })
+      sendDeviceSessionError(res, error)
     }
   })
 

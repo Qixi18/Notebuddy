@@ -100,7 +100,7 @@ export const SingleTreeVines = memo(function SingleTreeVines({
       const isSource = relation.source_course_id === courseId
       const localNotebookId = isSource ? relation.source_notebook_id : relation.target_notebook_id
       const targetCourseId = isSource ? relation.target_course_id : relation.source_course_id
-      const targetCourseName = isSource ? relation.target_course_name : relation.source_course_name
+      const targetCourseName = (isSource ? relation.target_course_name : relation.source_course_name)?.trim() || targetCourseId
       const targetNodeTitle = isSource
         ? (relation.target_section_title || relation.target_title)
         : (relation.source_section_title || relation.source_title)

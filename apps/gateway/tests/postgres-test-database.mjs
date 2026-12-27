@@ -8,7 +8,9 @@ import { assertAuthDatabaseTarget, migrateAuthDatabase } from '../dist/auth/migr
 import { loadConfig } from '../dist/config.js'
 
 const rootEnvPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env')
-loadDotEnv({ path: rootEnvPath, override: false })
+if (process.env.GATEWAY_AUTH_TEST_DATABASE_URL === undefined) {
+  loadDotEnv({ path: rootEnvPath, override: false })
+}
 
 export const authTestDatabaseUrl = (process.env.GATEWAY_AUTH_TEST_DATABASE_URL ?? '').trim()
 

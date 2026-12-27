@@ -8,12 +8,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.ownership import current_owner_id, owned_notebook
 from app.db.models import Notebook, NotebookBlockAnnotation, utc_now
 from app.notes.document import load_document
 from app.notes.index import node_text
 from app.notes.store import body_fingerprint
 from app.services.errors import ApplicationError
+from app.services.resource_scopes import require_notebook
 
 
 def _serialize_annotation(row: NotebookBlockAnnotation) -> dict[str, Any]:
@@ -47,8 +47,22 @@ def _find_block_node(doc_content: dict[str, Any], block_id: str) -> dict[str, An
     return None
 
 
+def _lock_notebook(db: Session, notebook_id: str) -> Notebook:
+    # Serialize anchor changes with write_document and its reconciliation pass.
+    notebook = require_notebook(db, notebook_id)
+    db.refresh(notebook, with_for_update=True)
+    return require_notebook(db, notebook_id)
+
+
+def _anchor_fingerprint(notebook: Notebook, block_id: str) -> str:
+    node = _find_block_node(load_document(notebook.document_json).content, block_id)
+    if node is None:
+        raise ApplicationError(422, "正文中找不到该段落，请先保存正文并重新选择")
+    return body_fingerprint(node)
+
+
 def list_annotations(db: Session, notebook_id: str, *, include_dismissed: bool = False) -> list[dict[str, Any]]:
-    owned_notebook(db, notebook_id, current_owner_id())
+    require_notebook(db, notebook_id)
     query = select(NotebookBlockAnnotation).where(NotebookBlockAnnotation.notebook_id == notebook_id)
     if not include_dismissed:
         query = query.where(NotebookBlockAnnotation.status != "dismissed")
@@ -70,17 +84,13 @@ def create_annotation(
     author_type: str = "user",
     source_ref: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    owned_notebook(db, notebook_id, current_owner_id())
-    notebook = db.get(Notebook, notebook_id)
-    if notebook is None:
-        raise ApplicationError(404, "笔记不存在")
+    notebook = _lock_notebook(db, notebook_id)
     cleaned_body = body_markdown.strip()
     if not cleaned_body:
         raise ApplicationError(422, "旁注内容不能为空")
 
-    current = load_document(notebook.document_json)
-    target_node = _find_block_node(current.content, block_id)
-    fingerprint = body_fingerprint(target_node) if target_node is not None else None
+    block_id = block_id.strip()
+    fingerprint = _anchor_fingerprint(notebook, block_id)
 
     row = NotebookBlockAnnotation(
         notebook_id=notebook.id,
@@ -115,7 +125,7 @@ def update_annotation(
     status: str | None = None,
     block_id: str | None = None,
 ) -> dict[str, Any]:
-    owned_notebook(db, notebook_id, current_owner_id())
+    notebook = _lock_notebook(db, notebook_id)
     row = db.scalar(
         select(NotebookBlockAnnotation).where(
             NotebookBlockAnnotation.id == annotation_id,
@@ -124,6 +134,15 @@ def update_annotation(
     )
     if row is None:
         raise ApplicationError(404, "旁注不存在")
+    if block_id is not None or status == "active":
+        target = block_id.strip() if block_id is not None else row.block_id
+        row.block_fingerprint = _anchor_fingerprint(notebook, target)
+        row.base_document_revision = notebook.document_revision
+        if target != row.block_id:
+            row.anchor_quote = ""
+            row.start_offset = row.end_offset = None
+        row.block_id = target
+        row.status = "active"
     if body_markdown is not None:
         cleaned = body_markdown.strip()
         if not cleaned:
@@ -133,9 +152,6 @@ def update_annotation(
         row.side_hint = side_hint
     if status in {"active", "needs_reanchor", "dismissed"}:
         row.status = status
-    if block_id is not None and block_id.strip():
-        row.block_id = block_id.strip()
-        row.status = "active"
     row.updated_at = utc_now()
     db.commit()
     db.refresh(row)
@@ -143,7 +159,7 @@ def update_annotation(
 
 
 def delete_annotation(db: Session, notebook_id: str, annotation_id: str) -> dict[str, Any]:
-    owned_notebook(db, notebook_id, current_owner_id())
+    _lock_notebook(db, notebook_id)
     row = db.scalar(
         select(NotebookBlockAnnotation).where(
             NotebookBlockAnnotation.id == annotation_id,

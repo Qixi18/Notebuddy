@@ -76,6 +76,7 @@ def skill_db():
         Material,
         MaterialPage,
         Notebook,
+        NotebookCourse,
     )
     from app.notes.document import dump_document
 
@@ -124,6 +125,10 @@ def skill_db():
             }),
         )
         db.add(notebook)
+        db.flush()
+        db.add(NotebookCourse(
+            notebook_id=notebook.id, course_id=course.id, tree_slot=notebook.tree_slot, display_order=0,
+        ))
         db.commit()
         yield db, course, material, notebook
 

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from app.ai.agent_tools import build_tool_specs, resolve_editable_notebook
-from app.db.models import Course, Notebook
+from app.db.models import Notebook
 
 
 def _names(specs):

@@ -46,11 +46,11 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
       <aside
         className="settings-panel settings-panel-embedded"
         onClick={(event) => event.stopPropagation()}
-        aria-label="设置"
+        aria-label="个性签名设置"
       >
         <header className="settings-header">
           <button className="account-detail-back" type="button" onClick={onClose} aria-label={backLabel}>‹</button>
-          <h3 tabIndex={-1}>应用设置</h3>
+          <h3 tabIndex={-1}>个性签名</h3>
           <button className="settings-close" onClick={onCloseAccount} aria-label="关闭账户设置">×</button>
         </header>
 
@@ -151,9 +151,10 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
           )}
 
           <section className="settings-section">
-            <div className="settings-section-heading"><span>个性化</span><small>仅保存在当前浏览器</small></div>
+            <div className="settings-section-heading"><span>个性签名</span><small>仅保存在当前浏览器</small></div>
+            <p className="field-hint">在侧边栏展示一句喜欢的话。</p>
             <label className="field">
-              <span>侧边栏寄语</span>
+              <span>个性签名</span>
               <textarea
                 value={sidebarQuote}
                 onChange={(event) => setSidebarQuote(event.target.value)}
@@ -170,7 +171,7 @@ export function SettingsPanel({ onClose, onDraftStateChange, onCloseAccount, bac
                 <button className="secondary-button" type="button" disabled={saving || !quoteChanged} onClick={() => void saveQuote()}>{saving ? '保存中…' : '保存'}</button>
               </div>
             </div>
-            <p className="field-hint" id="sidebar-quote-hint">留空恢复默认寄语。</p>
+            <p className="field-hint" id="sidebar-quote-hint">留空恢复默认签名。</p>
           </section>
 
           {status && draft && (

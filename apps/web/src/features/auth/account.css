@@ -165,6 +165,8 @@
 .account-ai-mark { display:grid; place-items:center; width:32px; height:32px; border-radius:9px; color:#31563d; background:#e8f0e5; font-size:14px; font-weight:700; }
 .account-ai-card-copy { display:grid; gap:2px; min-width:0; }
 .account-ai-card-copy strong { color:#344d3c; font-size:12px; }
+.account-ai-card-meta { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:4px; row-gap:1px; }
+.account-ai-model { display:inline-block; max-width:100%; overflow-wrap:break-word; }
 .account-ai-default { color:#51775a; font-size:11px; white-space:nowrap; }
 .account-ai-unavailable { color:#9a6340; font-size:11px; white-space:nowrap; }
 .account-ai-test-status { width:max-content; padding:1px 6px; border-radius:5px; font-size:10px; line-height:1.35; white-space:nowrap; background:#eef2ec; color:#5f6f63; }
@@ -173,8 +175,10 @@
 .account-ai-test-auth_failed,.account-ai-test-unsupported,.account-ai-test-provider_error { background:#fbeee9; color:#98503f; }
 .account-ai-test-rate_limited { background:#fbf2e8; color:#85512d; }
 .account-ai-test-network_unavailable { background:#fbf2e8; color:#85512d; }
-.account-ai-actions { position:relative; }
-.account-ai-actions summary { display:grid; place-items:center; width:30px; height:30px; border-radius:7px; color:#53685a; cursor:pointer; list-style:none; }
+.account-ai-actions { position:relative; flex:none; }
+.account-ai-actions summary { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; padding:0; border-radius:7px; color:#53685a; line-height:1; white-space:nowrap; cursor:pointer; list-style:none; }
+.account-ai-actions summary:hover { background:#eef3ec; color:#31563d; }
+.account-ai-actions summary svg { display:block; flex:none; }
 .account-ai-actions summary::-webkit-details-marker { display:none; }
 .account-ai-actions > div { position:absolute; z-index:2; top:34px; right:0; display:grid; min-width:120px; padding:5px; border:1px solid #e1e8df; border-radius:8px; background:#fff; box-shadow:0 8px 20px #1b30221c; }
 .account-ai-actions button { padding:7px 9px; border:0; border-radius:5px; color:#344d3c; background:#fff; text-align:left; font-size:11px; cursor:pointer; }
